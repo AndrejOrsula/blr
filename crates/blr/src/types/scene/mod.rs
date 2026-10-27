@@ -1,4 +1,4 @@
-//! Scene-related type aliases (repointed at the generated `blr_sys` newtypes) and ergonomics.
+//! Scene-related type re-exports and ergonomic extension traits.
 pub mod scene_ext;
 pub mod view_layer;
 pub mod world;

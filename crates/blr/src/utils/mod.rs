@@ -6,7 +6,7 @@ pub(crate) mod macros;
 pub(crate) mod numeric;
 pub(crate) mod observability;
 pub mod python;
-pub(crate) mod pyx;
+pub(crate) mod python_helpers;
 pub mod requirements;
 pub mod result;
 #[cfg(test)]

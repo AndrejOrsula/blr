@@ -5,10 +5,9 @@ use crate::result::Result;
 use crate::runtime::SessionAccess;
 use crate::types::objects::modifier::ModifierExt;
 use crate::types::objects::object::ObjectExt;
-use crate::utils::{
-    pyx::finish_with_cleanup,
-    transaction::{self, RollbackRunner},
-};
+use crate::utils::python_helpers;
+use crate::utils::transaction;
+use crate::utils::transaction::RollbackRunner;
 use blr_sys::PyTypeMarker;
 use blr_sys::bpy::types::{
     FluidDomainSettings, FluidDomainSettings_cache_type, FluidDomainSettings_domain_type,
@@ -18,7 +17,8 @@ use blr_sys::bpy::types::{
     FluidModifierMethods, Modifier, Modifier_type, ModifierMethods, Object, ObjectMethods,
 };
 
-use super::transactional::{configure_created, configure_existing};
+use super::numeric;
+use super::transactional;
 
 /// Common fluid-domain settings.
 #[derive(Clone, Debug)]
@@ -200,6 +200,20 @@ impl FluidEffectorSpec {
     }
 }
 
+fn validate_domain_spec(spec: &FluidDomainSpec) -> Result<()> {
+    numeric::validate_i32("resolution_max", spec.resolution_max)?;
+    numeric::validate_f32("time_scale", spec.time_scale)
+}
+
+fn validate_flow_spec(spec: &FluidFlowSpec) -> Result<()> {
+    numeric::validate_f32("surface_distance", spec.surface_distance)?;
+    numeric::validate_i32("subframes", spec.subframes)
+}
+
+fn validate_effector_spec(spec: &FluidEffectorSpec) -> Result<()> {
+    numeric::validate_f32("surface_distance", spec.surface_distance)
+}
+
 fn as_fluid_of_type(
     object: &Object,
     access: SessionAccess<'_, '_>,
@@ -353,7 +367,7 @@ fn restore_fluid(
                     .checked_python()
                     .and_then(|py| settings.set_time_scale(py, *time_scale).map_err(Into::into)),
             ] {
-                result = finish_with_cleanup(result, step);
+                result = python_helpers::finish_with_cleanup(result, step);
             }
             result
         }
@@ -391,7 +405,7 @@ fn restore_fluid(
                     .checked_python()
                     .and_then(|py| settings.set_subframes(py, *subframes).map_err(Into::into)),
             ] {
-                result = finish_with_cleanup(result, step);
+                result = python_helpers::finish_with_cleanup(result, step);
             }
             result
         }
@@ -432,7 +446,7 @@ fn restore_fluid(
                         .map_err(Into::into)
                 }),
             ] {
-                result = finish_with_cleanup(result, step);
+                result = python_helpers::finish_with_cleanup(result, step);
             }
             result
         }
@@ -606,11 +620,12 @@ pub(crate) fn enable_fluid_domain(
     spec: &FluidDomainSpec,
 ) -> Result<FluidDomainSettings> {
     let py = access.checked_python()?;
+    validate_domain_spec(spec)?;
     if let Some((_, fluid)) = existing_fluid_modifier(object, access)? {
         if matches!(fluid.fluid_type(py)?, FluidModifier_fluid_type::Domain) {
             let snapshot = snapshot_fluid(&fluid, access)?;
             let rollback = fluid.clone_ref(py);
-            return configure_existing(
+            return transactional::configure_existing(
                 "configure existing fluid domain",
                 move || restore_fluid(&rollback, access, &snapshot),
                 |runner| configure_domain(runner, &fluid, access, spec, false),
@@ -627,7 +642,7 @@ pub(crate) fn enable_fluid_domain(
             configure_domain(runner, &fluid, access, spec, false)
         });
     }
-    let (_, settings) = configure_created(
+    let (_, settings) = transactional::configure_created(
         "enable fluid domain",
         |runner| runner.non_restorable_step(|| object.add_modifier(access, Modifier_type::Fluid)),
         |modifier: &Modifier| modifier.clone_ref(py),
@@ -646,11 +661,12 @@ pub(crate) fn enable_fluid_flow(
     spec: &FluidFlowSpec,
 ) -> Result<FluidFlowSettings> {
     let py = access.checked_python()?;
+    validate_flow_spec(spec)?;
     if let Some((_, fluid)) = existing_fluid_modifier(object, access)? {
         if matches!(fluid.fluid_type(py)?, FluidModifier_fluid_type::Flow) {
             let snapshot = snapshot_fluid(&fluid, access)?;
             let rollback = fluid.clone_ref(py);
-            return configure_existing(
+            return transactional::configure_existing(
                 "configure existing fluid flow",
                 move || restore_fluid(&rollback, access, &snapshot),
                 |runner| configure_flow(runner, &fluid, access, spec, false),
@@ -665,7 +681,7 @@ pub(crate) fn enable_fluid_flow(
             configure_flow(runner, &fluid, access, spec, false)
         });
     }
-    let (_, settings) = configure_created(
+    let (_, settings) = transactional::configure_created(
         "enable fluid flow",
         |runner| runner.non_restorable_step(|| object.add_modifier(access, Modifier_type::Fluid)),
         |modifier: &Modifier| modifier.clone_ref(py),
@@ -684,11 +700,12 @@ pub(crate) fn enable_fluid_effector(
     spec: &FluidEffectorSpec,
 ) -> Result<FluidEffectorSettings> {
     let py = access.checked_python()?;
+    validate_effector_spec(spec)?;
     if let Some((_, fluid)) = existing_fluid_modifier(object, access)? {
         if matches!(fluid.fluid_type(py)?, FluidModifier_fluid_type::Effector) {
             let snapshot = snapshot_fluid(&fluid, access)?;
             let rollback = fluid.clone_ref(py);
-            return configure_existing(
+            return transactional::configure_existing(
                 "configure existing fluid effector",
                 move || restore_fluid(&rollback, access, &snapshot),
                 |runner| configure_effector(runner, &fluid, access, spec, false),
@@ -703,7 +720,7 @@ pub(crate) fn enable_fluid_effector(
             configure_effector(runner, &fluid, access, spec, false)
         });
     }
-    let (_, settings) = configure_created(
+    let (_, settings) = transactional::configure_created(
         "enable fluid effector",
         |runner| runner.non_restorable_step(|| object.add_modifier(access, Modifier_type::Fluid)),
         |modifier: &Modifier| modifier.clone_ref(py),
@@ -748,5 +765,131 @@ pub(crate) fn fluid_effector_settings(
     match as_fluid_of_type(object, access, FluidModifier_fluid_type::Effector)? {
         Some(fluid) => Ok(fluid.effector_settings(py)?),
         None => Ok(None),
+    }
+}
+
+#[cfg(test)]
+mod numeric_preflight_tests {
+    use std::ffi::CString;
+    use std::fmt::Debug;
+
+    use super::super::ObjectPhysicsExt;
+    use super::*;
+    use pyo3::prelude::{Bound, PyAny, Python};
+    use pyo3::types::PyAnyMethods;
+
+    const CHILD: &str = "BLR_FLUID_NUMERIC_PREFLIGHT_CHILD";
+    const TEST_NAME: &str = "types::objects::physics::fluid::numeric_preflight_tests::invalid_numeric_specs_skip_modifier_access_and_mutation";
+
+    fn fake_bpy_source((major, minor, patch): (u64, u64, u64)) -> CString {
+        CString::new(format!(
+            r"import sys, types
+fake_bpy = types.SimpleNamespace()
+fake_bpy.app = types.SimpleNamespace()
+fake_bpy.app.version = ({major}, {minor}, {patch})
+fake_bpy.app.handlers = types.SimpleNamespace()
+fake_bpy.app.handlers.load_pre = []
+fake_bpy.app.handlers.load_post = []
+fake_bpy.app.handlers.load_post_fail = []
+def persistent(callback):
+    callback._bpy_persistent = None
+    return callback
+fake_bpy.app.handlers.persistent = persistent
+class Object:
+    def __init__(self):
+        object.__setattr__(self, 'modifier_reads', 0)
+        object.__setattr__(self, 'mutation_writes', 0)
+    @property
+    def modifiers(self):
+        self.modifier_reads += 1
+        raise RuntimeError('modifier collection must not be inspected')
+    def __setattr__(self, name, value):
+        if name not in ('modifier_reads', 'mutation_writes'):
+            object.__setattr__(self, 'mutation_writes', self.mutation_writes + 1)
+        object.__setattr__(self, name, value)
+fake_types = types.ModuleType('bpy.types')
+fake_types.Object = Object
+fake_bpy.types = fake_types
+sys.modules['bpy.types'] = fake_types
+fake_bpy.data = types.SimpleNamespace()
+sys.modules['bpy'] = fake_bpy
+"
+        ))
+        .expect("fake bpy source has no interior NUL")
+    }
+
+    fn assert_rejected_before_object_access<T: Debug>(
+        fake_object: &Bound<'_, PyAny>,
+        call: impl FnOnce() -> Result<T>,
+    ) {
+        fake_object
+            .setattr("modifier_reads", 0)
+            .expect("reset modifier read counter");
+        fake_object
+            .setattr("mutation_writes", 0)
+            .expect("reset mutation counter");
+        let result = call();
+        let modifier_reads = fake_object
+            .getattr("modifier_reads")
+            .and_then(|value| value.extract::<usize>())
+            .expect("read modifier counter");
+        assert_eq!(modifier_reads, 0, "invalid spec inspected modifiers");
+        let mutation_writes = fake_object
+            .getattr("mutation_writes")
+            .and_then(|value| value.extract::<usize>())
+            .expect("read mutation counter");
+        assert_eq!(mutation_writes, 0, "invalid spec mutated fake object");
+        assert!(
+            matches!(&result, Err(BlError::ValueError(_))),
+            "invalid numeric spec must return ValueError, got {result:?}"
+        );
+    }
+
+    #[test]
+    fn invalid_numeric_specs_skip_modifier_access_and_mutation() {
+        if std::env::var_os(CHILD).is_none() {
+            crate::utils::test_child::run_exact_child(TEST_NAME, CHILD, "1");
+            return;
+        }
+
+        Python::initialize();
+        Python::attach(|py| {
+            let version = blr_sys::BLENDER_VERSION;
+            py.run(fake_bpy_source(version).as_c_str(), None, None)
+                .expect("fake bpy runtime fixture must install");
+            let session = crate::runtime::BlenderSession::from_attached(py)
+                .expect("fake bpy must activate a runtime session");
+            let fake_object = py
+                .eval(c"fake_bpy.types.Object()", None, None)
+                .expect("fake object constructs");
+            let object = Object::from_py_any(fake_object.clone())
+                .expect("fake object satisfies generated Object wrapper");
+
+            session
+                .with_python(|access| {
+                    let domain_integer = FluidDomainSpec::default().resolution_max(i64::MAX);
+                    assert_rejected_before_object_access(&fake_object, || {
+                        object.enable_fluid_domain(access, &domain_integer)
+                    });
+                    let domain_float = FluidDomainSpec::default().time_scale(f64::NAN);
+                    assert_rejected_before_object_access(&fake_object, || {
+                        object.enable_fluid_domain(access, &domain_float)
+                    });
+                    let flow_integer = FluidFlowSpec::default().subframes(i64::MAX);
+                    assert_rejected_before_object_access(&fake_object, || {
+                        object.enable_fluid_flow(access, &flow_integer)
+                    });
+                    let flow_float = FluidFlowSpec::default().surface_distance(f64::INFINITY);
+                    assert_rejected_before_object_access(&fake_object, || {
+                        object.enable_fluid_flow(access, &flow_float)
+                    });
+                    let effector_float = FluidEffectorSpec::default().surface_distance(f64::MAX);
+                    assert_rejected_before_object_access(&fake_object, || {
+                        object.enable_fluid_effector(access, &effector_float)
+                    });
+                    Ok(())
+                })
+                .expect("invalid specs are rejected before fake-object access");
+        });
     }
 }

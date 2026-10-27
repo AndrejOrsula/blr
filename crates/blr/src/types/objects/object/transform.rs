@@ -3,11 +3,16 @@
 use blr_sys::PyObjectBase;
 use blr_sys::bpy::types::{Object, Object_rotation_mode, ObjectMethods};
 use nalgebra::UnitQuaternion;
-use pyo3::{intern, prelude::*};
+use pyo3::intern;
+use pyo3::prelude::{Bound, PyAny, PyResult, Python};
+use pyo3::types::PyAnyMethods;
 
-use crate::utils::numeric::is_finite_blender_float;
-use crate::utils::transaction;
-use crate::{BlError, math, result::Result, runtime::SessionAccess};
+use crate::{
+    BlError, math,
+    result::Result,
+    runtime::SessionAccess,
+    utils::{numeric::is_finite_blender_float, transaction},
+};
 
 fn require_finite(values: &[f64], operation: &str) -> Result<()> {
     if values.iter().all(|value| value.is_finite()) {
@@ -61,16 +66,16 @@ pub(super) fn rotate_euler(
 
     transaction::run("Object::rotate_euler", |runner| {
         if mode != Object_rotation_mode::Xyz {
-            runner.non_restorable_step(|| {
-                crate::types::objects::mesh_geometry::fenced(|| {
+            runner.irreversible_dispatch(|| {
+                crate::types::objects::mesh_geometry::fenced_outcome(|| {
                     object.set_rotation_mode(py, &Object_rotation_mode::Xyz)
                 })
-                .map_err(Into::into)
             })?;
         }
-        runner.non_restorable_step(|| {
-            crate::types::objects::mesh_geometry::fenced(|| object.set_rotation_euler(py, &current))
-                .map_err(Into::into)
+        runner.irreversible_dispatch(|| {
+            crate::types::objects::mesh_geometry::fenced_outcome(|| {
+                object.set_rotation_euler(py, &current)
+            })
         })?;
         Ok(())
     })
@@ -158,17 +163,15 @@ pub(super) fn rotate_quaternion(
     }
 
     transaction::run("Object::rotate_quaternion", |runner| {
-        runner.non_restorable_step(|| {
-            crate::types::objects::mesh_geometry::fenced(|| {
+        runner.irreversible_dispatch(|| {
+            crate::types::objects::mesh_geometry::fenced_outcome(|| {
                 object.set_rotation_mode(py, &Object_rotation_mode::Quaternion)
             })
-            .map_err(Into::into)
         })?;
-        runner.non_restorable_step(|| {
-            crate::types::objects::mesh_geometry::fenced(|| {
+        runner.irreversible_dispatch(|| {
+            crate::types::objects::mesh_geometry::fenced_outcome(|| {
                 object.set_rotation_quaternion(py, &composed)
             })
-            .map_err(Into::into)
         })?;
         Ok(())
     })
@@ -211,26 +214,26 @@ pub(super) fn parent_to(
         None
     };
     transaction::run("Object::parent_to", |runner| {
-        runner.non_restorable_step(|| {
-            crate::types::objects::mesh_geometry::fenced(|| {
+        runner.irreversible_dispatch(|| {
+            crate::types::objects::mesh_geometry::fenced_outcome(|| {
                 child.setattr(intern!(py, "parent"), parent_value)
-            })?;
-            // Blender may decline the assignment without raising; report what it kept.
-            if !child.getattr(intern!(py, "parent"))?.eq(parent_value)? {
-                return Err(BlError::ValueError(
-                    "Object::parent_to: Blender did not keep the requested parent".to_owned(),
-                ));
-            }
-            Ok(())
+            })
         })?;
+        // Blender may decline the assignment without raising; report what it kept. The
+        // successful parent write is irreversible for this plan, so a failed readback stays
+        // partial even though the read itself is outside the dispatch fence.
+        if !child.getattr(intern!(py, "parent"))?.eq(parent_value)? {
+            return Err(BlError::ValueError(
+                "Object::parent_to: Blender did not keep the requested parent".to_owned(),
+            ));
+        }
         if let Some(world_before) = world_before {
-            runner.non_restorable_step(|| {
-                update_view_layer(py)?;
-                access.ensure_document_epoch(epoch)?;
-                crate::types::objects::mesh_geometry::fenced(|| {
+            update_view_layer(py)?;
+            access.ensure_document_epoch(epoch)?;
+            runner.irreversible_dispatch(|| {
+                crate::types::objects::mesh_geometry::fenced_outcome(|| {
                     child.setattr(intern!(py, "matrix_world"), world_before)
                 })
-                .map_err(Into::into)
             })?;
         }
         Ok(())

@@ -1,26 +1,24 @@
 //! Native Blender instantiation for transport-neutral scene recipes.
 
-use std::{
-    cell::{Cell, RefCell},
-    collections::BTreeSet,
-    rc::Rc,
-};
+use std::cell::{Cell, RefCell};
+use std::collections::BTreeSet;
+use std::rc::Rc;
 
-use blr_sys::{PyObjectBase, bpy::types::Object};
-use pyo3::{intern, prelude::*};
+use blr_sys::PyObjectBase;
+use blr_sys::bpy::types::Object;
+use pyo3::intern;
+#[cfg(test)]
+use pyo3::prelude::Python;
+use pyo3::prelude::{Bound, Py, PyAny};
+use pyo3::types::PyAnyMethods;
 
-use crate::{
-    domain::{PrimitivePlacement, SceneRecipe},
-    error::BlError,
-    result::Result,
-    runtime::SessionAccess,
-    types::objects::{
-        creation::remove_owned_datablock_for_access,
-        object::ObjectExt,
-        primitives::{ObjectPrimitivesExt, mesh::preflight_mesh_primitive},
-    },
-    utils::transaction,
-};
+use crate::domain::MeshRecipe;
+use crate::domain::PrimitivePlacement;
+use crate::domain::SceneRecipe;
+use crate::error::BlError;
+use crate::result::Result;
+use crate::runtime::SessionAccess;
+use crate::utils::transaction;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 struct DatablockWitness {
@@ -42,7 +40,7 @@ enum MeshCleanupState {
 
 fn datablock_witness(value: &Bound<'_, PyAny>) -> Result<DatablockWitness> {
     Ok(DatablockWitness {
-        pointer: crate::utils::pyx::rna_pointer(value)?,
+        pointer: crate::utils::python_helpers::rna_pointer(value)?,
         session_uid: value
             .getattr(intern!(value.py(), "session_uid"))?
             .extract()?,
@@ -73,11 +71,13 @@ fn recipe_primitive_placement(placement: PrimitivePlacement) -> PrimitivePlaceme
 
 fn configure_recipe_object(
     object: &Object,
-    recipe: &crate::domain::MeshRecipe,
+    recipe: &MeshRecipe,
     access: SessionAccess<'_, '_>,
     document_epoch: u64,
-    invalidate_runtime: &std::sync::Arc<dyn Fn() + Send + Sync>,
+    invalidate_runtime: &(dyn Fn() + Send + Sync),
 ) -> Result<()> {
+    use crate::types::objects::object::ObjectExt;
+
     if let Err(error) = require_document_epoch(access, document_epoch) {
         invalidate_runtime();
         return Err(error);
@@ -87,23 +87,21 @@ fn configure_recipe_object(
         object
             .bind(py)
             .setattr(intern!(py, "name"), recipe.name.as_str())
-    })
-    .map_err(Into::into);
+    });
     let integrity = access.ensure_document_epoch(document_epoch);
     if integrity.is_err() {
         invalidate_runtime();
     }
-    crate::utils::pyx::finish_with_cleanup(renamed, integrity)?;
+    crate::utils::python_helpers::finish_with_cleanup(renamed, integrity)?;
 
     let recolored = crate::types::objects::mesh_geometry::fenced(|| {
         object.bind(py).setattr(intern!(py, "color"), recipe.color)
-    })
-    .map_err(Into::into);
+    });
     let integrity = access.ensure_document_epoch(document_epoch);
     if integrity.is_err() {
         invalidate_runtime();
     }
-    crate::utils::pyx::finish_with_cleanup(recolored, integrity)?;
+    crate::utils::python_helpers::finish_with_cleanup(recolored, integrity)?;
 
     object.resize(access, recipe.placement.scale)?;
     if let Err(error) = access.ensure_document_epoch(document_epoch) {
@@ -153,14 +151,19 @@ impl SceneRecipe {
         access: SessionAccess<'_, '_>,
         mut configure: impl FnMut(
             &Object,
-            &crate::domain::MeshRecipe,
+            &MeshRecipe,
             SessionAccess<'_, '_>,
             u64,
-            &std::sync::Arc<dyn Fn() + Send + Sync>,
+            &(dyn Fn() + Send + Sync),
         ) -> Result<()>,
     ) -> Result<Vec<Object>> {
+        use crate::types::objects::primitives::ObjectPrimitivesExt;
+
         for mesh in self.meshes() {
-            preflight_mesh_primitive(mesh.primitive, mesh.placement)?;
+            crate::types::objects::primitives::mesh::preflight_mesh_primitive(
+                mesh.primitive,
+                mesh.placement,
+            )?;
         }
 
         let py = access.checked_python()?;
@@ -227,12 +230,17 @@ impl SceneRecipe {
                             "created object identity changed before rollback: expected {expected_object:?}, got {actual_object:?}"
                         )));
                     }
-                    crate::types::objects::object::invalidate_mode_context_identity(
-                        current_epoch,
-                        expected_object.session_uid,
-                    );
                     if let Err(error) =
-                        remove_owned_datablock_for_access(
+                        crate::types::objects::object::invalidate_mode_context_identity(
+                            current_epoch,
+                            expected_object.session_uid,
+                        )
+                    {
+                        rollback_invalidate_runtime();
+                        return Err(error);
+                    }
+                    if let Err(error) =
+                        crate::types::objects::creation::remove_owned_datablock_for_access(
                             access,
                             document_epoch,
                             py,
@@ -289,7 +297,7 @@ impl SceneRecipe {
                                 )));
                             }
                             if let Err(error) =
-                                remove_owned_datablock_for_access(
+                                crate::types::objects::creation::remove_owned_datablock_for_access(
                                     access,
                                     document_epoch,
                                     py,
@@ -342,13 +350,13 @@ impl SceneRecipe {
                         mesh_recipe,
                         access,
                         document_epoch,
-                        &invalidate_runtime,
+                        invalidate_runtime.as_ref(),
                     );
                     let integrity = require_document_epoch(access, document_epoch);
                     if integrity.is_err() {
                         invalidate_runtime();
                     }
-                    crate::utils::pyx::finish_with_cleanup(configured, integrity)
+                    crate::utils::python_helpers::finish_with_cleanup(configured, integrity)
                 })?;
                 created.push(object);
             }
@@ -365,7 +373,7 @@ mod tests {
     use pyo3::intern;
 
     use super::*;
-    use crate::{domain::MeshRecipe, prelude::*};
+    use crate::prelude::{BlResult, BlendProject, BlenderSession, MeshPrimitive};
 
     fn two_cubes() -> SceneRecipe {
         let mut recipe = SceneRecipe::new();

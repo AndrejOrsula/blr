@@ -8,10 +8,15 @@
 
 #[cfg(test)]
 mod tests {
-    use blr::Material;
-    use blr::prelude::*;
+    use blr::BlError;
+    use blr::bpy;
+    use blr::prelude::PyObjectBase;
+    use blr::prelude::{
+        BlResult, BlendProject, BlenderSession, ImageFormatSettings_file_format, Light_type,
+        Object, Object_rotation_mode, ObjectExt, SceneExt, TempOverride,
+    };
+    use blr::{Material, Scene};
     use pyo3::prelude::*;
-    use tempfile::tempdir;
 
     fn action_data_paths(py: Python<'_>, object: &Object) -> BlResult<Vec<String>> {
         let animation_data = object
@@ -53,6 +58,11 @@ mod tests {
         reason = "linear live-Blender render scenario reads clearest as one sequence"
     )]
     fn render_pipeline() -> BlResult<()> {
+        use blr::bpy::WorldMethods;
+        use blr::prelude::{CameraMethods, LightMethods, SceneMethods};
+        use blr::{CameraExt, LightExt, MaterialExt, ObjectPrimitivesExt, ViewLayerExt, WorldExt};
+        use pyo3::types::PyDict;
+
         // pyo3 is built without `auto-initialize` (Blender ships a static-only libpython), so the
         // embedded interpreter must be started explicitly before the first `Python::attach`.
         Python::initialize();
@@ -61,7 +71,7 @@ mod tests {
             let session = BlenderSession::from_attached(py)?;
             let access = session.access(py)?;
             let _blend = BlendProject::empty(&session)?;
-            let scene = blr::Scene::current(access)?.expect("context scene");
+            let scene = Scene::current(access)?.expect("context scene");
             let worlds = py
                 .import(pyo3::intern!(py, "bpy"))?
                 .getattr(pyo3::intern!(py, "data"))?
@@ -87,7 +97,7 @@ mod tests {
 
             // 3. Light (slice: lighting) — a sun, reached via the data-block downcast.
             // set_energy is the LightExt bridge; set_color is the generated LightMethods setter,
-            // reachable here only because the prelude now re-exports the generated method traits.
+            // imported locally for this test.
             let sun = Object::new_light(access, Light_type::Sun, [4.0, 4.0, 8.0], [0.6, 0.0, 0.8])?;
             let light = sun.light_data(access)?;
             light.set_energy(access, 5.0)?;
@@ -138,7 +148,7 @@ mod tests {
             let camera_data = camera.camera_data(access)?;
             camera_data.set_clip(access, 0.1, 1000.0)?; // CameraExt combo
             camera_data.set_sensor(access, 36.0, 24.0)?; // CameraExt combo
-            camera_data.set_lens(py, 50.0)?; // generated CameraMethods (via prelude)
+            camera_data.set_lens(py, 50.0)?; // generated CameraMethods (imported locally)
 
             // The hand layer validates camera type and verifies the assigned RNA identity.
             scene.set_active_camera(access, Some(&camera))?;
@@ -157,7 +167,7 @@ mod tests {
             let last = cube.keyframe_transform(access, Some(24))?;
             assert!(last.all_inserted(), "keyframe outcome: {last:?}");
             scene.set_frame(access, 12)?; // evaluate a mid-range frame
-            // Generated SceneMethods getter (via prelude) reflects the frame change.
+            // The locally imported SceneMethods getter reflects the frame change.
             assert_eq!(
                 scene.frame_current(py)?,
                 12,
@@ -165,7 +175,7 @@ mod tests {
             );
 
             // 8. Render (slice: render) — small still to a temp PNG, then assert the file landed.
-            let dir = tempdir().unwrap();
+            let dir = tempfile::tempdir().expect("create temporary render directory");
             let out = dir.path().join("frame");
             scene.set_render_resolution(access, 64, 64)?;
             scene.set_render_format(access, ImageFormatSettings_file_format::Png)?;
@@ -173,7 +183,9 @@ mod tests {
 
             let png = out.with_extension("png");
             assert!(png.exists(), "render did not write {}", png.display());
-            let bytes = std::fs::metadata(&png).unwrap().len();
+            let bytes = std::fs::metadata(&png)
+                .expect("read rendered PNG metadata")
+                .len();
             assert!(bytes > 0, "rendered PNG is empty");
 
             // 9. Multi-scene targeting — verify render_to_file targets `self`, not context.scene.
@@ -182,7 +194,7 @@ mod tests {
             // *original* scene. The output must land at the original scene's path, proving that
             // the `temp_override(scene=self)` guard directs the operator to `self` not to the
             // context scene.
-            let other_scene: blr::Scene = py
+            let other_scene: Scene = py
                 .import(pyo3::intern!(py, "bpy"))?
                 .getattr(pyo3::intern!(py, "data"))?
                 .getattr(pyo3::intern!(py, "scenes"))?
@@ -191,9 +203,9 @@ mod tests {
             // Make `other_scene` the context scene so a naive (unfixed) implementation would
             // render to the wrong path.
             {
-                let ctx_overrides = pyo3::types::PyDict::new(py);
-                ctx_overrides.set_item(pyo3::intern!(py, "scene"), other_scene.bind(py))?;
-                TempOverride::with(access, &ctx_overrides, |access| {
+                let context_overrides = PyDict::new(py);
+                context_overrides.set_item(pyo3::intern!(py, "scene"), other_scene.bind(py))?;
+                TempOverride::with(access, &context_overrides, |access| {
                     // While context.scene == other_scene, render the original scene to a new path.
                     let out2 = dir.path().join("frame2");
                     scene.set_render_resolution(access, 8, 8)?;
@@ -215,6 +227,8 @@ mod tests {
     #[test]
     #[ignore = "requires a live bpy runtime; run with `--ignored` inside the bpy container"]
     fn keyframe_transform_is_euler_only_and_explicit_rotation_channels_work() -> BlResult<()> {
+        use blr::prelude::ObjectMethods;
+
         Python::initialize();
         Python::attach(|py| -> BlResult<()> {
             let session = BlenderSession::from_attached(py)?;
@@ -286,14 +300,16 @@ mod tests {
     #[test]
     #[ignore = "requires live Blender 5.2; run one test per process in the bpy image"]
     fn scene_camera_acquisition_and_assignment_contract() -> BlResult<()> {
+        use blr::{MeshGeometryExt, ObjectPrimitivesExt};
+
         Python::initialize();
         Python::attach(|py| -> BlResult<()> {
             let session = BlenderSession::from_attached(py)?;
             let _blend = BlendProject::empty(&session)?;
             let access = session.access(py)?;
-            let scene = blr::Scene::current(access)?.expect("factory scene");
-            let current = blr::Scene::current(access)?.expect("current scene");
-            let pointer = |scene: &blr::Scene| -> BlResult<usize> {
+            let scene = Scene::current(access)?.expect("factory scene");
+            let current = Scene::current(access)?.expect("current scene");
+            let pointer = |scene: &Scene| -> BlResult<usize> {
                 Ok(scene
                     .bind(py)
                     .call_method0(pyo3::intern!(py, "as_pointer"))?
@@ -322,20 +338,26 @@ mod tests {
             let depsgraph = bpy::evaluated_depsgraph_get(py)?;
             let mut held = dispatch_cube.evaluated_mesh(access, &depsgraph)?;
             scene.set_active_camera(access, None)?;
-            assert!(matches!(
-                held.positions(access),
-                Err(BlError::ValueError(message))
-                    if message == "evaluated mesh owner was invalidated; cleanup is unavailable"
-            ));
-            assert!(matches!(
-                held.close(access),
-                Err(BlError::ValueError(message))
-                    if message == "evaluated mesh owner was invalidated; cleanup is unavailable"
-            ));
+            assert!(
+                matches!(
+                    held.positions(access),
+                    Err(BlError::ValueError(message))
+                        if message == "evaluated mesh owner was invalidated; cleanup is unavailable"
+                ),
+                "clearing the scene camera must invalidate held evaluated-mesh access"
+            );
+            assert!(
+                matches!(
+                    held.close(access),
+                    Err(BlError::ValueError(message))
+                        if message == "evaluated mesh owner was invalidated; cleanup is unavailable"
+                ),
+                "clearing the scene camera must make held evaluated-mesh cleanup unavailable"
+            );
             scene.set_active_camera(access, Some(&camera))?;
 
             // Blender accepts this camera even though it is linked to another scene.
-            let foreign_scene: blr::Scene = py
+            let foreign_scene: Scene = py
                 .import(pyo3::intern!(py, "bpy"))?
                 .getattr(pyo3::intern!(py, "data"))?
                 .getattr(pyo3::intern!(py, "scenes"))?
@@ -399,7 +421,7 @@ mod tests {
                 .import(pyo3::intern!(py, "bpy"))?
                 .getattr(pyo3::intern!(py, "data"))?
                 .getattr(pyo3::intern!(py, "scenes"))?;
-            let scene: blr::Scene = scenes
+            let scene: Scene = scenes
                 .call_method1(pyo3::intern!(py, "new"), ("RemovedWorldLookup",))?
                 .extract()?;
             scenes.call_method1(pyo3::intern!(py, "remove"), (&scene,))?;

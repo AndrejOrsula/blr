@@ -5,22 +5,22 @@
 //! `metallic`/`roughness` properties (which only affect the viewport when nodes are enabled). The
 //! node is located by kind (`ShaderNodeBsdfPrincipled`) via the node core's
 //! [`find_node_of`](crate::types::nodes::NodeTreeExt::find_node_of), so it survives node renames.
+use crate::error::BlError;
+use crate::result::Result;
 use crate::runtime::SessionAccess;
-use crate::types::{
-    nodes::{NodeExt, NodeTreeExt},
-    shading_transaction::{
-        ShaderInputWrite, TexturePlan, execute_shader_writes, install_borrowed_base_color_image,
-        install_texture, validate_shader_inputs,
-    },
-};
-use crate::utils::{pyx::rna_pointer, transaction};
-use crate::{error::BlError, result::Result};
+use crate::types::nodes::{NodeExt, NodeTreeExt};
+use crate::types::shading_transaction;
+use crate::types::shading_transaction::{ShaderInputWrite, TexturePlan};
+use crate::utils::python_helpers;
+use crate::utils::transaction;
 use blr_sys::PyObjectBase;
 use blr_sys::bpy::types::{
     Image, MaterialMethods, Node, NodeSocketColor, NodeSocketColorMethods, NodeSocketFloatFactor,
     NodeSocketFloatFactorMethods, ShaderNodeBsdfPrincipled, ShaderNodeTree,
 };
-use pyo3::{intern, prelude::*, types::PyDict};
+use pyo3::intern;
+use pyo3::prelude::{Bound, PyAny, PyAnyMethods, Python};
+use pyo3::types::{PyDict, PyDictMethods};
 use std::path::Path;
 
 // Re-exported (publicly) so callers can name the type via `blr::types::Material`; the `pub use`
@@ -30,7 +30,7 @@ pub use blr_sys::bpy::types::Material;
 fn collection_pointers(collection: &Bound<'_, PyAny>) -> Result<Vec<usize>> {
     collection
         .try_iter()?
-        .map(|value| rna_pointer(&value?))
+        .map(|value| python_helpers::rna_pointer(&value?))
         .collect()
 }
 
@@ -56,7 +56,7 @@ fn remove_material(
     materials: &Bound<'_, PyAny>,
     material: &Bound<'_, PyAny>,
 ) -> Result<()> {
-    let pointer = rna_pointer(material)?;
+    let pointer = python_helpers::rna_pointer(material)?;
     let before = collection_pointers(materials)?;
     if !before.contains(&pointer) {
         return Err(BlError::ValueError(format!(
@@ -117,8 +117,8 @@ pub trait MaterialExt: Sized {
     /// first; if removal also fails, [`BlError::PrimaryAndCleanup`] retains both errors. When the
     /// creation call itself raises, no material handle exists to remove.
     fn new(access: SessionAccess<'_, '_>, name: &str) -> Result<Self>;
-    /// Returns this material's node tree typed as a [`ShaderNodeTree`] (materials are always
-    /// shader-node-based), for driving it through the node core.
+    /// Returns this material's node tree typed as a [`ShaderNodeTree`] when it has one, for driving
+    /// it through the node core. Existing materials may have node use disabled and no node tree.
     ///
     /// # Errors
     ///
@@ -212,7 +212,7 @@ pub trait MaterialExt: Sized {
         let tree = self.shader_node_tree(access)?;
         let bsdf = tree.find_node_of::<ShaderNodeBsdfPrincipled>(access)?;
         let target: Node = bsdf.into();
-        install_borrowed_base_color_image(access, &tree, target, image)
+        shading_transaction::install_borrowed_base_color_image(access, &tree, target, image)
     }
     /// Loads a grayscale image as a non-color data map and links it to the Principled BSDF
     /// "Roughness" input. Requires a node-based material.
@@ -302,7 +302,7 @@ impl MaterialExt for Material {
     }
 
     fn set_base_color(&self, access: SessionAccess<'_, '_>, rgba: [f64; 4]) -> Result<()> {
-        validate_shader_inputs(&rgba)?;
+        shading_transaction::validate_shader_inputs(&rgba)?;
         let py = access.checked_python()?;
         let bsdf = self
             .shader_node_tree(access)?
@@ -310,7 +310,7 @@ impl MaterialExt for Material {
         let socket = bsdf.input_as::<NodeSocketColor>(access, "Base Color")?;
         let previous = socket.default_value(py)?;
 
-        execute_shader_writes(
+        shading_transaction::execute_shader_writes(
             "set material Base Color",
             [ShaderInputWrite::socket(
                 py,
@@ -331,7 +331,7 @@ impl MaterialExt for Material {
         metallic: f64,
         roughness: f64,
     ) -> Result<()> {
-        validate_shader_inputs(&[
+        shading_transaction::validate_shader_inputs(&[
             base_color[0],
             base_color[1],
             base_color[2],
@@ -350,7 +350,7 @@ impl MaterialExt for Material {
         let roughness_socket = bsdf.input_as::<NodeSocketFloatFactor>(access, "Roughness")?;
         let roughness_previous = roughness_socket.default_value(py)?;
 
-        execute_shader_writes(
+        shading_transaction::execute_shader_writes(
             "set material PBR",
             [
                 ShaderInputWrite::socket(
@@ -393,7 +393,13 @@ impl MaterialExt for Material {
         let tree = self.shader_node_tree(access)?;
         let bsdf = tree.find_node_of::<ShaderNodeBsdfPrincipled>(access)?;
         let target: Node = bsdf.bind(py).extract()?;
-        install_texture(access, &tree, target, image_path, TexturePlan::BaseColor)
+        shading_transaction::install_texture(
+            access,
+            &tree,
+            target,
+            image_path,
+            TexturePlan::BaseColor,
+        )
     }
 
     fn set_roughness_texture(
@@ -405,7 +411,13 @@ impl MaterialExt for Material {
         let tree = self.shader_node_tree(access)?;
         let bsdf = tree.find_node_of::<ShaderNodeBsdfPrincipled>(access)?;
         let target: Node = bsdf.bind(py).extract()?;
-        install_texture(access, &tree, target, image_path, TexturePlan::Roughness)
+        shading_transaction::install_texture(
+            access,
+            &tree,
+            target,
+            image_path,
+            TexturePlan::Roughness,
+        )
     }
 
     fn set_normal_map(&self, access: SessionAccess<'_, '_>, image_path: &Path) -> Result<()> {
@@ -413,14 +425,15 @@ impl MaterialExt for Material {
         let tree = self.shader_node_tree(access)?;
         let bsdf = tree.find_node_of::<ShaderNodeBsdfPrincipled>(access)?;
         let target: Node = bsdf.bind(py).extract()?;
-        install_texture(access, &tree, target, image_path, TexturePlan::Normal)
+        shading_transaction::install_texture(access, &tree, target, image_path, TexturePlan::Normal)
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::{cell::RefCell, rc::Rc};
+    use std::cell::RefCell;
+    use std::rc::Rc;
 
     #[derive(Debug, Default, PartialEq, Eq)]
     struct FakeMaterialState {

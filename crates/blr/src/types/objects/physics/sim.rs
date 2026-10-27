@@ -6,12 +6,14 @@
 //! getter returns `None` unless the owning modifier exists.
 use std::collections::BTreeSet;
 
+use pyo3::Python;
+
+use crate::error::BlError;
+use crate::result::Result;
 use crate::runtime::SessionAccess;
-use crate::types::objects::modifier::ModifierExt;
 use crate::types::objects::object::ObjectExt;
-use crate::utils::pyx::{finish_with_cleanup, rna_pointer};
+use crate::utils::python_helpers;
 use crate::utils::transaction::RollbackRunner;
-use crate::{error::BlError, result::Result};
 use blr_sys::bpy::types::{
     ClothModifierMethods, ClothSettings, ClothSettingsMethods, CollisionModifier,
     CollisionModifierMethods, CollisionSettings, CollisionSettingsMethods, Modifier, Modifier_type,
@@ -19,8 +21,8 @@ use blr_sys::bpy::types::{
 };
 use blr_sys::{PyObjectBase, PyTypeMarker};
 
-use super::numeric::{validate_f32, validate_i32};
-use super::transactional::{configure_created, run_first_shared_pd_allocation};
+use super::numeric;
+use super::transactional;
 
 /// Common cloth settings.
 #[derive(Clone, Debug)]
@@ -70,7 +72,7 @@ impl ClothSpec {
     /// Returns [`BlError::ValueError`] if `quality` does not fit in `i32`, or if `mass`,
     /// `air_damping`, any stiffness value or `pin_stiffness` is non-finite or overflows `f32`.
     pub fn validate(&self) -> Result<()> {
-        validate_i32("quality", self.quality)?;
+        numeric::validate_i32("quality", self.quality)?;
         for (name, value) in [
             ("mass", self.mass),
             ("air_damping", self.air_damping),
@@ -80,7 +82,7 @@ impl ClothSpec {
             ("bending_stiffness", self.bending_stiffness),
             ("pin_stiffness", self.pin_stiffness),
         ] {
-            validate_f32(name, value)?;
+            numeric::validate_f32(name, value)?;
         }
         Ok(())
     }
@@ -105,26 +107,26 @@ impl ClothSpec {
     }
     /// Resistance to stretching.
     #[must_use]
-    pub fn tension_stiffness(mut self, v: f64) -> Self {
-        self.tension_stiffness = v;
+    pub fn tension_stiffness(mut self, stiffness: f64) -> Self {
+        self.tension_stiffness = stiffness;
         self
     }
     /// Resistance to compression.
     #[must_use]
-    pub fn compression_stiffness(mut self, v: f64) -> Self {
-        self.compression_stiffness = v;
+    pub fn compression_stiffness(mut self, stiffness: f64) -> Self {
+        self.compression_stiffness = stiffness;
         self
     }
     /// Resistance to shearing.
     #[must_use]
-    pub fn shear_stiffness(mut self, v: f64) -> Self {
-        self.shear_stiffness = v;
+    pub fn shear_stiffness(mut self, stiffness: f64) -> Self {
+        self.shear_stiffness = stiffness;
         self
     }
     /// Resistance to bending.
     #[must_use]
-    pub fn bending_stiffness(mut self, v: f64) -> Self {
-        self.bending_stiffness = v;
+    pub fn bending_stiffness(mut self, stiffness: f64) -> Self {
+        self.bending_stiffness = stiffness;
         self
     }
     /// Enables pressure simulation.
@@ -135,8 +137,8 @@ impl ClothSpec {
     }
     /// Stiffness of pinned (vertex-group) vertices.
     #[must_use]
-    pub fn pin_stiffness(mut self, v: f64) -> Self {
-        self.pin_stiffness = v;
+    pub fn pin_stiffness(mut self, stiffness: f64) -> Self {
+        self.pin_stiffness = stiffness;
         self
     }
 }
@@ -191,7 +193,7 @@ impl CollisionSpec {
             ("stickiness", self.stickiness),
             ("permeability", self.permeability),
         ] {
-            validate_f32(name, value)?;
+            numeric::validate_f32(name, value)?;
         }
         Ok(())
     }
@@ -204,38 +206,38 @@ impl CollisionSpec {
     }
     /// Damping on contact.
     #[must_use]
-    pub fn damping(mut self, v: f64) -> Self {
-        self.damping = v;
+    pub fn damping(mut self, damping: f64) -> Self {
+        self.damping = damping;
         self
     }
     /// Outer collision thickness.
     #[must_use]
-    pub fn thickness_outer(mut self, v: f64) -> Self {
-        self.thickness_outer = v;
+    pub fn thickness_outer(mut self, thickness: f64) -> Self {
+        self.thickness_outer = thickness;
         self
     }
     /// Inner collision thickness.
     #[must_use]
-    pub fn thickness_inner(mut self, v: f64) -> Self {
-        self.thickness_inner = v;
+    pub fn thickness_inner(mut self, thickness: f64) -> Self {
+        self.thickness_inner = thickness;
         self
     }
     /// Cloth friction against this collider.
     #[must_use]
-    pub fn cloth_friction(mut self, v: f64) -> Self {
-        self.cloth_friction = v;
+    pub fn cloth_friction(mut self, friction: f64) -> Self {
+        self.cloth_friction = friction;
         self
     }
     /// Stickiness.
     #[must_use]
-    pub fn stickiness(mut self, v: f64) -> Self {
-        self.stickiness = v;
+    pub fn stickiness(mut self, stickiness: f64) -> Self {
+        self.stickiness = stickiness;
         self
     }
     /// Permeability.
     #[must_use]
-    pub fn permeability(mut self, v: f64) -> Self {
-        self.permeability = v;
+    pub fn permeability(mut self, permeability: f64) -> Self {
+        self.permeability = permeability;
         self
     }
 }
@@ -301,57 +303,57 @@ impl SoftBodySpec {
             ("push", self.push),
             ("bend", self.bend),
         ] {
-            validate_f32(name, value)?;
+            numeric::validate_f32(name, value)?;
         }
         Ok(())
     }
 
     /// Surface friction.
     #[must_use]
-    pub fn friction(mut self, v: f64) -> Self {
-        self.friction = v;
+    pub fn friction(mut self, friction: f64) -> Self {
+        self.friction = friction;
         self
     }
     /// Vertex mass.
     #[must_use]
-    pub fn mass(mut self, v: f64) -> Self {
-        self.mass = v;
+    pub fn mass(mut self, mass: f64) -> Self {
+        self.mass = mass;
         self
     }
     /// Simulation speed multiplier.
     #[must_use]
-    pub fn speed(mut self, v: f64) -> Self {
-        self.speed = v;
+    pub fn speed(mut self, speed: f64) -> Self {
+        self.speed = speed;
         self
     }
     /// Default goal (shape-retention) strength.
     #[must_use]
-    pub fn goal_default(mut self, v: f64) -> Self {
-        self.goal_default = v;
+    pub fn goal_default(mut self, strength: f64) -> Self {
+        self.goal_default = strength;
         self
     }
     /// Goal spring stiffness.
     #[must_use]
-    pub fn goal_spring(mut self, v: f64) -> Self {
-        self.goal_spring = v;
+    pub fn goal_spring(mut self, stiffness: f64) -> Self {
+        self.goal_spring = stiffness;
         self
     }
     /// Edge pull resistance.
     #[must_use]
-    pub fn pull(mut self, v: f64) -> Self {
-        self.pull = v;
+    pub fn pull(mut self, pull: f64) -> Self {
+        self.pull = pull;
         self
     }
     /// Edge push resistance.
     #[must_use]
-    pub fn push(mut self, v: f64) -> Self {
-        self.push = v;
+    pub fn push(mut self, push: f64) -> Self {
+        self.push = push;
         self
     }
     /// Edge bending resistance.
     #[must_use]
-    pub fn bend(mut self, v: f64) -> Self {
-        self.bend = v;
+    pub fn bend(mut self, bend: f64) -> Self {
+        self.bend = bend;
         self
     }
     /// Use goal (pin toward original shape).
@@ -373,9 +375,11 @@ pub(crate) fn enable_cloth(
     access: SessionAccess<'_, '_>,
     spec: &ClothSpec,
 ) -> Result<ClothSettings> {
+    use crate::types::objects::modifier::ModifierExt;
+
     spec.validate()?;
     let py = access.checked_python()?;
-    let (_, settings) = configure_created(
+    let (_, settings) = transactional::configure_created(
         "enable cloth physics",
         |runner| runner.non_restorable_step(|| object.add_modifier(access, Modifier_type::Cloth)),
         |modifier: &Modifier| modifier.clone_ref(py),
@@ -439,6 +443,8 @@ pub(crate) fn cloth_settings(
     object: &Object,
     access: SessionAccess<'_, '_>,
 ) -> Result<Option<ClothSettings>> {
+    use crate::types::objects::modifier::ModifierExt;
+
     let py = access.checked_python()?;
     for modifier in object.modifiers(py)?.iter(py)? {
         if matches!(modifier.r#type(py)?, Modifier_type::Cloth) {
@@ -462,18 +468,16 @@ fn has_modifier_type(
     Ok(false)
 }
 
-fn collision_modifier_state(
-    object: &Object,
-    py: pyo3::Python<'_>,
-) -> Result<Vec<(usize, Modifier)>> {
+fn collision_modifier_state(object: &Object, py: Python<'_>) -> Result<Vec<(usize, Modifier)>> {
     object
         .modifiers(py)?
         .iter(py)?
         .into_iter()
         .filter_map(|modifier| match modifier.r#type(py) {
-            Ok(Modifier_type::Collision) => {
-                Some(rna_pointer(modifier.bind(py).as_any()).map(|pointer| (pointer, modifier)))
-            }
+            Ok(Modifier_type::Collision) => Some(
+                python_helpers::rna_pointer(modifier.bind(py).as_any())
+                    .map(|pointer| (pointer, modifier)),
+            ),
             Ok(_) => None,
             Err(error) => Some(Err(error.into())),
         })
@@ -482,7 +486,7 @@ fn collision_modifier_state(
 
 fn collision_modifier_delta(
     object: &Object,
-    py: pyo3::Python<'_>,
+    py: Python<'_>,
     before: &BTreeSet<usize>,
 ) -> Result<Vec<Modifier>> {
     Ok(collision_modifier_state(object, py)?
@@ -500,7 +504,7 @@ fn remove_collision_modifier_delta(
     let modifiers = collision_modifier_delta(object, py, before)?;
     let mut result = Ok(());
     for modifier in modifiers {
-        result = finish_with_cleanup(
+        result = python_helpers::finish_with_cleanup(
             result,
             access
                 .ensure_live()
@@ -532,7 +536,7 @@ fn create_collision_modifier<'a>(
                 .map(|_| ())
         })?;
     } else {
-        run_first_shared_pd_allocation(
+        transactional::run_first_shared_pd_allocation(
             runner,
             || {
                 object
@@ -582,10 +586,7 @@ struct CollisionSnapshot {
     permeability: f64,
 }
 
-fn snapshot_collision(
-    settings: &CollisionSettings,
-    py: pyo3::Python<'_>,
-) -> Result<CollisionSnapshot> {
+fn snapshot_collision(settings: &CollisionSettings, py: Python<'_>) -> Result<CollisionSnapshot> {
     Ok(CollisionSnapshot {
         enabled: settings.r#use(py)?,
         damping: settings.damping(py)?,
@@ -637,7 +638,7 @@ fn restore_collision(
                 .map_err(Into::into)
         }),
     ] {
-        result = finish_with_cleanup(result, step);
+        result = python_helpers::finish_with_cleanup(result, step);
     }
     result
 }
@@ -653,7 +654,7 @@ pub(crate) fn enable_collision(
     // a collision modifier is removed, so an operation that creates the first `pd` cannot promise
     // exact absence restoration if a later settings write fails.
     let shared_pd_exists = object.field(py)?.is_some();
-    let (_, settings) = configure_created(
+    let (_, settings) = transactional::configure_created(
         "enable collision physics",
         move |runner| create_collision_modifier(object, access, runner, shared_pd_exists),
         |modifier: &Modifier| modifier.clone_ref(py),
@@ -733,7 +734,7 @@ pub(crate) fn enable_soft_body(
 ) -> Result<SoftBodySettings> {
     spec.validate()?;
     let py = access.checked_python()?;
-    let (_, settings) = configure_created(
+    let (_, settings) = transactional::configure_created(
         "enable soft-body physics",
         |runner| {
             runner.non_restorable_step(|| object.add_modifier(access, Modifier_type::SoftBody))
@@ -815,7 +816,8 @@ pub(crate) fn soft_body_settings(
 
 #[cfg(test)]
 mod tests {
-    use std::{cell::RefCell, rc::Rc};
+    use std::cell::RefCell;
+    use std::rc::Rc;
 
     use super::*;
 
@@ -833,7 +835,7 @@ mod tests {
         let probe_state = Rc::clone(&state);
         let configuration_state = Rc::clone(&state);
         let result = crate::utils::transaction::run("enable collision physics", |runner| {
-            run_first_shared_pd_allocation(
+            transactional::run_first_shared_pd_allocation(
                 runner,
                 move || {
                     let mut state = allocation_state.borrow_mut();
@@ -879,7 +881,7 @@ mod tests {
         let probe_state = Rc::clone(&state);
         let cleanup_state = Rc::clone(&state);
         let result = crate::utils::transaction::run("enable collision physics", |runner| {
-            run_first_shared_pd_allocation(
+            transactional::run_first_shared_pd_allocation(
                 runner,
                 || {
                     Err::<(), _>(BlError::ValueError(
@@ -913,7 +915,7 @@ mod tests {
         let probe_state = Rc::clone(&state);
         let cleanup_state = Rc::clone(&state);
         let result = crate::utils::transaction::run("enable collision physics", |runner| {
-            run_first_shared_pd_allocation(
+            transactional::run_first_shared_pd_allocation(
                 runner,
                 move || {
                     let mut state = allocation_state.borrow_mut();

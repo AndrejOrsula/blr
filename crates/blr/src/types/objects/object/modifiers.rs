@@ -3,20 +3,24 @@
 use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 
 use blr_sys::bpy::types::{
-    Depsgraph, IDMethods, Mesh, Modifier, Modifier_type, ModifierMethods, NodesModifierMethods,
-    Object, ObjectMethods,
+    Depsgraph, IDMethods, Mesh, Modifier, Modifier_type, ModifierMethods, NodeTree,
+    NodesModifierMethods, Object, ObjectMethods,
 };
 use blr_sys::{PyObjectBase, PyTypeMarker};
-use pyo3::{intern, prelude::*, types::PyDict};
+use pyo3::intern;
+use pyo3::prelude::Python;
+use pyo3::types::{PyAnyMethods, PyDict, PyDictMethods};
 
+use crate::bpy;
+use crate::error::BlError;
+use crate::result::Result;
 use crate::runtime::SessionAccess;
 use crate::types::nodes::{GeometryNodeTree, NodesModifier};
 use crate::types::objects::mesh_geometry::{EvaluatedMesh, EvaluatedMeshReservation};
 use crate::types::objects::modifier::ModifierExt;
 use crate::types::temp_override::TempOverride;
-use crate::utils::pyx::{finish_with_cleanup, rna_pointer, single_object_override};
+use crate::utils::python_helpers;
 use crate::utils::transaction;
-use crate::{bpy, error::BlError, result::Result};
 
 type ModifierPointers = Vec<usize>;
 
@@ -25,7 +29,7 @@ fn modifier_pointers(object: &Object, py: Python<'_>) -> Result<ModifierPointers
         .modifiers(py)?
         .iter(py)?
         .into_iter()
-        .map(|modifier| rna_pointer(modifier.bind(py).as_any()))
+        .map(|modifier| python_helpers::rna_pointer(modifier.bind(py).as_any()))
         .collect()
 }
 
@@ -35,7 +39,7 @@ fn modifier_for_pointer(
     pointer: usize,
 ) -> Result<Option<Modifier>> {
     for modifier in object.modifiers(py)?.iter(py)? {
-        if rna_pointer(modifier.bind(py).as_any())? == pointer {
+        if python_helpers::rna_pointer(modifier.bind(py).as_any())? == pointer {
             return Ok(Some(modifier));
         }
     }
@@ -103,7 +107,7 @@ fn finish_with_mutation_cleanup<T>(
             Ok(()) => Ok(value),
             Err(cleanup) => Err(partial(operation, completed_steps, cleanup)),
         },
-        Err(primary) => finish_with_cleanup(Err(primary), cleanup),
+        Err(primary) => python_helpers::finish_with_cleanup(Err(primary), cleanup),
     }
 }
 
@@ -188,16 +192,20 @@ pub(super) fn add_modifier(
     let py = access.checked_python()?;
     let before = modifier_pointers(object, py)?;
     let bound = object.bind(py);
-    let overrides = single_object_override(py, bound.as_any())?;
+    let overrides = python_helpers::single_object_override(py, bound.as_any())?;
     let mut guard = TempOverride::new(access, &overrides)?;
     let primary = (|| {
         let kwargs = PyDict::new(py);
         kwargs.set_item(intern!(py, "type"), modifier_type.as_py_name())?;
         // A dispatched stack mutation can invalidate every evaluated temporary, even when the
         // operator reports an error before its exact post-state is observable.
-        let operator = crate::types::objects::mesh_geometry::fenced(|| {
+        let operator = crate::types::objects::mesh_geometry::fenced_outcome(|| {
             bpy::ops_call(py, "object", "modifier_add", &kwargs).map(|_| ())
         });
+        let operator = match operator {
+            transaction::DispatchOutcome::Blocked(error) => return Err(error),
+            transaction::DispatchOutcome::Attempted(result) => result,
+        };
         if let Err(integrity) = access.ensure_live() {
             return Err(partial(
                 "add modifier",
@@ -270,7 +278,7 @@ pub(super) fn add_geometry_nodes(
 ) -> Result<NodesModifier> {
     let py = access.checked_python()?;
     let modifier = add_modifier(object, access, Modifier_type::Nodes)?;
-    let modifier_pointer = match rna_pointer(modifier.bind(py).as_any()) {
+    let modifier_pointer = match python_helpers::rna_pointer(modifier.bind(py).as_any()) {
         Ok(pointer) => pointer,
         Err(source) => return Err(partial("configure geometry-nodes modifier", 1, source)),
     };
@@ -284,8 +292,8 @@ pub(super) fn add_geometry_nodes(
             };
         }
     };
-    let tree: &blr_sys::bpy::types::NodeTree = tree.as_ref();
-    let expected_tree = match rna_pointer(tree.bind(py).as_any()) {
+    let tree: &NodeTree = tree.as_ref();
+    let expected_tree = match python_helpers::rna_pointer(tree.bind(py).as_any()) {
         Ok(pointer) => pointer,
         Err(source) => {
             let source = partial("configure geometry-nodes modifier", 1, source);
@@ -300,7 +308,7 @@ pub(super) fn add_geometry_nodes(
         let actual = modifier.node_group(py)?.ok_or_else(|| {
             BlError::ValueError("nodes modifier lost its node group after assignment".to_owned())
         })?;
-        let actual = rna_pointer(actual.bind(py).as_any())?;
+        let actual = python_helpers::rna_pointer(actual.bind(py).as_any())?;
         if actual != expected_tree {
             return Err(BlError::ValueError(format!(
                 "nodes modifier assigned unexpected node group: expected {expected_tree}, got {actual}"
@@ -326,7 +334,7 @@ pub(super) fn remove_modifier(
     modifier: &Modifier,
 ) -> Result<()> {
     let py = access.checked_python()?;
-    let expected = rna_pointer(modifier.bind(py).as_any())?;
+    let expected = python_helpers::rna_pointer(modifier.bind(py).as_any())?;
     let before = modifier_pointers(object, py)?;
     if !before.contains(&expected) {
         return Err(BlError::ValueError(
@@ -336,15 +344,23 @@ pub(super) fn remove_modifier(
     let document_epoch = crate::runtime::current_document_epoch()?;
     let owner_session_uid = object.session_uid(py)?;
     let bound = object.bind(py);
-    let overrides = single_object_override(py, bound.as_any())?;
+    let overrides = python_helpers::single_object_override(py, bound.as_any())?;
     let mut guard = TempOverride::new(access, &overrides)?;
     let mut owner_present_after = None;
     let primary = (|| {
         let kwargs = PyDict::new(py);
         kwargs.set_item(intern!(py, "modifier"), modifier.name(py)?)?;
-        let operator = crate::types::objects::mesh_geometry::fenced(|| {
+        let operator = crate::types::objects::mesh_geometry::fenced_outcome(|| {
             bpy::ops_call(py, "object", "modifier_remove", &kwargs).map(|_| ())
         });
+        let operator = match operator {
+            transaction::DispatchOutcome::Blocked(error) => {
+                // The operator never ran, so the verified exact modifier identity remains live.
+                owner_present_after = Some(true);
+                return Err(error);
+            }
+            transaction::DispatchOutcome::Attempted(result) => result,
+        };
         let after = match access.ensure_live() {
             Ok(()) => modifier_pointers(object, py),
             Err(integrity) => Err(integrity),
@@ -368,16 +384,18 @@ pub(super) fn remove_modifier(
         }
     })();
     let result = finish_with_mutation_cleanup("remove modifier", 1, primary, guard.close(access));
-    if owner_present_after != Some(true) {
+    let invalidation = if owner_present_after == Some(true) {
+        Ok(())
+    } else {
         // A failed probe or an absent exact pointer means the old identity can no longer be
         // trusted. Do not let a later pointer reuse turn an unrelated Surface into an owned one.
         crate::types::objects::physics::invalidate_surface_modifier_owner(
             document_epoch,
             owner_session_uid,
             expected,
-        );
-    }
-    result
+        )
+    };
+    finish_with_mutation_cleanup("remove modifier", 1, result, invalidation)
 }
 
 pub(super) fn clear_modifiers(object: &Object, access: SessionAccess<'_, '_>) -> Result<()> {
@@ -406,7 +424,7 @@ fn make_evaluated_mesh(
         preserve_all_data_layers,
     )?;
     kwargs.set_item(intern!(py, "depsgraph"), depsgraph.bind(py))?;
-    let evaluated_pointer = rna_pointer(evaluated.bind(py).as_any())?;
+    let evaluated_pointer = python_helpers::rna_pointer(evaluated.bind(py).as_any())?;
     let actual_epoch = crate::runtime::current_document_epoch()?;
     if actual_epoch != document_epoch {
         return Err(BlError::StaleDocument {
@@ -428,7 +446,7 @@ fn make_evaluated_mesh(
             let primary = Err(BlError::from(error));
             let mut cleanup_owner =
                 EvaluatedMesh::from_evaluated_object(access, evaluated, reservation);
-            return finish_with_cleanup(primary, cleanup_owner.close(access));
+            return python_helpers::finish_with_cleanup(primary, cleanup_owner.close(access));
         }
     };
     let mesh: Mesh = match temporary.extract() {
@@ -438,7 +456,7 @@ fn make_evaluated_mesh(
                 BlError::ValueError(format!("evaluated object data is not a mesh: {error}"));
             let mut cleanup_owner =
                 EvaluatedMesh::from_evaluated_object(access, evaluated, reservation);
-            return finish_with_cleanup(Err(primary), cleanup_owner.close(access));
+            return python_helpers::finish_with_cleanup(Err(primary), cleanup_owner.close(access));
         }
     };
     Ok(EvaluatedMesh::from_parts(
@@ -475,7 +493,7 @@ pub(super) fn with_evaluated_mesh<R>(
     };
 
     match callback {
-        Ok(primary) => finish_with_cleanup(primary, cleanup),
+        Ok(primary) => python_helpers::finish_with_cleanup(primary, cleanup),
         Err(payload) => {
             if let Err(error) = cleanup {
                 log_evaluated_mesh_cleanup_after_callback_panic(&error);
@@ -497,6 +515,7 @@ fn log_evaluated_mesh_cleanup_after_callback_panic(error: &BlError) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use pyo3::Bound;
 
     #[test]
     fn clear_modifier_sequence_counts_success_and_stops_at_failure() {

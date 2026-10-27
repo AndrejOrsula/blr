@@ -1,6 +1,5 @@
-//! Compile-only guard: every enum/type the prelude-exported `*Ext` methods require must be
-//! reachable through `use blr::prelude::*` (no extra `blr_sys` import). Its assertion is
-//! compilation itself — the body never runs.
+//! Compile-only guard for the listed types reachable through `use blr::prelude::*` (no extra
+//! `blr_sys` import). Its assertion is compilation itself — the body never runs.
 
 use blr::prelude::*;
 

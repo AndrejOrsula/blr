@@ -3,13 +3,27 @@
 //! Thin extension traits for the multi-step operations (create a data-block, build splines, make a
 //! scene object); scalar properties come from the generated `CurveMethods`/`TextCurveMethods`
 //! traits, so bring those into scope (e.g. via the prelude) to set `bevel_depth`, `body`, etc.
-use crate::{
-    error::BlError, result::Result, runtime::SessionAccess,
-    types::objects::creation::register_datablock_rollback, utils::transaction,
-};
+use crate::error::BlError;
+use crate::result::Result;
+use crate::runtime::SessionAccess;
+use crate::types::objects::creation;
+use crate::types::objects::mesh_geometry;
+use crate::utils::transaction::{self, DispatchOutcome};
 use blr_sys::PyObjectBase;
-use blr_sys::bpy::types::{Object, ViewLayerMethods};
-use pyo3::{intern, prelude::*};
+use blr_sys::bpy::types::Object;
+use pyo3::intern;
+use pyo3::types::PyAny;
+use pyo3::types::PyAnyMethods;
+use pyo3::{Bound, Py, Python};
+
+fn dispatch_and_invalidate<T, E>(
+    dispatch: impl FnOnce() -> std::result::Result<T, E>,
+) -> DispatchOutcome<T>
+where
+    BlError: From<E>,
+{
+    mesh_geometry::fenced_outcome(dispatch)
+}
 
 // Re-exported so callers can name the types via `blr::Curve` etc.; the `pub use` also brings them
 // into scope for the `impl` targets below.
@@ -31,6 +45,21 @@ pub struct BezierPoint {
 /// Blender clamps `order` to the valid range for the supplied control points. `endpoint` enables
 /// `use_endpoint_u`, and `cyclic` enables `use_cyclic_u`.
 ///
+/// The default matches a newly created Blender spline: order 4, non-cyclic, and without endpoint
+/// clamping. Use struct update syntax to override only the settings you need:
+///
+/// ```
+/// use blr::NurbsOptions;
+///
+/// let options = NurbsOptions {
+///     cyclic: true,
+///     ..Default::default()
+/// };
+/// assert_eq!(options.order, 4);
+/// assert!(options.cyclic);
+/// assert!(!options.endpoint);
+/// ```
+///
 /// Replace a positional call such as `add_nurbs_spline(access, points, 3, false, true)` with
 /// `add_nurbs_spline(access, points, NurbsOptions { order: 3, cyclic: false, endpoint: true })`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -41,6 +70,16 @@ pub struct NurbsOptions {
     pub cyclic: bool,
     /// Whether the curve is clamped to its first and last control points.
     pub endpoint: bool,
+}
+
+impl Default for NurbsOptions {
+    fn default() -> Self {
+        Self {
+            order: 4,
+            cyclic: false,
+            endpoint: false,
+        }
+    }
 }
 
 /// Creates a new object wrapping `data` (any data-block) and links it into the active scene's
@@ -66,28 +105,22 @@ fn object_from_data<'py>(
         )
     })?;
     transaction::run("create linked curve object", |runner| {
-        let raw_object = runner.non_restorable_step(|| {
-            let result = crate::types::objects::mesh_geometry::fenced(|| {
-                objects.call_method1(intern!(py, "new"), (name, data))
-            });
-            let result = result?;
-            Ok(result)
+        let raw_object = runner.non_restorable_dispatch(|| {
+            dispatch_and_invalidate(|| objects.call_method1(intern!(py, "new"), (name, data)))
         })?;
         // Register the exact raw ID before any fallible identity proof or generated-wrapper
         // extraction. Those failures must still attempt cleanup of this constructor's object.
-        register_datablock_rollback(runner, py, &objects, &raw_object)?;
-        let object: Object = runner.non_restorable_step(|| Ok(raw_object.extract()?))?;
-        runner.non_restorable_step(|| {
-            let result = crate::types::objects::mesh_geometry::fenced(|| {
+        creation::register_datablock_rollback(runner, py, &objects, &raw_object)?;
+        let object: Object = raw_object.extract()?;
+        runner.non_restorable_dispatch(|| {
+            dispatch_and_invalidate(|| {
                 scene_objects.call_method1(intern!(py, "link"), (object.bind(py),))
-            });
-            result?;
-            Ok(())
-        })?;
-        runner.irreversible_step(|| {
-            crate::types::objects::mesh_geometry::fenced(|| {
-                view_layer.update(py).map_err(Into::into)
             })
+        })?;
+        runner.irreversible_dispatch(|| {
+            use blr_sys::bpy::types::ViewLayerMethods;
+
+            dispatch_and_invalidate(|| view_layer.update(py))
         })?;
         Ok(object)
     })
@@ -299,7 +332,7 @@ fn nurbs_plan(
 trait SplineMutationBackend {
     type Spline;
 
-    fn create(&self, kind: &str) -> Result<Self::Spline>;
+    fn create(&self, kind: &str) -> DispatchOutcome<Self::Spline>;
     fn clone_spline(&self, spline: &Self::Spline) -> Self::Spline;
     fn remove(&self, spline: &Self::Spline) -> Result<()>;
     fn apply(
@@ -307,20 +340,21 @@ trait SplineMutationBackend {
         spline: &Self::Spline,
         points_collection: &str,
         step: &SplineStep,
-    ) -> Result<()>;
+    ) -> DispatchOutcome<()>;
 }
 
-fn execute_spline_plan<'a, B>(backend: &'a B, plan: &SplinePlan) -> Result<()>
+fn execute_spline_plan<'backend, B>(backend: &'backend B, plan: &SplinePlan) -> Result<()>
 where
     B: SplineMutationBackend,
-    B::Spline: 'a,
+    B::Spline: 'backend,
 {
     transaction::run("add curve spline", |runner| {
-        let spline = runner.non_restorable_step(|| backend.create(plan.kind))?;
+        let spline = runner.non_restorable_dispatch(|| backend.create(plan.kind))?;
         let rollback_spline = backend.clone_spline(&spline);
         runner.register_rollback(move || backend.remove(&rollback_spline));
         for step in &plan.steps {
-            runner.non_restorable_step(|| backend.apply(&spline, plan.points_collection, step))?;
+            runner
+                .non_restorable_dispatch(|| backend.apply(&spline, plan.points_collection, step))?;
         }
         Ok(())
     })
@@ -334,15 +368,14 @@ struct BlenderSplineBackend<'curve, 'py> {
 impl SplineMutationBackend for BlenderSplineBackend<'_, '_> {
     type Spline = Py<PyAny>;
 
-    fn create(&self, kind: &str) -> Result<Self::Spline> {
-        let result = crate::types::objects::mesh_geometry::fenced(|| {
+    fn create(&self, kind: &str) -> DispatchOutcome<Self::Spline> {
+        dispatch_and_invalidate(|| {
             self.curve
                 .bind(self.py)
                 .getattr(intern!(self.py, "splines"))?
                 .call_method1(intern!(self.py, "new"), (kind,))
-        });
-        let result = result?;
-        Ok(result.unbind())
+        })
+        .map_attempted(|result| result.map(Bound::unbind))
     }
 
     fn clone_spline(&self, spline: &Self::Spline) -> Self::Spline {
@@ -350,13 +383,13 @@ impl SplineMutationBackend for BlenderSplineBackend<'_, '_> {
     }
 
     fn remove(&self, spline: &Self::Spline) -> Result<()> {
-        let result = crate::types::objects::mesh_geometry::fenced(|| {
+        dispatch_and_invalidate(|| {
             self.curve
                 .bind(self.py)
                 .getattr(intern!(self.py, "splines"))?
                 .call_method1(intern!(self.py, "remove"), (spline.bind(self.py),))
-        });
-        result?;
+        })
+        .into_result()?;
         Ok(())
     }
 
@@ -365,68 +398,52 @@ impl SplineMutationBackend for BlenderSplineBackend<'_, '_> {
         spline: &Self::Spline,
         points_collection: &str,
         step: &SplineStep,
-    ) -> Result<()> {
+    ) -> DispatchOutcome<()> {
         let spline = spline.bind(self.py);
         match step {
-            SplineStep::AddPoints(count) => {
-                let result = crate::types::objects::mesh_geometry::fenced(|| {
-                    spline
-                        .getattr(points_collection)?
-                        .call_method1(intern!(self.py, "add"), (*count,))
-                });
-                result?;
-            }
+            SplineStep::AddPoints(count) => dispatch_and_invalidate(|| {
+                spline
+                    .getattr(points_collection)?
+                    .call_method1(intern!(self.py, "add"), (*count,))
+            })
+            .map_attempted(|result| result.map(|_| ())),
             SplineStep::PointString {
                 index,
                 field,
                 value,
-            } => {
-                let result = crate::types::objects::mesh_geometry::fenced(|| {
-                    spline
-                        .getattr(points_collection)?
-                        .get_item(*index)?
-                        .setattr(*field, *value)
-                });
-                result?;
-            }
+            } => dispatch_and_invalidate(|| {
+                spline
+                    .getattr(points_collection)?
+                    .get_item(*index)?
+                    .setattr(*field, *value)
+            }),
             SplineStep::PointVec3 {
                 index,
                 field,
                 value,
-            } => {
-                let result = crate::types::objects::mesh_geometry::fenced(|| {
-                    spline
-                        .getattr(points_collection)?
-                        .get_item(*index)?
-                        .setattr(*field, *value)
-                });
-                result?;
-            }
+            } => dispatch_and_invalidate(|| {
+                spline
+                    .getattr(points_collection)?
+                    .get_item(*index)?
+                    .setattr(*field, *value)
+            }),
             SplineStep::PointVec4 {
                 index,
                 field,
                 value,
-            } => {
-                let result = crate::types::objects::mesh_geometry::fenced(|| {
-                    spline
-                        .getattr(points_collection)?
-                        .get_item(*index)?
-                        .setattr(*field, *value)
-                });
-                result?;
-            }
+            } => dispatch_and_invalidate(|| {
+                spline
+                    .getattr(points_collection)?
+                    .get_item(*index)?
+                    .setattr(*field, *value)
+            }),
             SplineStep::SplineBool { field, value } => {
-                let result =
-                    crate::types::objects::mesh_geometry::fenced(|| spline.setattr(*field, *value));
-                result?;
+                dispatch_and_invalidate(|| spline.setattr(*field, *value))
             }
             SplineStep::SplineI32 { field, value } => {
-                let result =
-                    crate::types::objects::mesh_geometry::fenced(|| spline.setattr(*field, *value));
-                result?;
+                dispatch_and_invalidate(|| spline.setattr(*field, *value))
             }
         }
-        Ok(())
     }
 }
 
@@ -449,20 +466,20 @@ pub trait CurveExt: Sized {
     ///
     /// # Errors
     ///
-    /// Propagates the Python error if `bpy.data.curves` cannot be resolved. A failure of
-    /// `bpy.data.curves.new(name, 'CURVE')` or of wrapping the created ID is reported as
-    /// [`BlError::PartialMutation`] after removal of the new datablock is attempted; a removal
-    /// failure is retained as cleanup context.
+    /// Propagates the Python error if `bpy.data.curves` cannot be resolved. A failed constructor
+    /// call or an uncertain identity proof is reported as [`BlError::PartialMutation`]. A fence
+    /// that blocks before construction, or a wrapper-extraction error, remains the primary error
+    /// when exact removal restores the state; removal failures are retained as cleanup context.
     fn new(access: SessionAccess<'_, '_>, name: &str) -> Result<Self>;
     /// Adds a POLY spline through `points` (each a 3D coordinate; stored as 4D with weight 1.0).
     ///
     /// # Errors
     ///
     /// Returns [`BlError::ValueError`] before any Blender call if `points` is empty or any
-    /// coordinate is not finite or not representable as a Blender float. A failure while creating
-    /// the spline or writing its points and settings is reported as [`BlError::PartialMutation`]
-    /// after removal of the new spline is attempted; a removal failure is retained as cleanup
-    /// context.
+    /// coordinate is not finite or not representable as a Blender float. A failure after a spline
+    /// call starts is reported as [`BlError::PartialMutation`]. A fence that blocks before a call
+    /// remains the primary error when removal restores the state; removal failures are retained as
+    /// cleanup context.
     fn add_poly_spline(
         &self,
         access: SessionAccess<'_, '_>,
@@ -474,10 +491,10 @@ pub trait CurveExt: Sized {
     /// # Errors
     ///
     /// Returns [`BlError::ValueError`] before any Blender call if `points` is empty or any
-    /// coordinate is not finite or not representable as a Blender float. A failure while creating
-    /// the spline or writing its points and settings is reported as [`BlError::PartialMutation`]
-    /// after removal of the new spline is attempted; a removal failure is retained as cleanup
-    /// context.
+    /// coordinate is not finite or not representable as a Blender float. A failure after a spline
+    /// call starts is reported as [`BlError::PartialMutation`]. A fence that blocks before a call
+    /// remains the primary error when removal restores the state; removal failures are retained as
+    /// cleanup context.
     fn add_bezier_spline(
         &self,
         access: SessionAccess<'_, '_>,
@@ -489,10 +506,10 @@ pub trait CurveExt: Sized {
     /// # Errors
     ///
     /// Returns [`BlError::ValueError`] before any Blender call if `points` is empty or any point or
-    /// handle coordinate is not finite or not representable as a Blender float. A failure while
-    /// creating the spline or writing its points and settings is reported as
-    /// [`BlError::PartialMutation`] after removal of the new spline is attempted; a removal failure
-    /// is retained as cleanup context.
+    /// handle coordinate is not finite or not representable as a Blender float. A failure after a
+    /// spline call starts is reported as [`BlError::PartialMutation`]. A fence that blocks before a
+    /// call remains the primary error when removal restores the state; removal failures are
+    /// retained as cleanup context.
     fn add_bezier_spline_with_handles(
         &self,
         access: SessionAccess<'_, '_>,
@@ -508,9 +525,9 @@ pub trait CurveExt: Sized {
     ///
     /// Returns [`BlError::ValueError`] before any Blender call if `points` is empty or any
     /// coordinate is not finite or not representable as a Blender float. `options.order` is passed
-    /// through for Blender to clamp. A failure while creating the spline or writing its points and
-    /// settings is reported as [`BlError::PartialMutation`] after removal of the new spline is
-    /// attempted; a removal failure is retained as cleanup context.
+    /// through for Blender to clamp. A failure after a spline call starts is reported as
+    /// [`BlError::PartialMutation`]. A fence that blocks before a call remains the primary error
+    /// when removal restores the state; removal failures are retained as cleanup context.
     fn add_nurbs_spline(
         &self,
         access: SessionAccess<'_, '_>,
@@ -524,9 +541,9 @@ pub trait CurveExt: Sized {
     ///
     /// Returns [`BlError::ValueError`] before any Blender call if `points` is empty or any
     /// coordinate or weight is not finite or not representable as a Blender float. `options.order`
-    /// is passed through for Blender to clamp. A failure while creating the spline or writing its
-    /// points and settings is reported as [`BlError::PartialMutation`] after removal of the new
-    /// spline is attempted; a removal failure is retained as cleanup context.
+    /// is passed through for Blender to clamp. A failure after a spline call starts is reported as
+    /// [`BlError::PartialMutation`]. A fence that blocks before a call remains the primary error
+    /// when removal restores the state; removal failures are retained as cleanup context.
     fn add_nurbs_spline_with_weights(
         &self,
         access: SessionAccess<'_, '_>,
@@ -538,9 +555,10 @@ pub trait CurveExt: Sized {
     /// # Errors
     ///
     /// Returns [`BlError::ValueError`] if the Blender context has no view layer, and propagates
-    /// Python errors from resolving `bpy.data.objects` or the active scene collection. A failure
-    /// while creating, wrapping, or linking the object, or updating the view layer, is reported as
-    /// [`BlError::PartialMutation`] after removal of any created object is attempted.
+    /// Python errors from resolving `bpy.data.objects` or the active scene collection. A failed
+    /// Blender call after dispatch begins is reported as [`BlError::PartialMutation`]. A fence
+    /// that blocks before dispatch remains the primary error when removal restores the state;
+    /// removal failures are retained as cleanup context.
     fn to_object(&self, access: SessionAccess<'_, '_>, name: &str) -> Result<Object>;
 }
 
@@ -552,17 +570,13 @@ impl CurveExt for Curve {
             .getattr(intern!(py, "data"))?
             .getattr(intern!(py, "curves"))?;
         transaction::run("create curve datablock", |runner| {
-            let raw_curve = runner.non_restorable_step(|| {
-                let result = crate::types::objects::mesh_geometry::fenced(|| {
-                    curves.call_method1(intern!(py, "new"), (name, "CURVE"))
-                });
-                let result = result?;
-                Ok(result)
+            let raw_curve = runner.non_restorable_dispatch(|| {
+                dispatch_and_invalidate(|| curves.call_method1(intern!(py, "new"), (name, "CURVE")))
             })?;
             // Keep the exact raw returned ID as the rollback witness before identity proof or
             // generated-wrapper extraction can fail.
-            register_datablock_rollback(runner, py, &curves, &raw_curve)?;
-            runner.non_restorable_step(|| Ok(raw_curve.extract()?))
+            creation::register_datablock_rollback(runner, py, &curves, &raw_curve)?;
+            raw_curve.extract().map_err(Into::into)
         })
     }
 
@@ -636,18 +650,20 @@ pub trait TextCurveExt: Sized {
     /// # Errors
     ///
     /// Propagates the Python error if `bpy.data.curves` cannot be resolved. A failure of
-    /// `bpy.data.curves.new(name, 'FONT')` or of wrapping the created ID is reported as
-    /// [`BlError::PartialMutation`] after removal of the new datablock is attempted; a removal
-    /// failure is retained as cleanup context.
+    /// A failed constructor call or an uncertain identity proof is reported as
+    /// [`BlError::PartialMutation`]. A fence that blocks before construction, or a wrapper-extraction
+    /// error, remains the primary error when exact removal restores the state; removal failures are
+    /// retained as cleanup context.
     fn new(access: SessionAccess<'_, '_>, name: &str) -> Result<Self>;
     /// Creates a scene object wrapping this text curve and links it (`obj.type == 'FONT'`).
     ///
     /// # Errors
     ///
     /// Returns [`BlError::ValueError`] if the Blender context has no view layer, and propagates
-    /// Python errors from resolving `bpy.data.objects` or the active scene collection. A failure
-    /// while creating, wrapping, or linking the object, or updating the view layer, is reported as
-    /// [`BlError::PartialMutation`] after removal of any created object is attempted.
+    /// Python errors from resolving `bpy.data.objects` or the active scene collection. A failed
+    /// Blender call after dispatch begins is reported as [`BlError::PartialMutation`]. A fence
+    /// that blocks before dispatch remains the primary error when removal restores the state;
+    /// removal failures are retained as cleanup context.
     fn to_object(&self, access: SessionAccess<'_, '_>, name: &str) -> Result<Object>;
 }
 
@@ -659,15 +675,11 @@ impl TextCurveExt for TextCurve {
             .getattr(intern!(py, "data"))?
             .getattr(intern!(py, "curves"))?;
         transaction::run("create text datablock", |runner| {
-            let raw_curve = runner.non_restorable_step(|| {
-                let result = crate::types::objects::mesh_geometry::fenced(|| {
-                    curves.call_method1(intern!(py, "new"), (name, "FONT"))
-                });
-                let result = result?;
-                Ok(result)
+            let raw_curve = runner.non_restorable_dispatch(|| {
+                dispatch_and_invalidate(|| curves.call_method1(intern!(py, "new"), (name, "FONT")))
             })?;
-            register_datablock_rollback(runner, py, &curves, &raw_curve)?;
-            runner.non_restorable_step(|| Ok(raw_curve.extract()?))
+            creation::register_datablock_rollback(runner, py, &curves, &raw_curve)?;
+            raw_curve.extract().map_err(Into::into)
         })
     }
 
@@ -688,6 +700,7 @@ mod transaction_tests {
         splines: BTreeMap<String, Vec<SplineStep>>,
         attempt: usize,
         fail_at: Option<usize>,
+        block_at: Option<usize>,
         fail_remove: bool,
         rollback_order: Vec<&'static str>,
     }
@@ -700,15 +713,22 @@ mod transaction_tests {
     impl SplineMutationBackend for RecordingBackend {
         type Spline = String;
 
-        fn create(&self, kind: &str) -> Result<Self::Spline> {
+        fn create(&self, kind: &str) -> DispatchOutcome<Self::Spline> {
             let mut state = self.state.borrow_mut();
             let attempt = state.attempt;
             state.attempt += 1;
+            if state.block_at == Some(attempt) {
+                return DispatchOutcome::Blocked(BlError::DependencyError(format!(
+                    "step {attempt} was blocked before dispatch"
+                )));
+            }
             if state.fail_at == Some(attempt) {
-                return Err(BlError::ValueError(format!("step {attempt} failed")));
+                return DispatchOutcome::Attempted(Err(BlError::ValueError(format!(
+                    "step {attempt} failed"
+                ))));
             }
             state.splines.insert(kind.to_owned(), Vec::new());
-            Ok(kind.to_owned())
+            DispatchOutcome::Attempted(Ok(kind.to_owned()))
         }
 
         fn clone_spline(&self, spline: &Self::Spline) -> Self::Spline {
@@ -730,23 +750,34 @@ mod transaction_tests {
             spline: &Self::Spline,
             _points_collection: &str,
             step: &SplineStep,
-        ) -> Result<()> {
+        ) -> DispatchOutcome<()> {
             let mut state = self.state.borrow_mut();
             let attempt = state.attempt;
             state.attempt += 1;
-            state.splines.get_mut(spline).unwrap().push(step.clone());
+            if state.block_at == Some(attempt) {
+                return DispatchOutcome::Blocked(BlError::DependencyError(format!(
+                    "step {attempt} was blocked before dispatch"
+                )));
+            }
+            state
+                .splines
+                .get_mut(spline)
+                .expect("spline created before applying steps")
+                .push(step.clone());
             if state.fail_at == Some(attempt) {
-                Err(BlError::ValueError(format!("step {attempt} failed")))
+                DispatchOutcome::Attempted(Err(BlError::ValueError(format!(
+                    "step {attempt} failed"
+                ))))
             } else {
-                Ok(())
+                DispatchOutcome::Attempted(Ok(()))
             }
         }
     }
 
     fn plans() -> Vec<SplinePlan> {
         vec![
-            poly_plan(&[[1.0, 2.0, 3.0]], false).unwrap(),
-            bezier_plan(&[[1.0, 2.0, 3.0]], true).unwrap(),
+            poly_plan(&[[1.0, 2.0, 3.0]], false).expect("valid poly spline points"),
+            bezier_plan(&[[1.0, 2.0, 3.0]], true).expect("valid Bezier spline points"),
             bezier_handles_plan(
                 &[BezierPoint {
                     co: [1.0, 2.0, 3.0],
@@ -755,7 +786,7 @@ mod transaction_tests {
                 }],
                 false,
             )
-            .unwrap(),
+            .expect("valid Bezier points and handles"),
             nurbs_plan(
                 [[1.0, 2.0, 3.0, 1.0]],
                 NurbsOptions {
@@ -764,7 +795,7 @@ mod transaction_tests {
                     endpoint: true,
                 },
             )
-            .unwrap(),
+            .expect("valid NURBS spline points and options"),
         ]
     }
 
@@ -778,9 +809,9 @@ mod transaction_tests {
                 endpoint: false,
             },
         )
-        .unwrap();
+        .expect("valid NURBS points and options");
         let backend = RecordingBackend::default();
-        execute_spline_plan(&backend, &plan).unwrap();
+        execute_spline_plan(&backend, &plan).expect("recording backend applies the valid plan");
         let expected = [
             SplineStep::AddPoints(1),
             SplineStep::PointVec4 {
@@ -812,9 +843,32 @@ mod transaction_tests {
                 .borrow()
                 .splines
                 .get("NURBS")
-                .unwrap()
+                .expect("NURBS plan creates its spline")
                 .as_slice(),
             expected.as_slice()
+        );
+    }
+
+    #[test]
+    fn default_nurbs_options_forward_blender_spline_defaults() {
+        let plan = nurbs_plan([[0.0, 0.0, 0.0, 1.0]; 4], NurbsOptions::default())
+            .expect("default NURBS options form a valid plan");
+        assert_eq!(
+            &plan.steps[plan.steps.len() - 3..],
+            [
+                SplineStep::SplineI32 {
+                    field: "order_u",
+                    value: 4,
+                },
+                SplineStep::SplineBool {
+                    field: "use_endpoint_u",
+                    value: false,
+                },
+                SplineStep::SplineBool {
+                    field: "use_cyclic_u",
+                    value: false,
+                },
+            ]
         );
     }
 
@@ -839,8 +893,57 @@ mod transaction_tests {
     }
 
     #[test]
+    fn blocked_spline_dispatch_is_plain_when_no_mutation_remains() {
+        let plan = bezier_plan(&[[1.0, 2.0, 3.0]], false).expect("valid Bezier spline points");
+        let backend = RecordingBackend {
+            state: RefCell::new(RecordingState {
+                block_at: Some(0),
+                ..RecordingState::default()
+            }),
+        };
+        let error = execute_spline_plan(&backend, &plan).expect_err("creation is blocked");
+        assert!(matches!(error, BlError::DependencyError(_)));
+        assert!(backend.state.borrow().splines.is_empty());
+        assert_eq!(
+            backend.state.borrow().rollback_order.as_slice(),
+            &[] as &[&'static str]
+        );
+    }
+
+    #[test]
+    fn blocked_spline_step_restores_the_spline_and_preserves_plain_primary() {
+        let plan = bezier_plan(&[[1.0, 2.0, 3.0]], false).expect("valid Bezier spline points");
+        let backend = RecordingBackend {
+            state: RefCell::new(RecordingState {
+                block_at: Some(1),
+                ..RecordingState::default()
+            }),
+        };
+        let error = execute_spline_plan(&backend, &plan).expect_err("first spline step is blocked");
+        assert!(matches!(error, BlError::DependencyError(_)));
+        let state = backend.state.borrow();
+        assert!(state.splines.is_empty());
+        assert_eq!(state.rollback_order, ["spline"]);
+    }
+
+    #[test]
+    fn blocked_spline_step_with_failed_restore_is_partial() {
+        let plan = bezier_plan(&[[1.0, 2.0, 3.0]], false).expect("valid Bezier spline points");
+        let backend = RecordingBackend {
+            state: RefCell::new(RecordingState {
+                block_at: Some(1),
+                fail_remove: true,
+                ..RecordingState::default()
+            }),
+        };
+        let error = execute_spline_plan(&backend, &plan).expect_err("first spline step is blocked");
+        assert!(matches!(error, BlError::PrimaryAndCleanup { .. }));
+        assert_eq!(backend.state.borrow().rollback_order, ["spline"]);
+    }
+
+    #[test]
     fn spline_plan_preserves_primary_and_remove_failure() {
-        let plan = bezier_plan(&[[1.0, 2.0, 3.0]], false).unwrap();
+        let plan = bezier_plan(&[[1.0, 2.0, 3.0]], false).expect("valid Bezier spline points");
         let backend = RecordingBackend {
             state: RefCell::new(RecordingState {
                 fail_at: Some(plan.steps.len()),

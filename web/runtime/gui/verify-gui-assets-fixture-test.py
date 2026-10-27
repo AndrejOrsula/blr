@@ -118,6 +118,7 @@ def invoke(assets: Path, pins: Path, lock: Path) -> subprocess.CompletedProcess[
         [
             sys.executable,
             "-I",
+            "-B",
             str(SCRIPT),
             "--runtime-assets",
             str(assets),

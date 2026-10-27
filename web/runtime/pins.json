@@ -19,8 +19,8 @@
     "llvm_commit": "83ee07799c341b60965f07892f7bb3d175da05be",
     "node_version": "v24.19.0",
     "distribution_tree_sha256": {
-      "upstream": "010037cf4a89857245684631f607f90ea21ee0da331847f30ddb362bf3b15f47",
-      "node": "083ec07e9582fa926c84f538d59f213106ef188f85ff872db4110af073ebab50"
+      "upstream": "2635ecd6d2d292502915838a1f8fcc90c4971f5be9bfe79686cd062bf91c90f0",
+      "node": "e1d9eae430b29e7d0f0805a073a5e83d5331828e69d87d31fa275a25e4ffeaf2"
     },
     "activation_config_sha256": "001c6ae86c1ec65b8a41d0db23c239f7e2348bd5fb68c98fbc628cd86a7c3f65",
     "tool_sha256": {
@@ -37,8 +37,8 @@
     "rustc_version": "1.101.0-nightly (19833af72 2026-10-20)",
     "rustc_commit": "19833af7224424e8b53e288097d56b6af43d5bcf",
     "cargo_version": "1.101.0-nightly (3960fa69b 2026-10-12)",
-    "rustlib_tree_sha256": "7e1733f5c0826a2cd821e6509d9b710313ecf8a3b5c12a0b0a79029ed69ddf7e",
-    "rust_lib_tree_sha256": "d5f0411942999c8d36ba47fc135348acba3ebe935ca0f5e68173162ac43f25e3",
+    "rustlib_tree_sha256": "5084b94fcb3c607e676aefc589d03d935482678c6515ad47c521a81164ee5045",
+    "rust_lib_tree_sha256": "d9829e65abd89eb9c12975d7b147581d461d62211cd4fa6a75383d3980f6bbed",
     "tool_sha256": {
       "rustc": "75ca8a306a2b6432be10b6fe5074e59655e3440f3555cde69e57a0c52592bd38",
       "cargo": "35e8d8f0947c257822595f81fd7e9fcfd2a26379e099c2ed3836ad9df4d30d46"
@@ -59,7 +59,7 @@
     "static": true,
     "pthread_abi": true,
     "system_expat": true,
-    "sysroot_tree_sha256": "aa1adb627dc6add1fd85064ab37d11dce3756a0af81eab856c7f21166540dd0a",
+    "sysroot_tree_sha256": "0b4ec6a8999e48c4fb80aaeae4173764760bf42faf925bbeceb9109709c5b4fb",
     "verified_wasm_inputs": {
       "libpython3.13.a": "249377a0b68c396713360522c5c67fe6c0a6475c77eb8517a91aa7008cf66a3c",
       "libexpat.a": "4366c3a749fe16382b3458db7e5ef175733afcbde1737e2dfd5f930b9979ed81",

@@ -86,7 +86,8 @@ EOF
 # The generated parser accepts only exact BLR_SYS_EMBED_NOPIE values 0 and 1;
 # variable presence alone is not truthy. Keep it in lockstep with both build scripts.
 cat >"${PROBE_DIR}/build.rs" <<'EOF'
-use std::{env, path::Path};
+use std::env;
+use std::path::Path;
 
 fn main() {
     println!("cargo:rerun-if-env-changed=BLR_SYS_PYLIB_DIR");
@@ -131,7 +132,8 @@ cat >"${PROBE_DIR}/src/main.rs" <<'EOF'
 //! `blr_mem_probe <session|bmesh|evaluated> <reps>` — initialize a blr session, run
 //! the case's core operation `reps` times in THIS process, exit cleanly, and let
 //! Blender's guarded allocator print its unfreed-blocks report on the way out.
-use blr::{prelude::*, Object};
+use blr::prelude::*;
+use blr::Object;
 
 fn main() {
     let mut args = std::env::args().skip(1);
@@ -156,8 +158,8 @@ fn main() {
             session
                 .with_python(|access| {
                     for _ in 0..reps {
-                        let mut bm = BMesh::new(access)?;
-                        bm.close(access)?;
+                        let mut bmesh = BMesh::new(access)?;
+                        bmesh.close(access)?;
                     }
                     Ok(())
                 })

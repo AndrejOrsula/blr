@@ -1,11 +1,14 @@
 extern crate blr;
 
-use blr::domain::{
-    MeshPrimitive as P, MeshRecipe, PrimitiveFill as Fill, PrimitivePlacement as Placement,
-    SceneRecipe, TorusRadii,
-};
+use blr::domain::MeshPrimitive;
+use blr::domain::MeshRecipe;
+use blr::domain::PrimitiveFill as Fill;
+use blr::domain::PrimitivePlacement as Placement;
+use blr::domain::SceneRecipe;
+use blr::domain::TorusRadii;
+use blr::{Object, Scene};
 
-fn recipe(name: impl Into<String>, primitive: P) -> MeshRecipe {
+fn recipe(name: impl Into<String>, primitive: MeshPrimitive) -> MeshRecipe {
     MeshRecipe::new(name, primitive)
 }
 
@@ -15,7 +18,7 @@ fn supported_primitives_keep_the_existing_v1_wire_shape() {
     native_values
         .add(recipe(
             "cube",
-            P::Cube {
+            MeshPrimitive::Cube {
                 size: 1.25,
                 calc_uvs: true,
             },
@@ -25,7 +28,7 @@ fn supported_primitives_keep_the_existing_v1_wire_shape() {
         .add(
             recipe(
                 "plane",
-                P::Plane {
+                MeshPrimitive::Plane {
                     size: 2.0,
                     calc_uvs: true,
                 },
@@ -41,7 +44,7 @@ fn supported_primitives_keep_the_existing_v1_wire_shape() {
     native_values
         .add(recipe(
             "sphere",
-            P::UvSphere {
+            MeshPrimitive::UvSphere {
                 segments: 20,
                 ring_count: 9,
                 radius: 0.75,
@@ -52,7 +55,7 @@ fn supported_primitives_keep_the_existing_v1_wire_shape() {
     native_values
         .add(recipe(
             "cylinder",
-            P::Cylinder {
+            MeshPrimitive::Cylinder {
                 vertices: 24,
                 radius: 0.5,
                 depth: 1.5,
@@ -64,7 +67,7 @@ fn supported_primitives_keep_the_existing_v1_wire_shape() {
     native_values
         .add(recipe(
             "frustum",
-            P::Cone {
+            MeshPrimitive::Cone {
                 vertices: 18,
                 radius1: 1.0,
                 radius2: 0.4,
@@ -77,7 +80,7 @@ fn supported_primitives_keep_the_existing_v1_wire_shape() {
     native_values
         .add(recipe(
             "torus",
-            P::Torus {
+            MeshPrimitive::Torus {
                 major_segments: 24,
                 minor_segments: 10,
                 radii: TorusRadii::MajorMinor {
@@ -89,11 +92,11 @@ fn supported_primitives_keep_the_existing_v1_wire_shape() {
         ))
         .unwrap();
 
-    let mut legacy = blr::Scene::new();
-    legacy.add(blr::Object::cube("cube", 1.25)).unwrap();
+    let mut legacy = Scene::new();
+    legacy.add(Object::cube("cube", 1.25)).unwrap();
     legacy
         .add(
-            blr::Object::plane("plane", 2.0)
+            Object::plane("plane", 2.0)
                 .at([1.0, 2.0, 3.0])
                 .rotated([0.1, 0.2, 0.3])
                 .scaled([1.0, 2.0, 1.0])
@@ -101,164 +104,222 @@ fn supported_primitives_keep_the_existing_v1_wire_shape() {
         )
         .unwrap();
     legacy
-        .add(blr::Object::sphere("sphere", 0.75).segments(20).rings(9))
+        .add(Object::sphere("sphere", 0.75).segments(20).rings(9))
         .unwrap();
     legacy
-        .add(blr::Object::cylinder("cylinder", 0.5, 1.5).segments(24))
+        .add(Object::cylinder("cylinder", 0.5, 1.5).segments(24))
         .unwrap();
     legacy
         .add(
-            blr::Object::cone("frustum", 1.0, 2.0)
+            Object::cone("frustum", 1.0, 2.0)
                 .bottom_radius(0.4)
                 .segments(18),
         )
         .unwrap();
     legacy
         .add(
-            blr::Object::torus("torus", 1.2, 0.2)
+            Object::torus("torus", 1.2, 0.2)
                 .major_segments(24)
                 .minor_segments(10),
         )
         .unwrap();
 
     let json = blr::browser::to_json(&native_values).unwrap();
-    assert_eq!(json, legacy.to_json().unwrap());
-    assert!(json.contains("\"schema\":\"blr-scene-commands-v1\""));
-    assert!(json.contains("\"radius2\":0.4"));
-    assert!(json.contains("\"color\":[0.2,0.4,0.6,1]"));
-    assert!(json.contains("\"major_segments\":24"));
+    assert_eq!(
+        json,
+        legacy.to_json().unwrap(),
+        "domain recipes preserve legacy v1 serialization"
+    );
+    assert!(
+        json.contains("\"schema\":\"blr-scene-commands-v1\""),
+        "adapter keeps the existing v1 schema"
+    );
+    assert!(
+        json.contains("\"radius2\":0.4"),
+        "frustum tip radius is emitted"
+    );
+    assert!(
+        json.contains("\"color\":[0.2,0.4,0.6,1]"),
+        "linear color is preserved"
+    );
+    assert!(
+        json.contains("\"major_segments\":24"),
+        "torus segment count is preserved"
+    );
 }
 
 #[test]
 fn adapter_rejects_settings_that_v1_cannot_represent() {
     let unsupported = [
-        recipe(
+        (
             "circle",
-            P::Circle {
-                vertices: 16,
-                radius: 1.0,
-                fill_type: Fill::Ngon,
-                calc_uvs: true,
-            },
-        ),
-        recipe(
-            "cube-no-uvs",
-            P::Cube {
-                size: 1.0,
-                calc_uvs: false,
-            },
-        ),
-        recipe(
-            "plane-no-uvs",
-            P::Plane {
-                size: 2.0,
-                calc_uvs: false,
-            },
-        ),
-        recipe(
-            "sphere-no-uvs",
-            P::UvSphere {
-                segments: 16,
-                ring_count: 8,
-                radius: 1.0,
-                calc_uvs: false,
-            },
-        ),
-        recipe(
-            "cylinder-no-uvs",
-            P::Cylinder {
-                vertices: 32,
-                radius: 1.0,
-                depth: 2.0,
-                end_fill_type: Fill::Ngon,
-                calc_uvs: false,
-            },
-        ),
-        recipe(
-            "cone-no-uvs",
-            P::Cone {
-                vertices: 32,
-                radius1: 1.0,
-                radius2: 0.0,
-                depth: 2.0,
-                end_fill_type: Fill::Ngon,
-                calc_uvs: false,
-            },
-        ),
-        recipe(
-            "torus-no-uvs",
-            P::Torus {
-                major_segments: 32,
-                minor_segments: 12,
-                radii: TorusRadii::MajorMinor {
-                    major_radius: 1.0,
-                    minor_radius: 0.25,
+            recipe(
+                "circle",
+                MeshPrimitive::Circle {
+                    vertices: 16,
+                    radius: 1.0,
+                    fill_type: Fill::Ngon,
+                    calc_uvs: true,
                 },
-                generate_uvs: false,
-            },
+            ),
         ),
-        recipe(
-            "cylinder-open",
-            P::Cylinder {
-                vertices: 32,
-                radius: 1.0,
-                depth: 2.0,
-                end_fill_type: Fill::Nothing,
-                calc_uvs: true,
-            },
-        ),
-        recipe(
-            "cone-fan",
-            P::Cone {
-                vertices: 32,
-                radius1: 1.0,
-                radius2: 0.0,
-                depth: 2.0,
-                end_fill_type: Fill::TriFan,
-                calc_uvs: true,
-            },
-        ),
-        recipe(
-            "exterior-interior-torus",
-            P::Torus {
-                major_segments: 32,
-                minor_segments: 12,
-                radii: TorusRadii::ExteriorInterior {
-                    exterior_radius: 1.0,
-                    interior_radius: 0.5,
+        (
+            "cube without UVs",
+            recipe(
+                "cube-no-uvs",
+                MeshPrimitive::Cube {
+                    size: 1.0,
+                    calc_uvs: false,
                 },
-                generate_uvs: true,
-            },
+            ),
         ),
-        recipe(
+        (
+            "plane without UVs",
+            recipe(
+                "plane-no-uvs",
+                MeshPrimitive::Plane {
+                    size: 2.0,
+                    calc_uvs: false,
+                },
+            ),
+        ),
+        (
+            "sphere without UVs",
+            recipe(
+                "sphere-no-uvs",
+                MeshPrimitive::UvSphere {
+                    segments: 16,
+                    ring_count: 8,
+                    radius: 1.0,
+                    calc_uvs: false,
+                },
+            ),
+        ),
+        (
+            "cylinder without UVs",
+            recipe(
+                "cylinder-no-uvs",
+                MeshPrimitive::Cylinder {
+                    vertices: 32,
+                    radius: 1.0,
+                    depth: 2.0,
+                    end_fill_type: Fill::Ngon,
+                    calc_uvs: false,
+                },
+            ),
+        ),
+        (
+            "cone without UVs",
+            recipe(
+                "cone-no-uvs",
+                MeshPrimitive::Cone {
+                    vertices: 32,
+                    radius1: 1.0,
+                    radius2: 0.0,
+                    depth: 2.0,
+                    end_fill_type: Fill::Ngon,
+                    calc_uvs: false,
+                },
+            ),
+        ),
+        (
+            "torus without UVs",
+            recipe(
+                "torus-no-uvs",
+                MeshPrimitive::Torus {
+                    major_segments: 32,
+                    minor_segments: 12,
+                    radii: TorusRadii::MajorMinor {
+                        major_radius: 1.0,
+                        minor_radius: 0.25,
+                    },
+                    generate_uvs: false,
+                },
+            ),
+        ),
+        (
+            "open cylinder",
+            recipe(
+                "cylinder-open",
+                MeshPrimitive::Cylinder {
+                    vertices: 32,
+                    radius: 1.0,
+                    depth: 2.0,
+                    end_fill_type: Fill::Nothing,
+                    calc_uvs: true,
+                },
+            ),
+        ),
+        (
+            "triangle-fan cone",
+            recipe(
+                "cone-fan",
+                MeshPrimitive::Cone {
+                    vertices: 32,
+                    radius1: 1.0,
+                    radius2: 0.0,
+                    depth: 2.0,
+                    end_fill_type: Fill::TriFan,
+                    calc_uvs: true,
+                },
+            ),
+        ),
+        (
+            "exterior/interior torus",
+            recipe(
+                "exterior-interior-torus",
+                MeshPrimitive::Torus {
+                    major_segments: 32,
+                    minor_segments: 12,
+                    radii: TorusRadii::ExteriorInterior {
+                        exterior_radius: 1.0,
+                        interior_radius: 0.5,
+                    },
+                    generate_uvs: true,
+                },
+            ),
+        ),
+        (
             "grid",
-            P::Grid {
-                x_subdivisions: 2,
-                y_subdivisions: 2,
-                size: 2.0,
-                calc_uvs: true,
-            },
+            recipe(
+                "grid",
+                MeshPrimitive::Grid {
+                    x_subdivisions: 2,
+                    y_subdivisions: 2,
+                    size: 2.0,
+                    calc_uvs: true,
+                },
+            ),
         ),
-        recipe(
+        (
             "icosphere",
-            P::IcoSphere {
-                subdivisions: 2,
-                radius: 1.0,
-                calc_uvs: true,
-            },
+            recipe(
+                "icosphere",
+                MeshPrimitive::IcoSphere {
+                    subdivisions: 2,
+                    radius: 1.0,
+                    calc_uvs: true,
+                },
+            ),
         ),
-        recipe(
+        (
             "monkey",
-            P::Monkey {
-                size: 1.0,
-                calc_uvs: true,
-            },
+            recipe(
+                "monkey",
+                MeshPrimitive::Monkey {
+                    size: 1.0,
+                    calc_uvs: true,
+                },
+            ),
         ),
     ];
-    for mesh in unsupported {
+    for (name, mesh) in unsupported {
         let mut scene = SceneRecipe::new();
         scene.add(mesh).unwrap();
-        assert!(blr::browser::to_json(&scene).is_err());
+        assert!(
+            blr::browser::to_json(&scene).is_err(),
+            "unsupported fixture {name} must be rejected"
+        );
     }
 }
 
@@ -268,7 +329,7 @@ fn default_counts_and_zero_cone_tip_keep_legacy_omission() {
     recipes
         .add(recipe(
             "sphere",
-            P::UvSphere {
+            MeshPrimitive::UvSphere {
                 segments: 16,
                 ring_count: 8,
                 radius: 1.0,
@@ -279,7 +340,7 @@ fn default_counts_and_zero_cone_tip_keep_legacy_omission() {
     recipes
         .add(recipe(
             "cylinder",
-            P::Cylinder {
+            MeshPrimitive::Cylinder {
                 vertices: 32,
                 radius: 1.0,
                 depth: 2.0,
@@ -291,7 +352,7 @@ fn default_counts_and_zero_cone_tip_keep_legacy_omission() {
     recipes
         .add(recipe(
             "cone",
-            P::Cone {
+            MeshPrimitive::Cone {
                 vertices: 32,
                 radius1: 1.0,
                 radius2: 0.0,
@@ -304,7 +365,7 @@ fn default_counts_and_zero_cone_tip_keep_legacy_omission() {
     recipes
         .add(recipe(
             "torus",
-            P::Torus {
+            MeshPrimitive::Torus {
                 major_segments: 32,
                 minor_segments: 12,
                 radii: TorusRadii::MajorMinor {
@@ -316,16 +377,18 @@ fn default_counts_and_zero_cone_tip_keep_legacy_omission() {
         ))
         .unwrap();
 
-    let mut legacy = blr::Scene::new();
-    legacy.add(blr::Object::sphere("sphere", 1.0)).unwrap();
-    legacy
-        .add(blr::Object::cylinder("cylinder", 1.0, 2.0))
-        .unwrap();
-    legacy.add(blr::Object::cone("cone", 1.0, 2.0)).unwrap();
-    legacy.add(blr::Object::torus("torus", 1.0, 0.25)).unwrap();
+    let mut legacy = Scene::new();
+    legacy.add(Object::sphere("sphere", 1.0)).unwrap();
+    legacy.add(Object::cylinder("cylinder", 1.0, 2.0)).unwrap();
+    legacy.add(Object::cone("cone", 1.0, 2.0)).unwrap();
+    legacy.add(Object::torus("torus", 1.0, 0.25)).unwrap();
 
     let json = blr::browser::to_json(&recipes).unwrap();
-    assert_eq!(json, legacy.to_json().unwrap());
+    assert_eq!(
+        json,
+        legacy.to_json().unwrap(),
+        "default counts and zero tip retain legacy serialization"
+    );
     for omitted_default in [
         "\"segments\"",
         "\"ring_count\"",
@@ -346,46 +409,55 @@ fn adapter_enforces_legacy_name_dimension_and_resource_bounds() {
     long_name
         .add(recipe(
             "x".repeat(129),
-            P::Cube {
+            MeshPrimitive::Cube {
                 size: 1.0,
                 calc_uvs: true,
             },
         ))
         .unwrap();
-    assert!(blr::browser::to_json(&long_name).is_err());
+    assert!(
+        blr::browser::to_json(&long_name).is_err(),
+        "name bound is enforced"
+    );
 
     let mut bad_dimension = SceneRecipe::new();
     bad_dimension
         .add(recipe(
             "oversized",
-            P::Cube {
+            MeshPrimitive::Cube {
                 size: 1000.001,
                 calc_uvs: true,
             },
         ))
         .unwrap();
-    assert!(blr::browser::to_json(&bad_dimension).is_err());
+    assert!(
+        blr::browser::to_json(&bad_dimension).is_err(),
+        "dimension bound is enforced"
+    );
 
     let mut too_many = SceneRecipe::new();
     for index in 0..65 {
         too_many
             .add(recipe(
                 format!("cube-{index}"),
-                P::Cube {
+                MeshPrimitive::Cube {
                     size: 1.0,
                     calc_uvs: true,
                 },
             ))
             .unwrap();
     }
-    assert!(blr::browser::to_json(&too_many).is_err());
+    assert!(
+        blr::browser::to_json(&too_many).is_err(),
+        "object count bound is enforced"
+    );
 
     let mut geometry_limit = SceneRecipe::new();
     for index in 0..25 {
         geometry_limit
             .add(recipe(
                 format!("sphere-{index}"),
-                P::UvSphere {
+                MeshPrimitive::UvSphere {
                     segments: 64,
                     ring_count: 63,
                     radius: 1.0,
@@ -394,15 +466,21 @@ fn adapter_enforces_legacy_name_dimension_and_resource_bounds() {
             ))
             .unwrap();
     }
-    assert!(blr::browser::to_json(&geometry_limit).is_err());
+    assert!(
+        blr::browser::to_json(&geometry_limit).is_err(),
+        "geometry bound is enforced"
+    );
 }
 
 #[test]
 fn prior_legacy_helper_api_remains_available() {
-    let mut scene = blr::Scene::new();
+    let mut scene = Scene::new();
     scene
-        .add(blr::Object::cone("old-draft", 1.0, 2.0).bottom_radius(0.5))
+        .add(Object::cone("old-draft", 1.0, 2.0).bottom_radius(0.5))
         .unwrap();
-    assert_eq!(scene.len(), 1);
-    assert!(scene.to_json().unwrap().contains("\"radius2\":0.5"));
+    assert_eq!(scene.len(), 1, "legacy helper accepted one object");
+    assert!(
+        scene.to_json().unwrap().contains("\"radius2\":0.5"),
+        "legacy bottom-radius builder remains available"
+    );
 }

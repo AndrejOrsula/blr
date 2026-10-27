@@ -7,12 +7,15 @@
 
 #[cfg(test)]
 mod tests {
-    use blr::prelude::*;
-    use blr::{Collection, GeometryNodeTree, Material};
-    use pyo3::{intern, prelude::*};
+    use blr::MaterialExt;
+    use blr::prelude::PyObjectBase;
+    use blr::prelude::{BlResult, BlendProject, BlenderSession, ObjectExt};
+    use blr::{BlError, Collection, GeometryNodeTree, Material, Object};
+    use pyo3::Python;
+    use pyo3::intern;
+    use pyo3::types::PyAnyMethods;
     use std::collections::{BTreeMap, BTreeSet};
     use std::path::Path;
-    use tempfile::tempdir;
 
     type DataSnapshot = BTreeMap<String, BTreeSet<usize>>;
 
@@ -29,6 +32,8 @@ mod tests {
     }
 
     fn snapshot_data(py: Python<'_>) -> BlResult<DataSnapshot> {
+        use pyo3::types::{PyStringMethods, PyTypeMethods};
+
         let data = py
             .import(intern!(py, "bpy"))?
             .getattr(intern!(py, "data"))?;
@@ -82,9 +87,12 @@ mod tests {
     #[test]
     #[ignore = "requires a live bpy runtime; run with `--ignored` inside the bpy container"]
     fn library_link_append_round_trip() -> BlResult<()> {
+        use blr::CollectionExt;
+        use blr::NodeTreeNewExt;
+
         Python::initialize();
         Python::attach(|py| -> BlResult<()> {
-            let dir = tempdir()?;
+            let dir = tempfile::tempdir()?;
             let src = dir.path().join("assets.blend");
 
             // --- Build the source .blend: one of each datablock kind, then save. ---
@@ -112,26 +120,26 @@ mod tests {
             let project = BlendProject::empty(&session)?;
 
             let owned_object_names = vec![String::from("Chair")];
-            let objs = project.append_objects(&src, &owned_object_names)?;
-            assert_eq!(objs.len(), 1, "expected one appended object");
+            let objects = project.append_objects(&src, &owned_object_names)?;
+            assert_eq!(objects.len(), 1, "expected one appended object");
             assert_eq!(
-                objs[0]
+                objects[0]
                     .bind(py)
                     .getattr(intern!(py, "name"))?
                     .extract::<String>()?,
                 "Chair"
             );
 
-            let colls = project.append_collections(&src, &["Props"])?;
-            assert_eq!(colls.len(), 1, "expected one appended collection");
+            let collections = project.append_collections(&src, &["Props"])?;
+            assert_eq!(collections.len(), 1, "expected one appended collection");
 
             // Link variant (referenced rather than copied).
             let owned_material_names = vec![String::from("Steel")];
-            let mats = project.link_materials(&src, &owned_material_names)?;
-            assert_eq!(mats.len(), 1, "expected one linked material");
+            let materials = project.link_materials(&src, &owned_material_names)?;
+            assert_eq!(materials.len(), 1, "expected one linked material");
 
-            let ngs = project.append_node_groups(&src, &["Geo"])?;
-            assert_eq!(ngs.len(), 1, "expected one appended node group");
+            let node_groups = project.append_node_groups(&src, &["Geo"])?;
+            assert_eq!(node_groups.len(), 1, "expected one appended node group");
 
             // A missing name is a ValueError.
             assert!(
@@ -153,9 +161,11 @@ mod tests {
     #[test]
     #[ignore = "requires a live bpy runtime; run with `--ignored` inside the bpy container"]
     fn load_ids_returns_datablocks_not_strings() -> BlResult<()> {
+        use blr::prelude::IDMethods;
+
         Python::initialize();
         Python::attach(|py| -> BlResult<()> {
-            let dir = tempdir()?;
+            let dir = tempfile::tempdir()?;
             let src = dir.path().join("datablocks.blend");
 
             // Build a minimal source .blend with one mesh object and one material.
@@ -176,27 +186,27 @@ mod tests {
             // append_objects must return real Object datablocks, not Python name-strings.
             // If the pre-fix bug regresses, IDMethods::name would error (strings have no `name`
             // attribute) or return an unexpected value.
-            let objs = project.append_objects(&src, &["Prop"])?;
+            let objects = project.append_objects(&src, &["Prop"])?;
             assert_eq!(
-                objs.len(),
+                objects.len(),
                 1,
                 "append_objects: expected one datablock in the Vec"
             );
             assert_eq!(
-                objs[0].name(py)?,
+                objects[0].name(py)?,
                 "Prop",
                 "append_objects: element must be a real Object datablock, not a name-string"
             );
 
             // link_materials must likewise return real Material datablocks.
-            let mats = project.link_materials(&src, &["Paint"])?;
+            let materials = project.link_materials(&src, &["Paint"])?;
             assert_eq!(
-                mats.len(),
+                materials.len(),
                 1,
                 "link_materials: expected one datablock in the Vec"
             );
             assert_eq!(
-                mats[0].name(py)?,
+                materials[0].name(py)?,
                 "Paint",
                 "link_materials: element must be a real Material datablock, not a name-string"
             );
@@ -213,7 +223,7 @@ mod tests {
     fn library_load_reports_exact_bpy_data_identity_deltas() -> BlResult<()> {
         Python::initialize();
         Python::attach(|py| -> BlResult<()> {
-            let dir = tempdir()?;
+            let dir = tempfile::tempdir()?;
             let src = dir.path().join("identity-deltas.blend");
 
             {

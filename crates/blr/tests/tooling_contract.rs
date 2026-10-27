@@ -12,11 +12,13 @@ mod common;
 
 #[cfg(unix)]
 use common::install_executable;
-use common::{assert_fixture_passed, bash, repo_root};
-use std::{fmt::Write as _, path::Path, process::Command};
+use common::{bash, repo_root};
+use std::fs;
+use std::path::Path;
+use std::process::Command;
 
 #[cfg(unix)]
-use std::{ffi::OsString, fs};
+use std::ffi::OsString;
 
 #[cfg(unix)]
 use tempfile::tempdir;
@@ -55,7 +57,7 @@ fn live_test_deadline_process_contract() {
         .arg(&fixture)
         .output()
         .expect("failed to spawn scripts/run_live_tests_timeout_fixture_test.sh");
-    assert_fixture_passed(
+    expect_fixture_passed(
         &output,
         "scripts/run_live_tests_timeout_fixture_test.sh",
         "live test deadline fixture passed",
@@ -79,6 +81,34 @@ fn passed_check_count(stdout: &str, probe: &str) -> Option<u32> {
         [count] if *count > 0 => Some(*count),
         _ => None,
     }
+}
+
+/// Validates that a repository fixture both exited successfully and printed `marker` as one
+/// complete stdout line. Returns diagnostics so callers can test rejected outputs directly.
+fn validate_fixture_passed(
+    output: &std::process::Output,
+    fixture: &str,
+    marker: &str,
+) -> Result<(), String> {
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    if !output.status.success() {
+        return Err(format!(
+            "{fixture} failed ({}):\n--- stdout ---\n{stdout}--- stderr ---\n{stderr}",
+            output.status,
+        ));
+    }
+    if !stdout.lines().any(|line| line == marker) {
+        return Err(format!(
+            "{fixture} exited successfully without its completion marker {marker:?}:\n--- stdout ---\n{stdout}--- stderr ---\n{stderr}"
+        ));
+    }
+    Ok(())
+}
+
+/// Turns a fixture validation failure into a test failure while preserving its diagnostics.
+fn expect_fixture_passed(output: &std::process::Output, fixture: &str, marker: &str) {
+    validate_fixture_passed(output, fixture, marker).unwrap_or_else(|error| panic!("{error}"));
 }
 
 /// Negative control for the shared fixture check: a launcher that exits 0 without running the
@@ -110,13 +140,13 @@ fn fixture_completion_check_rejects_exit_status_without_its_marker() {
             with_stdout(&failed, "fixture: PASS\n"),
         ),
     ] {
-        let result = std::panic::catch_unwind(|| assert_fixture_passed(&rejected, label, marker));
+        let result = validate_fixture_passed(&rejected, label, marker);
         assert!(
             result.is_err(),
             "{label} satisfied the fixture completion check"
         );
     }
-    assert_fixture_passed(
+    expect_fixture_passed(
         &with_stdout(&silent, "setup\nfixture: PASS\n"),
         "exact marker",
         marker,
@@ -206,7 +236,7 @@ fn local_container_security_contract() {
         .arg(&probe)
         .output()
         .expect("failed to spawn scripts/check_local_security.sh");
-    assert_fixture_passed(
+    expect_fixture_passed(
         &output,
         "scripts/check_local_security.sh",
         "local security probe: all checks passed",
@@ -524,6 +554,11 @@ fn apt_install_blocks(dockerfile: &str, context: &str) -> Result<Vec<Vec<String>
 }
 
 /// First `FROM` image reference of a Dockerfile.
+///
+/// # Panics
+///
+/// Panics if instructions end inside a continued line, or the first `FROM` has no image
+/// reference, including when no `FROM` exists.
 fn base_image(dockerfile: &str, context: &str) -> String {
     docker_instructions(dockerfile)
         .unwrap_or_else(|error| panic!("{context}: {error}"))
@@ -582,10 +617,19 @@ fn read_docker_recipe(path: &Path, context: &str) -> Option<String> {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum BlenderSourcePolicy {
+    Required,
+    NotRequired,
+}
+
 /// Supply-chain policy oracle for a Docker recipe.  It intentionally consumes recipe text so
 /// the negative fixtures below exercise the same seam as the repository files and catch a future
 /// deletion of a digest, version, commit, or artifact verification step.
-fn docker_recipe_policy(dockerfile: &str, require_blender: bool) -> Result<(), String> {
+fn docker_recipe_policy(
+    dockerfile: &str,
+    blender_source: BlenderSourcePolicy,
+) -> Result<(), String> {
     let first_nonempty = dockerfile
         .lines()
         .map(str::trim)
@@ -670,7 +714,7 @@ fn docker_recipe_policy(dockerfile: &str, require_blender: bool) -> Result<(), S
     }
     apt_install_blocks(dockerfile, "Docker recipe")?;
 
-    if require_blender {
+    if blender_source == BlenderSourcePolicy::Required {
         let Some(clone_position) = commands.iter().position(|(_, command)| {
             command_name(command) == Some("git")
                 && command_has(command, "clone")
@@ -735,7 +779,7 @@ fn docker_recipe_policy(dockerfile: &str, require_blender: bool) -> Result<(), S
         }
     }
 
-    let rustup_present = require_blender
+    let rustup_present = blender_source == BlenderSourcePolicy::Required
         || commands
             .iter()
             .any(|(_, command)| command.iter().any(|token| token.contains("rustup")));
@@ -846,8 +890,10 @@ fn docker_supply_chain_recipes_are_pinned() {
     ) else {
         return;
     };
-    docker_recipe_policy(&root_text, true).expect("root Dockerfile supply-chain policy");
-    docker_recipe_policy(&tool_text, false).expect("Dockerfile.blr supply-chain policy");
+    docker_recipe_policy(&root_text, BlenderSourcePolicy::Required)
+        .expect("root Dockerfile supply-chain policy");
+    docker_recipe_policy(&tool_text, BlenderSourcePolicy::NotRequired)
+        .expect("Dockerfile.blr supply-chain policy");
 }
 
 #[test]
@@ -939,13 +985,14 @@ fn docker_supply_chain_rejects_tag_only_from_fixture() {
     let Some(source) = read_docker_recipe(&root.join("Dockerfile"), "Dockerfile") else {
         return;
     };
-    docker_recipe_policy(&source, true).expect("fixture source must satisfy the positive policy");
+    docker_recipe_policy(&source, BlenderSourcePolicy::Required)
+        .expect("fixture source must satisfy the positive policy");
     let fixture = source.replace(
         &format!("FROM --platform=linux/amd64 {UBUNTU_IMAGE} AS bpy-build"),
         "FROM ubuntu:24.04 AS bpy-build",
     );
     assert!(
-        docker_recipe_policy(&fixture, true).is_err(),
+        docker_recipe_policy(&fixture, BlenderSourcePolicy::Required).is_err(),
         "tag-only FROM fixture must fail the Docker supply-chain policy"
     );
 }
@@ -956,10 +1003,11 @@ fn docker_supply_chain_rejects_unversioned_apt_fixture() {
     let Some(source) = read_docker_recipe(&root.join("Dockerfile"), "Dockerfile") else {
         return;
     };
-    docker_recipe_policy(&source, true).expect("fixture source must satisfy the positive policy");
+    docker_recipe_policy(&source, BlenderSourcePolicy::Required)
+        .expect("fixture source must satisfy the positive policy");
     let fixture = source.replacen("gcc-14=", "gcc-14", 1);
     assert!(
-        docker_recipe_policy(&fixture, true).is_err(),
+        docker_recipe_policy(&fixture, BlenderSourcePolicy::Required).is_err(),
         "unversioned apt fixture must fail the Docker supply-chain policy"
     );
 }
@@ -970,18 +1018,19 @@ fn docker_supply_chain_rejects_missing_commit_or_hash_fixtures() {
     let Some(source) = read_docker_recipe(&root.join("Dockerfile"), "Dockerfile") else {
         return;
     };
-    docker_recipe_policy(&source, true).expect("fixture source must satisfy the positive policy");
+    docker_recipe_policy(&source, BlenderSourcePolicy::Required)
+        .expect("fixture source must satisfy the positive policy");
     let missing_commit = source.replace(
         &format!("test \"$(git rev-parse HEAD)\" = \"{BLENDER_COMMIT}\""),
         "test \"$(git rev-parse HEAD)\" = \"wrong\"",
     );
     assert!(
-        docker_recipe_policy(&missing_commit, true).is_err(),
+        docker_recipe_policy(&missing_commit, BlenderSourcePolicy::Required).is_err(),
         "missing Blender commit fixture must fail the Docker supply-chain policy"
     );
     let missing_hash = source.replace(RUSTUP_INIT_SHA256, "0");
     assert!(
-        docker_recipe_policy(&missing_hash, true).is_err(),
+        docker_recipe_policy(&missing_hash, BlenderSourcePolicy::Required).is_err(),
         "missing rustup hash fixture must fail the Docker supply-chain policy"
     );
     let missing_library_commit = source.replace(
@@ -989,12 +1038,12 @@ fn docker_supply_chain_rejects_missing_commit_or_hash_fixtures() {
         "test \"$(git -C lib/linux_x64 rev-parse HEAD)\" = \"wrong\"",
     );
     assert!(
-        docker_recipe_policy(&missing_library_commit, true).is_err(),
+        docker_recipe_policy(&missing_library_commit, BlenderSourcePolicy::Required).is_err(),
         "missing Blender library commit fixture must fail the Docker supply-chain policy"
     );
     let unsupported_full_flag = source.replace("--objects --pointers", "--full");
     assert!(
-        docker_recipe_policy(&unsupported_full_flag, true).is_err(),
+        docker_recipe_policy(&unsupported_full_flag, BlenderSourcePolicy::Required).is_err(),
         "unsupported Git LFS --full fixture must fail the Docker supply-chain policy"
     );
 }
@@ -1005,7 +1054,8 @@ fn docker_supply_chain_rejects_reordered_blender_integrity_fixtures() {
     let Some(source) = read_docker_recipe(&root.join("Dockerfile"), "Dockerfile") else {
         return;
     };
-    docker_recipe_policy(&source, true).expect("fixture source must satisfy the positive policy");
+    docker_recipe_policy(&source, BlenderSourcePolicy::Required)
+        .expect("fixture source must satisfy the positive policy");
 
     let source_check = format!("RUN test \"$(git rev-parse HEAD)\" = \"{BLENDER_COMMIT}\"\n");
     assert!(
@@ -1018,7 +1068,7 @@ fn docker_supply_chain_rejects_reordered_blender_integrity_fixtures() {
         1,
     );
     assert!(
-        docker_recipe_policy(&source_before_clone, true).is_err(),
+        docker_recipe_policy(&source_before_clone, BlenderSourcePolicy::Required).is_err(),
         "source commit check before clone must fail the Docker supply-chain policy"
     );
 
@@ -1034,18 +1084,21 @@ fn docker_supply_chain_rejects_reordered_blender_integrity_fixtures() {
     );
     let reordered_lfs = source.replace(&update_block, &lfs_before_update);
     assert!(
-        docker_recipe_policy(&reordered_lfs, true).is_err(),
+        docker_recipe_policy(&reordered_lfs, BlenderSourcePolicy::Required).is_err(),
         "Git LFS verification before make update must fail the Docker supply-chain policy"
     );
 }
 
 #[test]
 fn docker_supply_chain_rejects_shell_decoys_and_unlocked_wrappers() {
+    use std::fmt::Write as _;
+
     let root = repo_root();
     let Some(source) = read_docker_recipe(&root.join("Dockerfile"), "Dockerfile") else {
         return;
     };
-    docker_recipe_policy(&source, true).expect("fixture source must satisfy the positive policy");
+    docker_recipe_policy(&source, BlenderSourcePolicy::Required)
+        .expect("fixture source must satisfy the positive policy");
 
     let mut without_snapshot = source
         .lines()
@@ -1059,7 +1112,7 @@ restricted universe multiverse'"
     )
     .expect("writing to a String cannot fail");
     assert!(
-        docker_recipe_policy(&without_snapshot, true).is_err(),
+        docker_recipe_policy(&without_snapshot, BlenderSourcePolicy::Required).is_err(),
         "snapshot URL in an echo decoy must not satisfy the apt-source policy"
     );
 
@@ -1068,7 +1121,7 @@ restricted universe multiverse'"
         "RUN /bin/bash -lc 'cargo test --workspace --all-targets --all-features'",
     );
     assert!(
-        docker_recipe_policy(&wrapped_without_lock, true).is_err(),
+        docker_recipe_policy(&wrapped_without_lock, BlenderSourcePolicy::Required).is_err(),
         "shell-wrapped Cargo without --locked must fail the policy"
     );
 }

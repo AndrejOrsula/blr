@@ -1,12 +1,11 @@
 //! `PyO3` adapter for wire-neutral operator requests.
 
-use crate::{
-    bpy,
-    domain::{OperatorArguments, OperatorOutcome, OperatorRequest, OperatorValue},
-    result::Result,
-    runtime::{OperatorExecutionError, OperatorExecutor, OperatorResult, SessionAccess},
-};
-use pyo3::{prelude::*, types::PyDict};
+use crate::bpy;
+use crate::domain::{OperatorArguments, OperatorOutcome, OperatorRequest, OperatorValue};
+use crate::result::Result;
+use crate::runtime::{OperatorExecutionError, OperatorExecutor, OperatorResult, SessionAccess};
+use pyo3::prelude::{Bound, Python};
+use pyo3::types::PyDict;
 
 /// Production [`OperatorExecutor`] backed by Blender's embedded Python runtime.
 #[derive(Debug)]
@@ -51,6 +50,8 @@ pub(crate) fn arguments_to_kwargs<'py>(
     py: Python<'py>,
     arguments: &OperatorArguments,
 ) -> Result<Bound<'py, PyDict>> {
+    use pyo3::types::PyDictMethods;
+
     let kwargs = PyDict::new(py);
     for (name, value) in arguments {
         match value {

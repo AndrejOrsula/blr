@@ -1,0 +1,80 @@
+//! Python-free generation map measurement seam for BLR-PERF-06.
+
+use super::identity::{
+    COLLECTION_GENERATIONS, CollectionAttribute, CollectionGeneration, CollectionIdentity,
+    NodeIdentity, clear_document_cache, collection_generation, invalidate_node_generations,
+};
+use crate::result::Result;
+use std::sync::Arc;
+
+/// Opaque owner of one live generation cell. Holding it keeps the map entry reachable, which
+/// is what separates a live entry from a dead one during a sweep measurement.
+#[derive(Debug)]
+#[must_use]
+pub struct ProbeHandle(Arc<CollectionGeneration>);
+
+fn attribute(index: usize) -> CollectionAttribute {
+    match index % 6 {
+        0 => CollectionAttribute::Bundle,
+        1 => CollectionAttribute::Input,
+        2 => CollectionAttribute::Output,
+        3 => CollectionAttribute::List,
+        4 => CollectionAttribute::Repeat,
+        _ => CollectionAttribute::State,
+    }
+}
+
+fn node(epoch: u64, owner_session_uid: i64, node_pointer: u64) -> NodeIdentity {
+    NodeIdentity {
+        epoch,
+        owner_session_uid,
+        node_pointer,
+    }
+}
+
+/// Acquires the generation cell for a synthetic identity through the production path.
+pub fn acquire(
+    epoch: u64,
+    owner_session_uid: i64,
+    node_pointer: u64,
+    attribute_index: usize,
+) -> Result<ProbeHandle> {
+    Ok(ProbeHandle(collection_generation(&CollectionIdentity {
+        node: node(epoch, owner_session_uid, node_pointer),
+        attribute: attribute(attribute_index),
+    })?))
+}
+
+/// Reads a held cell's current generation.
+#[must_use]
+pub fn generation_of(handle: &ProbeHandle) -> u64 {
+    handle.0.current()
+}
+
+/// Runs the production node invalidation scan over the whole map.
+pub fn invalidate_node(epoch: u64, owner_session_uid: i64, node_pointer: u64) -> Result<()> {
+    invalidate_node_generations(&node(epoch, owner_session_uid, node_pointer))
+}
+
+/// Clears the map exactly as a document transition does.
+pub fn clear() -> Result<()> {
+    clear_document_cache()
+}
+
+/// Current map size, including entries whose cells are already dead.
+pub fn map_len() -> Result<usize> {
+    let Some(cache) = COLLECTION_GENERATIONS.get() else {
+        return Ok(0);
+    };
+    let cache = match cache.lock() {
+        Ok(generations) => generations,
+        Err(poisoned) => {
+            crate::runtime::mark_runtime_poisoned();
+            drop(poisoned);
+            return Err(crate::error::BlError::DependencyError(
+                "node item generation cache mutex is poisoned".into(),
+            ));
+        }
+    };
+    Ok(cache.generations.len())
+}

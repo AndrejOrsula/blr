@@ -1,5 +1,6 @@
 //! Pure checks for numbers passed to Blender RNA's float and integer properties.
-use crate::{error::BlError, result::Result};
+use crate::error::BlError;
+use crate::result::Result;
 
 #[expect(
     clippy::cast_possible_truncation,

@@ -1,17 +1,17 @@
 //! Runs one common Rust scene function and its unchanged Python peer in real Blender.
 
-use std::{ffi::CString, fs, path::PathBuf};
+use std::ffi::CString;
+use std::fs;
+use std::path::PathBuf;
 
-use blr::{
-    BlError, BlResult, BlendProject,
-    domain::{RecipeError, SceneRecipe},
-    prelude::{BlenderSession, ObjectExt},
-    raw::{
-        blr_sys::PyObjectBase,
-        pyo3::{prelude::*, types::PyDict},
-    },
-    types::{MeshCoordinateSpace, MeshSnapshotOptions, MeshSnapshotSource, Object},
-};
+use blr::domain::{RecipeError, SceneRecipe};
+use blr::prelude::BlenderSession;
+use blr::raw::blr_sys::PyObjectBase;
+use blr::raw::pyo3::prelude::{Bound, PyAny, PyResult, Python};
+use blr::raw::pyo3::types::{PyAnyMethods, PyDict};
+use blr::runtime::SessionAccess;
+use blr::types::{MeshCoordinateSpace, MeshSnapshotOptions, MeshSnapshotSource, Object};
+use blr::{BlError, BlResult, BlendProject};
 use serde::Serialize;
 
 const POSITION_TOLERANCE: f64 = 1.0e-5;
@@ -71,6 +71,16 @@ struct MeshCapture {
     scale: [f64; 3],
     positions: Vec<[f32; 3]>,
     triangles: Vec<[u32; 3]>,
+}
+
+struct PositionMatch {
+    mapping: Vec<u32>,
+    max_delta: f64,
+}
+
+struct PositionDelta {
+    axis_deltas: [f64; 3],
+    max_delta: f64,
 }
 
 #[derive(Debug, Serialize)]
@@ -212,17 +222,16 @@ fn arguments() -> BlResult<(Example, PathBuf)> {
     Ok((example, output))
 }
 
-fn capture_object(
-    object: &Object,
-    access: blr::runtime::SessionAccess<'_, '_>,
-) -> BlResult<MeshCapture> {
+fn capture_object(object: &Object, access: SessionAccess<'_, '_>) -> BlResult<MeshCapture> {
     capture_raw_object(object.bind(access.raw_python()), access)
 }
 
 fn capture_raw_object(
     raw: &Bound<'_, PyAny>,
-    access: blr::runtime::SessionAccess<'_, '_>,
+    access: SessionAccess<'_, '_>,
 ) -> BlResult<MeshCapture> {
+    use blr::types::objects::ObjectExt;
+
     let object = Object::from_py_any(raw.clone())?;
     let snapshot = object.mesh_snapshot(
         access,
@@ -269,7 +278,7 @@ fn extract_f64_array<const N: usize>(value: &Bound<'_, PyAny>) -> BlResult<[f64;
 
 fn capture_new_scene_objects(
     py: Python<'_>,
-    access: blr::runtime::SessionAccess<'_, '_>,
+    access: SessionAccess<'_, '_>,
 ) -> BlResult<SceneCapture> {
     let objects = py.import("bpy")?.getattr("data")?.getattr("objects")?;
     let mut captured = Vec::new();
@@ -345,10 +354,9 @@ fn compare_scenes(
                 )));
             }
         }
-        let (mapping, position_delta) =
-            match_positions(example, index, &rust.positions, &python.positions)?;
-        metrics.max_position_delta = metrics.max_position_delta.max(position_delta);
-        let rust_triangles = canonical_triangles(&rust.triangles, &mapping)?;
+        let matched = match_positions(example, index, &rust.positions, &python.positions)?;
+        metrics.max_position_delta = metrics.max_position_delta.max(matched.max_delta);
+        let rust_triangles = canonical_triangles(&rust.triangles, &matched.mapping)?;
         let mut python_triangles = python
             .triangles
             .iter()
@@ -371,7 +379,7 @@ fn match_positions(
     object_index: usize,
     reference: &[[f32; 3]],
     candidate: &[[f32; 3]],
-) -> BlResult<(Vec<u32>, f64)> {
+) -> BlResult<PositionMatch> {
     if reference.len() != candidate.len() {
         return Err(BlError::ValueError(format!(
             "{example} object {object_index} vertex counts differ: {} vs {}",
@@ -393,15 +401,20 @@ fn match_positions(
                 "{example} vertex index {candidate_index} does not fit the u32 mapping"
             ))
         })?);
-        max_delta = max_delta.max(position_delta(point, &candidate[candidate_index]).1);
+        max_delta = max_delta.max(position_delta(point, &candidate[candidate_index]).max_delta);
     }
-    Ok((mapping, max_delta))
+    Ok(PositionMatch { mapping, max_delta })
 }
 
 /// Per-axis absolute deltas and their maximum, computed exactly as the parity report states them.
-fn position_delta(point: &[f32; 3], other: &[f32; 3]) -> ([f64; 3], f64) {
-    let deltas = std::array::from_fn::<_, 3, _>(|axis| f64::from(point[axis] - other[axis]).abs());
-    (deltas, deltas.iter().copied().fold(0.0, f64::max))
+fn position_delta(point: &[f32; 3], other: &[f32; 3]) -> PositionDelta {
+    let axis_deltas =
+        std::array::from_fn::<_, 3, _>(|axis| f64::from(point[axis] - other[axis]).abs());
+    let max_delta = axis_deltas.iter().copied().fold(0.0, f64::max);
+    PositionDelta {
+        axis_deltas,
+        max_delta,
+    }
 }
 
 /// Finds a complete one-to-one assignment of `reference` vertices to `candidate` positions whose
@@ -437,11 +450,12 @@ fn match_within_tolerance(
             let mut within = by_x[first..last.max(first)]
                 .iter()
                 .filter_map(|index| {
-                    let (deltas, max_delta) = position_delta(point, &candidate[*index]);
-                    deltas
+                    let delta = position_delta(point, &candidate[*index]);
+                    delta
+                        .axis_deltas
                         .iter()
                         .all(|delta| *delta <= tolerance)
-                        .then_some((max_delta, *index))
+                        .then_some((delta.max_delta, *index))
                 })
                 .collect::<Vec<_>>();
             within.sort_unstable_by(|left, right| {
@@ -560,16 +574,31 @@ mod tests {
         // places vertex 0 on candidate 1 instead.
         let reference = [[0.0, 0.0, 0.0], [1.4e-5, 0.0, 0.0]];
         let candidate = [[0.7e-5, 0.0, 0.0], [-0.8e-5, 0.0, 0.0]];
-        let near = position_delta(&reference[0], &candidate[0]).1;
-        let far = position_delta(&reference[0], &candidate[1]).1;
-        assert!(near < far && far <= POSITION_TOLERANCE);
-        assert!(position_delta(&reference[1], &candidate[1]).1 > POSITION_TOLERANCE);
+        let near = position_delta(&reference[0], &candidate[0]).max_delta;
+        let far = position_delta(&reference[0], &candidate[1]).max_delta;
+        assert!(
+            near < far && far <= POSITION_TOLERANCE,
+            "fixture nearest delta {near} must lose to alternate delta {far} within tolerance {POSITION_TOLERANCE}"
+        );
+        let stranded_delta = position_delta(&reference[1], &candidate[1]).max_delta;
+        assert!(
+            stranded_delta > POSITION_TOLERANCE,
+            "fixture vertex 1 to candidate 1 delta {stranded_delta} must exceed tolerance {POSITION_TOLERANCE}"
+        );
 
-        let (mapping, max_delta) = match_positions("fixture", 3, &reference, &candidate)
+        let matched = match_positions("fixture", 3, &reference, &candidate)
             .expect("a complete matching within tolerance exists");
-        assert_eq!(mapping, [1, 0]);
-        let expected = far.max(position_delta(&reference[1], &candidate[0]).1);
-        assert!((max_delta - expected).abs() < f64::EPSILON);
+        assert_eq!(
+            matched.mapping,
+            [1, 0],
+            "fixture object 3 must assign both vertices through the complete matching"
+        );
+        let expected = far.max(position_delta(&reference[1], &candidate[0]).max_delta);
+        assert!(
+            (matched.max_delta - expected).abs() < f64::EPSILON,
+            "fixture object 3 maximum delta {} must equal expected {expected}",
+            matched.max_delta
+        );
     }
 
     #[test]
@@ -588,9 +617,13 @@ mod tests {
             [5.0, 5.0, 5.0],
             [-0.5e-5, 0.0, 0.0],
         ];
-        let (mapping, _) = match_positions("fixture", 0, &reference, &candidate)
+        let matched = match_positions("fixture", 0, &reference, &candidate)
             .expect("a complete matching within tolerance exists");
-        assert_eq!(mapping, [3, 0, 1, 2]);
+        assert_eq!(
+            matched.mapping,
+            [3, 0, 1, 2],
+            "fixture object 0 must preserve the complete chain reassignment"
+        );
     }
 
     #[test]
@@ -608,7 +641,13 @@ mod tests {
         );
 
         let nan = [[0.0, f32::NAN, 0.0]];
-        assert!(match_positions("tower", 0, &nan, &[[0.0, 0.0, 0.0]]).is_err());
-        assert!(match_positions("tower", 0, &[[0.0, 0.0, 0.0]], &nan).is_err());
+        assert!(
+            match_positions("tower", 0, &nan, &[[0.0, 0.0, 0.0]]).is_err(),
+            "tower object 0 must reject a NaN reference position"
+        );
+        assert!(
+            match_positions("tower", 0, &[[0.0, 0.0, 0.0]], &nan).is_err(),
+            "tower object 0 must reject a NaN candidate position"
+        );
     }
 }

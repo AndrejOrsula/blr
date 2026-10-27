@@ -1,20 +1,20 @@
 //! Utilities for importing models and scenes.
 
-use crate::{
-    domain::{OperatorArguments, OperatorId, OperatorRequest},
-    enums::{
-        AxisEnum, DirectionXYZ, GltfBoneHeuristic, GltfImportShading, GltfLightingMode,
-        PlyImportColors, UsdMaterialCollisionMode, UsdTextureCollisionMode, UsdTextureImportMode,
-        VertexColorMode,
-    },
-    error::BlError,
-    macros::{enum_wrap_inner_fn, into_builder, operator_config},
-    result::Result,
-    runtime::{BlenderOperatorExecutor, OperatorExecutor, SessionAccess, arguments_to_kwargs},
+use crate::domain::{OperatorArguments, OperatorId, OperatorRequest};
+use crate::enums::{
+    AxisEnum, DirectionXYZ, GltfBoneHeuristic, GltfImportShading, GltfLightingMode,
+    PlyImportColors, UsdMaterialCollisionMode, UsdTextureCollisionMode, UsdTextureImportMode,
+    VertexColorMode,
 };
+use crate::error::BlError;
+use crate::macros::{enum_wrap_inner_fn, into_builder, operator_config};
+use crate::result::Result;
+use crate::runtime::{BlenderOperatorExecutor, OperatorExecutor, SessionAccess};
 use derive_builder::Builder;
-use pyo3::{prelude::*, types::PyDict};
-use std::{fmt::Debug, path::Path};
+use pyo3::prelude::*;
+use pyo3::types::PyDict;
+use std::fmt::Debug;
+use std::path::Path;
 
 const PLY_IMPORT_GLOBAL_SCALE_MIN: f32 = 1e-6;
 const PLY_IMPORT_GLOBAL_SCALE_MAX: f32 = 1e6;
@@ -78,7 +78,7 @@ pub trait BlendImport: Sized {
     /// entry cannot be converted or inserted.
     fn to_kwargs_raw<'py>(&self, py: Python<'py>) -> Result<Bound<'py, PyDict>> {
         self.validate()?;
-        arguments_to_kwargs(py, &self.operator_arguments())
+        crate::runtime::arguments_to_kwargs(py, &self.operator_arguments())
     }
 
     /// Validates `filepath` and creates an inspectable, wire-neutral operator request.
@@ -1194,7 +1194,7 @@ mod tests {
             script: Script::AdapterError,
         };
         let (result, log) = with_capture(|| ScriptedImporter.import_with(&mut executor, &filepath));
-        result.expect_err("adapter failure must propagate");
+        drop(result.expect_err("adapter failure must propagate"));
         assert_eq!(log.spans.len(), 1, "the import span is still created");
         assert!(
             log.events.is_empty(),
@@ -1206,7 +1206,7 @@ mod tests {
             script: Script::Cancel,
         };
         let (result, log) = with_capture(|| ScriptedImporter.import_with(&mut executor, &filepath));
-        result.expect_err("a cancelled outcome must propagate");
+        drop(result.expect_err("a cancelled outcome must propagate"));
         assert!(log.events.is_empty(), "no event for rejected outcomes");
     }
 }

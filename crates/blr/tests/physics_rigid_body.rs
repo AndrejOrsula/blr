@@ -1,9 +1,16 @@
 //! Live rigid-body round-trip (`#[ignore]`: needs a bpy runtime).
 mod common;
 
-use blr::prelude::*;
+use blr::bpy;
+use blr::prelude::{
+    BlError, BlResult, BlendProject, BlenderSession, Object, ObjectExt, ObjectPhysicsExt,
+    ObjectPrimitivesExt, PyObjectBase, RigidBodyConstraint_type, RigidBodyConstraintSpec,
+    RigidBodyObject_type, RigidBodySpec,
+};
 use common::{restore_ops, rna_pointer};
-use pyo3::{intern, prelude::*, types::PyDict};
+use pyo3::intern;
+use pyo3::prelude::*;
+use pyo3::types::PyDict;
 use std::collections::HashSet;
 use std::ffi::CString;
 
@@ -128,15 +135,21 @@ fn install_failing_rigidbody_remove_ops(py: Python<'_>) -> BlResult<Bound<'_, Py
     clippy::float_cmp,
     reason = "binary-exact mass, margin and threshold values round-trip unchanged through Blender"
 )]
+#[expect(
+    clippy::too_many_lines,
+    reason = "single live-Blender round-trip keeps body and constraint transitions in one session"
+)]
 fn rigid_body_round_trip() {
+    use blr::prelude::{RigidBodyConstraintMethods, RigidBodyObjectMethods};
+
     Python::initialize();
     Python::attach(|py| {
-        let session = BlenderSession::from_attached(py).unwrap();
-        let access = session.access(py).unwrap();
+        let session = BlenderSession::from_attached(py).expect("attach Blender test session");
+        let access = session.access(py).expect("get round-trip session access");
         let cube = Object::new_mesh_primitive_cube(access, 2.0, true, [0.0; 3], [0.0; 3], [1.0; 3])
-            .unwrap();
+            .expect("create round-trip cube");
 
-        let rb = cube
+        let rigid_body = cube
             .enable_rigid_body(
                 access,
                 &RigidBodySpec::default()
@@ -146,15 +159,24 @@ fn rigid_body_round_trip() {
                     .collision_margin(0.125)
                     .use_margin(false),
             )
-            .unwrap();
+            .expect("create passive body");
         assert!(matches!(
-            rb.r#type(py).unwrap(),
+            rigid_body.r#type(py).expect("read passive body type"),
             RigidBodyObject_type::Passive
         ));
-        assert_eq!(rb.mass(py).unwrap(), 2.0);
-        assert!(!rb.use_margin(py).unwrap());
-        assert_eq!(rb.collision_margin(py).unwrap(), 0.125);
-        assert!(cube.rigid_body_object(access).unwrap().is_some());
+        assert_eq!(rigid_body.mass(py).expect("read passive body mass"), 2.0);
+        assert!(!rigid_body.use_margin(py).expect("read passive body margin"));
+        assert_eq!(
+            rigid_body
+                .collision_margin(py)
+                .expect("read passive body collision margin"),
+            0.125
+        );
+        assert!(
+            cube.rigid_body_object(access)
+                .expect("lookup cube body")
+                .is_some()
+        );
 
         let updated = cube
             .enable_rigid_body(
@@ -167,22 +189,27 @@ fn rigid_body_round_trip() {
                     .use_margin(false)
                     .use_margin(true),
             )
-            .unwrap();
+            .expect("update body to active");
         assert!(matches!(
-            updated.r#type(py).unwrap(),
+            updated.r#type(py).expect("read active body type"),
             RigidBodyObject_type::Active
         ));
-        assert_eq!(updated.mass(py).unwrap(), 3.0);
-        assert!(updated.use_margin(py).unwrap());
-        assert_eq!(updated.collision_margin(py).unwrap(), 0.25);
+        assert_eq!(updated.mass(py).expect("read active body mass"), 3.0);
+        assert!(updated.use_margin(py).expect("read active body margin"));
+        assert_eq!(
+            updated
+                .collision_margin(py)
+                .expect("read active body collision margin"),
+            0.25
+        );
 
         let other =
             Object::new_mesh_primitive_cube(access, 2.0, true, [3.0, 0.0, 0.0], [0.0; 3], [1.0; 3])
-                .unwrap();
+                .expect("create second round-trip cube");
         other
             .enable_rigid_body(access, &RigidBodySpec::default())
-            .unwrap();
-        let con = cube
+            .expect("create second cube body");
+        let constraint = cube
             .enable_rigid_body_constraint(
                 access,
                 &RigidBodyConstraintSpec::default()
@@ -192,14 +219,27 @@ fn rigid_body_round_trip() {
                 &cube,
                 &other,
             )
-            .unwrap();
+            .expect("create hinge constraint");
         assert!(matches!(
-            con.r#type(py).unwrap(),
+            constraint.r#type(py).expect("read hinge constraint type"),
             RigidBodyConstraint_type::Hinge
         ));
-        assert!(!con.use_breaking(py).unwrap());
-        assert_eq!(con.breaking_threshold(py).unwrap(), 12.0);
-        assert!(cube.rigid_body_constraint_object(access).unwrap().is_some());
+        assert!(
+            !constraint
+                .use_breaking(py)
+                .expect("read hinge breaking setting")
+        );
+        assert_eq!(
+            constraint
+                .breaking_threshold(py)
+                .expect("read hinge threshold"),
+            12.0
+        );
+        assert!(
+            cube.rigid_body_constraint_object(access)
+                .expect("lookup cube constraint")
+                .is_some()
+        );
 
         let updated_constraint = cube
             .enable_rigid_body_constraint(
@@ -213,18 +253,38 @@ fn rigid_body_round_trip() {
                 &cube,
                 &other,
             )
-            .unwrap();
+            .expect("update constraint to fixed");
         assert!(matches!(
-            updated_constraint.r#type(py).unwrap(),
+            updated_constraint
+                .r#type(py)
+                .expect("read fixed constraint type"),
             RigidBodyConstraint_type::Fixed
         ));
-        assert!(updated_constraint.use_breaking(py).unwrap());
-        assert_eq!(updated_constraint.breaking_threshold(py).unwrap(), 18.0);
+        assert!(
+            updated_constraint
+                .use_breaking(py)
+                .expect("read fixed breaking setting")
+        );
+        assert_eq!(
+            updated_constraint
+                .breaking_threshold(py)
+                .expect("read fixed threshold"),
+            18.0
+        );
 
-        cube.remove_rigid_body_constraint(access).unwrap();
-        assert!(cube.rigid_body_constraint_object(access).unwrap().is_none());
-        cube.remove_rigid_body(access).unwrap();
-        assert!(cube.rigid_body_object(access).unwrap().is_none());
+        cube.remove_rigid_body_constraint(access)
+            .expect("remove fixed constraint");
+        assert!(
+            cube.rigid_body_constraint_object(access)
+                .expect("lookup removed constraint")
+                .is_none()
+        );
+        cube.remove_rigid_body(access).expect("remove active body");
+        assert!(
+            cube.rigid_body_object(access)
+                .expect("lookup removed body")
+                .is_none()
+        );
     });
 }
 
@@ -338,6 +398,8 @@ fn rigid_body_operators_preserve_selection_and_active_on_success_and_failure() {
     reason = "linear live-Blender scenario injects each rigid-body operator failure in turn"
 )]
 fn injected_rigid_body_operator_failures_preserve_selection_and_active() {
+    use blr::prelude::ViewLayerMethods;
+
     Python::initialize();
     Python::attach(|py| -> BlResult<()> {
         let session = BlenderSession::from_attached(py)?;
@@ -487,6 +549,8 @@ fn injected_rigid_body_operator_failures_preserve_selection_and_active() {
 #[test]
 #[ignore = "requires a Blender runtime"]
 fn failed_rigid_body_world_add_cleans_exact_new_identity() -> BlResult<()> {
+    use blr::prelude::SceneExt;
+
     Python::initialize();
     Python::attach(|py| -> BlResult<()> {
         let session = BlenderSession::from_attached(py)?;

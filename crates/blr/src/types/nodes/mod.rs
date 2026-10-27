@@ -13,12 +13,14 @@
 //! - The NODES modifier feeds the object's geometry into the **first** Geometry INPUT interface
 //!   socket; build interfaces geometry-first or the modifier silently outputs empty geometry.
 //! - Modifier-level input writes do not immediately evaluate the depsgraph; reading newly tagged
-//!   data requires a `view_layer.update()`. Safe evaluated-mesh handles are invalidated when the
-//!   owner is tagged, so reacquire them after that update rather than reading a stale handle.
+//!   data requires [`blr_sys::bpy::types::ViewLayerMethods::update`].
+//!   Safe evaluated-mesh handles are invalidated when the owner is tagged, so reacquire them after
+//!   that update rather than reading a stale handle.
 //! - The node example updates the view layer after modifier-input writes before reading evaluated
-//!   geometry. `MeshSnapshotSource::Evaluated` currently calls `Depsgraph.update()` before reading
-//!   an evaluated snapshot. The background behavior of that direct update path has not been
-//!   qualified here for Blender 5.2; this module makes no blanket safety claim about it.
+//!   geometry. [`crate::MeshSnapshotSource::Evaluated`] currently calls
+//!   [`blr_sys::bpy::types::DepsgraphMethods::update`] before reading an evaluated snapshot. The
+//!   background behavior of that direct update path has not been qualified here for Blender 5.2;
+//!   this module makes no blanket safety claim about it.
 //!
 //! # Example
 //!
@@ -27,10 +29,10 @@
 //! use blr::prelude::*;
 //! use blr::{GeometryNodeTree, NodeSocketFloat, Object};
 //!
-//! let session = BlenderSession::initialize().unwrap();
-//! let _project = BlendProject::empty(&session).unwrap();
-//! session
-//!     .with_python(|access| {
+//! fn main() -> BlResult<()> {
+//!     let session = BlenderSession::initialize()?;
+//!     let _project = BlendProject::empty(&session)?;
+//!     session.with_python(|access| {
 //!         let cube = Object::new_mesh_primitive_cube(
 //!             access,
 //!             1.0,
@@ -58,9 +60,12 @@
 //!         let modifier = cube.add_geometry_nodes(access, &tree)?;
 //!         modifier.set_input(access, "Scale", 3.0)?;
 //!         Ok(())
-//!     })
-//!     .unwrap();
+//!     })?;
+//!     Ok(())
+//! }
 //! ```
+use blr_sys::PyTypeMarker;
+
 pub mod bundle;
 pub mod closure;
 pub mod group;
@@ -68,6 +73,7 @@ pub mod interface;
 pub mod items;
 pub mod modifier;
 pub mod node;
+mod nodes_modifier_ext;
 pub mod repeat;
 pub mod simulation;
 pub mod tree;
@@ -100,8 +106,8 @@ pub use items::{NodeItemCollection, NodeItemKey, SocketItemType, StructureType};
 pub(crate) use items::document_cache_probe_for_test;
 
 /// Clears process-wide node-item identity state before Blender replaces its current document.
-pub(crate) fn clear_document_cache() {
-    items::clear_document_cache();
+pub(crate) fn clear_document_cache() -> crate::result::Result<()> {
+    items::clear_document_cache()
 }
 
 pub use modifier::{
@@ -122,7 +128,7 @@ pub use tree::{NodeTreeExt, NodeTreeNewExt};
 /// Strips the module path from a `PyTypeMarker::PY_CLASS` (`"bpy.types.GeometryNodeExtrudeMesh"`
 /// -> `"GeometryNodeExtrudeMesh"`); for node, tree and socket classes this equals the RNA
 /// `bl_idname` that bpy's factory functions expect.
-pub(crate) fn bl_idname<T: blr_sys::PyTypeMarker>() -> &'static str {
+pub(crate) fn bl_idname<T: PyTypeMarker>() -> &'static str {
     T::PY_CLASS
         .rsplit_once('.')
         .map_or(T::PY_CLASS, |(_, name)| name)

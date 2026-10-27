@@ -3,18 +3,29 @@
 #[path = "support/provenance.rs"]
 mod provenance;
 
-use std::{
-    env, fs,
-    panic::{AssertUnwindSafe, catch_unwind},
-    path::PathBuf,
-    process::Command,
-    time::{SystemTime, UNIX_EPOCH},
-};
+use provenance::{AtomicOutput, OutputCounts, Provenance, SecureTempDir};
+use std::env;
+use std::ffi::OsString;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::time::SystemTime;
+use std::time::UNIX_EPOCH;
 
 /// Match the repository's interpreter selection. The Blender image exposes its
 /// bundled interpreter through `PYO3_PYTHON` and has no `python3` on PATH.
-fn python_bin() -> std::ffi::OsString {
-    env::var_os("PYO3_PYTHON").unwrap_or_else(|| std::ffi::OsString::from("python3"))
+fn python_bin() -> OsString {
+    env::var_os("PYO3_PYTHON").unwrap_or_else(|| OsString::from("python3"))
+}
+
+fn assert_rejection<T>(result: Result<T, String>, expected_reason: &str, case: &str) {
+    match result {
+        Ok(_) => panic!("malformed input was accepted: {case}"),
+        Err(error) => assert!(
+            error.contains(expected_reason),
+            "{case} failed for the wrong reason; expected {expected_reason:?}, got {error:?}"
+        ),
+    }
 }
 
 #[test]
@@ -33,10 +44,10 @@ fn dump_rna_rejects_bad_arguments_before_import_or_output_claim() {
     let script = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tools/dump_rna.py");
 
     for extra_args in [
-        vec!["--chek", output.to_str().unwrap()],
-        vec![output.to_str().unwrap(), "extra"],
-        vec!["--help", "--help"],
-        vec!["--"],
+        vec![OsString::from("--chek"), output.as_os_str().to_os_string()],
+        vec![output.as_os_str().to_os_string(), OsString::from("extra")],
+        vec![OsString::from("--help"), OsString::from("--help")],
+        vec![OsString::from("--")],
     ] {
         let result = Command::new(python_bin())
             .env("PYTHONPATH", &modules)
@@ -97,7 +108,12 @@ fn fixture_dir(label: &str) -> PathBuf {
     path
 }
 
-fn provenance_fixture(path: &std::path::Path, output_path: &str, classes: &str) {
+fn provenance_fixture(path: &Path, output_path: &str, classes: &str) {
+    let output = b"pub mod bpy { pub fn data() {} pub fn context() {} pub mod types {} }\n";
+    provenance_fixture_with_output(path, output_path, classes, output);
+}
+
+fn provenance_fixture_with_output(path: &Path, output_path: &str, classes: &str, output: &[u8]) {
     fs::create_dir_all(path.join("generated")).expect("create fixture generated directory");
     fs::create_dir_all(path.join("schema")).expect("create fixture schema directory");
     fs::create_dir_all(path.join("tools")).expect("create fixture tools directory");
@@ -105,8 +121,8 @@ fn provenance_fixture(path: &std::path::Path, output_path: &str, classes: &str) 
     fs::write(path.join("tools/build_schema_ir.py"), b"fixture").expect("write fixture provider");
     // Keep the fixture lexically valid so output-bound tests exercise the
     // semantic parser rather than a text/regex shortcut.
-    let output = b"pub mod bpy { pub fn data() {} pub fn context() {} pub mod types {} }\n";
     fs::write(path.join("generated/blr.rs"), output).expect("write fixture output");
+    let output_hash = provenance::sha256_file(&path.join("generated/blr.rs"));
     let manifest = format!(
         r#"{{
   "manifest_version": 1,
@@ -117,16 +133,16 @@ fn provenance_fixture(path: &std::path::Path, output_path: &str, classes: &str) 
   "pyo3_version": "0.29.3",
   "flags": ["--no-inherent-forwarders"],
   "ir": {{"schema_version": 1}},
-  "output": {{"path": "{output_path}", "sha256": "{output_hash}", "bytes": 70, "counts": {{"classes": {classes}, "enums": 0, "module_anchors": 2, "operators_dropped": 0}}}}
+  "output": {{"path": "{output_path}", "sha256": "{output_hash}", "bytes": {output_bytes}, "counts": {{"classes": {classes}, "enums": 0, "module_anchors": 2, "operators_dropped": 0}}}}
 }}"#,
         hash = "0".repeat(64),
-        output_hash = "1e7498b3f3d6efa11a4ec9c1a134135122fad249349bee47558e03750f5abc99",
+        output_bytes = output.len(),
         revision = "0".repeat(40),
     );
     fs::write(path.join("generated/provenance.json"), manifest).expect("write fixture manifest");
 }
 
-fn schema_count_fixture(path: &std::path::Path, types_count: &str) {
+fn schema_count_fixture(path: &Path, types_count: &str) {
     fs::create_dir_all(path.join("generated")).expect("create fixture generated directory");
     fs::create_dir_all(path.join("schema")).expect("create fixture schema directory");
     fs::create_dir_all(path.join("tools")).expect("create fixture tools directory");
@@ -302,7 +318,7 @@ fn dump_rna_falls_back_to_the_configured_blender_source_tree() {
     )
     .expect("write fake RNA provider into the source tree");
     let script = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tools/dump_rna.py");
-    let dump = |output: &std::path::Path, source_dir: Option<&std::path::Path>| {
+    let dump = |output: &Path, source_dir: Option<&Path>| {
         let mut command = Command::new(python_bin());
         command
             .env("PYTHONPATH", &modules)
@@ -494,7 +510,9 @@ fn minimal_rna_with_property_reference(field: &str, target: &str) -> String {
 }
 
 fn minimal_rna_with_nested_reference(target: &str) -> String {
-    minimal_valid_rna().replace("\"nested\":null", &format!(r#""nested":"{target}""#))
+    format!(
+        r#"{{"blender_version":[5,2,0],"blender_version_string":"5.2.0 LTS","counts":{{"types":1,"operators":0,"functions":0,"functions_on_types":0,"function_args_total":0,"operator_args_total":0,"properties_total":0,"enum_properties":0,"typed_pointer_props":0,"max_inheritance_depth":0}},"types":{{"Camera":{{"module":"bpy.types","base":null,"bases":[],"nested":"{target}","n_functions":0,"functions":[],"properties":[]}}}},"operators":{{}}}}"#
+    )
 }
 
 fn minimal_rna_with_reduced_away_pointer() -> String {
@@ -563,7 +581,7 @@ fn provider_rejects_enum_names_outside_the_pinned_ascii_mirror() {
 #[cfg(unix)]
 #[test]
 fn provider_reserved_output_preserves_the_reserved_inode() {
-    let temp = provenance::SecureTempDir::new("provider_reserved_output");
+    let temp = SecureTempDir::new("provider_reserved_output");
     let input = temp.create_file("rna.json");
     fs::write(input.path(), minimal_valid_rna()).expect("write reserved RNA input");
     let output = temp.create_file("schema_ir.json");
@@ -599,17 +617,16 @@ fn provider_ignores_ambient_synthetic_escape() {
 
 #[test]
 fn provider_rejects_unknown_top_level_schema_keys() {
-    let rna = minimal_valid_rna().replace("\"types\":{", "\"unexpected\":null,\"types\":{");
-    let (success, contents) = run_provider_fixture("provider_top_level_key", &rna);
+    let rna = r#"{"blender_version":[5,2,0],"blender_version_string":"5.2.0 LTS","counts":{"types":1,"operators":0,"functions":0,"functions_on_types":0,"function_args_total":0,"operator_args_total":0,"properties_total":0,"enum_properties":0,"typed_pointer_props":0,"max_inheritance_depth":0},"unexpected":null,"types":{"Camera":{"module":"bpy.types","base":null,"bases":[],"nested":null,"n_functions":0,"functions":[],"properties":[]}},"operators":{}}"#;
+    let (success, contents) = run_provider_fixture("provider_top_level_key", rna);
     assert!(!success, "provider accepted an unknown RNA schema key");
     assert_eq!(contents, b"sentinel", "failed provider replaced the old IR");
 }
 
 #[test]
 fn provider_rejects_malformed_top_level_schema_version() {
-    let rna =
-        minimal_valid_rna().replace("\"blender_version\":[5,2,0]", "\"blender_version\":[5,2]");
-    let (success, contents) = run_provider_fixture("provider_top_level_version", &rna);
+    let rna = r#"{"blender_version":[5,2],"blender_version_string":"5.2.0 LTS","counts":{"types":1,"operators":0,"functions":0,"functions_on_types":0,"function_args_total":0,"operator_args_total":0,"properties_total":0,"enum_properties":0,"typed_pointer_props":0,"max_inheritance_depth":0},"types":{"Camera":{"module":"bpy.types","base":null,"bases":[],"nested":null,"n_functions":0,"functions":[],"properties":[]}},"operators":{}}"#;
+    let (success, contents) = run_provider_fixture("provider_top_level_version", rna);
     assert!(
         !success,
         "provider accepted a malformed Blender version envelope"
@@ -619,19 +636,16 @@ fn provider_rejects_malformed_top_level_schema_version() {
 
 #[test]
 fn provider_rejects_divergent_top_level_schema_counts() {
-    let rna = minimal_valid_rna().replace("\"types\":1", "\"types\":2");
-    let (success, contents) = run_provider_fixture("provider_top_level_count", &rna);
+    let rna = r#"{"blender_version":[5,2,0],"blender_version_string":"5.2.0 LTS","counts":{"types":2,"operators":0,"functions":0,"functions_on_types":0,"function_args_total":0,"operator_args_total":0,"properties_total":0,"enum_properties":0,"typed_pointer_props":0,"max_inheritance_depth":0},"types":{"Camera":{"module":"bpy.types","base":null,"bases":[],"nested":null,"n_functions":0,"functions":[],"properties":[]}},"operators":{}}"#;
+    let (success, contents) = run_provider_fixture("provider_top_level_count", rna);
     assert!(!success, "provider accepted a divergent RNA schema count");
     assert_eq!(contents, b"sentinel", "failed provider replaced the old IR");
 }
 
 #[test]
 fn provider_rejects_unknown_base_before_surface_reduction() {
-    let rna = minimal_valid_rna().replace(
-        "\"base\":null,\"bases\":[]",
-        "\"base\":\"Missing\",\"bases\":[\"Missing\"]",
-    );
-    let (success, contents) = run_provider_fixture("provider_unknown_base", &rna);
+    let rna = r#"{"blender_version":[5,2,0],"blender_version_string":"5.2.0 LTS","counts":{"types":1,"operators":0,"functions":0,"functions_on_types":0,"function_args_total":0,"operator_args_total":0,"properties_total":0,"enum_properties":0,"typed_pointer_props":0,"max_inheritance_depth":0},"types":{"Camera":{"module":"bpy.types","base":"Missing","bases":["Missing"],"nested":null,"n_functions":0,"functions":[],"properties":[]}},"operators":{}}"#;
+    let (success, contents) = run_provider_fixture("provider_unknown_base", rna);
     assert!(
         !success,
         "provider silently dropped an unknown base reference"
@@ -732,12 +746,12 @@ fn provider_ir_is_independent_of_object_key_order() {
         sorted_success && reversed_success,
         "provider rejected the key-order fixtures"
     );
+    let ir = String::from_utf8(sorted_ir).expect("provider emitted UTF-8 IR");
     assert_eq!(
-        String::from_utf8(sorted_ir.clone()).expect("provider emitted UTF-8 IR"),
+        ir,
         String::from_utf8(reversed_ir).expect("provider emitted UTF-8 IR"),
         "reordered RNA object keys changed the emitted IR"
     );
-    let ir = String::from_utf8(sorted_ir).expect("provider emitted UTF-8 IR");
     let action = ir
         .find("\"bpy.types.Action\"")
         .expect("Action class emitted");
@@ -755,14 +769,13 @@ fn provenance_rejects_boolean_or_float_schema_counts() {
     for (label, value) in [("bool", "true"), ("float", "1.0")] {
         let fixture = fixture_dir(&format!("schema_count_{label}"));
         schema_count_fixture(&fixture, value);
-        let result = catch_unwind(AssertUnwindSafe(|| {
-            let provenance = provenance::load(&fixture);
-            provenance.assert_inputs_fresh();
-        }));
+        let result = provenance::try_load(&fixture)
+            .and_then(|provenance| provenance.try_assert_inputs_fresh());
         let _ = fs::remove_dir_all(&fixture);
-        assert!(
-            result.is_err(),
-            "provenance accepted a non-integer schema count ({label})"
+        assert_rejection(
+            result,
+            "schema counts.types must be a non-negative integer",
+            &format!("provenance non-integer schema count ({label})"),
         );
     }
 }
@@ -770,8 +783,8 @@ fn provenance_rejects_boolean_or_float_schema_counts() {
 #[test]
 fn provenance_rejects_boolean_or_float_ir_schema_version() {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    let provenance = provenance::load(&root);
-    let temp = provenance::SecureTempDir::new("ir_version");
+    let provenance = provenance::try_load(&root).expect("load committed provenance");
+    let temp = SecureTempDir::new("ir_version");
     let ir = temp.create_file("schema_ir.json");
     for (label, version) in [("bool", "true"), ("float", "1.0")] {
         fs::write(
@@ -779,10 +792,11 @@ fn provenance_rejects_boolean_or_float_ir_schema_version() {
             format!(r#"{{"schema_version":{version},"schema":{{}}}}"#),
         )
         .expect("write IR version fixture");
-        let result = catch_unwind(AssertUnwindSafe(|| provenance.assert_ir_bound(ir.path())));
-        assert!(
-            result.is_err(),
-            "provenance accepted a non-integer IR schema version ({label})"
+        let result = provenance.try_assert_ir_bound(ir.path());
+        assert_rejection(
+            result,
+            "IR envelope schema_version must be an integer",
+            &format!("provenance non-integer IR schema version ({label})"),
         );
     }
 }
@@ -791,11 +805,12 @@ fn provenance_rejects_boolean_or_float_ir_schema_version() {
 fn provenance_rejects_corrupt_count_type() {
     let fixture = fixture_dir("provenance_count");
     provenance_fixture(&fixture, "generated/blr.rs", "\"not-an-integer\"");
-    let result = catch_unwind(AssertUnwindSafe(|| provenance::load(&fixture)));
+    let result = provenance::try_load(&fixture);
     let _ = fs::remove_dir_all(&fixture);
-    assert!(
-        result.is_err(),
-        "provenance accepted a non-integer output count"
+    assert_rejection(
+        result,
+        "output.counts.classes must be a non-negative integer",
+        "provenance corrupt output count type",
     );
 }
 
@@ -805,43 +820,31 @@ fn provenance_rejects_mismatched_generated_count() {
     provenance_fixture(&fixture, "generated/blr.rs", "1");
     fs::write(fixture.join("schema/rna_5_2.json"), br#"{"operators":{}}"#)
         .expect("write count fixture schema");
-    let result = catch_unwind(AssertUnwindSafe(|| {
-        let provenance = provenance::load(&fixture);
-        provenance.assert_output_bound();
-    }));
+    let result =
+        provenance::try_load(&fixture).and_then(|provenance| provenance.try_assert_output_bound());
     let _ = fs::remove_dir_all(&fixture);
-    assert!(
-        result.is_err(),
-        "provenance accepted a generated artifact whose recomputed count differs"
+    assert_rejection(
+        result,
+        "generated output counts",
+        "provenance mismatched generated count",
     );
 }
 
 #[test]
 fn provenance_rejects_generated_operator_leakage() {
     let fixture = fixture_dir("provenance_operator");
-    provenance_fixture(&fixture, "generated/blr.rs", "0");
     let output = b"pub mod bpy { pub fn data() {} pub fn context() {} pub mod types {} pub mod ops { pub fn leaked() {} } }\n";
-    let output_path = fixture.join("generated/blr.rs");
-    fs::write(&output_path, output).expect("write operator leakage fixture");
-    let manifest_path = fixture.join("generated/provenance.json");
-    let manifest = fs::read_to_string(&manifest_path).expect("read fixture manifest");
-    let manifest = manifest
-        .replace(
-            "1e7498b3f3d6efa11a4ec9c1a134135122fad249349bee47558e03750f5abc99",
-            &provenance::sha256_file(&output_path),
-        )
-        .replace("\"bytes\": 70", &format!("\"bytes\": {}", output.len()));
-    fs::write(&manifest_path, manifest).expect("update leakage fixture identity");
-
-    let result = catch_unwind(AssertUnwindSafe(|| {
-        let provenance = provenance::load(&fixture);
-        provenance.assert_output_bound();
-    }));
+    provenance_fixture_with_output(&fixture, "generated/blr.rs", "0", output);
+    fs::write(fixture.join("schema/rna_5_2.json"), br#"{"operators":{}}"#)
+        .expect("write valid operator-count schema fixture");
+    let result =
+        provenance::try_load(&fixture).and_then(|provenance| provenance.try_assert_output_bound());
     let _ = fs::remove_dir_all(&fixture);
 
-    assert!(
-        result.is_err(),
-        "provenance accepted generated bpy.ops leakage"
+    assert_rejection(
+        result,
+        "generated Rust contains bpy.ops operators despite the blocklist",
+        "provenance generated bpy.ops leakage",
     );
 }
 
@@ -860,12 +863,13 @@ fn provenance_rejects_path_that_canonicalizes_outside_crate_root() {
     fs::remove_file(fixture.join("schema/rna_5_2.json")).expect("remove fixture schema");
     symlink(&outside, fixture.join("schema/rna_5_2.json")).expect("link schema outside root");
 
-    let result = catch_unwind(AssertUnwindSafe(|| provenance::load(&fixture)));
+    let result = provenance::try_load(&fixture);
     let _ = fs::remove_dir_all(&fixture);
     let _ = fs::remove_file(&outside);
-    assert!(
-        result.is_err(),
-        "provenance accepted a path whose canonical target is outside the crate root"
+    assert_rejection(
+        result,
+        "resolves outside the blr_sys crate root",
+        "provenance path canonicalizing outside crate root",
     );
 }
 
@@ -958,7 +962,7 @@ fn provider_refuses_to_read_through_input_symlink() {
 fn secure_temp_files_are_private_and_exclusive() {
     use std::os::unix::fs::PermissionsExt;
 
-    let temp = provenance::SecureTempDir::new("contract");
+    let temp = SecureTempDir::new("contract");
     let file = temp.create_file("input.json");
     let directory_mode = fs::metadata(temp.directory())
         .expect("private temporary directory")
@@ -972,10 +976,11 @@ fn secure_temp_files_are_private_and_exclusive() {
         .mode()
         & 0o777;
     assert_eq!(file_mode, 0o600);
-    let duplicate = catch_unwind(AssertUnwindSafe(|| temp.create_file("input.json")));
-    assert!(
-        duplicate.is_err(),
-        "secure temp reservation allowed a duplicate path"
+    let duplicate = temp.try_create_file("input.json");
+    assert_rejection(
+        duplicate,
+        "failed to reserve secure temporary file",
+        "secure temp duplicate reservation",
     );
     assert!(file.path().exists());
 }
@@ -985,7 +990,7 @@ fn secure_temp_files_are_private_and_exclusive() {
 fn secure_temp_descriptor_rejects_path_replacement() {
     use std::os::unix::fs::symlink;
 
-    let temp = provenance::SecureTempDir::new("descriptor");
+    let temp = SecureTempDir::new("descriptor");
     let file = temp.create_file("input.json");
     let outside = temp.directory().with_file_name(format!(
         "{}_replacement",
@@ -997,12 +1002,13 @@ fn secure_temp_descriptor_rejects_path_replacement() {
     fs::write(&outside, b"replacement").expect("write replacement target");
     fs::remove_file(file.path()).expect("unlink reserved path");
     symlink(&outside, file.path()).expect("replace reserved path with a symlink");
-    let result = catch_unwind(AssertUnwindSafe(|| file.assert_path_identity()));
+    let result = file.try_assert_path_identity();
     let _ = fs::remove_file(&outside);
 
-    assert!(
-        result.is_err(),
-        "secure temp descriptor accepted a replaced path"
+    assert_rejection(
+        result,
+        "was replaced by a non-regular path",
+        "secure temp descriptor path replacement",
     );
 }
 
@@ -1012,7 +1018,7 @@ fn atomic_output_preserves_destination_when_child_fails() {
     let fixture = fixture_dir("atomic_output_failure");
     let target = fixture.join("artifact.rs");
     fs::write(&target, b"old").expect("write original artifact");
-    let output = provenance::AtomicOutput::new(&target);
+    let output = AtomicOutput::new(&target);
     let staging = output.path().to_owned();
 
     let child = Command::new(python_bin())
@@ -1046,7 +1052,7 @@ fn atomic_output_flushes_and_replaces_in_the_same_directory() {
     let fixture = fixture_dir("atomic_output_success");
     let target = fixture.join("artifact.rs");
     fs::write(&target, b"old").expect("write original artifact");
-    let mut output = provenance::AtomicOutput::new(&target);
+    let mut output = AtomicOutput::new(&target);
     let staging = output.path().to_owned();
     assert_eq!(
         staging.parent(),
@@ -1076,7 +1082,7 @@ fn atomic_output_drop_cleans_staging_after_mode_preservation() {
     let fixture = fixture_dir("atomic_output_mode_cleanup");
     let target = fixture.join("artifact.rs");
     fs::write(&target, b"old").expect("write original artifact");
-    let output = provenance::AtomicOutput::new(&target);
+    let output = AtomicOutput::new(&target);
     let staging = output.path().to_owned();
     fs::set_permissions(&staging, fs::Permissions::from_mode(0o644))
         .expect("set staged mode to the destination mode");
@@ -1206,12 +1212,136 @@ check_helper(load_atomic(sys.argv[2]), pathlib.Path(sys.argv[4]))
     );
 }
 
+const NESTED_MANIFEST_CHILD: &str = "BLR_TEST_NESTED_MANIFEST_CHILD";
+
+fn git_local_env_vars() -> Vec<String> {
+    let output = Command::new("git")
+        .args(["rev-parse", "--local-env-vars"])
+        .output()
+        .expect("list git's repository-local environment variables");
+    assert!(
+        output.status.success(),
+        "git rev-parse --local-env-vars failed: {output:?}"
+    );
+    let variables: Vec<_> = String::from_utf8(output.stdout)
+        .expect("git variable names are UTF-8")
+        .split_whitespace()
+        .map(str::to_owned)
+        .collect();
+    assert!(
+        variables.iter().any(|name| name == "GIT_DIR"),
+        "git did not report GIT_DIR as repository-local: {variables:?}"
+    );
+    variables
+}
+
+fn clear_git_path_overrides(command: &mut Command) {
+    for variable in git_local_env_vars() {
+        command.env_remove(variable);
+    }
+}
+
+struct NestedManifestFixture {
+    _directory: SecureTempDir,
+    nested_manifest: PathBuf,
+    hostile_index: PathBuf,
+    hostile_objects: PathBuf,
+    hostile_object: PathBuf,
+}
+
+fn nested_manifest_fixture() -> NestedManifestFixture {
+    let directory = SecureTempDir::new("nested_generator_manifest");
+    let checkout = directory.directory().join("checkout");
+    let hostile_index = directory.directory().join("external-index");
+    let hostile_objects = directory.directory().join("external-objects");
+    let hostile_object = hostile_objects.join("sentinel");
+    let nested_manifest = checkout.join("crates/blr_sys/Cargo.toml");
+    fs::create_dir_all(nested_manifest.parent().expect("nested manifest parent"))
+        .expect("create nested generator package directory");
+    fs::create_dir(&hostile_objects).expect("create hostile external object directory");
+    fs::write(&hostile_index, b"external index sentinel")
+        .expect("write hostile external index sentinel");
+    fs::write(&hostile_object, b"external object sentinel")
+        .expect("write hostile external object sentinel");
+    fs::write(checkout.join("Cargo.toml"), b"[workspace]\n")
+        .expect("write isolated repository-root manifest");
+    fs::write(&nested_manifest, b"[package]\nname = \"nested\"\n")
+        .expect("write nested generator manifest");
+
+    let mut init_command = Command::new("git");
+    clear_git_path_overrides(&mut init_command);
+    let init = init_command
+        .args(["init", "--quiet"])
+        .current_dir(&checkout)
+        .status()
+        .expect("initialize isolated generator repository");
+    assert!(init.success(), "isolated generator git init failed: {init}");
+
+    let mut add_command = Command::new("git");
+    clear_git_path_overrides(&mut add_command);
+    let tracked = add_command
+        .arg("-C")
+        .arg(&checkout)
+        .args(["add", "--", "Cargo.toml", "crates/blr_sys/Cargo.toml"])
+        .status()
+        .expect("track isolated root and nested manifests");
+    assert!(
+        tracked.success(),
+        "isolated generator git add failed: {tracked}"
+    );
+
+    NestedManifestFixture {
+        _directory: directory,
+        nested_manifest,
+        hostile_index,
+        hostile_objects,
+        hostile_object,
+    }
+}
+
 #[test]
 fn generator_rejects_nested_manifest_path() {
-    const CHILD: &str = "BLR_TEST_NESTED_MANIFEST_CHILD";
+    // Configure the environment before spawning; Rust's test harness is multithreaded.
+    if env::var_os(NESTED_MANIFEST_CHILD).is_none() {
+        let fixture = nested_manifest_fixture();
+        let mut child = Command::new(env::current_exe().expect("test executable"));
+        clear_git_path_overrides(&mut child);
+        let status = child
+            .args([
+                "--exact",
+                "generator_rejects_nested_manifest_path",
+                "--nocapture",
+            ])
+            .env(NESTED_MANIFEST_CHILD, "1")
+            .env("GIT_INDEX_FILE", &fixture.hostile_index)
+            .env("GIT_OBJECT_DIRECTORY", &fixture.hostile_objects)
+            .env_remove("PYO3_BINDGEN_BIN")
+            .env("PYO3_BINDGEN_MANIFEST_DIR", &fixture.nested_manifest)
+            .status()
+            .expect("spawn nested-manifest test");
+        assert!(status.success(), "nested-manifest child failed: {status}");
+        assert_eq!(
+            fs::read(&fixture.hostile_index).expect("read external index sentinel"),
+            b"external index sentinel",
+            "nested-manifest child changed the hostile external index"
+        );
+        assert_eq!(
+            fs::read(&fixture.hostile_object).expect("read external object sentinel"),
+            b"external object sentinel",
+            "nested-manifest child changed the hostile external object"
+        );
+        assert_eq!(
+            fs::read_dir(&fixture.hostile_objects)
+                .expect("read external object directory")
+                .count(),
+            1,
+            "nested-manifest child added objects to the hostile external object directory"
+        );
+        return;
+    }
 
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    let provenance = provenance::Provenance {
+    let provenance = Provenance {
         root: root.clone(),
         blender: "5.2.0".to_owned(),
         schema_path: root.join("schema/rna_5_2.json"),
@@ -1226,39 +1356,59 @@ fn generator_rejects_nested_manifest_path() {
         output_path: root.join("generated/blr.rs"),
         output_sha256: "0".repeat(64),
         output_bytes: 0,
-        output_counts: provenance::OutputCounts {
+        output_counts: OutputCounts {
             classes: 0,
             enums: 0,
             module_anchors: 0,
             operators_dropped: 0,
         },
     };
-    // Configure the environment before spawning; Rust's test harness is multithreaded.
+    let result = provenance.try_generator_command().map(|_| ());
+    assert_rejection(
+        result,
+        "exact tracked-root Cargo.toml",
+        "nested generator manifest",
+    );
+}
+
+#[test]
+fn generator_rejects_unacknowledged_binary_override() {
+    const CHILD: &str = "BLR_TEST_UNACKNOWLEDGED_GENERATOR_BIN_CHILD";
+
     if env::var_os(CHILD).is_none() {
         let status = Command::new(env::current_exe().expect("test executable"))
             .args([
                 "--exact",
-                "generator_rejects_nested_manifest_path",
+                "generator_rejects_unacknowledged_binary_override",
                 "--nocapture",
             ])
             .env(CHILD, "1")
-            .env_remove("PYO3_BINDGEN_BIN")
-            .env("PYO3_BINDGEN_MANIFEST_DIR", root.join("Cargo.toml"))
+            .env("PYO3_BINDGEN_BIN", "untrusted-generator")
+            .env_remove("PYO3_BINDGEN_BIN_UNPINNED_OK")
             .status()
-            .expect("spawn nested-manifest test");
-        assert!(status.success(), "nested-manifest child failed: {status}");
+            .expect("spawn unacknowledged-generator test");
+        assert!(
+            status.success(),
+            "unacknowledged-generator child failed: {status}"
+        );
         return;
     }
-    let result = catch_unwind(AssertUnwindSafe(|| provenance.generator_command()));
-    assert!(
-        result.is_err(),
-        "generator accepted a nested blr_sys Cargo.toml as its manifest"
+
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let provenance = provenance::try_load(&root).expect("load committed provenance");
+    let result = provenance.try_generator_command().map(|_| ());
+    assert_rejection(
+        result,
+        "PYO3_BINDGEN_BIN is set, which bypasses the pinned-generator checkout check",
+        "unacknowledged generator binary override",
     );
 }
 
 #[test]
 fn committed_provenance_binds_schema_and_generated_counts() {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    let provenance = provenance::load(&root);
-    provenance.assert_output_bound();
+    let provenance = provenance::try_load(&root).expect("load committed provenance");
+    provenance
+        .try_assert_output_bound()
+        .expect("committed provenance binds schema and generated counts");
 }

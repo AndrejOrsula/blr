@@ -1,7 +1,8 @@
 //! Borrowed access to a [`BMesh`] inside [`BMesh::with`].
 
 use super::{Affect, BMesh, BmGeom, BmVert, DeleteContext, NgonMethod, QuadMethod};
-use crate::{result::Result, runtime::SessionAccess};
+use crate::result::Result;
+use crate::runtime::SessionAccess;
 use std::ops::Deref;
 
 /// Borrowed editing access passed to [`BMesh::with`].
@@ -172,7 +173,8 @@ impl<'owner> BMeshScope<'owner> {
         self.bmesh.delete(access, geom, context)
     }
 
-    /// Dissolves the faces in `geom` into a smaller region.
+    /// Dissolves the faces in `geom` into a smaller region. See
+    /// [`BMesh::dissolve_faces`] for the meaning of `use_verts`.
     ///
     /// # Errors
     ///
@@ -189,7 +191,8 @@ impl<'owner> BMeshScope<'owner> {
         self.bmesh.dissolve_faces(access, geom, use_verts)
     }
 
-    /// Dissolves the edges in `geom`.
+    /// Dissolves the edges in `geom`. See [`BMesh::dissolve_edges`] for the meanings of
+    /// `use_verts` and `use_face_split`.
     ///
     /// # Errors
     ///
@@ -208,7 +211,8 @@ impl<'owner> BMeshScope<'owner> {
             .dissolve_edges(access, geom, use_verts, use_face_split)
     }
 
-    /// Dissolves the vertices in `geom`.
+    /// Dissolves the vertices in `geom`. See [`BMesh::dissolve_verts`] for the meanings of
+    /// `use_face_split` and `use_boundary_tear`.
     ///
     /// # Errors
     ///

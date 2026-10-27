@@ -27,7 +27,13 @@
 #[path = "../tests/support/provenance.rs"]
 mod provenance;
 
-use std::{env, error::Error, ffi::OsString, path::PathBuf, process::Command};
+use std::env;
+use std::error::Error;
+use std::ffi::OsString;
+use std::fmt::{self, Display, Formatter};
+use std::io;
+use std::path::PathBuf;
+use std::process::Command;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Mode {
@@ -55,6 +61,28 @@ fn parse_args(args: impl IntoIterator<Item = OsString>) -> Result<Mode, String> 
 
 fn usage() -> &'static str {
     "usage: generate [--check | --help]"
+}
+
+#[derive(Debug)]
+struct ProviderStatusError {
+    command: String,
+    source: io::Error,
+}
+
+impl Display for ProviderStatusError {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "RNA -> SchemaIr provider command failed to start or wait (command: {}): {}",
+            self.command, self.source
+        )
+    }
+}
+
+impl Error for ProviderStatusError {
+    fn source(&self) -> Option<&(dyn Error + 'static)> {
+        Some(&self.source)
+    }
 }
 
 fn main() -> Result<(), Box<dyn Error>> {
@@ -87,14 +115,20 @@ fn main() -> Result<(), Box<dyn Error>> {
     let report = temp.path("report.json");
 
     // Step 1 — RNA -> generic SchemaIr envelope (always runs; deterministic transform).
-    let status =
-        Command::new(env::var_os("PYO3_PYTHON").unwrap_or_else(|| OsString::from("python3")))
-            .env_remove("BLR_SCHEMA_IR_ALLOW_ABSENT_USED_TYPES")
-            .arg(provider)
-            .arg("--reserved-output")
-            .arg(dump)
-            .arg(ir_out.path())
-            .status()?;
+    let mut provider_cmd =
+        Command::new(env::var_os("PYO3_PYTHON").unwrap_or_else(|| OsString::from("python3")));
+    provider_cmd
+        .env_remove("BLR_SCHEMA_IR_ALLOW_ABSENT_USED_TYPES")
+        .arg(provider)
+        .arg("--reserved-output")
+        .arg(dump)
+        .arg(ir_out.path());
+    let status = provider_cmd
+        .status()
+        .map_err(|source| ProviderStatusError {
+            command: format!("{provider_cmd:?}"),
+            source,
+        })?;
     if !status.success() {
         return Err("RNA -> SchemaIr provider (tools/build_schema_ir.py) failed".into());
     }
@@ -185,13 +219,22 @@ mod tests {
 
     #[test]
     fn accepts_only_supported_generator_modes() {
-        assert_eq!(parse_args([]).unwrap(), Mode::Generate);
         assert_eq!(
-            parse_args([OsString::from("--check")]).unwrap(),
+            parse_args([]).expect("no arguments select generation mode"),
+            Mode::Generate
+        );
+        assert_eq!(
+            parse_args([OsString::from("--check")]).expect("--check selects check mode"),
             Mode::Check
         );
-        assert_eq!(parse_args([OsString::from("--help")]).unwrap(), Mode::Help);
-        assert_eq!(parse_args([OsString::from("-h")]).unwrap(), Mode::Help);
+        assert_eq!(
+            parse_args([OsString::from("--help")]).expect("--help selects help mode"),
+            Mode::Help
+        );
+        assert_eq!(
+            parse_args([OsString::from("-h")]).expect("-h selects help mode"),
+            Mode::Help
+        );
         assert!(parse_args([OsString::from("--chek")]).is_err());
         assert!(parse_args([OsString::from("--check"), OsString::from("--check")]).is_err());
         assert!(parse_args([OsString::from("output.rs")]).is_err());

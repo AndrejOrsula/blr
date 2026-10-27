@@ -44,6 +44,14 @@ fn direction_xyz_docs_distinguish_cpp_io_axis_enum() {
     );
 
     // The documented spellings are the ones the types emit.
-    assert_eq!(DirectionXYZ::NegX.to_string(), "-X");
-    assert_eq!(AxisEnum(DirectionXYZ::NegX).0.as_axis_enum(), "NEGATIVE_X");
+    assert_eq!(
+        DirectionXYZ::NegX.to_string(),
+        "-X",
+        "DirectionXYZ display keeps the legacy spelling"
+    );
+    assert_eq!(
+        AxisEnum(DirectionXYZ::NegX).0.as_axis_enum(),
+        "NEGATIVE_X",
+        "wrapped axis enum uses the C++ IO spelling"
+    );
 }

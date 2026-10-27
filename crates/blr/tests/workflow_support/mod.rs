@@ -1,17 +1,17 @@
-use blr::{
-    BlError, BlResult, BlenderSession,
-    pyo3::{exceptions::PyRuntimeError, prelude::*, types::PyDict},
-};
-use std::{
-    ffi::{CStr, OsString},
-    io,
-    path::{Path, PathBuf},
-    process::Command,
-};
+use blr::pyo3::exceptions::PyRuntimeError;
+use blr::pyo3::prelude::Python;
+use blr::pyo3::types::PyDict;
+use blr::{BlError, BlResult, BlenderSession};
+use std::ffi::{CStr, OsString};
+use std::io;
+use std::path::{Path, PathBuf};
+use std::process::Command;
 
 #[path = "../test_support/native_child.rs"]
 mod native_child;
 
+/// Builds the command-line arguments for a workflow recipe.
+#[must_use]
 pub fn args(output: &Path) -> [OsString; 6] {
     [
         "--output".into(),
@@ -26,6 +26,7 @@ pub fn args(output: &Path) -> [OsString; 6] {
 /// Output paths a recipe must refuse before startup, each with the filesystem error that proves
 /// the refusal came from creating the output directory: the directory already exists, or a
 /// parent component is a regular file.
+#[must_use]
 pub fn colliding_outputs(root: &Path) -> [(PathBuf, io::ErrorKind); 2] {
     [
         (root.to_owned(), io::ErrorKind::AlreadyExists),
@@ -74,6 +75,9 @@ pub fn assert_render_to_directory_failed(error: &BlError) {
     });
 }
 
+/// Runs the named ignored workflow test in a child process.
+///
+/// Returns an error if the child cannot be started or read. Panics if the child test fails.
 pub fn child(test: &str, phase: &str, output: &Path) -> BlResult<()> {
     let child = Command::new(std::env::current_exe()?)
         .args(["--exact", test, "--ignored", "--nocapture"])
@@ -84,7 +88,12 @@ pub fn child(test: &str, phase: &str, output: &Path) -> BlResult<()> {
     Ok(())
 }
 
+/// Checks the workflow output in Blender and runs the supplied validation script.
+///
+/// Panics if `output` is not a UTF-8 path.
 pub fn verify(session: &BlenderSession, output: &Path, script: &CStr) -> BlResult<()> {
+    use blr::pyo3::types::PyDictMethods;
+
     session.with_python(|access| {
         let py = access.raw_python();
         let globals = PyDict::new(py);

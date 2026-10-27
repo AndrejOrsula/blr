@@ -142,7 +142,10 @@ A cold dependency and CPython build reproduces the pinned `libpython3.13.a`, `li
 `pyconfig.h` and sysroot tree. On 2026-10-19 two fresh builds under different cache roots produced
 identical bytes for all three and the same `sysroot_tree_sha256`. The sysroot pin hashes the tree
 with its physical path replaced by `/assets`, because the dependency pkg-config and CMake files name
-that path (see the [CPython recipe](python/README.md)).
+that path (see the [CPython recipe](python/README.md)). Tree hashing visits sibling directories in
+lexical order before descending, so identical trees hash the same regardless of filesystem
+enumeration order. The digest still verifies every entry's path, type, mode, size, contents or link
+text.
 
 Stage the headless asset root once the patched checkout and the CPython sysroot exist.
 `stage-runtime-assets.py` copies exactly the rows of `runtime-assets.lock.tsv`: `5.2/scripts/`,
@@ -167,8 +170,10 @@ Build the native shader generator and the Rust bridge archive in private output 
 The bridge recipe supplies its own encoded Rust flags, preserving paths with spaces and replacing
 inherited plain or encoded flags. It remaps workspace, cache and Rust toolchain paths to `/blr`,
 `/build` and `/rust`, respectively, so diagnostics in the archive do not retain private build roots.
-The build-script digest in the receipt binds this configuration. The source gate exercises the
-space-path and inherited-flag regression; artifact qualification must additionally inspect the
+The build-script digest in the receipt binds this configuration. The production source closure also
+includes `web/bridge/build.rs`: Cargo reads it while building the bridge even when the recipe unsets
+`BLR_SYS_EMBED_NOPIE`, so its bytes must invalidate the bridge receipt. The source gate exercises
+the space-path and inherited-flag regression; artifact qualification must additionally inspect the
 actual raw and decompressed runtime bytes before publication.
 
 ```sh
@@ -182,9 +187,9 @@ EM_CACHE="$EM_CACHE" web/runtime/build-bridge-staticlib.sh \
 
 Configure's linker flags pass `-sINCOMING_MODULE_JS_API` with exactly the `Module` keys `web/site/runtime-frame.js` supplies, `wasmBinary` among them, which Emscripten 6.0.13 no longer reads by default; `build-blender.sh` checks the cached value and `web/tests/runtime-module-api.test.mjs` keeps the frame and the recipe in step.
 
-Use `--reconfigure` only when refreshing an existing private CMake tree created for the same Blender source checkout; it reruns the verifier first and rejects a tree configured for a different source path. When the requested sysroot differs from the root the cache records in `CMAKE_PREFIX_PATH` and `CMAKE_FIND_ROOT_PATH`, `reconfigure-sysroot-cache.py` then removes every cache entry whose value names a path under the old root, such as found package directories, archives and compiler or linker flags, so CMake finds them again under the new root; a cache that records no root is rejected.
+Use `--reconfigure` only when refreshing an existing private CMake tree created for the same Blender source checkout; it reruns the verifier first and rejects a tree configured for a different source path. Reconfigure also replaces stale CMake Node emulator entries with the exact verified SDK Node. When the requested sysroot differs from the root the cache records in `CMAKE_PREFIX_PATH` and `CMAKE_FIND_ROOT_PATH`, `reconfigure-sysroot-cache.py` then removes every cache entry whose value names a path under the old root, such as found package directories, archives and compiler or linker flags, so CMake finds them again under the new root; a cache that records no root is rejected.
 
-Pass an existing writable isolated Emscripten cache with `--em-cache` or set `EM_CACHE`. One must be present before configure activates the SDK; there is no SDK-default fallback. The recipe rejects a missing cache or one that overlaps the SDK cache before SDK activation, avoiding writes to the pinned SDK cache. Configure activates the exact SDK, explicitly selects that SDK's `.emscripten` through `EM_CONFIG`, restores the selected cache, and requires `em-config CACHE` to resolve to it before invoking a compiler or CMake. The strict dependency verifier's compiler probe uses the same selected configuration. The selected cache is recorded in CMake metadata and reused by `build-blender.sh`, which reactivates the exact SDK, reselects its `.emscripten`, and repeats the cache assertion. Keep the private cache separate from the SDK's own cache and every other build input; the pinned SDK remains read-only.
+Pass an existing writable isolated Emscripten cache with `--em-cache` or set `EM_CACHE`. One must be present before configure activates the SDK; there is no SDK-default fallback. The recipe rejects a missing cache or one that overlaps the SDK cache before SDK activation, avoiding writes to the pinned SDK cache. Configure activates the exact SDK, explicitly selects that SDK's `.emscripten` through `EM_CONFIG`, restores the selected cache, and requires `em-config CACHE` to resolve to it before invoking a compiler or CMake. The strict dependency verifier's compiler probe uses the same selected configuration. Its `emcc --version` probe uses a fresh temporary `EM_CACHE`, leaves Emscripten sanity checks enabled, and removes the temporary cache after success or failure; it leaves the caller environment and pinned SDK cache unchanged. If the system temporary directory is inside the pinned SDK, the verifier stops before running the probe. The selected cache is recorded in CMake metadata and reused by `build-blender.sh`, which reactivates the exact SDK, reselects its `.emscripten`, and repeats the cache assertion. Keep the private cache separate from the SDK's own cache and every other build input; the pinned SDK remains read-only.
 
 ```sh
 web/runtime/configure-blender.sh \
@@ -197,7 +202,10 @@ web/runtime/configure-blender.sh \
   --host-shader-tool "$HOST_SHADER_TOOL"
 ```
 
-Build at most four jobs. The output directory must be absent and external. The builder reads the
+Build at most four jobs. The output directory must be absent and external. The builder checks that
+both cached Node executable entries resolve to the exact verified SDK Node and puts that Node first
+on `PATH` while compiling; generated `#!/usr/bin/env node` recipes therefore use the pinned
+runtime even when the host has an older Node. The builder reads the
 selected Emscripten cache from CMake metadata, activates the pinned SDK, restores and verifies
 that cache before compiler work, then reruns the strict dependency verifier against the source,
 CMake roots, bridge archive and receipt, host shader tool, native Python receipt, runtime assets,

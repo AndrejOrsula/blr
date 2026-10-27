@@ -17,7 +17,9 @@
 //! The index is derived navigation metadata only; `blr.rs` and `provenance.json`
 //! remain the sole authorities (see `generated/README.md`).
 
-use std::{env, fmt::Write as _, fs, path::Path};
+use std::env;
+use std::fs;
+use std::path::Path;
 
 /// Leading-space indentation width of a line.
 fn indent_of(line: &str) -> usize {
@@ -34,6 +36,7 @@ fn ident_prefix(rest: &str) -> &str {
 
 /// Renders the index markdown from the committed `blr.rs` source text.
 fn render_index(source: &str) -> String {
+    use std::fmt::Write as _;
     // Module nesting is tracked by indentation: the generated artifact is
     // consistently machine-formatted with 4-space levels, so a declaration at an
     // indent less than or equal to a module's own indent closes that module.

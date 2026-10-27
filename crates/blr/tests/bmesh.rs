@@ -9,10 +9,16 @@
 #[cfg(test)]
 mod tests {
     use blr::Mesh;
-    use blr::prelude::*;
-    use pyo3::{Python, intern, prelude::PyAnyMethods};
+    use blr::blr_sys::PyObjectBase;
+    use blr::prelude::{
+        Affect, BMesh, BlError, BlResult, BlenderSession, DeleteContext, NgonMethod, QuadMethod,
+        SessionAccess,
+    };
+    use pyo3::Python;
+    use pyo3::intern;
+    use pyo3::prelude::PyAnyMethods;
 
-    fn new_mesh(py: Python<'_>, name: &str) -> BlResult<Mesh> {
+    fn try_new_mesh(py: Python<'_>, name: &str) -> BlResult<Mesh> {
         Ok(py
             .import(intern!(py, "bpy"))?
             .getattr(intern!(py, "data"))?
@@ -21,21 +27,28 @@ mod tests {
             .extract()?)
     }
 
-    fn bmesh_counts(bm: &BMesh, access: SessionAccess<'_, '_>) -> BlResult<(usize, usize, usize)> {
-        Ok((
-            bm.all_verts(access)?.counts().0,
-            bm.all_edges(access)?.counts().1,
-            bm.all_faces(access)?.counts().2,
-        ))
+    #[derive(Debug, PartialEq, Eq)]
+    struct GeometryCounts {
+        vertices: usize,
+        edges: usize,
+        faces: usize,
     }
 
-    fn mesh_counts(mesh: &Mesh, py: Python<'_>) -> BlResult<(usize, usize, usize)> {
+    fn bmesh_counts(bm: &BMesh, access: SessionAccess<'_, '_>) -> BlResult<GeometryCounts> {
+        Ok(GeometryCounts {
+            vertices: bm.all_verts(access)?.counts().0,
+            edges: bm.all_edges(access)?.counts().1,
+            faces: bm.all_faces(access)?.counts().2,
+        })
+    }
+
+    fn mesh_counts(mesh: &Mesh, py: Python<'_>) -> BlResult<GeometryCounts> {
         let bound = mesh.bind(py);
-        Ok((
-            bound.getattr(intern!(py, "vertices"))?.len()?,
-            bound.getattr(intern!(py, "edges"))?.len()?,
-            bound.getattr(intern!(py, "polygons"))?.len()?,
-        ))
+        Ok(GeometryCounts {
+            vertices: bound.getattr(intern!(py, "vertices"))?.len()?,
+            edges: bound.getattr(intern!(py, "edges"))?.len()?,
+            faces: bound.getattr(intern!(py, "polygons"))?.len()?,
+        })
     }
 
     fn mesh_face_sizes(mesh: &Mesh, py: Python<'_>) -> BlResult<Vec<usize>> {
@@ -96,7 +109,15 @@ mod tests {
 
             let populated_counts = BMesh::from_mesh(access, &mesh)?
                 .with(access, |access, bm| bmesh_counts(bm, access))?;
-            assert_eq!(populated_counts, (4, 4, 1));
+            assert_eq!(
+                populated_counts,
+                GeometryCounts {
+                    vertices: 4,
+                    edges: 4,
+                    faces: 1
+                },
+                "writing the quad to the mesh must preserve its BMesh topology"
+            );
 
             // Never-panic guarantee: a foreign BmVert must return BlError::ValueError, not panic.
             // `v0` belongs to `bm`; used against the distinct `bm2` it fails the owner-id check in
@@ -164,14 +185,26 @@ mod tests {
                 [-f64::MAX, 0.0, 0.0],
             ] {
                 assert_numeric_preflight(&bm.add_vert(access, coordinate), "add_vert");
-                assert_eq!(bmesh_counts(&bm, access)?, initial_counts);
+                assert_eq!(
+                    bmesh_counts(&bm, access)?,
+                    initial_counts,
+                    "rejecting an invalid coordinate must leave the BMesh topology unchanged"
+                );
             }
 
             // The original vertex tokens still resolve, and the captured geometry remains
             // accepted by operators after every rejected coordinate.
             bm.add_edge(access, v0, v1)?;
             bm.translate(access, [0.0, 0.0, 0.0], &snapshot)?;
-            assert_eq!(bmesh_counts(&bm, access)?, (2, 1, 0));
+            assert_eq!(
+                bmesh_counts(&bm, access)?,
+                GeometryCounts {
+                    vertices: 2,
+                    edges: 1,
+                    faces: 0
+                },
+                "adding one edge after rejected coordinates must retain both vertices"
+            );
             bm.close(access)?;
             Ok(())
         })
@@ -263,7 +296,7 @@ mod tests {
         let session = BlenderSession::initialize()?;
         session.with_python(|access| -> BlResult<()> {
             let py = access.raw_python();
-            let mesh = new_mesh(py, "NumericPreflightQuad")?;
+            let mesh = try_new_mesh(py, "NumericPreflightQuad")?;
             let mut bm = BMesh::new(access)?;
             let v0 = bm.add_vert(access, [0.0, 0.0, 0.0])?;
             let v1 = bm.add_vert(access, [1.0, 0.0, 0.0])?;
@@ -350,7 +383,11 @@ mod tests {
             );
 
             bm.to_mesh(access, &mesh)?;
-            assert_eq!(mesh_coords(&mesh, py)?, before);
+            assert_eq!(
+                mesh_coords(&mesh, py)?,
+                before,
+                "every rejected operator must leave the written vertex coordinates unchanged"
+            );
 
             // The snapshots captured before every rejected operator remain valid for a real call.
             bm.translate(access, [-0.25, 0.0, 0.0], &verts)?;
@@ -450,7 +487,7 @@ mod tests {
         let session = BlenderSession::initialize()?;
         session.with_python(|access| -> BlResult<()> {
             let py = access.raw_python();
-            let mesh = new_mesh(py, "SubdivideQuad")?;
+            let mesh = try_new_mesh(py, "SubdivideQuad")?;
             let mut bm = BMesh::new(access)?;
             let v0 = bm.add_vert(access, [0.0, 0.0, 0.0])?;
             let v1 = bm.add_vert(access, [1.0, 0.0, 0.0])?;
@@ -465,10 +502,26 @@ mod tests {
                 (5, 12, 4),
                 "one cut across a quad returns its four edge points, center, edges, and faces"
             );
-            assert_eq!(bmesh_counts(&bm, access)?, (9, 12, 4));
+            assert_eq!(
+                bmesh_counts(&bm, access)?,
+                GeometryCounts {
+                    vertices: 9,
+                    edges: 12,
+                    faces: 4
+                },
+                "subdividing the quad must update the BMesh to a four-face grid"
+            );
 
             bm.to_mesh(access, &mesh)?;
-            assert_eq!(mesh_counts(&mesh, py)?, (9, 12, 4));
+            assert_eq!(
+                mesh_counts(&mesh, py)?,
+                GeometryCounts {
+                    vertices: 9,
+                    edges: 12,
+                    faces: 4
+                },
+                "writing the subdivided quad must preserve its grid topology"
+            );
             assert_eq!(mesh_face_sizes(&mesh, py)?, vec![4; 4]);
             bm.close(access)?;
             Ok(())
@@ -481,7 +534,7 @@ mod tests {
         let session = BlenderSession::initialize()?;
         session.with_python(|access| -> BlResult<()> {
             let py = access.raw_python();
-            let mesh = new_mesh(py, "InsetQuad")?;
+            let mesh = try_new_mesh(py, "InsetQuad")?;
             let mut bm = BMesh::new(access)?;
             let v0 = bm.add_vert(access, [0.0, 0.0, 0.0])?;
             let v1 = bm.add_vert(access, [1.0, 0.0, 0.0])?;
@@ -494,14 +547,38 @@ mod tests {
             // the inset input as exactly one face.
             let base = bm.all_faces(access)?;
             let extruded = bm.extrude_faces(access, &base)?;
-            assert_eq!(extruded.counts(), (4, 4, 1));
+            assert_eq!(
+                extruded.counts(),
+                (4, 4, 1),
+                "extruding one quad must return its top face and boundary geometry"
+            );
             let top = extruded.faces(access);
             let inset = bm.inset_faces(access, &top, 0.2, 0.0)?;
-            assert_eq!(inset.counts(), (0, 0, 4));
-            assert_eq!(bmesh_counts(&bm, access)?, (12, 20, 10));
+            assert_eq!(
+                inset.counts(),
+                (0, 0, 4),
+                "insetting the extruded top must return its four inset faces"
+            );
+            assert_eq!(
+                bmesh_counts(&bm, access)?,
+                GeometryCounts {
+                    vertices: 12,
+                    edges: 20,
+                    faces: 10
+                },
+                "insetting the top face must retain the extruded shell and add four faces"
+            );
 
             bm.to_mesh(access, &mesh)?;
-            assert_eq!(mesh_counts(&mesh, py)?, (12, 20, 10));
+            assert_eq!(
+                mesh_counts(&mesh, py)?,
+                GeometryCounts {
+                    vertices: 12,
+                    edges: 20,
+                    faces: 10
+                },
+                "writing the inset shell must preserve its BMesh topology"
+            );
             assert_eq!(mesh_face_sizes(&mesh, py)?, vec![4; 10]);
             bm.close(access)?;
             Ok(())
@@ -514,7 +591,7 @@ mod tests {
         let session = BlenderSession::initialize()?;
         session.with_python(|access| -> BlResult<()> {
             let py = access.raw_python();
-            let mesh = new_mesh(py, "DeleteQuad")?;
+            let mesh = try_new_mesh(py, "DeleteQuad")?;
             let mut bm = BMesh::new(access)?;
             let v0 = bm.add_vert(access, [0.0, 0.0, 0.0])?;
             let v1 = bm.add_vert(access, [1.0, 0.0, 0.0])?;
@@ -524,10 +601,26 @@ mod tests {
 
             let faces = bm.all_faces(access)?;
             bm.delete(access, &faces, DeleteContext::FacesOnly)?;
-            assert_eq!(bmesh_counts(&bm, access)?, (4, 4, 0));
+            assert_eq!(
+                bmesh_counts(&bm, access)?,
+                GeometryCounts {
+                    vertices: 4,
+                    edges: 4,
+                    faces: 0
+                },
+                "deleting the face must preserve its four boundary vertices and edges"
+            );
 
             bm.to_mesh(access, &mesh)?;
-            assert_eq!(mesh_counts(&mesh, py)?, (4, 4, 0));
+            assert_eq!(
+                mesh_counts(&mesh, py)?,
+                GeometryCounts {
+                    vertices: 4,
+                    edges: 4,
+                    faces: 0
+                },
+                "writing the face-only deletion must preserve the boundary mesh"
+            );
             assert_eq!(mesh_face_sizes(&mesh, py)?, [] as [usize; 0]);
             bm.close(access)?;
             Ok(())
@@ -540,7 +633,7 @@ mod tests {
         let session = BlenderSession::initialize()?;
         session.with_python(|access| -> BlResult<()> {
             let py = access.raw_python();
-            let mesh = new_mesh(py, "DissolveFaces")?;
+            let mesh = try_new_mesh(py, "DissolveFaces")?;
             let mut bm = BMesh::new(access)?;
             let v0 = bm.add_vert(access, [0.0, 0.0, 0.0])?;
             let v1 = bm.add_vert(access, [1.0, 0.0, 0.0])?;
@@ -553,11 +646,31 @@ mod tests {
 
             let faces = bm.all_faces(access)?;
             let merged = bm.dissolve_faces(access, &faces, false)?;
-            assert_eq!(merged.counts(), (0, 0, 1));
-            assert_eq!(bmesh_counts(&bm, access)?, (6, 6, 1));
+            assert_eq!(
+                merged.counts(),
+                (0, 0, 1),
+                "dissolving adjacent quads must return their merged face"
+            );
+            assert_eq!(
+                bmesh_counts(&bm, access)?,
+                GeometryCounts {
+                    vertices: 6,
+                    edges: 6,
+                    faces: 1
+                },
+                "dissolving the shared edge must leave one six-sided BMesh face"
+            );
 
             bm.to_mesh(access, &mesh)?;
-            assert_eq!(mesh_counts(&mesh, py)?, (6, 6, 1));
+            assert_eq!(
+                mesh_counts(&mesh, py)?,
+                GeometryCounts {
+                    vertices: 6,
+                    edges: 6,
+                    faces: 1
+                },
+                "writing the dissolved quads must preserve the merged topology"
+            );
             assert_eq!(mesh_face_sizes(&mesh, py)?, vec![6]);
             bm.close(access)?;
             Ok(())
@@ -570,7 +683,7 @@ mod tests {
         let session = BlenderSession::initialize()?;
         session.with_python(|access| -> BlResult<()> {
             let py = access.raw_python();
-            let mesh = new_mesh(py, "DissolveEdges")?;
+            let mesh = try_new_mesh(py, "DissolveEdges")?;
             let mut bm = BMesh::new(access)?;
             let v0 = bm.add_vert(access, [0.0, 0.0, 0.0])?;
             let v1 = bm.add_vert(access, [1.0, 0.0, 0.0])?;
@@ -580,7 +693,15 @@ mod tests {
 
             let base_edges = bm.all_edges(access)?;
             bm.subdivide_edges(access, &base_edges, 1)?;
-            assert_eq!(bmesh_counts(&bm, access)?, (9, 12, 4));
+            assert_eq!(
+                bmesh_counts(&bm, access)?,
+                GeometryCounts {
+                    vertices: 9,
+                    edges: 12,
+                    faces: 4
+                },
+                "subdividing the quad boundary must create a four-face grid"
+            );
 
             let grid_edges = bm.all_edges(access)?;
             let dissolved = bm.dissolve_edges(access, &grid_edges, false, false)?;
@@ -588,10 +709,26 @@ mod tests {
                 dissolved.is_empty(),
                 "boundary-only result region should be empty"
             );
-            assert_eq!(bmesh_counts(&bm, access)?, (8, 8, 1));
+            assert_eq!(
+                bmesh_counts(&bm, access)?,
+                GeometryCounts {
+                    vertices: 8,
+                    edges: 8,
+                    faces: 1
+                },
+                "dissolving the grid interior must leave one eight-sided face"
+            );
 
             bm.to_mesh(access, &mesh)?;
-            assert_eq!(mesh_counts(&mesh, py)?, (8, 8, 1));
+            assert_eq!(
+                mesh_counts(&mesh, py)?,
+                GeometryCounts {
+                    vertices: 8,
+                    edges: 8,
+                    faces: 1
+                },
+                "writing the dissolved grid must preserve its boundary and face"
+            );
             assert_eq!(mesh_face_sizes(&mesh, py)?, vec![8]);
             bm.close(access)?;
             Ok(())
@@ -604,7 +741,7 @@ mod tests {
         let session = BlenderSession::initialize()?;
         session.with_python(|access| -> BlResult<()> {
             let py = access.raw_python();
-            let mesh = new_mesh(py, "DissolveVerts")?;
+            let mesh = try_new_mesh(py, "DissolveVerts")?;
             let mut bm = BMesh::new(access)?;
             let v0 = bm.add_vert(access, [0.0, 0.0, 0.0])?;
             let v1 = bm.add_vert(access, [1.0, 0.0, 0.0])?;
@@ -614,13 +751,37 @@ mod tests {
 
             let base = bm.all_faces(access)?;
             let extruded = bm.extrude_faces(access, &base)?;
-            assert_eq!(bmesh_counts(&bm, access)?, (8, 12, 6));
+            assert_eq!(
+                bmesh_counts(&bm, access)?,
+                GeometryCounts {
+                    vertices: 8,
+                    edges: 12,
+                    faces: 6
+                },
+                "extruding the base quad must create a closed six-face shell"
+            );
             let top_verts = extruded.verts(access);
             bm.dissolve_verts(access, &top_verts, false, false)?;
-            assert_eq!(bmesh_counts(&bm, access)?, (4, 4, 1));
+            assert_eq!(
+                bmesh_counts(&bm, access)?,
+                GeometryCounts {
+                    vertices: 4,
+                    edges: 4,
+                    faces: 1
+                },
+                "dissolving the extruded vertices must restore the base quad"
+            );
 
             bm.to_mesh(access, &mesh)?;
-            assert_eq!(mesh_counts(&mesh, py)?, (4, 4, 1));
+            assert_eq!(
+                mesh_counts(&mesh, py)?,
+                GeometryCounts {
+                    vertices: 4,
+                    edges: 4,
+                    faces: 1
+                },
+                "writing after dissolving the shell must preserve the base quad"
+            );
             assert_eq!(mesh_face_sizes(&mesh, py)?, vec![4]);
             bm.close(access)?;
             Ok(())
@@ -633,7 +794,7 @@ mod tests {
         let session = BlenderSession::initialize()?;
         session.with_python(|access| -> BlResult<()> {
             let py = access.raw_python();
-            let mesh = new_mesh(py, "ConnectVerts")?;
+            let mesh = try_new_mesh(py, "ConnectVerts")?;
             let mut bm = BMesh::new(access)?;
             let v0 = bm.add_vert(access, [0.0, 0.0, 0.0])?;
             let v1 = bm.add_vert(access, [1.0, 0.0, 0.0])?;
@@ -648,24 +809,62 @@ mod tests {
             let extruded = bm.extrude_faces(access, &base)?;
             let top_edges = extruded.edges(access);
             let subdivided = bm.subdivide_edges(access, &top_edges, 1)?;
-            assert_eq!(subdivided.counts(), (5, 12, 8));
-            assert_eq!(bmesh_counts(&bm, access)?, (13, 20, 9));
+            assert_eq!(
+                subdivided.counts(),
+                (5, 12, 8),
+                "subdividing the extruded top loop must return its center and edge points"
+            );
+            assert_eq!(
+                bmesh_counts(&bm, access)?,
+                GeometryCounts {
+                    vertices: 13,
+                    edges: 20,
+                    faces: 9
+                },
+                "subdividing the top loop must split its four side faces"
+            );
 
             let selected = subdivided.verts(access);
             let connected = bm.connect_verts(access, &selected)?;
             let (returned_verts, returned_edges, returned_faces) = connected.counts();
-            assert_eq!(returned_verts, 0);
+            assert_eq!(
+                returned_verts, 0,
+                "connecting selected vertices returns no new vertices"
+            );
             assert!(
                 returned_edges > 0,
                 "connect_verts should return created/result edges"
             );
-            assert_eq!(returned_faces, 0);
-            assert_eq!(bmesh_counts(&bm, access)?, (13, 24, 13));
+            assert_eq!(
+                returned_faces, 0,
+                "connect_verts returns created edges, not faces"
+            );
+            assert_eq!(
+                bmesh_counts(&bm, access)?,
+                GeometryCounts {
+                    vertices: 13,
+                    edges: 24,
+                    faces: 13
+                },
+                "connecting the top-loop vertices must split the surrounding faces"
+            );
 
             bm.to_mesh(access, &mesh)?;
-            assert_eq!(mesh_counts(&mesh, py)?, (13, 24, 13));
+            assert_eq!(
+                mesh_counts(&mesh, py)?,
+                GeometryCounts {
+                    vertices: 13,
+                    edges: 24,
+                    faces: 13
+                },
+                "writing the connected mesh must preserve all split faces"
+            );
             let face_sizes = mesh_face_sizes(&mesh, py)?;
-            assert_eq!(face_sizes.len(), 13);
+            assert_eq!(
+                face_sizes.len(),
+                13,
+                "connecting the top-loop vertices must produce thirteen mesh faces"
+            );
             assert!(
                 face_sizes.contains(&5),
                 "connecting the returned center/edge vertices should split at least one face"
@@ -681,7 +880,7 @@ mod tests {
         let session = BlenderSession::initialize()?;
         session.with_python(|access| -> BlResult<()> {
             let py = access.raw_python();
-            let mesh = new_mesh(py, "BridgeLoops")?;
+            let mesh = try_new_mesh(py, "BridgeLoops")?;
             let mut bm = BMesh::new(access)?;
             let lower = [
                 bm.add_vert(access, [0.0, 0.0, 0.0])?,
@@ -703,11 +902,31 @@ mod tests {
 
             let loops = bm.all_edges(access)?;
             let bridged = bm.bridge_loops(access, &loops)?;
-            assert_eq!(bridged.counts(), (0, 4, 4));
-            assert_eq!(bmesh_counts(&bm, access)?, (8, 12, 4));
+            assert_eq!(
+                bridged.counts(),
+                (0, 4, 4),
+                "bridging two four-edge loops must return four connecting faces"
+            );
+            assert_eq!(
+                bmesh_counts(&bm, access)?,
+                GeometryCounts {
+                    vertices: 8,
+                    edges: 12,
+                    faces: 4
+                },
+                "bridging the loops must create a four-face quad band"
+            );
 
             bm.to_mesh(access, &mesh)?;
-            assert_eq!(mesh_counts(&mesh, py)?, (8, 12, 4));
+            assert_eq!(
+                mesh_counts(&mesh, py)?,
+                GeometryCounts {
+                    vertices: 8,
+                    edges: 12,
+                    faces: 4
+                },
+                "writing the bridged loops must preserve the quad band"
+            );
             assert_eq!(mesh_face_sizes(&mesh, py)?, vec![4; 4]);
             bm.close(access)?;
             Ok(())

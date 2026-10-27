@@ -5,20 +5,14 @@
 //! [`SceneExt::ensure_world`](super::scene_ext::SceneExt::ensure_world). The Background node is
 //! located by kind (`ShaderNodeBackground`) via
 //! [`find_node_of`](crate::types::nodes::NodeTreeExt::find_node_of).
-use crate::types::{
-    nodes::{NodeExt, NodeTreeExt},
-    shading_transaction::{
-        ShaderInputWrite, TexturePlan, execute_shader_writes, install_texture,
-        validate_shader_inputs,
-    },
-};
-use crate::{error::BlError, result::Result, runtime::SessionAccess};
-use blr_sys::PyObjectBase;
+use crate::error::BlError;
+use crate::result::Result;
+use crate::runtime::SessionAccess;
+use crate::types::shading_transaction;
+use crate::types::shading_transaction::{ShaderInputWrite, TexturePlan};
 use blr_sys::bpy::types::{
-    Node, NodeSocketColor, NodeSocketColorMethods, NodeSocketFloat, NodeSocketFloatMethods,
-    ShaderNodeBackground, ShaderNodeTree, World, WorldMethods,
+    Node, NodeSocketColor, NodeSocketFloat, ShaderNodeBackground, ShaderNodeTree, World,
 };
-use pyo3::prelude::*;
 use std::path::Path;
 
 /// Ergonomic extension methods for the generated [`World`] newtype.
@@ -82,6 +76,9 @@ pub trait WorldExt: Sized {
 
 impl WorldExt for World {
     fn shader_node_tree(&self, access: SessionAccess<'_, '_>) -> Result<ShaderNodeTree> {
+        use blr_sys::PyObjectBase;
+        use blr_sys::bpy::types::WorldMethods;
+
         let py = access.checked_python()?;
         Ok(self
             .node_tree(py)?
@@ -97,7 +94,12 @@ impl WorldExt for World {
         color: [f64; 4],
         strength: f64,
     ) -> Result<()> {
-        validate_shader_inputs(&[color[0], color[1], color[2], color[3], strength])?;
+        use crate::types::nodes::{NodeExt, NodeTreeExt};
+        use blr_sys::bpy::types::{NodeSocketColorMethods, NodeSocketFloatMethods};
+
+        shading_transaction::validate_shader_inputs(&[
+            color[0], color[1], color[2], color[3], strength,
+        ])?;
         let py = access.checked_python()?;
         let background = self
             .shader_node_tree(access)?
@@ -107,7 +109,7 @@ impl WorldExt for World {
         let strength_socket = background.input_as::<NodeSocketFloat>(access, "Strength")?;
         let strength_previous = strength_socket.default_value(py)?;
 
-        execute_shader_writes(
+        shading_transaction::execute_shader_writes(
             "set world background",
             [
                 ShaderInputWrite::socket(
@@ -137,6 +139,10 @@ impl WorldExt for World {
         access: SessionAccess<'_, '_>,
         image_path: &Path,
     ) -> Result<()> {
+        use crate::types::nodes::NodeTreeExt;
+        use blr_sys::PyObjectBase;
+        use pyo3::prelude::PyAnyMethods;
+
         let py = access.checked_python()?;
         let tree = self.shader_node_tree(access)?;
         // The shared texture backend explicitly passes `check_existing=false`: image colorspace is
@@ -144,6 +150,12 @@ impl WorldExt for World {
         // role would let a later "Non-Color" assignment corrupt an earlier sRGB texture.
         let background = tree.find_node_of::<ShaderNodeBackground>(access)?;
         let target: Node = background.bind(py).extract()?;
-        install_texture(access, &tree, target, image_path, TexturePlan::Environment)
+        shading_transaction::install_texture(
+            access,
+            &tree,
+            target,
+            image_path,
+            TexturePlan::Environment,
+        )
     }
 }

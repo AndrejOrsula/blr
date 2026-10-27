@@ -1,4 +1,8 @@
 //! Typed glTF exporter options accepted by Blender's glTF 2.0 add-on.
+//!
+//! Parsing an unrecognized token with [`TryFrom<&str>`](core::convert::TryFrom) or
+//! [`FromStr`](core::str::FromStr) returns [`crate::BlError::ValueError`]. Python extraction
+//! returns `PyTypeError` for non-string values and `PyValueError` for unknown tokens.
 mod format {
     use crate::macros::string_enum;
 

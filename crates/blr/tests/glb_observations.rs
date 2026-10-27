@@ -1,6 +1,12 @@
 //! Native-process coverage for the observed GLB project workflow.
 
-use blr::{BlendProject, BlenderSession, gltf::GlbPreset, import::GltfImporter, pyo3::prelude::*};
+use blr::gltf::{GlbConversionStage, GlbPreset};
+use blr::import::GltfImporter;
+use blr::{BlError, BlendProject, BlenderSession};
+use pyo3::types::PyAnyMethods;
+use pyo3::{PyResult, Python};
+use std::ffi::CString;
+
 fn component(matrix: &[Vec<f64>], row: usize, column: usize) -> f64 {
     matrix[row][column]
 }
@@ -60,19 +66,28 @@ bpy.context.scene.unit_settings.scale_length = 0.01
             .expect("observed GLB export");
         assert_eq!(exported.selected_candidates.len(), 1);
         assert_eq!(exported.selected_candidates[0].name, "E09Triangle");
-        assert!((exported.scene_unit_scale - 0.01).abs() < 1e-6);
+        assert!(
+            (exported.scene_unit_scale - 0.01).abs() < 1e-6,
+            "observed export should preserve the 0.01 scene scale; got {}",
+            exported.scene_unit_scale
+        );
         assert!(
             exported
                 .coordinate_policy
                 .contains("export ignores scene scale_length")
         );
-        assert_eq!(exported.output_file.as_ref().unwrap().version, 2);
+        let output_file = exported
+            .output_file
+            .as_ref()
+            .expect("observed export includes output file details");
+        assert_eq!(output_file.version, 2);
         assert_eq!(exported.output_path_exists, Some(true));
-        assert_eq!(exported.final_selection.as_ref().unwrap().len(), 1);
-        assert_eq!(
-            exported.final_selection.as_ref().unwrap()[0].name,
-            "E09Triangle"
-        );
+        let export_selection = exported
+            .final_selection
+            .as_ref()
+            .expect("observed export includes final selection");
+        assert_eq!(export_selection.len(), 1);
+        assert_eq!(export_selection[0].name, "E09Triangle");
         assert!(glb.is_file());
 
         let imported_project = BlendProject::empty(&session).expect("fresh import document");
@@ -93,30 +108,29 @@ bpy.context.collection.objects.link(sentinel)
         let imported = imported_project
             .import_glb_observed(&GltfImporter::default(), &glb)
             .expect("observed GLB import");
-        assert_eq!(imported.created_objects.as_ref().unwrap().len(), 1);
+        let created_objects = imported
+            .created_objects
+            .as_ref()
+            .expect("observed import includes created objects");
+        assert_eq!(created_objects.len(), 1);
         assert!(
-            imported
-                .created_objects
-                .as_ref()
-                .unwrap()
+            created_objects
                 .iter()
                 .all(|object| object.name != "E09PreImportSentinel")
         );
-        let triangle = imported
-            .created_objects
-            .as_ref()
-            .unwrap()
+        let triangle = created_objects
             .iter()
             .find(|object| object.name == "E09Triangle")
             .expect("import created the triangle object");
         assert_eq!(triangle.object_type, "MESH");
         assert_eq!(triangle.data_name.as_deref(), Some("E09TriangleMesh"));
-        assert_eq!(imported.final_selection.as_ref().unwrap().len(), 1);
+        let import_selection = imported
+            .final_selection
+            .as_ref()
+            .expect("observed import includes final selection");
+        assert_eq!(import_selection.len(), 1);
         assert!(
-            imported
-                .final_selection
-                .as_ref()
-                .unwrap()
+            import_selection
                 .iter()
                 .any(|object| object.name == "E09Triangle")
         );
@@ -157,8 +171,14 @@ bpy.context.collection.objects.link(sentinel)
                     .iter()
                     .map(|coordinate| coordinate[1])
                     .fold(f32::NEG_INFINITY, f32::max);
-                assert!(min_x.abs() < 1e-5);
-                assert!((max_y - 1.0).abs() < 1e-5);
+                assert!(
+                    min_x.abs() < 1e-5,
+                    "imported triangle minimum x should remain near 0; got {min_x}"
+                );
+                assert!(
+                    (max_y - 1.0).abs() < 1e-5,
+                    "imported triangle maximum y should remain near 1; got {max_y}"
+                );
                 let uv = mesh
                     .getattr("uv_layers")?
                     .get_item(0)?
@@ -166,7 +186,10 @@ bpy.context.collection.objects.link(sentinel)
                     .get_item(1)?
                     .getattr("uv")?
                     .extract::<[f32; 2]>()?;
-                assert!((uv[0] - 1.0).abs() < 1e-5 && uv[1].abs() < 1e-5);
+                assert!(
+                    (uv[0] - 1.0).abs() < 1e-5 && uv[1].abs() < 1e-5,
+                    "imported UV should remain near (1, 0); got {uv:?}"
+                );
                 Ok(())
             })
             .expect("inspect imported UV and material data");
@@ -198,8 +221,8 @@ bpy.ops = types.SimpleNamespace(import_scene=types.SimpleNamespace(gltf=_blr_cre
             .expect_err("injected import failure after object creation");
         assert!(matches!(
             &failure.source,
-            blr::BlError::PartialMutation { source, .. }
-                if matches!(&**source, blr::BlError::PyError(_))
+            BlError::PartialMutation { source, .. }
+                if matches!(&**source, BlError::PyError(_))
         ));
         assert!(
             failure
@@ -266,7 +289,7 @@ obj.select_set(True)
 bpy.context.view_layer.objects.active = obj
 "
             );
-            let script = std::ffi::CString::new(script).expect("script has no NUL");
+            let script = CString::new(script).expect("script has no NUL");
             session
                 .with_python(|access| {
                     access.raw_python().run(&script, None, None)?;
@@ -291,7 +314,7 @@ bpy.context.view_layer.objects.active = obj
 
         let import_project = BlendProject::empty(&session).expect("fresh import document");
         let replacement_path = replacement.to_str().expect("temporary path is UTF-8");
-        let patch = std::ffi::CString::new(format!(
+        let patch = CString::new(format!(
             "import bpy, os, types
 _blr_original_ops = bpy.ops
 _blr_original_gltf = bpy.ops.import_scene.gltf
@@ -324,7 +347,7 @@ bpy.ops = types.SimpleNamespace(
             .expect("restore original import operator");
 
         let failure = imported.expect_err("a source replaced during dispatch must be reported");
-        assert_eq!(failure.stage, blr::gltf::GlbConversionStage::Observation);
+        assert_eq!(failure.stage, GlbConversionStage::Observation);
         assert!(
             failure
                 .source

@@ -8,9 +8,12 @@
 
 use blr_sys::PyObjectBase;
 use blr_sys::bpy::types::{Object, Object_rotation_mode};
-use pyo3::{intern, prelude::*, types::PyDict};
+use pyo3::intern;
+use pyo3::types::{PyAnyMethods, PyDict, PyDictMethods};
 
-use crate::{error::BlError, result::Result, runtime::SessionAccess};
+use crate::error::BlError;
+use crate::result::Result;
+use crate::runtime::SessionAccess;
 
 use super::{KeyframeTransformOutcome, ModeAwareKeyframeTransformOutcome};
 

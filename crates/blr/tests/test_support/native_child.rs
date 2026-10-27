@@ -66,7 +66,7 @@ fn parse_summary(line: &str) -> Option<(usize, usize, usize)> {
             continue;
         }
 
-        let value = first.parse().ok()?;
+        let value: usize = first.parse().ok()?;
         match (fields.next()?, fields.next()) {
             ("passed", None) if passed.replace(value).is_none() => {}
             ("failed", None) if failed.replace(value).is_none() => {}
@@ -80,13 +80,12 @@ fn parse_summary(line: &str) -> Option<(usize, usize, usize)> {
 
 #[cfg(test)]
 mod tests {
-    use super::{parse_summary, validate};
     use std::process::Command;
 
     #[test]
     fn parses_current_libtest_summary() {
         assert_eq!(
-            parse_summary(
+            super::parse_summary(
                 "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 4 filtered out; finished in 0.00s"
             ),
             Some((1, 0, 0))
@@ -96,7 +95,7 @@ mod tests {
     #[test]
     fn rejects_non_success_summary() {
         assert_eq!(
-            parse_summary(
+            super::parse_summary(
                 "test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4 filtered out"
             ),
             None
@@ -143,8 +142,10 @@ mod tests {
     #[test]
     fn requires_the_expected_test_and_one_success() {
         let output = "Blender startup chatter\ntest tests::wanted ...\nBlender nocapture noise\nok\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 4 filtered out; finished in 0.00s\n";
-        assert!(validate(true, "exit status: 0", output, "", "tests::wanted", "phase").is_ok());
-        assert!(validate(
+        assert!(
+            super::validate(true, "exit status: 0", output, "", "tests::wanted", "phase").is_ok()
+        );
+        assert!(super::validate(
             true,
             "exit status: 0",
             "running 0 tests\ntest result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 5 filtered out\n",
@@ -157,7 +158,7 @@ mod tests {
 
     #[test]
     fn rejects_failed_and_ignored_children_with_diagnostics() {
-        let failed = validate(
+        let failed = super::validate(
             false,
             "exit status: 101",
             "test tests::wanted ... FAILED\ntest result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4 filtered out\n",
@@ -169,7 +170,7 @@ mod tests {
         assert!(failed.contains("exit status: 101"));
         assert!(failed.contains("child stderr detail"));
 
-        let ignored = validate(
+        let ignored = super::validate(
             true,
             "exit status: 0",
             "test tests::wanted ... ignored\ntest result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 4 filtered out\n",

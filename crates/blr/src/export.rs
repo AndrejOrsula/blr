@@ -1,25 +1,22 @@
 //! Utilities for exporting models and scenes.
 
-use crate::{
-    domain::{OperatorArguments, OperatorId, OperatorRequest},
-    enums::{
-        AlembicNgonMethod, AlembicQuadMethod, AxisEnum, DependencyGraphEvaluationMode,
-        DirectionXYZ, ExportPathMode, FbxApplyScaleMode, FbxArmatureNodeType, FbxBatchMode,
-        FbxMeshSmoothMode, FbxObjectType, GltfAnimationMode, GltfFormat, GltfImageFormat,
-        GltfLightingMode, GltfMaterialMode, GltfNegativeFrameMode, GltfUiTab, GltfVertexColorMode,
-        SceneEvaluationMode, UsdTextureExportMode, VertexColorMode,
-    },
-    error::BlError,
-    macros::{enum_wrap_inner_fn, into_builder, operator_config},
-    result::Result,
-    runtime::{BlenderOperatorExecutor, OperatorExecutor, SessionAccess, arguments_to_kwargs},
+use crate::domain::{OperatorArguments, OperatorId, OperatorRequest};
+use crate::enums::{
+    AlembicNgonMethod, AlembicQuadMethod, AxisEnum, DependencyGraphEvaluationMode, DirectionXYZ,
+    ExportPathMode, FbxApplyScaleMode, FbxArmatureNodeType, FbxBatchMode, FbxMeshSmoothMode,
+    FbxObjectType, GltfAnimationMode, GltfFormat, GltfImageFormat, GltfLightingMode,
+    GltfMaterialMode, GltfNegativeFrameMode, GltfUiTab, GltfVertexColorMode, SceneEvaluationMode,
+    UsdTextureExportMode, VertexColorMode,
 };
+use crate::error::BlError;
+use crate::macros::{enum_wrap_inner_fn, into_builder, operator_config};
+use crate::result::Result;
+use crate::runtime::{BlenderOperatorExecutor, OperatorExecutor, SessionAccess};
 use derive_builder::Builder;
-use pyo3::{prelude::*, types::PyDict};
-use std::{
-    fmt::Debug,
-    path::{Path, PathBuf},
-};
+use pyo3::prelude::{Bound, Python};
+use pyo3::types::PyDict;
+use std::collections::HashSet;
+use std::path::{Path, PathBuf};
 
 /// Common interface for all Blender export formats.
 ///
@@ -76,7 +73,7 @@ pub trait BlendExport: Sized {
     /// Python dictionary raises.
     fn to_kwargs_raw<'py>(&self, py: Python<'py>) -> Result<Bound<'py, PyDict>> {
         self.validate()?;
-        arguments_to_kwargs(py, &self.operator_arguments())
+        crate::runtime::arguments_to_kwargs(py, &self.operator_arguments())
     }
 
     /// Validates and normalizes `filepath`, returning its effective path and an inspectable,
@@ -665,7 +662,7 @@ pub struct FbxExporter {
     /// Bake the space transform into the FBX data.
     pub bake_space_transform: bool,
     /// Object types to export.
-    pub object_types: std::collections::HashSet<FbxObjectType>,
+    pub object_types: HashSet<FbxObjectType>,
     /// Apply mesh modifiers before export.
     pub use_mesh_modifiers: bool,
     /// Use render-level modifier settings.
@@ -752,7 +749,7 @@ impl Default for FbxExporter {
             apply_scale_options: FbxApplyScaleMode::None,
             use_space_transform: true,
             bake_space_transform: false,
-            object_types: std::collections::HashSet::from_iter([
+            object_types: HashSet::from_iter([
                 FbxObjectType::Armature,
                 FbxObjectType::Camera,
                 FbxObjectType::Empty,
@@ -1656,7 +1653,7 @@ mod tests {
             script: Script::AdapterError,
         };
         let (result, log) = with_capture(|| ScriptedExporter.export_with(&mut executor, &filepath));
-        result.expect_err("adapter failure must propagate");
+        drop(result.expect_err("adapter failure must propagate"));
         assert_eq!(log.spans.len(), 1, "the export span is still created");
         assert!(
             log.events.is_empty(),

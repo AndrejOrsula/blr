@@ -99,7 +99,10 @@ def expect_configure_invokes_helper(
     )
     if script.count(call) != 1:
         raise SystemExit(f"{name} does not invalidate the cache on reconfigure")
-    if not script.index(verifier) < script.index(call) < script.index("if cmake \\\n"):
+    cmake = re.search(r"(?m)^if (?:[A-Z_][A-Z0-9_]*=.* )?cmake \\\n", script)
+    if cmake is None:
+        raise SystemExit(f"{name} has no conditional cmake configure invocation")
+    if not script.index(verifier) < script.index(call) < cmake.start():
         raise SystemExit(
             f"{name}: cache invalidation must follow verification and precede cmake"
         )

@@ -3,8 +3,15 @@
 
 #[cfg(test)]
 mod tests {
-    use blr::prelude::*;
-    use pyo3::{intern, prelude::*};
+    use blr::error::BlError;
+    use blr::project::BlendProject;
+    use blr::runtime::BlenderSession;
+    use blr::types::{
+        Object, ObjectExt, ObjectPrimitivesExt, VertexGroupAssign, VertexGroupExt,
+        VertexGroupMethods,
+    };
+    use pyo3::exceptions::PyReferenceError;
+    use pyo3::{Python, intern};
 
     #[test]
     #[ignore = "requires a live bpy interpreter; run in the bpy container"]
@@ -116,6 +123,9 @@ mod tests {
         reason = "linear live-Blender scenario rejects a foreign handle in each group operation"
     )]
     fn foreign_vertex_group_handle_is_rejected_without_mutating_owner() {
+        use blr::prelude::PyObjectBase;
+        use pyo3::types::PyAnyMethods;
+
         Python::initialize();
         Python::attach(|py| {
             let session = BlenderSession::from_attached(py).expect("session");
@@ -244,7 +254,8 @@ mod tests {
                 .vertex_weight(access, 0)
                 .expect_err("a removed group must not look absent");
             assert!(
-                matches!(error, BlError::PyError(error) if error.is_instance_of::<pyo3::exceptions::PyReferenceError>(py))
+                matches!(&error, BlError::PyError(error) if error.is_instance_of::<PyReferenceError>(py)),
+                "removed group lookup should preserve Blender's reference error: {error:?}"
             );
         });
     }

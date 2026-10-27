@@ -1,14 +1,12 @@
 //! Static guard for the P0 safe/raw Blender-session boundary.
 
-use std::{
-    fs,
-    path::{Path, PathBuf},
-};
+use std::fs;
+use std::path::{Path, PathBuf};
 
+use syn::visit::{self, Visit};
 use syn::{
-    Attribute, Expr, ExprCall, ExprMethodCall, FnArg, ImplItem, ItemFn, ItemImpl, ItemMod,
+    Attribute, Expr, ExprCall, ExprMethodCall, FnArg, ImplItem, Item, ItemFn, ItemImpl, ItemMod,
     ItemTrait, Macro, Pat, ReturnType, Signature, Stmt, TraitItem, Type, TypePath, Visibility,
-    visit::{self, Visit},
 };
 
 #[derive(Default)]
@@ -55,6 +53,49 @@ fn is_test_only(attributes: &[Attribute]) -> bool {
         });
         test
     })
+}
+
+fn is_explicit_test_module_source(source_root: &Path, relative_file: &Path) -> bool {
+    let Some(module_name) = relative_file.file_stem().and_then(|stem| stem.to_str()) else {
+        return false;
+    };
+    let Some(parent) = relative_file.parent() else {
+        return false;
+    };
+
+    let declaration_sources = [
+        source_root.join(parent).with_extension("rs"),
+        source_root.join(parent).join("mod.rs"),
+    ];
+    let existing_sources: Vec<PathBuf> = declaration_sources
+        .into_iter()
+        .filter(|source| source.is_file())
+        .collect();
+    let [declaration_source] = existing_sources.as_slice() else {
+        return false;
+    };
+    let Ok(text) = fs::read_to_string(declaration_source) else {
+        return false;
+    };
+    let Ok(syntax) = syn::parse_file(&text) else {
+        return false;
+    };
+    let declarations: Vec<&ItemMod> = syntax
+        .items
+        .iter()
+        .filter_map(|item| match item {
+            Item::Mod(module) if module.ident == module_name => Some(module),
+            _ => None,
+        })
+        .collect();
+    let [module] = declarations.as_slice() else {
+        return false;
+    };
+    module.content.is_none()
+        && !module.attrs.iter().any(|attribute| {
+            attribute.path().is_ident("path") || attribute.path().is_ident("cfg_attr")
+        })
+        && is_test_only(&module.attrs)
 }
 
 impl<'ast> Visit<'ast> for RuntimePolicyCallFinder {
@@ -150,7 +191,7 @@ fn runtime_policy_call_allowed(relative_file: &Path, call: RuntimePolicyCall) ->
                 || matches!(
                     file.as_ref(),
                     "runtime/session.rs"
-                        | "bmesh/mod.rs"
+                        | "bmesh/owned.rs"
                         | "types/temp_override.rs"
                         | "types/objects/mesh_geometry.rs"
                 )
@@ -307,7 +348,7 @@ enum RawPythonAllowance {
 fn raw_python_scope_allowed(file: &Path, scope: &str) -> Option<RawPythonAllowance> {
     let file = file.to_string_lossy();
     match (file.as_ref(), scope) {
-        ("bmesh/mod.rs", "verts" | "edges" | "faces")
+        ("bmesh/owned.rs", "verts" | "edges" | "faces")
         | ("types/shading_transaction.rs", "clone_image" | "clone_node" | "target") => {
             Some(RawPythonAllowance::CloneRef { clone_calls: 1 })
         }
@@ -470,9 +511,81 @@ fn rust_sources(root: &Path) -> Vec<PathBuf> {
     output
 }
 
+fn assert_explicit_test_module_source_fixtures() {
+    let fixture = tempfile::tempdir().expect("module ownership fixture directory");
+    let fixture_root = fixture.path().join("src");
+    let relative_test_file = Path::new("types/nodes/items/tests.rs");
+    let parent_file = fixture_root.join("types/nodes/items.rs");
+    let directory_parent_file = fixture_root.join("types/nodes/items/mod.rs");
+    fs::create_dir_all(parent_file.parent().expect("parent source directory"))
+        .expect("create parent source directory");
+    fs::write(&parent_file, "#[cfg(test)] mod tests;\n")
+        .expect("write explicit test module declaration");
+    assert!(is_explicit_test_module_source(
+        &fixture_root,
+        relative_test_file,
+    ));
+    fs::write(
+        &parent_file,
+        "#[cfg(test)] mod tests;\n#[cfg(not(test))] mod tests;\n",
+    )
+    .expect("write mutually exclusive same-name module declarations");
+    assert!(
+        !is_explicit_test_module_source(&fixture_root, relative_test_file),
+        "a production declaration with the same module name must prevent test ownership",
+    );
+    fs::write(
+        &parent_file,
+        "#[cfg_attr(not(test), cfg(test))] mod tests;\n",
+    )
+    .expect("write cfg_attr test module declaration");
+    assert!(
+        !is_explicit_test_module_source(&fixture_root, relative_test_file),
+        "cfg_attr must not establish explicit test ownership",
+    );
+    fs::write(&parent_file, "mod tests;\n").expect("write ungated module declaration");
+    assert!(!is_explicit_test_module_source(
+        &fixture_root,
+        relative_test_file,
+    ));
+    fs::write(
+        &parent_file,
+        r#"#[cfg(test)] #[path = "redirected.rs"] mod tests;
+"#,
+    )
+    .expect("write redirected test module declaration");
+    assert!(!is_explicit_test_module_source(
+        &fixture_root,
+        relative_test_file,
+    ));
+    fs::create_dir_all(
+        directory_parent_file
+            .parent()
+            .expect("directory module source directory"),
+    )
+    .expect("create directory module source directory");
+    fs::write(&parent_file, "#[cfg(test)] mod tests;\n").expect("restore test module declaration");
+    fs::write(&directory_parent_file, "mod tests;\n")
+        .expect("write competing parent module source");
+    assert!(!is_explicit_test_module_source(
+        &fixture_root,
+        relative_test_file,
+    ));
+}
+
 #[test]
 fn public_hand_layer_has_no_implicit_raw_python_entry() {
     let source_root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    assert!(is_explicit_test_module_source(
+        &source_root,
+        Path::new("types/nodes/items/tests.rs"),
+    ));
+    assert!(!is_explicit_test_module_source(
+        &source_root,
+        Path::new("types/nodes/items/key.rs"),
+    ));
+
+    assert_explicit_test_module_source_fixtures();
     let mut violations = Vec::new();
 
     for source in rust_sources(&source_root) {
@@ -491,7 +604,9 @@ fn public_hand_layer_has_no_implicit_raw_python_entry() {
         violations.extend(visitor.violations);
 
         let mut call_finder = RuntimePolicyCallFinder::default();
-        call_finder.visit_file(&syntax);
+        if !is_explicit_test_module_source(&source_root, relative) {
+            call_finder.visit_file(&syntax);
+        }
         for call in call_finder.found {
             if !runtime_policy_call_allowed(relative, call) {
                 violations.push(format!(
@@ -557,7 +672,7 @@ fn raw_python_guard_scans_macro_bodies_and_accepts_only_exact_probe_or_clone_sco
         }
     ";
     assert_eq!(
-        raw_python_violations(Path::new("bmesh/mod.rs"), adjacent_binding_fixture),
+        raw_python_violations(Path::new("bmesh/owned.rs"), adjacent_binding_fixture),
         Vec::<String>::new()
     );
 
@@ -605,7 +720,7 @@ fn raw_python_guard_scans_macro_bodies_and_accepts_only_exact_probe_or_clone_sco
         }
     ";
     assert!(
-        !raw_python_violations(Path::new("bmesh/mod.rs"), separated_binding_fixture).is_empty(),
+        !raw_python_violations(Path::new("bmesh/owned.rs"), separated_binding_fixture).is_empty(),
         "a separated clone_ref use must not justify a raw_python binding"
     );
 
@@ -618,7 +733,7 @@ fn raw_python_guard_scans_macro_bodies_and_accepts_only_exact_probe_or_clone_sco
         }
     ";
     assert!(
-        !raw_python_violations(Path::new("bmesh/mod.rs"), mismatched_binding_fixture).is_empty(),
+        !raw_python_violations(Path::new("bmesh/owned.rs"), mismatched_binding_fixture).is_empty(),
         "a clone_ref use of another binding must not justify raw_python"
     );
 
@@ -650,7 +765,7 @@ fn retained_runtime_guard_rejects_terminal_invalidation() {
         .unwrap_or_else(|error| panic!("failed to read {}: {error}", session.display()));
     let syntax = syn::parse_file(&source).expect("session source must parse");
     let process_runtime = syntax.items.iter().find_map(|item| match item {
-        syn::Item::Struct(item) if item.ident == "ProcessRuntime" => Some(item),
+        Item::Struct(item) if item.ident == "ProcessRuntime" => Some(item),
         _ => None,
     });
     assert!(

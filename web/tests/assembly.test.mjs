@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
+import { constants as fsConstants } from 'node:fs';
 import { lstat, mkdtemp, mkdir, readFile, readlink, readdir, rm, rmdir, symlink, truncate, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -516,6 +517,41 @@ test('authoring library rejects oversized pins before open and oversized files b
     readPinnedAuthoringLibrary(filename, { size: 1, sha256: sha('x') }),
     /authoring library exceeds 16777216-byte limit/,
   );
+});
+
+test('authoring library rejects a FIFO without blocking', async (t) => {
+  if (!['linux', 'darwin', 'freebsd', 'openbsd', 'netbsd'].includes(os.platform())
+    || typeof fsConstants.O_NONBLOCK !== 'number' || fsConstants.O_NONBLOCK === 0) {
+    t.skip('requires a supported POSIX platform with O_NONBLOCK');
+    return;
+  }
+
+  const root = await mkdtemp(path.join(os.tmpdir(), 'blr-rlib-fifo-fixture-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const filename = path.join(root, 'libblr.rlib');
+  const fifo = spawnSync('mkfifo', [filename], { encoding: 'utf8', timeout: 1000 });
+  if (fifo.error?.code === 'ENOENT') {
+    t.skip('requires the POSIX mkfifo utility');
+    return;
+  }
+  assert.equal(fifo.error, undefined, fifo.error?.message);
+  assert.equal(fifo.status, 0, fifo.stderr);
+
+  const script = `
+    const { readPinnedAuthoringLibrary } = await import(${JSON.stringify(buildLib)});
+    try {
+      await readPinnedAuthoringLibrary(process.argv[1], { size: 1, sha256: '0'.repeat(64) });
+      process.exitCode = 2;
+    } catch (error) {
+      console.log(error.message);
+    }
+  `;
+  const result = spawnSync(process.execPath, ['--input-type=module', '-e', script, filename], {
+    encoding: 'utf8', timeout: 1000,
+  });
+  assert.equal(result.error, undefined, result.error?.message);
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /not a regular file/);
 });
 
 test('assembly rejects gallery records without a gallery input or output', async (t) => {

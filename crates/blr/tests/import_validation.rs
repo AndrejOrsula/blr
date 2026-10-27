@@ -1,23 +1,31 @@
-use blr::{
-    BlError,
-    domain::OperatorValue,
-    enums::{
-        AxisEnum, DirectionXYZ, GltfBoneHeuristic, GltfImportShading, GltfLightingMode,
-        PlyImportColors, UsdMaterialCollisionMode, UsdTextureCollisionMode, UsdTextureImportMode,
-        VertexColorMode,
-    },
-    import::{BlendImport, FbxImporter, GltfImporter, PlyImporter, UsdImporter},
-};
-use std::{fmt::Display, str::FromStr};
+use blr::BlError;
+use blr::domain::OperatorValue;
+use blr::enums::AxisEnum;
+use blr::enums::DirectionXYZ;
+use blr::enums::GltfBoneHeuristic;
+use blr::enums::GltfImportShading;
+use blr::enums::GltfLightingMode;
+use blr::enums::PlyImportColors;
+use blr::enums::UsdMaterialCollisionMode;
+use blr::enums::UsdTextureCollisionMode;
+use blr::enums::UsdTextureImportMode;
+use blr::enums::VertexColorMode;
+use blr::import::BlendImport;
+use blr::import::FbxImporter;
+use blr::import::GltfImporter;
+use blr::import::PlyImporter;
+use blr::import::UsdImporter;
+use std::path::Path;
+use std::path::PathBuf;
 
-fn asset_path() -> (tempfile::TempDir, std::path::PathBuf) {
+fn asset_path() -> (tempfile::TempDir, PathBuf) {
     let directory = tempfile::tempdir().expect("temporary directory must be created");
     let path = directory.path().join("scene");
     std::fs::write(&path, b"asset").expect("temporary asset must be written");
     (directory, path)
 }
 
-fn assert_request(importer: &impl BlendImport, path: &std::path::Path, module: &str, name: &str) {
+fn assert_request(importer: &impl BlendImport, path: &Path, module: &str, name: &str) {
     let request = importer
         .operator_request(path)
         .expect("valid importer options must produce a request");
@@ -39,14 +47,18 @@ fn assert_wire_token(importer: &impl BlendImport, field: &str, token: &str) {
 
 fn assert_tokens_parse<E>(options: &[(E, &str)])
 where
-    E: Copy + Display + FromStr + PartialEq + std::fmt::Debug,
+    E: Copy + std::fmt::Display + std::str::FromStr + PartialEq + std::fmt::Debug,
     E::Err: std::fmt::Debug,
 {
     for (option, token) in options {
         assert_eq!(option.to_string(), *token);
         assert_eq!(token.parse::<E>().expect("known Blender token"), *option);
     }
-    assert!("INVALID".parse::<E>().is_err());
+    assert!(
+        "INVALID".parse::<E>().is_err(),
+        "{} parser accepted an invalid Blender token",
+        std::any::type_name::<E>()
+    );
 }
 
 #[test]

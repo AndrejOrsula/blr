@@ -29,13 +29,24 @@ def rejected(action, expected: str) -> None:
         raise AssertionError(f"expected rejection containing {expected!r}")
 
 
-def write_fake_emcc(path: Path, stdout: str, exit_code: int = 0) -> None:
+def write_fake_emcc(
+    path: Path,
+    stdout: str,
+    exit_code: int = 0,
+    stderr: str = "cache sanity diagnostic\n",
+) -> None:
     path.write_text(
         f"#!{sys.executable}\n"
         "import json, os, sys\n"
         "if os.environ.get('BLR_FIXTURE_EMCC_ENV'):\n"
-        "    open(os.environ['BLR_FIXTURE_EMCC_ENV'], 'w').write(json.dumps({'EM_CONFIG': os.environ.get('EM_CONFIG')}))\n"
-        "sys.stderr.write('cache sanity diagnostic\\n')\n"
+        "    observed = {key: os.environ.get(key) for key in ('EM_CONFIG', 'EM_CACHE', 'EMCC_SKIP_SANITY_CHECK')}\n"
+        "    open(os.environ['BLR_FIXTURE_EMCC_ENV'], 'w').write(json.dumps(observed))\n"
+        "if os.environ.get('BLR_FIXTURE_EMCC_CACHE_WRITE'):\n"
+        "    cache = os.environ.get('EM_CACHE')\n"
+        "    if not cache or not os.path.isdir(cache):\n"
+        "        sys.exit(97)\n"
+        "    open(os.path.join(cache, 'fixture-write'), 'w').write('sanity cache write')\n"
+        f"sys.stderr.write({stderr!r})\n"
         f"sys.stdout.write({stdout!r})\n"
         f"sys.exit({exit_code})\n",
         encoding="utf-8",
@@ -46,6 +57,95 @@ def write_fake_emcc(path: Path, stdout: str, exit_code: int = 0) -> None:
 with tempfile.TemporaryDirectory(prefix="blr-runtime-verifier-fixture-") as temporary:
     base = Path(temporary)
 
+    closure_root = base / "closure-repo"
+    for relative in (
+        "Cargo.toml",
+        "README.md",
+        "crates/blr/Cargo.toml",
+        "crates/blr/build.rs",
+        "crates/blr_sys/Cargo.toml",
+        "crates/blr_sys/build.rs",
+        "crates/blr_sys/generated/blr.rs",
+        "web/bridge/Cargo.toml",
+        "web/bridge/Cargo.lock",
+        "web/bridge/build.rs",
+        "web/bridge/src/lib.rs",
+    ):
+        path = closure_root / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(f"fixture: {relative}\n", encoding="utf-8")
+    for relative in ("crates/blr/src", "crates/blr_sys/src"):
+        path = closure_root / relative / "fixture.rs"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("// fixture source\n", encoding="utf-8")
+    runtime_root = base / "runtime"
+    runtime_root.mkdir()
+    (runtime_root / "build-bridge-staticlib.sh").write_text(
+        "#!/bin/sh\n", encoding="utf-8"
+    )
+    rust_root = base / "rust"
+    rust_lock = rust_root / "lib/rustlib/src/rust/library/Cargo.lock"
+    rust_lock.parent.mkdir(parents=True)
+    rust_lock.write_text("fixture lock\n", encoding="utf-8")
+    original_repo_root = verifier.REPO_ROOT
+    original_script_dir = verifier.SCRIPT_DIR
+    verifier.REPO_ROOT = closure_root
+    verifier.SCRIPT_DIR = runtime_root
+    original_closure = verifier.production_source_closure_sha256()
+    receipt = {"inputs": verifier.bridge_staticlib_receipt_inputs(rust_root)}
+    (closure_root / "web/bridge/build.rs").write_text(
+        "// changed Cargo build input\n", encoding="utf-8"
+    )
+    if verifier.production_source_closure_sha256() == original_closure:
+        raise AssertionError("production source closure ignored web/bridge/build.rs")
+    rejected(
+        lambda: verifier.verify_bridge_staticlib_receipt_inputs(receipt, rust_root),
+        "bridge staticlib receipt source inputs mismatch",
+    )
+    verifier.REPO_ROOT = original_repo_root
+    verifier.SCRIPT_DIR = original_script_dir
+
+    # A tree's identity cannot depend on the order in which os.walk descends into siblings.
+    traversal_trees = []
+    for name, directory_order in (
+        ("walk-forward", ("alpha", "zeta")),
+        ("walk-reverse", ("zeta", "alpha")),
+    ):
+        tree = base / name
+        for directory in directory_order:
+            (tree / directory / "nested").mkdir(parents=True)
+            (tree / directory / "nested" / "payload").write_bytes(
+                f"same payload: {directory}\n".encode()
+            )
+        traversal_trees.append(tree)
+    real_walk = os.walk
+
+    def ordered_walk(root, *, followlinks=False, reverse=False):
+        for current, dirs, files in real_walk(
+            root, topdown=True, followlinks=followlinks
+        ):
+            dirs.sort(reverse=reverse)
+            files.sort()
+            yield current, dirs, files
+
+    traversal_hashes = []
+    try:
+        for tree, reverse in zip(traversal_trees, (False, True)):
+            verifier.os.walk = (
+                lambda root, followlinks=False, reverse=reverse: ordered_walk(
+                    root, followlinks=followlinks, reverse=reverse
+                )
+            )
+            traversal_hashes.append(verifier.tree_sha256(tree))
+    finally:
+        verifier.os.walk = real_walk
+    if traversal_hashes[0] != traversal_hashes[1]:
+        raise AssertionError(
+            "tree hash changed with valid os.walk sibling traversal order: "
+            f"{traversal_hashes[0]} != {traversal_hashes[1]}"
+        )
+    print(f"TREE_TRAVERSAL_HASHES {traversal_hashes[0]} {traversal_hashes[1]}")
+
     expected_emcc = (
         "emcc (Emscripten gcc/clang-like replacement + linker emulating GNU ld) "
         + PINS["emscripten"]["emcc_version"]
@@ -54,20 +154,63 @@ with tempfile.TemporaryDirectory(prefix="blr-runtime-verifier-fixture-") as temp
     selected_config = base / ".emscripten"
     selected_config.touch()
     observed_environment = base / "emcc-environment.json"
-    previous_config = os.environ.get("EM_CONFIG")
-    previous_observed = os.environ.get("BLR_FIXTURE_EMCC_ENV")
+    inherited_cache = base / "inherited-em-cache"
+    sdk_cache = base / "sdk-em-cache"
+    inherited_cache.mkdir()
+    sdk_cache.mkdir()
+    previous_emcc_environment = {
+        key: os.environ.get(key)
+        for key in (
+            "EM_CONFIG",
+            "EM_CACHE",
+            "EMCC_SKIP_SANITY_CHECK",
+            "BLR_FIXTURE_EMCC_ENV",
+            "BLR_FIXTURE_EMCC_CACHE_WRITE",
+        )
+    }
     write_fake_emcc(fake_emcc, expected_emcc + "\n")
     os.environ["BLR_FIXTURE_EMCC_ENV"] = str(observed_environment)
+    os.environ["BLR_FIXTURE_EMCC_CACHE_WRITE"] = "1"
     os.environ["EM_CONFIG"] = str(base / "wrong-config")
+    os.environ["EM_CACHE"] = str(inherited_cache)
+    os.environ["EMCC_SKIP_SANITY_CHECK"] = "1"
+    caller_emcc_environment = {
+        key: os.environ.get(key) for key in previous_emcc_environment
+    }
     verifier.require_emcc_version(
         fake_emcc, PINS["emscripten"]["emcc_version"], selected_config
     )
-    if json.loads(observed_environment.read_text(encoding="utf-8")) != {
-        "EM_CONFIG": str(selected_config)
-    }:
+    observed = json.loads(observed_environment.read_text(encoding="utf-8"))
+    if observed["EM_CONFIG"] != str(selected_config):
         raise AssertionError("emcc did not receive the selected EM_CONFIG")
-    if os.environ["EM_CONFIG"] != str(base / "wrong-config"):
-        raise AssertionError("require_emcc_version changed the caller's EM_CONFIG")
+    probe_cache = Path(observed["EM_CACHE"])
+    if probe_cache in (inherited_cache, sdk_cache) or not probe_cache.is_absolute():
+        raise AssertionError(f"emcc received a shared cache path: {probe_cache}")
+    if observed["EMCC_SKIP_SANITY_CHECK"] is not None:
+        raise AssertionError("emcc sanity checks were disabled for the version probe")
+    if probe_cache.exists():
+        raise AssertionError("temporary EM_CACHE survived a successful version probe")
+    if list(inherited_cache.iterdir()) or list(sdk_cache.iterdir()):
+        raise AssertionError("version probe wrote outside its temporary EM_CACHE")
+    if any(
+        os.environ.get(key) != value for key, value in caller_emcc_environment.items()
+    ):
+        raise AssertionError("version probe changed the caller environment")
+
+    def assert_probe_cache_removed() -> None:
+        observed_probe = json.loads(observed_environment.read_text(encoding="utf-8"))
+        if Path(observed_probe["EM_CACHE"]).exists():
+            raise AssertionError("temporary EM_CACHE survived a failed version probe")
+        if list(inherited_cache.iterdir()) or list(sdk_cache.iterdir()):
+            raise AssertionError(
+                "failed version probe wrote outside its temporary EM_CACHE"
+            )
+        if any(
+            os.environ.get(key) != value
+            for key, value in caller_emcc_environment.items()
+        ):
+            raise AssertionError("failed version probe changed the caller environment")
+
     write_fake_emcc(fake_emcc, "emcc (wrong version)\n")
     rejected(
         lambda: verifier.require_emcc_version(
@@ -75,6 +218,7 @@ with tempfile.TemporaryDirectory(prefix="blr-runtime-verifier-fixture-") as temp
         ),
         "Emscripten compiler version mismatch",
     )
+    assert_probe_cache_removed()
     write_fake_emcc(fake_emcc, "")
     rejected(
         lambda: verifier.require_emcc_version(
@@ -82,6 +226,7 @@ with tempfile.TemporaryDirectory(prefix="blr-runtime-verifier-fixture-") as temp
         ),
         "Emscripten compiler version mismatch",
     )
+    assert_probe_cache_removed()
     write_fake_emcc(fake_emcc, expected_emcc + "\n", exit_code=7)
     rejected(
         lambda: verifier.require_emcc_version(
@@ -89,14 +234,68 @@ with tempfile.TemporaryDirectory(prefix="blr-runtime-verifier-fixture-") as temp
         ),
         "command failed",
     )
-    if previous_config is None:
-        os.environ.pop("EM_CONFIG", None)
+    assert_probe_cache_removed()
+    sdk_temp_parent = base / "sdk-temp-parent"
+    sdk_temp_parent.mkdir()
+    previous_tmpdir = os.environ.get("TMPDIR")
+    previous_tempfile_dir = tempfile.tempdir
+    os.environ["TMPDIR"] = str(sdk_temp_parent)
+    tempfile.tempdir = None
+    rejected(
+        lambda: verifier.require_emcc_version(
+            fake_emcc, PINS["emscripten"]["emcc_version"], selected_config
+        ),
+        "temporary Emscripten cache parent resolves inside pinned SDK",
+    )
+    if list(sdk_temp_parent.iterdir()):
+        raise AssertionError(
+            "version probe created a temporary cache inside pinned SDK"
+        )
+    if previous_tmpdir is None:
+        os.environ.pop("TMPDIR", None)
     else:
-        os.environ["EM_CONFIG"] = previous_config
-    if previous_observed is None:
-        os.environ.pop("BLR_FIXTURE_EMCC_ENV", None)
-    else:
-        os.environ["BLR_FIXTURE_EMCC_ENV"] = previous_observed
+        os.environ["TMPDIR"] = previous_tmpdir
+    tempfile.tempdir = previous_tempfile_dir
+
+    llvm_commit = PINS["emscripten"]["llvm_commit"]
+    fake_llvm = base / "clang"
+    write_fake_emcc(
+        fake_llvm,
+        f"clang version 20.1.8git ({llvm_commit})\n",
+        stderr="warning: GCC installation path could not be detected\n",
+    )
+    verifier.require_llvm_tool_commit(fake_llvm, llvm_commit, "LLVM/clang")
+    write_fake_emcc(fake_llvm, "clang version 20.1.8git (wrong commit)\n")
+    rejected(
+        lambda: verifier.require_llvm_tool_commit(fake_llvm, llvm_commit, "LLVM/clang"),
+        f"expected {llvm_commit}",
+    )
+    write_fake_emcc(fake_llvm, "")
+    rejected(
+        lambda: verifier.require_llvm_tool_commit(fake_llvm, llvm_commit, "LLVM/clang"),
+        "<empty stdout>",
+    )
+    write_fake_emcc(
+        fake_llvm,
+        "",
+        stderr=f"warning: {llvm_commit}\n",
+    )
+    rejected(
+        lambda: verifier.require_llvm_tool_commit(fake_llvm, llvm_commit, "LLVM/clang"),
+        "<empty stdout>",
+    )
+    write_fake_emcc(
+        fake_llvm, f"clang version 20.1.8git ({llvm_commit})\n", exit_code=9
+    )
+    rejected(
+        lambda: verifier.require_llvm_tool_commit(fake_llvm, llvm_commit, "LLVM/clang"),
+        "command failed",
+    )
+    for key, value in previous_emcc_environment.items():
+        if value is None:
+            os.environ.pop(key, None)
+        else:
+            os.environ[key] = value
 
     assets = base / "bundle" / "root"
     assets.mkdir(parents=True)
@@ -411,5 +610,5 @@ with tempfile.TemporaryDirectory(prefix="blr-runtime-verifier-fixture-") as temp
     )
 
 print(
-    "RUNTIME_VERIFIER_FAKE_FIXTURES_OK tampered_asset manifest extra_asset wrong_toolchain mixed_archive receipt path_caps sdk_tree rust_toolchain_tree relocated_tree"
+    "RUNTIME_VERIFIER_FAKE_FIXTURES_OK bridge_build_receipt tree_traversal llvm_stdout_identity tampered_asset manifest extra_asset wrong_toolchain mixed_archive receipt path_caps sdk_tree rust_toolchain_tree relocated_tree"
 )

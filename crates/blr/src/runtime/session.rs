@@ -5,26 +5,24 @@
 //! local to the process: it never finalizes or resets Python, and a fresh runtime must be started in
 //! a fresh process. This is why live tests run one runtime per subprocess.
 
-use crate::{
-    error::BlError,
-    result::BlResult,
-    utils::{pyx::finish_with_cleanup, thread_safety},
-};
-use pyo3::{
-    exceptions::PyAttributeError,
-    prelude::*,
-    pyfunction,
-    types::{PyDict, PyTuple},
-    wrap_pyfunction,
-};
+use crate::error::BlError;
+use crate::result::BlResult;
+use crate::utils::python_helpers;
+use crate::utils::thread_safety;
+#[cfg(test)]
+use pyo3::PyErr;
+use pyo3::exceptions::PyAttributeError;
+use pyo3::prelude::{Bound, PyAny, PyModule, Python};
+use pyo3::pyfunction;
+use pyo3::types::{PyAnyMethods, PyDict, PyDictMethods, PyTuple};
+use pyo3::wrap_pyfunction;
 use semver::Version;
-use std::{
-    any::Any,
-    panic::AssertUnwindSafe,
-    rc::Rc,
-    sync::{Arc, Mutex, OnceLock},
-    thread::ThreadId,
-};
+use std::any::Any;
+use std::panic::AssertUnwindSafe;
+use std::rc::Rc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
+use std::thread::ThreadId;
 
 fn log_compatibility_rejection(error: &BlError) {
     tracing::debug!(
@@ -119,22 +117,25 @@ struct HandlerIdentities {
 #[derive(Debug)]
 struct ProcessRuntime {
     owner_thread: ThreadId,
+    terminal: AtomicBool,
     lifecycle: Mutex<LifecycleState>,
     handlers: Mutex<Option<HandlerIdentities>>,
 }
 
 static PROCESS_RUNTIME: OnceLock<Arc<ProcessRuntime>> = OnceLock::new();
 
-fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
-    mutex
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
+/// Publishes process-terminal state without taking another lock or entering Python.
+pub(crate) fn mark_runtime_poisoned() {
+    if let Some(process) = PROCESS_RUNTIME.get() {
+        process.terminal.store(true, Ordering::Release);
+    }
 }
 
 impl ProcessRuntime {
     fn new(owner_thread: ThreadId) -> Self {
         Self {
             owner_thread,
+            terminal: AtomicBool::new(false),
             lifecycle: Mutex::new(LifecycleState {
                 state: SessionState::Initializing,
                 document: DocumentState::Invalidated,
@@ -149,6 +150,7 @@ impl ProcessRuntime {
     fn active_for_test(owner_thread: ThreadId) -> Self {
         Self {
             owner_thread,
+            terminal: AtomicBool::new(false),
             lifecycle: Mutex::new(LifecycleState {
                 state: SessionState::Active,
                 document: DocumentState::Ready {
@@ -162,38 +164,87 @@ impl ProcessRuntime {
         }
     }
 
+    fn mark_terminal(&self) {
+        self.terminal.store(true, Ordering::Release);
+    }
+
+    fn lock<'a, T>(&self, mutex: &'a Mutex<T>) -> Option<MutexGuard<'a, T>> {
+        match mutex.lock() {
+            Ok(guard) => Some(guard),
+            Err(poisoned) => {
+                self.mark_terminal();
+                drop(poisoned);
+                None
+            }
+        }
+    }
+
     fn lifecycle(&self) -> LifecycleState {
-        *lock(&self.lifecycle)
+        self.lock(&self.lifecycle).map_or(
+            LifecycleState {
+                state: SessionState::Invalidated,
+                document: DocumentState::Invalidated,
+                next_epoch: 0,
+                project_callback_phase: None,
+            },
+            |lifecycle| *lifecycle,
+        )
     }
 
     fn state(&self) -> SessionState {
-        self.lifecycle().state
+        if self.is_terminal() {
+            SessionState::Invalidated
+        } else {
+            self.lifecycle().state
+        }
+    }
+
+    fn is_terminal(&self) -> bool {
+        self.terminal.load(Ordering::Acquire)
     }
 
     /// Checks the process owner and active lifecycle without touching Python.
     fn ensure_live(&self) -> BlResult<()> {
         thread_safety::ensure_current_thread(self.owner_thread)?;
+        if self.is_terminal() {
+            return Err(invalidated_runtime());
+        }
         if self.state() != SessionState::Active {
             return Err(invalidated_runtime());
         }
+        self.ensure_not_terminal()
+    }
+
+    fn handler_identities(&self) -> BlResult<Option<HandlerIdentities>> {
+        if self.is_terminal() {
+            return Err(invalidated_runtime());
+        }
+        self.lock(&self.handlers)
+            .map(|handlers| *handlers)
+            .ok_or_else(invalidated_runtime)
+    }
+
+    fn set_handler_identities(&self, handlers: HandlerIdentities) -> BlResult<()> {
+        if self.is_terminal() {
+            return Err(invalidated_runtime());
+        }
+        *self.lock(&self.handlers).ok_or_else(invalidated_runtime)? = Some(handlers);
         Ok(())
     }
 
-    fn handler_identities(&self) -> Option<HandlerIdentities> {
-        *lock(&self.handlers)
-    }
-
-    fn set_handler_identities(&self, handlers: HandlerIdentities) {
-        *lock(&self.handlers) = Some(handlers);
-    }
-
     fn document(&self) -> DocumentState {
-        self.lifecycle().document
+        if self.is_terminal() {
+            DocumentState::Invalidated
+        } else {
+            self.lifecycle().document
+        }
     }
 
     #[cfg(test)]
     fn set_next_epoch_for_test(&self, next_epoch: u64) {
-        lock(&self.lifecycle).next_epoch = next_epoch;
+        if let Some(mut lifecycle) = self.lock(&self.lifecycle) {
+            lifecycle.next_epoch = next_epoch;
+        }
     }
 
     fn allocate_epoch(lifecycle: &mut LifecycleState) -> BlResult<u64> {
@@ -210,16 +261,21 @@ impl ProcessRuntime {
         lifecycle.project_callback_phase = None;
     }
 
-    fn invalidate_document(&self) {
+    fn invalidate_document(&self) -> BlResult<()> {
         {
-            let mut lifecycle = lock(&self.lifecycle);
+            let Some(mut lifecycle) = self.lock(&self.lifecycle) else {
+                return Err(invalidated_runtime());
+            };
             Self::invalidate_document_locked(&mut lifecycle);
         }
-        self.clear_document_caches_or_terminate();
+        self.clear_document_caches_safely().map(|_| ())
     }
 
     fn terminally_invalidate(&self) -> bool {
-        let mut lifecycle = lock(&self.lifecycle);
+        self.mark_terminal();
+        let Some(mut lifecycle) = self.lock(&self.lifecycle) else {
+            return false;
+        };
         let was_valid = lifecycle.state != SessionState::Invalidated;
         lifecycle.state = SessionState::Invalidated;
         lifecycle.document = DocumentState::Invalidated;
@@ -232,8 +288,9 @@ impl ProcessRuntime {
     /// This method is also used by native callbacks, so diagnostics and cache cleanup are
     /// contained against panics. A callback must never unwind through the Python FFI boundary.
     fn invalidate(&self) {
+        self.mark_terminal();
         let was_valid = self.terminally_invalidate();
-        self.clear_document_caches_or_terminate();
+        let _ = self.clear_document_caches_safely();
 
         if was_valid {
             let _ = std::panic::catch_unwind(AssertUnwindSafe(|| {
@@ -243,7 +300,9 @@ impl ProcessRuntime {
     }
 
     fn callback_on_owner(&self) -> bool {
-        if std::thread::current().id() == self.owner_thread {
+        if self.is_terminal() {
+            false
+        } else if std::thread::current().id() == self.owner_thread {
             true
         } else {
             // Foreign-thread callback invocation is a raw-boundary violation. Keep the failure
@@ -254,7 +313,15 @@ impl ProcessRuntime {
     }
 
     fn activate(&self) -> BlResult<()> {
-        let mut lifecycle = lock(&self.lifecycle);
+        if self.is_terminal() {
+            return Err(invalidated_runtime());
+        }
+        let Some(mut lifecycle) = self.lock(&self.lifecycle) else {
+            return Err(invalidated_runtime());
+        };
+        if self.is_terminal() {
+            return Err(invalidated_runtime());
+        }
         if lifecycle.state != SessionState::Initializing {
             return Err(invalidated_runtime());
         }
@@ -274,7 +341,9 @@ impl ProcessRuntime {
         }
 
         let should_clear = {
-            let mut lifecycle = lock(&self.lifecycle);
+            let Some(mut lifecycle) = self.lock(&self.lifecycle) else {
+                return;
+            };
             if lifecycle.state != SessionState::Active {
                 false
             } else if lifecycle.project_callback_phase.is_some() {
@@ -295,11 +364,7 @@ impl ProcessRuntime {
             }
         };
         if should_clear {
-            // Blender may have changed native context state before the persistent callback ran.
-            // An external load therefore cannot certify a fresh safe runtime while an override was
-            // live; the clear keeps the process terminally invalidated instead of allowing a later
-            // load_post to make the raw document look safe again.
-            self.clear_document_caches_or_terminate();
+            let _ = self.clear_document_caches_safely();
         }
     }
 
@@ -309,7 +374,9 @@ impl ProcessRuntime {
         }
 
         let needs_cache_clear = {
-            let mut lifecycle = lock(&self.lifecycle);
+            let Some(mut lifecycle) = self.lock(&self.lifecycle) else {
+                return;
+            };
             if lifecycle.state != SessionState::Active {
                 return;
             }
@@ -338,14 +405,16 @@ impl ProcessRuntime {
             }
         };
         if needs_cache_clear {
-            self.clear_document_caches_or_terminate();
+            let _ = self.clear_document_caches_safely();
         }
     }
 
     fn load_post_fail(&self) {
         if self.callback_on_owner() {
             let project_transition = {
-                let mut lifecycle = lock(&self.lifecycle);
+                let Some(mut lifecycle) = self.lock(&self.lifecycle) else {
+                    return;
+                };
                 if lifecycle.state == SessionState::Active
                     && lifecycle.project_callback_phase.is_some()
                 {
@@ -357,21 +426,22 @@ impl ProcessRuntime {
                 }
             };
             if project_transition {
-                self.clear_document_caches_or_terminate();
+                let _ = self.clear_document_caches_safely();
             } else {
-                self.invalidate_document();
+                let _ = self.invalidate_document();
             }
         }
     }
 
     fn begin_project_transition(&self) -> BlResult<()> {
+        self.ensure_not_terminal()?;
         if crate::types::temp_override::has_active_overrides() {
             return Err(BlError::ValueError(
                 "document transitions require all temporary context overrides to be closed"
                     .to_owned(),
             ));
         }
-        let mut lifecycle = lock(&self.lifecycle);
+        let mut lifecycle = self.lock(&self.lifecycle).ok_or_else(invalidated_runtime)?;
         if lifecycle.state != SessionState::Active {
             return Err(invalidated_runtime());
         }
@@ -381,13 +451,22 @@ impl ProcessRuntime {
         lifecycle.document = DocumentState::Transitioning(TransitionOrigin::Project);
         lifecycle.project_callback_phase = Some(ProjectCallbackPhase::AwaitingPre);
         drop(lifecycle);
-        self.clear_document_caches_or_terminate();
+        self.clear_document_caches_safely()?;
         Ok(())
     }
 
     fn finish_project_transition(&self, success: bool) -> BlResult<()> {
+        self.finish_project_transition_with_cleanup(success, || self.clear_document_caches_safely())
+    }
+
+    fn finish_project_transition_with_cleanup(
+        &self,
+        success: bool,
+        clear_caches: impl FnOnce() -> BlResult<bool>,
+    ) -> BlResult<()> {
+        self.ensure_not_terminal()?;
         let failure = {
-            let mut lifecycle = lock(&self.lifecycle);
+            let mut lifecycle = self.lock(&self.lifecycle).ok_or_else(invalidated_runtime)?;
             if lifecycle.state != SessionState::Active {
                 return Err(invalidated_runtime());
             }
@@ -404,8 +483,7 @@ impl ProcessRuntime {
                     Err(error) => {
                         Self::invalidate_document_locked(&mut lifecycle);
                         drop(lifecycle);
-                        self.clear_document_caches_or_terminate();
-                        return Err(error);
+                        return finish_transition_with_cleanup(Some(error), clear_caches());
                     }
                 };
                 lifecycle.document = DocumentState::Ready {
@@ -431,12 +509,12 @@ impl ProcessRuntime {
                 Some(error)
             }
         };
-        self.clear_document_caches_or_terminate();
-        failure.map_or(Ok(()), Err)
+        finish_transition_with_cleanup(failure, clear_caches())
     }
 
     fn claim_document(&self, expected: DocumentState) -> BlResult<u64> {
-        let mut lifecycle = lock(&self.lifecycle);
+        self.ensure_not_terminal()?;
+        let mut lifecycle = self.lock(&self.lifecycle).ok_or_else(invalidated_runtime)?;
         if lifecycle.state != SessionState::Active {
             return Err(invalidated_runtime());
         }
@@ -467,25 +545,38 @@ impl ProcessRuntime {
         }
     }
 
-    /// Clears every document-owned cache, terminally invalidating the runtime when an override
-    /// was live: clearing then cannot certify the document, because Blender may have changed
-    /// native context state under it.
-    ///
-    /// This is the one clear-then-terminate transition every document boundary uses. Poisoning
-    /// happens before releasing any Python context manager, whose destructor can execute arbitrary
-    /// Python and reenter safe APIs while the registry borrow is released, and again after the
-    /// clear when it found an override the first check did not.
-    fn clear_document_caches_or_terminate(&self) {
+    fn ensure_not_terminal(&self) -> BlResult<()> {
+        if self.is_terminal() {
+            Err(invalidated_runtime())
+        } else {
+            Ok(())
+        }
+    }
+
+    fn clear_document_caches_safely(&self) -> BlResult<bool> {
+        // Poison before releasing any Python context managers. Their destructors can execute
+        // arbitrary Python and reenter safe APIs while the registry borrow is released.
+        // Terminal invalidation also happens after clearing when an override was registered during
+        // the clear, so no document boundary can make that state safe again.
         let mut had_overrides = crate::types::temp_override::has_active_overrides();
         if had_overrides {
             self.terminally_invalidate();
         }
-        let _ = std::panic::catch_unwind(AssertUnwindSafe(|| {
-            had_overrides |= clear_document_caches();
-        }));
+        match std::panic::catch_unwind(AssertUnwindSafe(clear_document_caches)) {
+            Ok(Ok(cleared_overrides)) => had_overrides |= cleared_overrides,
+            Ok(Err(error)) => {
+                self.mark_terminal();
+                return Err(error);
+            }
+            Err(_) => {
+                self.mark_terminal();
+                return Err(invalidated_runtime());
+            }
+        }
         if had_overrides {
             self.terminally_invalidate();
         }
+        Ok(had_overrides)
     }
 }
 
@@ -496,12 +587,45 @@ impl ProcessRuntime {
 // Object clearing includes mode snapshots followed by evaluated slots; nodes and physics follow.
 // The remaining caches contain Rust identities only. PROCESS_RUNTIME and unique ID counters are
 // process-owned and must not be registered here. Keep this fan-out explicit and test each lookup.
-fn clear_document_caches() -> bool {
+fn clear_document_caches() -> BlResult<bool> {
     let had_overrides = crate::types::temp_override::invalidate_all();
-    crate::types::objects::object::clear_mode_contexts();
-    crate::types::nodes::clear_document_cache();
-    crate::types::objects::physics::clear_document_cache();
-    had_overrides
+    let mut failure = None;
+    for result in [
+        crate::types::objects::object::clear_mode_contexts(),
+        crate::types::nodes::clear_document_cache(),
+        crate::types::objects::physics::clear_document_cache(),
+    ] {
+        if let Err(error) = result {
+            mark_runtime_poisoned();
+            retain_cache_clear_error(&mut failure, error);
+        }
+    }
+    failure.map_or(Ok(had_overrides), Err)
+}
+
+fn retain_cache_clear_error(failure: &mut Option<BlError>, error: BlError) {
+    *failure = Some(match failure.take() {
+        Some(primary) => BlError::PrimaryAndCleanup {
+            primary: Box::new(primary),
+            cleanup: Box::new(error),
+        },
+        None => error,
+    });
+}
+
+fn finish_transition_with_cleanup(
+    failure: Option<BlError>,
+    cleanup: BlResult<bool>,
+) -> BlResult<()> {
+    match (failure, cleanup) {
+        (Some(primary), Err(cleanup)) => Err(BlError::PrimaryAndCleanup {
+            primary: Box::new(primary),
+            cleanup: Box::new(cleanup),
+        }),
+        (Some(primary), Ok(_)) => Err(primary),
+        (None, Err(cleanup)) => Err(cleanup),
+        (None, Ok(_)) => Ok(()),
+    }
 }
 
 /// Reads the process-wide current document epoch without touching Python.
@@ -582,17 +706,43 @@ impl<'session> DocumentTransitionGuard<'session> {
         result
     }
 
-    pub(crate) fn fail(&mut self) {
+    pub(crate) fn fail(&mut self) -> BlResult<()> {
         if self.started {
-            self.session.fail_document_transition();
             self.started = false;
+            self.session.fail_document_transition()
+        } else {
+            Ok(())
+        }
+    }
+
+    pub(crate) fn fail_with_primary(&mut self, primary: BlError) -> BlError {
+        self.fail_with_primary_and_cleanup(primary, || self.session.fail_document_transition())
+    }
+
+    fn fail_with_primary_and_cleanup(
+        &mut self,
+        primary: BlError,
+        clear_document: impl FnOnce() -> BlResult<()>,
+    ) -> BlError {
+        let cleanup = if self.started {
+            self.started = false;
+            clear_document()
+        } else {
+            Ok(())
+        };
+        match cleanup {
+            Ok(()) => primary,
+            Err(cleanup) => BlError::PrimaryAndCleanup {
+                primary: Box::new(primary),
+                cleanup: Box::new(cleanup),
+            },
         }
     }
 }
 
 impl Drop for DocumentTransitionGuard<'_> {
     fn drop(&mut self) {
-        self.fail();
+        let _ = self.fail();
     }
 }
 
@@ -600,9 +750,8 @@ impl SessionRuntime {
     fn claimed() -> BlResult<Self> {
         let owner_thread = thread_safety::claim_owner()?;
         tracing::debug!(owner_thread = ?owner_thread, "blender session owner claimed");
-        let process = PROCESS_RUNTIME
-            .get_or_init(|| Arc::new(ProcessRuntime::new(owner_thread)))
-            .clone();
+        let process =
+            Arc::clone(PROCESS_RUNTIME.get_or_init(|| Arc::new(ProcessRuntime::new(owner_thread))));
         Ok(Self { process })
     }
 
@@ -614,7 +763,7 @@ impl SessionRuntime {
         }
         if runtime.process.state() == SessionState::Active {
             let validation =
-                Python::try_attach(|py| verify_handlers(py, runtime.process.handler_identities()));
+                Python::try_attach(|py| verify_handlers(py, runtime.process.handler_identities()?));
             return match validation {
                 Some(Ok(())) if runtime.process.state() == SessionState::Active => Ok(runtime),
                 Some(Ok(())) => Err(invalidated_runtime()),
@@ -656,7 +805,7 @@ impl SessionRuntime {
         } else if runtime.process.state() == SessionState::Invalidated {
             return Err(invalidated_runtime());
         } else {
-            match verify_handlers(py, runtime.process.handler_identities()) {
+            match verify_handlers(py, runtime.process.handler_identities()?) {
                 Err(error) => {
                     runtime.invalidate();
                     return Err(error);
@@ -688,7 +837,7 @@ impl SessionRuntime {
                         return Err(error);
                     }
                 };
-                self.process.set_handler_identities(handlers);
+                self.process.set_handler_identities(handlers)?;
                 if let Err(error) = self.process.activate() {
                     self.invalidate();
                     return Err(error);
@@ -708,6 +857,7 @@ impl SessionRuntime {
 
     fn entry_state(&self, project_transition: bool) -> BlResult<LifecycleState> {
         thread_safety::ensure_current_thread(self.process.owner_thread)?;
+        self.process.ensure_not_terminal()?;
         let lifecycle = self.process.lifecycle();
         if lifecycle.state != SessionState::Active {
             return Err(invalidated_runtime());
@@ -735,6 +885,7 @@ impl SessionRuntime {
     }
 
     fn validate_python_state(&self, entry: PythonEntry, exit: bool) -> BlResult<()> {
+        self.process.ensure_not_terminal()?;
         let lifecycle = self.process.lifecycle();
         if lifecycle.state != SessionState::Active {
             return Err(invalidated_runtime());
@@ -775,7 +926,11 @@ impl SessionRuntime {
     ) -> BlResult<SessionAccess<'session, 'py>> {
         let entry = PythonEntry::Stable(self.entry_state(false)?.document);
         self.validate_python_state(entry, false)?;
-        if let Err(error) = verify_handlers(py, self.process.handler_identities()) {
+        if let Err(error) = self
+            .process
+            .handler_identities()
+            .and_then(|handlers| verify_handlers(py, handlers))
+        {
             self.invalidate();
             return Err(error);
         }
@@ -823,7 +978,11 @@ impl SessionRuntime {
         // repeated after attachment because a raw foreign callback may race this boundary.
         Python::try_attach(|py| {
             self.validate_python_state(entry, false)?;
-            if let Err(error) = verify_handlers(py, self.process.handler_identities()) {
+            if let Err(error) = self
+                .process
+                .handler_identities()
+                .and_then(|handlers| verify_handlers(py, handlers))
+            {
                 self.invalidate();
                 return Err(error);
             }
@@ -845,7 +1004,11 @@ impl SessionRuntime {
                 .ensure_live()
                 .and_then(|()| self.validate_python_state(entry, true))
                 .and_then(|()| {
-                    match verify_handlers(py, self.process.handler_identities()) {
+                    match self
+                        .process
+                        .handler_identities()
+                        .and_then(|handlers| verify_handlers(py, handlers))
+                    {
                         Err(error) => {
                             // Handler mutation is a process-terminal raw escape. Document changes
                             // remain a recoverable stale-document outcome and must not poison the
@@ -856,7 +1019,7 @@ impl SessionRuntime {
                         Ok(()) => self.validate_python_state(entry, true),
                     }
                 });
-            finish_with_cleanup(body, integrity)
+            python_helpers::finish_with_cleanup(body, integrity)
         })
         .unwrap_or_else(|| {
             tracing::debug!("blender session python attachment failed");
@@ -918,8 +1081,8 @@ impl SessionRuntime {
         self.process.finish_project_transition(success)
     }
 
-    fn fail_document_transition(&self) {
-        self.process.invalidate_document();
+    fn fail_document_transition(&self) -> BlResult<()> {
+        self.process.invalidate_document()
     }
 
     fn current_document_epoch(&self) -> BlResult<u64> {
@@ -1531,8 +1694,8 @@ impl BlenderSession {
         self.runtime.finish_document_transition(success)
     }
 
-    pub(crate) fn fail_document_transition(&self) {
-        self.runtime.fail_document_transition();
+    pub(crate) fn fail_document_transition(&self) -> BlResult<()> {
+        self.runtime.fail_document_transition()
     }
 
     pub(crate) fn current_document_epoch(&self) -> BlResult<u64> {
@@ -1808,7 +1971,195 @@ fn panic_payload_message(payload: &(dyn Any + Send)) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::{cell::Cell, process::Command, thread};
+    use std::cell::Cell;
+    use std::process::Command;
+    use std::thread;
+
+    fn poison_mutex<T: Send>(mutex: &Mutex<T>) {
+        thread::scope(|scope| {
+            let worker = scope.spawn(|| {
+                let _guard = mutex.lock().expect("test mutex starts unpoisoned");
+                panic!("poison test mutex");
+            });
+            assert!(worker.join().is_err());
+        });
+    }
+
+    #[test]
+    fn poisoned_process_locks_terminalize_without_reactivation() {
+        let owner_thread = thread::current().id();
+
+        let lifecycle = ProcessRuntime::new(owner_thread);
+        poison_mutex(&lifecycle.lifecycle);
+        assert!(
+            !lifecycle.is_terminal(),
+            "poison is detected on lock access"
+        );
+        assert!(matches!(
+            lifecycle.ensure_live(),
+            Err(BlError::DependencyError(_))
+        ));
+        assert!(lifecycle.is_terminal());
+        assert_eq!(lifecycle.lifecycle().state, SessionState::Invalidated);
+        assert!(matches!(
+            lifecycle.activate(),
+            Err(BlError::DependencyError(_))
+        ));
+        assert!(lifecycle.is_terminal(), "terminal state must stay sticky");
+
+        let handlers = ProcessRuntime::new(owner_thread);
+        poison_mutex(&handlers.handlers);
+        assert!(!handlers.is_terminal(), "poison is detected on lock access");
+        assert!(matches!(
+            handlers.handler_identities(),
+            Err(BlError::DependencyError(_))
+        ));
+        assert!(handlers.is_terminal());
+        assert!(matches!(
+            handlers.ensure_live(),
+            Err(BlError::DependencyError(_))
+        ));
+        assert!(matches!(
+            handlers.activate(),
+            Err(BlError::DependencyError(_))
+        ));
+        assert!(handlers.is_terminal(), "terminal state must stay sticky");
+    }
+
+    #[test]
+    fn off_owner_error_precedes_terminal_state_in_both_entry_gates() {
+        let owner_thread = thread::current().id();
+        let process = Arc::new(ProcessRuntime::active_for_test(owner_thread));
+        process.mark_terminal();
+        let error = thread::spawn(move || process.ensure_live())
+            .join()
+            .expect("process liveness check must not panic")
+            .expect_err("off-owner access must be rejected");
+        assert!(matches!(error, BlError::ValueError(_)));
+
+        let runtime = SessionRuntime::active_for_test(owner_thread);
+        runtime.process.mark_terminal();
+        let error = thread::spawn(move || runtime.entry_state(false))
+            .join()
+            .expect("session entry check must not panic")
+            .expect_err("off-owner session entry must be rejected");
+        assert!(matches!(error, BlError::ValueError(_)));
+    }
+
+    #[test]
+    fn cache_clear_failures_retain_every_error_in_order() {
+        let mut failure = None;
+        retain_cache_clear_error(&mut failure, BlError::ValueError("first".into()));
+        retain_cache_clear_error(&mut failure, BlError::DependencyError("second".into()));
+        retain_cache_clear_error(
+            &mut failure,
+            BlError::StaleDocument {
+                expected_epoch: 3,
+                actual_epoch: Some(4),
+            },
+        );
+
+        let Some(BlError::PrimaryAndCleanup { primary, cleanup }) = failure else {
+            panic!("all cache clear errors must be retained");
+        };
+        assert!(matches!(
+            *primary,
+            BlError::PrimaryAndCleanup { primary, cleanup }
+                if matches!(*primary, BlError::ValueError(ref message) if message == "first")
+                    && matches!(*cleanup, BlError::DependencyError(ref message) if message == "second")
+        ));
+        assert!(matches!(
+            *cleanup,
+            BlError::StaleDocument {
+                expected_epoch: 3,
+                actual_epoch: Some(4),
+            }
+        ));
+    }
+
+    #[test]
+    fn transition_finish_preserves_callback_failure_with_cleanup_failure() {
+        let process = ProcessRuntime::active_for_test(thread::current().id());
+        process
+            .begin_project_transition()
+            .expect("begin transition");
+        process.load_pre();
+        process.load_pre();
+
+        let result = process.finish_project_transition_with_cleanup(true, || {
+            process.mark_terminal();
+            Err(BlError::DependencyError("cache cleanup failed".into()))
+        });
+        let Err(BlError::PrimaryAndCleanup { primary, cleanup }) = result else {
+            panic!("transition and cleanup errors must both be returned: {result:?}");
+        };
+        assert!(matches!(
+            *primary,
+            BlError::DependencyError(ref message)
+                if message.contains("callbacks were ambiguous")
+        ));
+        assert!(matches!(
+            *cleanup,
+            BlError::DependencyError(ref message) if message == "cache cleanup failed"
+        ));
+        assert_eq!(process.document(), DocumentState::Invalidated);
+        assert!(process.is_terminal());
+    }
+
+    #[test]
+    fn transition_epoch_overflow_preserves_cleanup_failure() {
+        let process = ProcessRuntime::active_for_test(thread::current().id());
+        process
+            .begin_project_transition()
+            .expect("begin transition");
+        process.load_pre();
+        process.load_post();
+        process.set_next_epoch_for_test(u64::MAX);
+
+        let result = process.finish_project_transition_with_cleanup(true, || {
+            process.mark_terminal();
+            Err(BlError::DependencyError("cache cleanup failed".into()))
+        });
+        let Err(BlError::PrimaryAndCleanup { primary, cleanup }) = result else {
+            panic!("epoch and cleanup errors must both be returned: {result:?}");
+        };
+        assert!(matches!(
+            *primary,
+            BlError::ValueError(ref message) if message.contains("epoch overflowed")
+        ));
+        assert!(matches!(
+            *cleanup,
+            BlError::DependencyError(ref message) if message == "cache cleanup failed"
+        ));
+        assert_eq!(process.document(), DocumentState::Invalidated);
+        assert!(process.is_terminal());
+    }
+
+    #[test]
+    fn explicit_transition_failure_preserves_operator_and_cleanup_errors() {
+        let session = active_test_session();
+        let mut transition = DocumentTransitionGuard::new(&session);
+        transition.started = true;
+
+        let error = transition.fail_with_primary_and_cleanup(
+            BlError::ValueError("operator failed".into()),
+            || {
+                session.runtime.process.mark_terminal();
+                Err(BlError::DependencyError("cache cleanup failed".into()))
+            },
+        );
+        assert!(matches!(
+            error,
+            BlError::PrimaryAndCleanup { primary, cleanup }
+                if matches!(*primary, BlError::ValueError(ref message) if message == "operator failed")
+                    && matches!(*cleanup, BlError::DependencyError(ref message) if message == "cache cleanup failed")
+        ));
+        assert!(!transition.started, "cleanup must remain at-most-once");
+        assert_eq!(session.runtime.process.state(), SessionState::Invalidated);
+        transition
+            .fail()
+            .expect("a second fail must not repeat cleanup");
+    }
 
     #[test]
     fn compatibility_rejection_trace_omits_path() {
@@ -1837,7 +2188,7 @@ mod tests {
         transition();
         mode();
         mesh();
-        nodes();
+        nodes().expect("node document cache probe must clear");
         physics();
     }
 
@@ -1860,7 +2211,9 @@ mod tests {
             },
             ProcessRuntime::load_pre,
             ProcessRuntime::load_post_fail,
-            ProcessRuntime::invalidate_document,
+            |process| {
+                let _ = process.invalidate_document();
+            },
             ProcessRuntime::invalidate,
         ];
         for transition in transitions {
@@ -1979,10 +2332,7 @@ mod tests {
             line.starts_with("test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured;")
         }));
         assert!(
-            std::panic::catch_unwind(|| {
-                crate::utils::test_child::assert_child_test_passed(&output, missing_test);
-            })
-            .is_err(),
+            crate::utils::test_child::validate_child_test_passed(&output, missing_test).is_err(),
             "zero-test child must fail the exact-child-result assertion"
         );
     }
@@ -2200,7 +2550,7 @@ mod tests {
         let session = active_test_session();
         let project = crate::project::BlendProject::from_session_epoch_for_test(&session, 1);
 
-        session.runtime.process.invalidate_document();
+        let _ = session.runtime.process.invalidate_document();
 
         assert!(matches!(
             project.save("stale.blend"),
@@ -2504,11 +2854,7 @@ mod tests {
     fn foreign_thread_load_callback_terminally_invalidates_without_unwinding() {
         let process = Arc::new(ProcessRuntime::active_for_test(thread::current().id()));
         let foreign = Arc::clone(&process);
-        let result = thread::spawn(move || {
-            std::panic::catch_unwind(AssertUnwindSafe(|| foreign.load_pre()))
-        })
-        .join()
-        .expect("foreign callback thread should join");
+        let result = thread::spawn(move || foreign.load_pre()).join();
 
         assert!(result.is_ok(), "foreign callback must not unwind");
         assert_eq!(process.state(), SessionState::Invalidated);

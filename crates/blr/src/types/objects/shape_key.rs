@@ -15,41 +15,45 @@
 //! use blr::prelude::*;
 //! use blr::Object;
 //!
-//! let session = BlenderSession::initialize().unwrap();
-//! let _blend = BlendProject::empty(&session).unwrap();
-//! session
-//!     .with_python(|access| {
-//!         let cube = Object::new_mesh_primitive_cube(
-//!             access,
-//!             1.0,
-//!             true,
-//!             [0.0; 3],
-//!             [0.0; 3],
-//!             [1.0; 3],
-//!         )?;
-//!         let _basis = cube.add_shape_key(access, "Basis", false)?;
-//!         let morph = cube.add_shape_key(access, "Morph", false)?;
-//!         let positions = morph.positions(access)?;
-//!         // Lift every vertex by one unit along Z.
-//!         let lifted: Vec<[f32; 3]> = positions
-//!             .iter()
-//!             .map(|p| [p[0], p[1], p[2] + 1.0])
-//!             .collect();
-//!         morph.set_positions(access, &lifted)?;
-//!         // `set_value` is an explicit generated-layer operation.
-//!         let py = access.raw_python();
-//!         morph.set_value(py, 1.0)?;
-//!         Ok(())
-//!     })
-//!     .unwrap();
+//! fn main() -> blr::BlResult<()> {
+//!     let session = BlenderSession::initialize()?;
+//!     let _blend = BlendProject::empty(&session)?;
+//!     session
+//!         .with_python(|access| {
+//!             let cube = Object::new_mesh_primitive_cube(
+//!                 access,
+//!                 1.0,
+//!                 true,
+//!                 [0.0; 3],
+//!                 [0.0; 3],
+//!                 [1.0; 3],
+//!             )?;
+//!             let _basis = cube.add_shape_key(access, "Basis", false)?;
+//!             let morph = cube.add_shape_key(access, "Morph", false)?;
+//!             let positions = morph.positions(access)?;
+//!             // Lift every vertex by one unit along Z.
+//!             let lifted: Vec<[f32; 3]> = positions
+//!                 .iter()
+//!                 .map(|p| [p[0], p[1], p[2] + 1.0])
+//!                 .collect();
+//!             morph.set_positions(access, &lifted)?;
+//!             // `set_value` is an explicit generated-layer operation.
+//!             let py = access.raw_python();
+//!             morph.set_value(py, 1.0)?;
+//!             Ok(())
+//!         })?;
+//!     Ok(())
+//! }
 //! ```
 use blr_sys::PyObjectBase;
 use blr_sys::bpy::types::ShapeKey;
-use pyo3::{intern, prelude::*};
+use pyo3::intern;
+use pyo3::types::PyAnyMethods;
 
+use crate::error::BlError;
+use crate::result::Result;
 use crate::runtime::SessionAccess;
-use crate::utils::pyx::{flatten, foreach_get_f32};
-use crate::{error::BlError, result::Result};
+use crate::utils::python_helpers;
 
 fn validate_positions(positions: &[[f32; 3]]) -> Result<()> {
     for (vertex, position) in positions.iter().enumerate() {
@@ -103,9 +107,9 @@ impl ShapeKeyExt for ShapeKey {
         let flat_len = n.checked_mul(3).ok_or_else(|| {
             BlError::ValueError("shape-key position value count overflows usize".to_owned())
         })?;
-        let flat = flatten(positions);
+        let flat = python_helpers::flatten(positions);
         debug_assert_eq!(flat.len(), flat_len);
-        let flat = crate::utils::pyx::native_f32_array(py, &flat)?;
+        let flat = python_helpers::native_f32_array(py, &flat)?;
         let result = crate::types::objects::mesh_geometry::fenced(|| {
             data.call_method1(intern!(py, "foreach_set"), ("co", flat))
         });
@@ -120,7 +124,7 @@ impl ShapeKeyExt for ShapeKey {
         let flat_len = n.checked_mul(3).ok_or_else(|| {
             BlError::ValueError("shape-key position value count overflows usize".to_owned())
         })?;
-        let flat = foreach_get_f32(&data, py, Some("co"), flat_len)?;
+        let flat = python_helpers::foreach_get_f32(&data, py, Some("co"), flat_len)?;
         Ok(flat.as_chunks::<3>().0.to_vec())
     }
 }

@@ -1,23 +1,30 @@
 //! Focused GLB presets and owned observations around Blender's existing glTF operators.
 
-use crate::{
-    domain::OperatorValue,
-    enums::{GltfAnimationMode, GltfFormat, GltfMaterialMode},
-    error::BlError,
-    export::{BlendExport, GltfExporter},
-    import::{BlendImport, GltfImporter},
-    result::Result,
-    runtime::{BlenderOperatorExecutor, SessionAccess},
-};
-use pyo3::prelude::*;
-use std::{
-    collections::hash_map::DefaultHasher,
-    fmt,
-    fs::{self, File},
-    hash::Hasher,
-    io::Read,
-    path::{Path, PathBuf},
-};
+use crate::domain::OperatorValue;
+use crate::enums::GltfAnimationMode;
+use crate::enums::GltfFormat;
+use crate::enums::GltfMaterialMode;
+use crate::error::BlError;
+use crate::export::BlendExport;
+use crate::export::GltfExporter;
+use crate::import::BlendImport;
+use crate::import::GltfImporter;
+use crate::result::Result;
+use crate::runtime::BlenderOperatorExecutor;
+use crate::runtime::SessionAccess;
+use pyo3::Bound;
+use pyo3::PyAny;
+use pyo3::Python;
+use pyo3::types::PyAnyMethods;
+use std::collections::HashSet;
+use std::collections::hash_map::DefaultHasher;
+use std::fmt;
+use std::fs;
+use std::fs::File;
+use std::hash::Hasher;
+use std::io::Read;
+use std::path::Path;
+use std::path::PathBuf;
 
 /// Reviewed configurations for common self-contained GLB workflows.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -183,6 +190,7 @@ pub enum GlbConversionStage {
 }
 
 /// Conversion error retaining its primary phase, Blender error and partial observations.
+#[must_use]
 #[derive(Debug)]
 pub struct GlbConversionError<R> {
     /// Stage of the primary failure. This does not certify retry safety.
@@ -631,7 +639,7 @@ struct ObjectIdentity {
 
 fn identity(object: &Bound<'_, PyAny>) -> Result<ObjectIdentity> {
     Ok(ObjectIdentity {
-        pointer: crate::utils::pyx::rna_pointer(object)?,
+        pointer: crate::utils::python_helpers::rna_pointer(object)?,
         session_uid: object.getattr("session_uid")?.extract()?,
     })
 }
@@ -667,8 +675,7 @@ fn newly_observed_objects(
     before: &[(ObjectIdentity, GlbObjectDescription)],
     after: Vec<(ObjectIdentity, GlbObjectDescription)>,
 ) -> Vec<GlbObjectDescription> {
-    let before_ids: std::collections::HashSet<_> =
-        before.iter().map(|(identity, _)| *identity).collect();
+    let before_ids: HashSet<_> = before.iter().map(|(identity, _)| *identity).collect();
     after
         .into_iter()
         .filter(|(identity, _)| !before_ids.contains(identity))
@@ -768,6 +775,8 @@ pub(crate) fn import_glb_observed(
 mod tests {
     use super::*;
     use pyo3::types::PyDict;
+    use pyo3::types::PyDictMethods;
+    use pyo3::{Py, PyResult};
 
     struct BpyModuleGuard {
         modules: Py<PyDict>,
@@ -899,15 +908,15 @@ mod tests {
         let glb = directory.path().join("asset.glb");
         fs::write(&glb, MINIMAL_GLB).expect("minimal GLB");
         assert_eq!(
-            validate_import_path(&glb).unwrap(),
-            fs::canonicalize(&glb).unwrap()
+            validate_import_path(&glb).expect("valid minimal GLB path"),
+            fs::canonicalize(&glb).expect("canonicalize minimal GLB path")
         );
 
         let extensionless = directory.path().join("asset");
         fs::write(&extensionless, MINIMAL_GLB).expect("extensionless GLB");
         assert_eq!(
-            validate_import_path(&extensionless).unwrap(),
-            fs::canonicalize(&extensionless).unwrap()
+            validate_import_path(&extensionless).expect("valid extensionless GLB path"),
+            fs::canonicalize(&extensionless).expect("canonicalize extensionless GLB path")
         );
 
         let gltf = directory.path().join("asset.gltf");
@@ -1016,16 +1025,28 @@ mod tests {
                 None,
             )
             .expect("install fake RNA wrappers");
-            let first =
-                identity(&py.eval(c"first", None, None).unwrap()).expect("first stable identity");
-            let second =
-                identity(&py.eval(c"second", None, None).unwrap()).expect("second stable identity");
-            let reused = identity(&py.eval(c"reused", None, None).unwrap())
-                .expect("reused pointer with a new UID");
+            let first = identity(
+                &py.eval(c"first", None, None)
+                    .expect("evaluate first RNA wrapper"),
+            )
+            .expect("first stable identity");
+            let second = identity(
+                &py.eval(c"second", None, None)
+                    .expect("evaluate second RNA wrapper"),
+            )
+            .expect("second stable identity");
+            let reused = identity(
+                &py.eval(c"reused", None, None)
+                    .expect("evaluate reused pointer wrapper"),
+            )
+            .expect("reused pointer with a new UID");
             py.run(c"uid_reused = _BlrFakeObject(0x5678, 17)\n", None, None)
                 .expect("create distinct RNA identity with a reused UID");
-            let uid_reused = identity(&py.eval(c"uid_reused", None, None).unwrap())
-                .expect("reused UID with a new pointer");
+            let uid_reused = identity(
+                &py.eval(c"uid_reused", None, None)
+                    .expect("evaluate reused UID wrapper"),
+            )
+            .expect("reused UID with a new pointer");
             assert_eq!(
                 first, second,
                 "distinct Python wrappers represent one RNA value"
@@ -1194,7 +1215,14 @@ mod tests {
             let partial = dispatched.report.expect("partial observations retained");
             assert_eq!(partial.output_path_exists, Some(true));
             assert!(partial.output_file.is_none());
-            assert_eq!(partial.final_selection.as_ref().unwrap().len(), 0);
+            assert_eq!(
+                partial
+                    .final_selection
+                    .as_ref()
+                    .expect("final selection observation")
+                    .len(),
+                0
+            );
             assert_eq!(dispatched.observation_errors.len(), 1);
 
             let observation_path = directory.path().join("observation.glb");

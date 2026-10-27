@@ -1,5 +1,7 @@
 use blr::{BlError, BlResult, BlendProject, BlenderSession};
-use pyo3::{Python, prelude::PyAnyMethods, types::PyDict};
+use pyo3::Python;
+use pyo3::prelude::PyAnyMethods;
+use pyo3::types::PyDict;
 use std::process::Command;
 use tempfile::tempdir;
 

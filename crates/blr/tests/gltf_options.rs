@@ -1,21 +1,20 @@
-use blr::{
-    domain::{OperatorArguments, OperatorValue},
-    enums::{
-        AlembicNgonMethod, AlembicQuadMethod, DependencyGraphEvaluationMode, ExportPathMode,
-        FbxApplyScaleMode, FbxArmatureNodeType, FbxBatchMode, FbxMeshSmoothMode, FbxObjectType,
-        GltfAnimationMode, GltfBoneHeuristic, GltfFormat, GltfImageFormat, GltfImportShading,
-        GltfLightingMode, GltfMaterialMode, GltfNegativeFrameMode, GltfUiTab, GltfVertexColorMode,
-        PlyImportColors, SceneEvaluationMode, UsdMaterialCollisionMode, UsdTextureCollisionMode,
-        UsdTextureExportMode, UsdTextureImportMode, VertexColorMode,
-    },
-    export::{
-        AbcExporter, BlendExport, FbxExporter, GltfExporter, ObjExporter, PlyExporter, StlExporter,
-        UsdExporter,
-    },
-    import::{BlendImport, FbxImporter, GltfImporter, PlyImporter, UsdImporter},
+use blr::domain::{OperatorArguments, OperatorValue};
+use blr::enums::{
+    AlembicNgonMethod, AlembicQuadMethod, DependencyGraphEvaluationMode, ExportPathMode,
+    FbxApplyScaleMode, FbxArmatureNodeType, FbxBatchMode, FbxMeshSmoothMode, FbxObjectType,
+    GltfAnimationMode, GltfBoneHeuristic, GltfFormat, GltfImageFormat, GltfImportShading,
+    GltfLightingMode, GltfMaterialMode, GltfNegativeFrameMode, GltfUiTab, GltfVertexColorMode,
+    PlyImportColors, SceneEvaluationMode, UsdMaterialCollisionMode, UsdTextureCollisionMode,
+    UsdTextureExportMode, UsdTextureImportMode, VertexColorMode,
 };
+use blr::export::{
+    AbcExporter, BlendExport, FbxExporter, GltfExporter, ObjExporter, PlyExporter, StlExporter,
+    UsdExporter,
+};
+use blr::import::{BlendImport, FbxImporter, GltfImporter, PlyImporter, UsdImporter};
+use std::fmt::Debug;
 
-fn assert_field_variants<T: Copy + std::fmt::Debug>(
+fn assert_field_variants<T: Copy + Debug>(
     field: &str,
     variants: &[(T, &str)],
     builder_arguments: impl Fn(T) -> OperatorArguments,
@@ -65,7 +64,8 @@ fn assert_option(exporter: &GltfExporter, field: &str, token: &str) {
         .expect("valid glTF options must produce an operator request");
     assert_eq!(
         request.arguments().get(field),
-        Some(&OperatorValue::String(token.to_owned()))
+        Some(&OperatorValue::String(token.to_owned())),
+        "glTF option {field} token {token}"
     );
 }
 

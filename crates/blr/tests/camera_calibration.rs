@@ -1,5 +1,6 @@
 //! Owned camera calibration checks. Native cases run one per process in the Blender image.
 
+use blr::result::BlResult;
 use blr::types::{CameraCalibration, CameraProjectedPoint, CameraProjection};
 
 type CalibrationMutationCase = (&'static str, fn(&mut CameraCalibration));
@@ -41,15 +42,21 @@ fn perspective_projection_uses_pixel_centers_and_reports_depth_membership() {
         cx: 39.5,
         cy: 23.5,
     });
-    let center = camera.project_world_point([0.0, 0.0, -2.0]).unwrap();
+    let center = camera
+        .project_world_point([0.0, 0.0, -2.0])
+        .expect("valid center point should project");
     assert_eq!(center.pixel, [39.5, 23.5]);
     assert_eq!(center.depth, 2.0);
     assert!(center.inside_image && center.inside_clip);
 
-    let left_top = camera.project_world_point([-1.0, 1.0, -1.0]).unwrap();
+    let left_top = camera
+        .project_world_point([-1.0, 1.0, -1.0])
+        .expect("valid left-top point should project");
     assert_eq!(left_top.pixel, [-0.5, -0.5]);
     assert!(left_top.inside_image);
-    let beyond_clip = camera.project_world_point([0.0, 0.0, -101.0]).unwrap();
+    let beyond_clip = camera
+        .project_world_point([0.0, 0.0, -101.0])
+        .expect("valid point beyond the clip range should project");
     assert!(!beyond_clip.inside_clip);
     assert!(camera.project_world_point([0.0, 0.0, 0.0]).is_err());
 }
@@ -66,15 +73,21 @@ fn orthographic_projection_is_depth_independent_and_rejects_nonfinite_inputs() {
         cx: 39.5,
         cy: 23.5,
     });
-    let near = camera.project_world_point([0.25, -0.5, -1.0]).unwrap();
-    let far = camera.project_world_point([0.25, -0.5, -20.0]).unwrap();
+    let near = camera
+        .project_world_point([0.25, -0.5, -1.0])
+        .expect("valid near orthographic point should project");
+    let far = camera
+        .project_world_point([0.25, -0.5, -20.0])
+        .expect("valid far orthographic point should project");
     assert_eq!(near.pixel, far.pixel);
     assert_eq!(near.pixel, [49.5, 35.5]);
     assert_eq!(near.depth, 1.0);
     assert_eq!(far.depth, 20.0);
     assert!(near.inside_clip && far.inside_clip);
     assert!(camera.project_world_point([f64::NAN, 0.0, -1.0]).is_err());
-    let behind = camera.project_world_point([0.0, 0.0, 1.0]).unwrap();
+    let behind = camera
+        .project_world_point([0.0, 0.0, 1.0])
+        .expect("valid point behind the orthographic camera should project");
     assert_eq!(behind.depth, -1.0);
     assert!(!behind.inside_clip);
 
@@ -288,7 +301,9 @@ fn projection_accepts_affine_rigid_transforms_and_constructor_tolerance() {
         [0.0, 0.0, 1.0, -5.0],
         [0.0, 0.0, 0.0, 1.0],
     ];
-    let translated = camera.project_world_point([3.0, 4.0, 3.0]).unwrap();
+    let translated = camera
+        .project_world_point([3.0, 4.0, 3.0])
+        .expect("point under a rigid translation should project");
     assert_eq!(translated.pixel, [39.5, 23.5]);
     assert_eq!(translated.depth, 2.0);
 
@@ -298,7 +313,9 @@ fn projection_accepts_affine_rigid_transforms_and_constructor_tolerance() {
         [0.0, 0.0, 1.0, 0.0],
         [0.0, 0.0, 0.0, 1.0],
     ];
-    let rotated = camera.project_world_point([1.0, 0.0, -2.0]).unwrap();
+    let rotated = camera
+        .project_world_point([1.0, 0.0, -2.0])
+        .expect("point under a rigid rotation should project");
     assert_eq!(rotated.pixel, [39.5, -0.5]);
     assert_eq!(rotated.depth, 2.0);
 
@@ -308,7 +325,9 @@ fn projection_accepts_affine_rigid_transforms_and_constructor_tolerance() {
         [0.0, 0.0, 1.0, 0.0],
         [0.0, 0.0, 0.0, 1.0],
     ];
-    let reflected = camera.project_world_point([1.0, 0.0, -2.0]).unwrap();
+    let reflected = camera
+        .project_world_point([1.0, 0.0, -2.0])
+        .expect("point under a rigid reflection should project");
     assert_eq!(reflected.pixel, [-0.5, 23.5]);
     assert_eq!(reflected.depth, 2.0);
 
@@ -376,12 +395,12 @@ fn projection_accepts_valid_limits_and_keeps_model_depth_behavior() {
     perspective.clip_end = 1.0;
     let at_near_clip = perspective
         .project_world_point([0.0, 0.0, -perspective.clip_start])
-        .unwrap();
+        .expect("point at the near clip plane should project");
     assert_eq!(at_near_clip.pixel, [-0.5, -0.5]);
     assert!(at_near_clip.inside_image && at_near_clip.inside_clip);
     let at_far_clip = perspective
         .project_world_point([0.0, 0.0, -perspective.clip_end])
-        .unwrap();
+        .expect("point at the far clip plane should project");
     assert!(at_far_clip.inside_image && at_far_clip.inside_clip);
     assert!(perspective.project_world_point([0.0, 0.0, 0.0]).is_err());
 
@@ -395,7 +414,9 @@ fn projection_accepts_valid_limits_and_keeps_model_depth_behavior() {
     orthographic.height = 1;
     orthographic.clip_start = f64::MIN_POSITIVE;
     orthographic.clip_end = 1.0;
-    let behind = orthographic.project_world_point([0.0, 0.0, 1.0]).unwrap();
+    let behind = orthographic
+        .project_world_point([0.0, 0.0, 1.0])
+        .expect("valid point behind the orthographic camera should project");
     assert_eq!(behind.pixel, [-0.5, -0.5]);
     assert_eq!(behind.depth, -1.0);
     assert!(behind.inside_image);
@@ -408,10 +429,18 @@ fn projection_accepts_valid_limits_and_keeps_model_depth_behavior() {
     clippy::too_many_lines,
     reason = "linear live-Blender oracle scenario reads clearest as one sequence"
 )]
-fn calibration_matches_blender_projection_oracle_across_camera_settings() -> blr::BlResult<()> {
-    use blr::prelude::*;
+fn calibration_matches_blender_projection_oracle_across_camera_settings() -> BlResult<()> {
+    use blr::blr_sys::PyObjectBase;
+    use blr::bpy;
+    use blr::error::BlError;
+    use blr::project::BlendProject;
+    use blr::runtime::BlenderSession;
+    use blr::types::Object;
+    use blr::types::ObjectExt;
+    use blr::types::SceneExt;
     use blr::types::{CameraCalibration, CameraProjection};
-    use pyo3::{intern, prelude::*};
+    use pyo3::intern;
+    use pyo3::prelude::{PyAnyMethods, Python};
 
     Python::initialize();
     Python::attach(|py| -> BlResult<()> {
@@ -547,12 +576,23 @@ fn calibration_matches_blender_projection_oracle_across_camera_settings() -> blr
 
 #[test]
 #[ignore = "requires a live bpy interpreter; run one-test-per-process in the Blender image"]
-fn invalid_calibration_requests_preserve_evaluated_mesh_reservations() -> blr::BlResult<()> {
-    use blr::prelude::*;
+fn invalid_calibration_requests_preserve_evaluated_mesh_reservations() -> BlResult<()> {
+    use blr::MeshGeometryExt;
+
+    use blr::blr_sys::PyObjectBase;
+    use blr::bpy;
+    use blr::error::BlError;
+    use blr::project::BlendProject;
+    use blr::runtime::BlenderSession;
+    use blr::types::Object;
+    use blr::types::ObjectExt;
+    use blr::types::ObjectPrimitivesExt;
+    use blr::types::SceneExt;
     use blr::types::{
         CameraCalibration, MeshCoordinateSpace, MeshSnapshotOptions, MeshSnapshotSource,
     };
-    use pyo3::{intern, prelude::*};
+    use pyo3::intern;
+    use pyo3::prelude::{PyAnyMethods, Python};
 
     Python::initialize();
     Python::try_attach(|py| -> BlResult<()> {

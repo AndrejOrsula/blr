@@ -1,27 +1,28 @@
 //! Object-owned constraints, groups, shape keys, and material slots.
 
 use blr_sys::PyObjectBase;
+use blr_sys::bpy::types::ShapeKey;
 use blr_sys::bpy::types::{
-    Constraint, Constraint_type, Material, Object, ObjectMethods, ShapeKey, VertexGroup,
+    Constraint, Constraint_type, Material, Object, ObjectMethods, VertexGroup,
 };
-use pyo3::{intern, prelude::*, types::PyDict};
+use pyo3::intern;
+use pyo3::prelude::*;
+use pyo3::types::PyDict;
 
-use crate::{
-    error::BlError,
-    result::Result,
-    runtime::SessionAccess,
-    utils::pyx::{get_opt, rna_pointer},
-};
+use crate::error::BlError;
+use crate::result::Result;
+use crate::runtime::SessionAccess;
+use crate::utils::python_helpers;
 
 fn ensure_collection_member(
     collection: &Bound<'_, PyAny>,
     requested: &Bound<'_, PyAny>,
     resource: &str,
 ) -> Result<()> {
-    let requested_pointer = rna_pointer(requested)?;
+    let requested_pointer = python_helpers::rna_pointer(requested)?;
     for candidate in collection.try_iter()? {
         let candidate = candidate?;
-        if rna_pointer(&candidate)? == requested_pointer {
+        if python_helpers::rna_pointer(&candidate)? == requested_pointer {
             return Ok(());
         }
     }
@@ -100,7 +101,7 @@ pub(super) fn vertex_group(
     name: &str,
 ) -> Result<Option<VertexGroup>> {
     let py = access.checked_python()?;
-    get_opt(
+    python_helpers::get_opt(
         &object.bind(py).getattr(intern!(py, "vertex_groups"))?,
         py,
         name,
@@ -181,7 +182,7 @@ pub(super) fn shape_key(
     if shape_keys.is_none() {
         return Ok(None);
     }
-    get_opt(&shape_keys.getattr(intern!(py, "key_blocks"))?, py, name)
+    python_helpers::get_opt(&shape_keys.getattr(intern!(py, "key_blocks"))?, py, name)
 }
 
 pub(super) fn remove_shape_key(

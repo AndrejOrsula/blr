@@ -10,9 +10,12 @@
 //! The reviewed names are also imported from `blr` below, so every listed path is compile-checked
 //! in addition to the source comparison.
 
-use std::{collections::BTreeSet, fs, path::Path};
+use std::collections::BTreeSet;
+use std::fs;
+use std::path::Path;
 
-use syn::{Attribute, Item, Meta, Token, UseTree, Visibility, punctuated::Punctuated};
+use syn::punctuated::Punctuated;
+use syn::{Attribute, Item, Meta, Token, UseTree, Visibility};
 
 macro_rules! reviewed_root {
     (

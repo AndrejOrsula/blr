@@ -152,18 +152,23 @@ actual_emcc_version="$(emcc --version | head -n 1)"
   printf 'expected pinned Emscripten %s; got %s\n' "$expected_emcc_version" "$actual_emcc_version" >&2
   exit 1
 }
+node_install_path="$(python3 -c 'import json,sys; version=json.load(open(sys.argv[1]))["emscripten"]["node_version"]; print("node/" + version.removeprefix(chr(118)) + "_64bit")' "$SCRIPT_DIR/pins.json")"
+node="$emsdk/$node_install_path/bin/node"
+[[ -x "$node" ]] || { echo 'pinned Emscripten Node is missing' >&2; exit 1; }
 if (( reconfigure )); then
   python3 "$SCRIPT_DIR/reconfigure-sysroot-cache.py" \
     --cache "$build_dir/CMakeCache.txt" --sysroot "$sysroot"
 fi
 mkdir -p "$(dirname "$build_dir")"
 log="$(dirname "$build_dir")/configure$configure_suffix.log"
-if cmake \
+if PATH="$(dirname -- "$node"):$PATH" cmake \
   -S "$source_dir" \
   -B "$build_dir" \
   -G 'Unix Makefiles' \
   -C "$SCRIPT_DIR/blender-wasm-headless.cmake" \
   -DCMAKE_TOOLCHAIN_FILE="$emsdk/upstream/emscripten/cmake/Modules/Platform/Emscripten.cmake" \
+  -DCMAKE_CROSSCOMPILING_EMULATOR:FILEPATH="$node" \
+  -DNODE_JS_EXECUTABLE:FILEPATH="$node" \
   -DCMAKE_BUILD_TYPE=Release \
   -DCMAKE_PREFIX_PATH="$sysroot" \
   -DCMAKE_FIND_ROOT_PATH="$sysroot" \

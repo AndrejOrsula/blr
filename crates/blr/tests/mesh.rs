@@ -9,9 +9,18 @@ mod common;
 #[cfg(test)]
 mod tests {
     use crate::common::rna_pointer;
-    use blr::prelude::*;
-    use blr::{Collection, Mesh};
-    use pyo3::{intern, prelude::*, types::PyDict};
+    use blr::MeshExt;
+    use blr::MeshGeometryExt;
+    use blr::ObjectExt;
+    use blr::prelude::PyObjectBase;
+    use blr::{
+        BlError, BlResult, BlendProject, BlenderSession, Collection, Mesh, Object, Object_mode,
+        SessionAccess, bpy,
+    };
+    use pyo3::intern;
+    use pyo3::prelude::{Bound, PyAny, PyModule, Python};
+    use pyo3::types::PyAnyMethods;
+    use pyo3::types::PyDict;
     use std::collections::HashSet;
 
     #[derive(Debug, Eq, PartialEq)]
@@ -38,8 +47,6 @@ mod tests {
             .call_method1(intern!(py, "select_set"), (state,))?;
         Ok(())
     }
-    use tempfile::tempdir;
-
     fn new_mesh(py: Python<'_>, name: &str) -> BlResult<Mesh> {
         Ok(py
             .import(intern!(py, "bpy"))?
@@ -108,6 +115,8 @@ mod tests {
         mesh: &Mesh,
         name: &str,
     ) -> BlResult<Object> {
+        use blr::CollectionExt;
+
         let py = access.raw_python();
         let bpy = py.import(intern!(py, "bpy"))?;
         let object: Object = bpy
@@ -162,7 +171,11 @@ mod tests {
                 )
                 .expect_err("out-of-range edge must be rejected before Blender mutation");
             assert!(matches!(error, BlError::ValueError(message) if message.contains("edge 0")));
-            assert_eq!(mesh_counts(&mesh, py)?, before);
+            assert_eq!(
+                mesh_counts(&mesh, py)?,
+                before,
+                "invalid edge preflight must preserve receiver geometry"
+            );
             assert!(mesh_is_present(&mesh, py)?);
             assert_eq!(
                 rna_pointer(mesh.bind(py).as_any())?,
@@ -179,7 +192,11 @@ mod tests {
                 )
                 .expect_err("too-short face must be rejected before Blender mutation");
             assert!(matches!(error, BlError::ValueError(message) if message.contains("face 0")));
-            assert_eq!(mesh_counts(&mesh, py)?, before);
+            assert_eq!(
+                mesh_counts(&mesh, py)?,
+                before,
+                "invalid face preflight must preserve receiver geometry"
+            );
             assert!(mesh_is_present(&mesh, py)?);
             assert_eq!(
                 rna_pointer(mesh.bind(py).as_any())?,
@@ -210,7 +227,7 @@ mod tests {
             let owner: Object = link_mesh_object(py, &mesh, "MeshEvaluationBoundary")?.extract()?;
             let depsgraph = bpy::evaluated_depsgraph_get(py)?;
             let mut evaluated = owner.evaluated_mesh(access, &depsgraph)?;
-            assert_eq!(evaluated.positions(access)?.len(), 3);
+            assert_eq!(evaluated.positions(access)?.len(), 3, "initial eval retains seeded triangle");
 
             let preflight_error = mesh
                 .from_data(
@@ -243,11 +260,11 @@ mod tests {
             assert!(matches!(
                 stale_read,
                 Err(BlError::ValueError(message)) if message.contains("owner was invalidated")
-            ));
+            ), "successful mesh replacement must invalidate prior evaluation");
             assert!(matches!(
                 evaluated.close(access),
                 Err(BlError::ValueError(message)) if message.contains("owner was invalidated")
-            ));
+            ), "closing invalidated evaluation must report the invalidated owner");
 
             let failed_mesh = new_mesh(py, "MeshEvaluationBoundaryFailed")?;
             failed_mesh.from_data(
@@ -262,7 +279,11 @@ mod tests {
                     .extract()?;
             let failed_depsgraph = bpy::evaluated_depsgraph_get(py)?;
             let mut failed_evaluated = failed_owner.evaluated_mesh(access, &failed_depsgraph)?;
-            assert_eq!(failed_evaluated.positions(access)?.len(), 3);
+            assert_eq!(
+                failed_evaluated.positions(access)?.len(),
+                3,
+                "failed-repair scenario starts with a three-vertex evaluation"
+            );
 
             let post_mutation_error = failed_mesh
                 .from_data(
@@ -280,7 +301,7 @@ mod tests {
                     completed_steps: 3,
                     source,
                 } if matches!(*source, BlError::ValueError(_))
-            ));
+            ), "post-mutation repair failure must report the completed partial mutation");
             assert!(matches!(
                 failed_evaluated.positions(access),
                 Err(BlError::ValueError(message)) if message.contains("owner was invalidated")
@@ -296,6 +317,8 @@ mod tests {
     #[test]
     #[ignore = "requires a live bpy runtime; run alone inside the bpy container"]
     fn from_data_reports_repaired_geometry_as_partial_and_keeps_receiver() -> BlResult<()> {
+        use blr::IdExt;
+
         let (session, mesh) = setup()?;
         session.with_python(|access| {
             let py = access.raw_python();
@@ -348,6 +371,8 @@ mod tests {
     )]
     fn from_data_on_nonempty_receiver_replaces_geometry_and_preserves_custom_state() -> BlResult<()>
     {
+        use blr::IdExt;
+
         let (session, mesh) = setup()?;
         session.with_python(|access| {
             let py = access.raw_python();
@@ -498,9 +523,12 @@ mod tests {
         reason = "linear live-Blender scenario builds a linked library before checking rejection"
     )]
     fn from_data_linked_receiver_rejects_library_override() -> BlResult<()> {
+        use blr::bpy::IDMethods;
+        use pyo3::types::PyDictMethods;
+
         let session = BlenderSession::initialize()?;
         let project = BlendProject::empty(&session)?;
-        let directory = tempdir()?;
+        let directory = tempfile::tempdir()?;
         let filepath = directory.path().join("mesh_receiver_linked.blend");
         let source = session.with_python(|access| {
             let py = access.raw_python();
@@ -948,7 +976,11 @@ def load_linked_mesh(path, name):
             let owner: Object = link_mesh_object(py, &mesh, "ReplaceGeometryOwner")?.extract()?;
             let depsgraph = bpy::evaluated_depsgraph_get(py)?;
             let mut evaluated = owner.evaluated_mesh(access, &depsgraph)?;
-            assert_eq!(evaluated.positions(access)?.len(), 3);
+            assert_eq!(
+                evaluated.positions(access)?.len(),
+                3,
+                "seeded triangle has three vertices"
+            );
 
             let vertices = [[3.0, 0.0, 0.0]];
             let invalid_edges = [[0, 1]];
@@ -959,13 +991,25 @@ def load_linked_mesh(path, name):
                 preflight_error,
                 BlError::ValueError(message) if message.contains("edge 0")
             ));
-            assert_eq!(evaluated.positions(access)?.len(), 3);
+            assert_eq!(
+                evaluated.positions(access)?.len(),
+                3,
+                "invalid borrowed geometry preflight must preserve held evaluation"
+            );
 
             let replacement_vertices = [[2.0, 0.0, 0.0], [3.0, 0.0, 0.0], [2.0, 1.0, 0.0]];
             let replacement_faces = [vec![0, 1, 2]];
             mesh.replace_geometry(access, &replacement_vertices, &[], &replacement_faces)?;
-            assert_eq!(mesh_counts(&mesh, py)?, (3, 3, 1));
-            assert_eq!(mesh_positions(&mesh, py)?, replacement_vertices);
+            assert_eq!(
+                mesh_counts(&mesh, py)?,
+                (3, 3, 1),
+                "replacement topology should contain three vertices, three edges, and one face"
+            );
+            assert_eq!(
+                mesh_positions(&mesh, py)?,
+                replacement_vertices,
+                "replacement mesh positions should match the supplied vertices"
+            );
             assert!(matches!(
                 evaluated.positions(access),
                 Err(BlError::ValueError(message)) if message.contains("owner was invalidated")
@@ -1026,6 +1070,8 @@ def load_linked_mesh(path, name):
     #[test]
     #[ignore = "requires a live bpy runtime; run alone inside the bpy container"]
     fn set_edit_mode_restores_context_and_does_not_activate_an_unlinked_parent() -> BlResult<()> {
+        use blr::bpy::ViewLayerMethods;
+
         let (session, mesh) = setup()?;
         session.with_python(|access| {
             let py = access.raw_python();
@@ -1049,24 +1095,36 @@ def load_linked_mesh(path, name):
             let isolated = context_snapshot(py)?;
             assert_eq!(
                 isolated.selected,
-                HashSet::from([rna_pointer(parent.bind(py).as_any())?])
+                HashSet::from([rna_pointer(parent.bind(py).as_any())?]),
+                "edit-mode entry must select only the visible parent"
             );
             assert_eq!(
                 isolated.active,
-                Some(rna_pointer(parent.bind(py).as_any())?)
+                Some(rna_pointer(parent.bind(py).as_any())?),
+                "edit-mode entry must activate the visible parent"
             );
             parent.set_mode(access, Object_mode::Object)?;
-            assert_eq!(context_snapshot(py)?, before);
+            assert_eq!(
+                context_snapshot(py)?,
+                before,
+                "leaving edit mode must restore the prior context"
+            );
 
             let orphan_mesh = new_mesh(py, "UnlinkedMeshEditParent")?;
             let _orphan = unlinked_mesh_object(py, &orphan_mesh, "UnlinkedMeshEditObject")?;
             let before_failure = context_snapshot(py)?;
-            let failure = orphan_mesh.set_edit_mode(access);
+            let failure = orphan_mesh
+                .set_edit_mode(access)
+                .expect_err("an unlinked parent cannot enter edit mode");
             assert!(
-                failure.is_err(),
-                "an unlinked parent cannot enter edit mode"
+                matches!(&failure, BlError::ValueError(message) if message.contains("no current-view-layer-visible parent")),
+                "unlinked mesh should report missing visible parent: {failure:?}"
             );
-            assert_eq!(context_snapshot(py)?, before_failure);
+            assert_eq!(
+                context_snapshot(py)?,
+                before_failure,
+                "failed edit-mode entry must leave the prior context unchanged"
+            );
             Ok(())
         })
     }

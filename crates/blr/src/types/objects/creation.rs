@@ -1,21 +1,18 @@
 //! Private object-creation policy shared by operator-backed constructors.
 
-use pyo3::{intern, prelude::*, types::PyDict};
+use pyo3::intern;
+use pyo3::prelude::{Bound, Py, PyAny, PyAnyMethods, Python};
+use pyo3::types::PyDict;
 
-use crate::{
-    bpy,
-    result::Result,
-    runtime::SessionAccess,
-    utils::pyx::finish_with_cleanup,
-    utils::{
-        pyx::{rna_pointer, scene_master_collection},
-        transaction,
-    },
-};
-use blr_sys::{
-    PyObjectBase,
-    bpy::types::{Armature, BlendDataMethods, Collection, IDMethods, Object, ViewLayerMethods},
-};
+use crate::bpy;
+use crate::error::BlError;
+use crate::result::Result;
+use crate::runtime::SessionAccess;
+use crate::utils::python_helpers::finish_with_cleanup;
+use crate::utils::python_helpers::{rna_pointer, scene_master_collection};
+use crate::utils::transaction;
+use blr_sys::PyObjectBase;
+use blr_sys::bpy::types::{Armature, Collection, Object};
 use std::collections::BTreeSet;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -40,10 +37,9 @@ fn datablock_identity(value: &Bound<'_, PyAny>) -> Result<DatablockIdentity> {
 fn checked_dispatch<T>(
     access: SessionAccess<'_, '_>,
     document_epoch: u64,
-    dispatch: impl FnOnce() -> PyResult<T>,
+    dispatch: impl FnOnce() -> pyo3::PyResult<T>,
 ) -> Result<T> {
-    let primary =
-        crate::types::objects::mesh_geometry::fenced(dispatch).map_err(crate::error::BlError::from);
+    let primary = crate::types::objects::mesh_geometry::fenced(dispatch);
     finish_with_cleanup(primary, access.ensure_document_epoch(document_epoch))
 }
 
@@ -61,10 +57,11 @@ fn find_datablock(
 }
 
 fn datablock_identities(collection: &Bound<'_, PyAny>) -> Result<Vec<DatablockIdentity>> {
-    collection
-        .try_iter()?
-        .map(|item| datablock_identity(&item?))
-        .collect()
+    let mut identities = Vec::new();
+    for item in collection.try_iter()? {
+        identities.push(datablock_identity(&item?)?);
+    }
+    Ok(identities)
 }
 
 /// Removes only the ID represented by the exact raw handle returned by this constructor.
@@ -89,6 +86,8 @@ fn remove_owned_datablock_with_check(
     owned: &Py<PyAny>,
     check: impl Fn() -> Result<()>,
 ) -> Result<()> {
+    use pyo3::types::PyDictMethods;
+
     check()?;
     let expected = datablock_identity(owned.bind(py))?;
     let before = datablock_identities(collection)?;
@@ -96,7 +95,7 @@ fn remove_owned_datablock_with_check(
         return Ok(());
     };
     let Some(value) = find_datablock(collection, expected)? else {
-        return Err(crate::error::BlError::ValueError(format!(
+        return Err(BlError::ValueError(format!(
             "owned datablock identity {expected:?} disappeared during rollback lookup"
         )));
     };
@@ -110,7 +109,7 @@ fn remove_owned_datablock_with_check(
     let mut expected_after = before;
     expected_after.remove(index);
     if after != expected_after {
-        return Err(crate::error::BlError::ValueError(format!(
+        return Err(BlError::ValueError(format!(
             "owned datablock rollback changed unexpected identities: expected {expected_after:?}, got {after:?}"
         )));
     }
@@ -195,12 +194,13 @@ fn run_irreversible_creation<T>(
 }
 
 fn snapshot_object_session_uids(py: Python<'_>) -> Result<BTreeSet<i64>> {
-    bpy::data(py)?
-        .objects(py)?
-        .iter(py)?
-        .into_iter()
-        .map(|object| object.session_uid(py).map_err(crate::error::BlError::from))
-        .collect()
+    use blr_sys::bpy::types::{BlendDataMethods, IDMethods};
+
+    let mut session_uids = BTreeSet::new();
+    for object in bpy::data(py)?.objects(py)?.iter(py)? {
+        session_uids.insert(object.session_uid(py).map_err(BlError::from)?);
+    }
+    Ok(session_uids)
 }
 
 fn resolve_new_active_object<T>(
@@ -209,13 +209,13 @@ fn resolve_new_active_object<T>(
     session_uid: impl FnOnce(&T) -> Result<i64>,
 ) -> Result<T> {
     let active = resolve_active()?.ok_or_else(|| {
-        crate::error::BlError::ValueError(
+        BlError::ValueError(
             "Blender creation operator returned without an active object".to_owned(),
         )
     })?;
     let active_uid = session_uid(&active)?;
     if preexisting_object_uids.contains(&active_uid) {
-        return Err(crate::error::BlError::ValueError(format!(
+        return Err(BlError::ValueError(format!(
             "Blender creation operator did not produce a new active object: session_uid {active_uid} was already present in pre-operation bpy.data.objects"
         )));
     }
@@ -226,7 +226,7 @@ fn validate_data_transform(operation: &str, location: [f64; 3], rotation: [f64; 
     for (parameter, values) in [("location", location), ("rotation", rotation)] {
         for value in values {
             if !value.is_finite() || value.abs() > f64::from(f32::MAX) {
-                return Err(crate::error::BlError::ValueError(format!(
+                return Err(BlError::ValueError(format!(
                     "{operation} parameter '{parameter}' must contain only finite values representable as Blender f32 (got {value})"
                 )));
             }
@@ -247,6 +247,8 @@ pub(crate) fn operator_created_object(
     operator: &'static str,
     kwargs: &Bound<'_, PyDict>,
 ) -> Result<Object> {
+    use blr_sys::bpy::types::IDMethods;
+
     let py = access.checked_python()?;
     let document_epoch = access.temp_override_epoch()?;
     let preexisting_object_uids = snapshot_object_session_uids(py)?;
@@ -258,7 +260,7 @@ pub(crate) fn operator_created_object(
             resolve_new_active_object(
                 &preexisting_object_uids,
                 || bpy::context_manifest::active_object(py),
-                |object| object.session_uid(py).map_err(crate::error::BlError::from),
+                |object| object.session_uid(py).map_err(BlError::from),
             )
         },
     )
@@ -269,6 +271,8 @@ pub(crate) fn collection_instance(
     collection: &Collection,
     location: [f64; 3],
 ) -> Result<Object> {
+    use blr_sys::bpy::types::ViewLayerMethods;
+
     validate_data_transform("collection instance", location, [0.0; 3])?;
     let py = access.checked_python()?;
     let document_epoch = access.temp_override_epoch()?;
@@ -278,7 +282,7 @@ pub(crate) fn collection_instance(
         .getattr(intern!(py, "objects"))?;
     let scene_objects = scene_master_collection(py)?.getattr(intern!(py, "objects"))?;
     let view_layer = bpy::context::view_layer(py)?.ok_or_else(|| {
-        crate::error::BlError::ValueError(
+        BlError::ValueError(
             "Blender context has no view layer to synchronize a new collection instance".to_owned(),
         )
     })?;
@@ -332,6 +336,8 @@ pub(crate) fn armature_object(
     location: [f64; 3],
     rotation: [f64; 3],
 ) -> Result<Object> {
+    use blr_sys::bpy::types::ViewLayerMethods;
+
     validate_data_transform("armature object", location, rotation)?;
     let py = access.checked_python()?;
     let document_epoch = access.temp_override_epoch()?;
@@ -342,7 +348,7 @@ pub(crate) fn armature_object(
     let objects = data.getattr(intern!(py, "objects"))?;
     let scene_objects = scene_master_collection(py)?.getattr(intern!(py, "objects"))?;
     let view_layer = bpy::context::view_layer(py)?.ok_or_else(|| {
-        crate::error::BlError::ValueError(
+        BlError::ValueError(
             "Blender context has no view layer to synchronize a new armature object".to_owned(),
         )
     })?;
@@ -405,7 +411,7 @@ pub(crate) fn armature_object(
 
 #[cfg(test)]
 mod tests {
-    use crate::error::BlError;
+    use pyo3::types::PyDictMethods;
 
     use super::*;
 
@@ -422,10 +428,13 @@ mod tests {
             || Ok(1),
         )
         .expect_err("operator failure must fail");
-        assert!(matches!(
-            operator_error,
-            BlError::ValueError(message) if message == "operator failed"
-        ));
+        assert!(
+            matches!(
+                operator_error,
+                BlError::ValueError(message) if message == "operator failed"
+            ),
+            "operator failure should remain unchanged before dispatch"
+        );
 
         let resolution_error = run_irreversible_creation(
             "record creation",
@@ -433,14 +442,17 @@ mod tests {
             || Err::<i32, _>(BlError::ValueError("resolution failed".to_owned())),
         )
         .expect_err("resolution failure must fail");
-        assert!(matches!(
-            resolution_error,
-            BlError::PartialMutation {
-                operation: "record creation",
-                completed_steps: 1,
-                ..
-            }
-        ));
+        assert!(
+            matches!(
+                resolution_error,
+                BlError::PartialMutation {
+                    operation: "record creation",
+                    completed_steps: 1,
+                    ..
+                }
+            ),
+            "resolution failure after dispatch should report one completed step"
+        );
     }
 
     #[test]
@@ -466,19 +478,22 @@ mod tests {
                 register_datablock_rollback(runner, py, &collection, &bad)?;
                 Ok(())
             });
-            assert!(matches!(
-                result,
-                Err(BlError::PrimaryAndCleanup { primary, cleanup })
-                    if matches!(
-                        primary.as_ref(),
-                        BlError::PartialMutation {
-                            operation: "create fake datablock",
-                            completed_steps: 0,
-                            source,
-                        } if matches!(source.as_ref(), BlError::PyError(_))
-                    )
-                    && matches!(cleanup.as_ref(), BlError::PyError(_))
-            ));
+            assert!(
+                matches!(
+                    result,
+                    Err(BlError::PrimaryAndCleanup { primary, cleanup })
+                        if matches!(
+                            primary.as_ref(),
+                            BlError::PartialMutation {
+                                operation: "create fake datablock",
+                                completed_steps: 0,
+                                source,
+                            } if matches!(source.as_ref(), BlError::PyError(_))
+                        )
+                        && matches!(cleanup.as_ref(), BlError::PyError(_))
+                ),
+                "identity proof and cleanup failures should remain paired"
+            );
             Ok(())
         })
         .expect("identity failure test must initialize Python");
@@ -519,11 +534,14 @@ mod tests {
                         );
                     }
                     "noop" | "collateral" => {
-                        assert!(matches!(
-                            result,
-                            Err(BlError::ValueError(message))
-                                if message.contains("owned datablock rollback")
-                        ));
+                        assert!(
+                            matches!(
+                                result,
+                                Err(BlError::ValueError(message))
+                                    if message.contains("owned datablock rollback")
+                            ),
+                            "cleanup should reject {mode} removal"
+                        );
                     }
                     _ => unreachable!(),
                 }
@@ -536,7 +554,8 @@ mod tests {
     #[test]
     fn operator_creation_success_returns_resolved_value() {
         assert_eq!(
-            run_irreversible_creation("record creation", || Ok(()), || Ok(42)).unwrap(),
+            run_irreversible_creation("record creation", || Ok(()), || Ok(42))
+                .expect("successful creation should return its resolved value"),
             42
         );
     }
@@ -562,19 +581,22 @@ mod tests {
         .expect_err("an unchanged active object does not prove creation");
 
         assert_eq!(operator_calls, 1);
-        assert!(matches!(
-            error,
-            BlError::PartialMutation {
-                operation: "record creation",
-                completed_steps: 1,
-                source,
-            } if matches!(
-                &*source,
-                BlError::ValueError(message)
-                    if message.contains("session_uid 7")
-                        && message.contains("pre-operation bpy.data.objects")
-            )
-        ));
+        assert!(
+            matches!(
+                error,
+                BlError::PartialMutation {
+                    operation: "record creation",
+                    completed_steps: 1,
+                    source,
+                } if matches!(
+                    &*source,
+                    BlError::ValueError(message)
+                        if message.contains("session_uid 7")
+                            && message.contains("pre-operation bpy.data.objects")
+                )
+            ),
+            "stale active object should report partial creation with its UID"
+        );
     }
 
     #[test]

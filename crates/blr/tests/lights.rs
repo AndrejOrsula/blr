@@ -5,12 +5,14 @@
 
 #[cfg(test)]
 mod tests {
-    use blr::prelude::*;
-    use pyo3::prelude::*;
+    use blr::{BlResult, BlendProject, BlenderSession, Light_type, Object, ObjectExt};
+    use pyo3::prelude::Python;
 
     #[test]
     #[ignore = "requires a live bpy runtime; run with `--ignored` inside the bpy container"]
     fn light_subtype_downcasts() -> BlResult<()> {
+        use blr::LightExt;
+
         Python::initialize();
         Python::attach(|py| -> BlResult<()> {
             let session = BlenderSession::from_attached(py)?;

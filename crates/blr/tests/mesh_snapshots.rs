@@ -3,11 +3,14 @@
 #[cfg(test)]
 mod tests {
     use blr::Mesh;
-    use blr::prelude::*;
+    use blr::prelude::{
+        Attribute_domain, BlendProject, BlenderSession, MeshAttributeExt, MeshGeometryExt,
+        Modifier_type, ModifierExt, Object, ObjectExt, PyObjectBase, SubsurfModifierMethods, bpy,
+    };
     use blr::types::objects::MeshSnapshotSource;
-    use blr::types::objects::mesh_attributes::MeshAttributeData;
+    use blr::types::objects::mesh_attributes::{MeshAttributeData, MeshAttributeSnapshot};
     use blr::types::objects::mesh_geometry::{
-        MeshCoordinateSpace, MeshSnapshotNormals, MeshSnapshotOptions,
+        MeshCoordinateSpace, MeshPolygonRange, MeshSnapshotNormals, MeshSnapshotOptions,
     };
     use pyo3::{intern, prelude::*};
 
@@ -43,7 +46,7 @@ mod tests {
             assert_eq!(empty.triangles.as_slice(), &[] as &[[u32; 3]]);
             assert_eq!(
                 empty.polygon_loop_ranges.as_slice(),
-                &[] as &[blr::types::objects::mesh_geometry::MeshPolygonRange]
+                &[] as &[MeshPolygonRange]
             );
             assert!(empty.vertex_normals.is_none());
             assert!(empty.corner_normals.is_none());
@@ -100,10 +103,7 @@ mod tests {
             assert_eq!(local.polygon_loop_ranges[0].len, 3);
             assert_eq!(local.polygon_loop_ranges[1].start, 3);
             assert_eq!(local.polygon_loop_ranges[1].len, 4);
-            assert_eq!(
-                local.attributes.as_slice(),
-                &[] as &[blr::types::objects::mesh_attributes::MeshAttributeSnapshot]
-            );
+            assert_eq!(local.attributes.as_slice(), &[] as &[MeshAttributeSnapshot]);
 
             // Compare all triangle indices to Blender's native loop-triangle records.
             let bound = mesh.bind(py);
@@ -148,8 +148,18 @@ mod tests {
                 .with_normals(MeshSnapshotNormals::Both)
                 .with_attributes(["snapshot_marker"]);
             let detailed = mesh.snapshot(access, &options).expect("detailed snapshot");
-            assert_eq!(detailed.vertex_normals.as_ref().unwrap().len(), 5);
-            let corner_normals = detailed.corner_normals.as_ref().unwrap();
+            assert_eq!(
+                detailed
+                    .vertex_normals
+                    .as_ref()
+                    .expect("detailed vertex normals")
+                    .len(),
+                5
+            );
+            let corner_normals = detailed
+                .corner_normals
+                .as_ref()
+                .expect("detailed corner normals");
             assert_eq!(corner_normals.len(), 7);
             assert_ne!(corner_normals[0], corner_normals[3]);
             assert_eq!(detailed.attributes.len(), 1);
@@ -173,20 +183,29 @@ mod tests {
                 .expect("default snapshot ignores unrequested unsupported attributes");
             assert_eq!(
                 default_with_unsupported.attributes.as_slice(),
-                &[] as &[blr::types::objects::mesh_attributes::MeshAttributeSnapshot]
+                &[] as &[MeshAttributeSnapshot]
             );
             let unsupported =
                 MeshSnapshotOptions::default().with_attributes(["unsupported_snapshot"]);
-            assert!(mesh.snapshot(access, &unsupported).is_err());
+            assert!(
+                mesh.snapshot(access, &unsupported).is_err(),
+                "requested unsupported STRING attributes must be rejected"
+            );
             attribute_collection
                 .call_method1(intern!(py, "remove"), (&unsupported_attribute,))
                 .expect("remove unsupported probe attribute");
 
             let duplicate = MeshSnapshotOptions::default()
                 .with_attributes(["snapshot_marker", "snapshot_marker"]);
-            assert!(mesh.snapshot(access, &duplicate).is_err());
+            assert!(
+                mesh.snapshot(access, &duplicate).is_err(),
+                "duplicate requested attribute names must be rejected"
+            );
             let missing = MeshSnapshotOptions::default().with_attributes(["missing_snapshot_attr"]);
-            assert!(mesh.snapshot(access, &missing).is_err());
+            assert!(
+                mesh.snapshot(access, &missing).is_err(),
+                "requested attribute names absent from the mesh must be rejected"
+            );
 
             // Evaluated output remains valid Rust data after the Blender temporary is cleared.
             let modifier = object
@@ -199,9 +218,12 @@ mod tests {
                 .expect("set subdivision level");
             let depsgraph = bpy::evaluated_depsgraph_get(py).expect("depsgraph");
             let evaluated_snapshot = object
-                .with_evaluated_mesh(access, &depsgraph, false, |access, evaluated| {
-                    evaluated.snapshot(access, &MeshSnapshotOptions::default())
-                })
+                .with_evaluated_mesh(
+                    access,
+                    &depsgraph,
+                    false, /* preserve_all_data_layers */
+                    |access, evaluated| evaluated.snapshot(access, &MeshSnapshotOptions::default()),
+                )
                 .expect("owned evaluated snapshot");
             assert!(evaluated_snapshot.positions.len() > local.positions.len());
             assert_eq!(evaluated_snapshot.space, MeshCoordinateSpace::Local);
@@ -327,7 +349,7 @@ mod tests {
                 local
                     .vertex_normals
                     .as_ref()
-                    .unwrap()
+                    .expect("local vertex normals")
                     .iter()
                     .flatten()
                     .all(|component| component.is_finite())
@@ -336,13 +358,25 @@ mod tests {
                 local
                     .corner_normals
                     .as_ref()
-                    .unwrap()
+                    .expect("local corner normals")
                     .iter()
                     .flatten()
                     .all(|component| component.is_finite())
             );
-            assert!(local.vertex_normals.as_ref().unwrap().contains(&[0.0; 3]));
-            assert!(local.corner_normals.as_ref().unwrap().contains(&[0.0; 3]));
+            assert!(
+                local
+                    .vertex_normals
+                    .as_ref()
+                    .expect("local vertex normals")
+                    .contains(&[0.0; 3])
+            );
+            assert!(
+                local
+                    .corner_normals
+                    .as_ref()
+                    .expect("local corner normals")
+                    .contains(&[0.0; 3])
+            );
 
             let world = object
                 .mesh_snapshot(
@@ -360,7 +394,7 @@ mod tests {
                 world
                     .vertex_normals
                     .as_ref()
-                    .unwrap()
+                    .expect("world vertex normals")
                     .iter()
                     .flatten()
                     .all(|component| component.is_finite())
@@ -369,7 +403,7 @@ mod tests {
                 world
                     .corner_normals
                     .as_ref()
-                    .unwrap()
+                    .expect("world corner normals")
                     .iter()
                     .flatten()
                     .all(|component| component.is_finite())
@@ -377,9 +411,9 @@ mod tests {
             for (local, world) in local
                 .vertex_normals
                 .as_ref()
-                .unwrap()
+                .expect("local vertex normals")
                 .iter()
-                .zip(world.vertex_normals.as_ref().unwrap())
+                .zip(world.vertex_normals.as_ref().expect("world vertex normals"))
             {
                 if *local == [0.0; 3] {
                     assert_eq!(*world, [0.0; 3], "zero vertex normals remain zero");
@@ -388,9 +422,9 @@ mod tests {
             for (local, world) in local
                 .corner_normals
                 .as_ref()
-                .unwrap()
+                .expect("local corner normals")
                 .iter()
-                .zip(world.corner_normals.as_ref().unwrap())
+                .zip(world.corner_normals.as_ref().expect("world corner normals"))
             {
                 if *local == [0.0; 3] {
                     assert_eq!(*world, [0.0; 3], "zero corner normals remain zero");

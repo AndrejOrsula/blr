@@ -16,26 +16,31 @@
 //! use blr::prelude::*;
 //! use blr::{GeometryNodeTree, SimulationStateItem_attribute_domain, SocketItemType};
 //!
-//! let session = BlenderSession::initialize().unwrap();
-//! let _blend = BlendProject::empty(&session).unwrap();
-//! session
-//!     .with_python(|access| {
+//! fn main() -> BlResult<()> {
+//!     let session = BlenderSession::initialize()?;
+//!     let _blend = BlendProject::empty(&session)?;
+//!     session.with_python(|access| {
 //!         let tree = GeometryNodeTree::new(access, "Simulation")?;
 //!
 //!         // Zone pairing: the input/output node pair defines the simulation zone. The output
 //!         // node is created WITH a default "Geometry" state item, so the zone is geometry-ready.
-//!         let (sim_in, sim_out) = tree.add_simulation_zone(access)?;
+//!         let (simulation_input, simulation_output) = tree.add_simulation_zone(access)?;
 //!         // `name` is an explicit generated-layer accessor.
 //!         let py = access.raw_python();
-//!         assert_eq!(sim_in.paired_output_node(access)?.name(py)?, sim_out.name(py)?);
+//!         assert_eq!(
+//!             simulation_input.paired_output_node(access)?.name(py)?,
+//!             simulation_output.name(py)?
+//!         );
 //!
 //!         // State-item editing lives on the OUTPUT node; attribute_domain governs how data-typed
 //!         // items (Float/Vector/...) are stored on the geometry.
-//!         let velocity = sim_out.add_state_item(access, SocketItemType::Vector, "Velocity")?;
+//!         let velocity =
+//!             simulation_output.add_state_item(access, SocketItemType::Vector, "Velocity")?;
 //!         velocity.set_attribute_domain(access, &SimulationStateItem_attribute_domain::Point)?;
 //!         Ok(())
-//!     })
-//!     .unwrap();
+//!     })?;
+//!     Ok(())
+//! }
 //! ```
 use super::items::{
     ItemKind, NodeItemCollection, NodeItemKey, SocketItemType, items_clear, items_collection,

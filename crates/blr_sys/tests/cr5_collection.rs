@@ -15,36 +15,39 @@
 use blr_sys::PyCollection;
 // Bringing the `*Methods` traits into scope makes the collection getters callable
 // (they are default-bodied trait methods on the external-IR path).
-use blr_sys::bpy::types::{BlendData, BlendDataMethods, Modifier, Object, ObjectMethods};
+use blr_sys::bpy::types::{BlendData, Modifier, Object};
+use pyo3::PyResult;
+use pyo3::marker::Python;
 
 /// `BlendData.objects` is a keyed collection of `Object`: exercise the full
 /// ergonomic surface — length, integer indexing, string-keyed lookup, and
 /// iteration — with the element typed as `Object` throughout.
-fn cr5_keyed_collection(py: ::pyo3::marker::Python<'_>, data: &BlendData) -> ::pyo3::PyResult<()> {
+fn cr5_keyed_collection(py: Python<'_>, data: &BlendData) -> PyResult<()> {
+    use blr_sys::bpy::types::BlendDataMethods;
+
     // The getter returns the typed wrapper, NOT a plain `Vec<Object>`.
     let objects: PyCollection<Object> = data.objects(py)?;
 
     let _len: usize = objects.len(py)?; // __len__
     let _empty: bool = objects.is_empty(py)?;
-    let _first: ::std::option::Option<Object> = objects.get(py, 0)?; // int __getitem__
-    let _cube: ::std::option::Option<Object> = objects.get_by_key(py, "Cube")?; // str __getitem__
-    let _all: ::std::vec::Vec<Object> = objects.iter(py)?; // __iter__, element-typed
+    let _first: Option<Object> = objects.get(py, 0)?; // int __getitem__
+    let _cube: Option<Object> = objects.get_by_key(py, "Cube")?; // str __getitem__
+    let _all: Vec<Object> = objects.iter(py)?; // __iter__, element-typed
 
     Ok(())
 }
 
 /// `Object.modifiers` is a polymorphic collection of the base `Modifier` newtype;
 /// iteration yields base newtypes (each CR4-downcastable to a concrete subtype).
-fn cr5_polymorphic_collection(
-    py: ::pyo3::marker::Python<'_>,
-    obj: &Object,
-) -> ::pyo3::PyResult<()> {
+fn cr5_polymorphic_collection(py: Python<'_>, obj: &Object) -> PyResult<()> {
+    use blr_sys::bpy::types::ObjectMethods;
+
     let modifiers: PyCollection<Modifier> = obj.modifiers(py)?;
 
     let _len: usize = modifiers.len(py)?;
-    let _by_index: ::std::option::Option<Modifier> = modifiers.get(py, 0)?;
-    let _by_key: ::std::option::Option<Modifier> = modifiers.get_by_key(py, "Subdivision")?;
-    let _all: ::std::vec::Vec<Modifier> = modifiers.iter(py)?;
+    let _by_index: Option<Modifier> = modifiers.get(py, 0)?;
+    let _by_key: Option<Modifier> = modifiers.get_by_key(py, "Subdivision")?;
+    let _all: Vec<Modifier> = modifiers.iter(py)?;
 
     Ok(())
 }

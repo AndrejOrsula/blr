@@ -11,6 +11,7 @@ pub mod io;
 pub mod origin_center;
 pub mod origin_type;
 pub mod ply_import_colors;
+mod vertex_color_mode;
 
 pub use alignment::Alignment;
 pub use direction_xyz::{AxisEnum, DirectionXYZ};

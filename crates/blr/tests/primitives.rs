@@ -6,9 +6,18 @@
 
 #[cfg(test)]
 mod tests {
-    use blr::prelude::*;
+    use blr::MeshExt;
+    use blr::prelude::PyObjectBase;
+    use blr::prelude::{
+        BlError, BlResult, BlendProject, BlenderSession, MeshPrimitive, MeshPrimitivesExt, Object,
+        Object_mode, ObjectExt, ObjectPrimitivesExt, PrimitiveFill, PrimitivePlacement, TorusRadii,
+        bpy,
+    };
     use blr::types::Mesh;
-    use pyo3::prelude::*;
+    use pyo3::prelude::{Bound, Python};
+    use pyo3::types::PyAnyMethods;
+    use pyo3::types::PyDictMethods;
+    use pyo3::types::PyListMethods;
     use std::collections::BTreeSet;
     use std::ffi::CString;
 
@@ -320,23 +329,47 @@ mod tests {
     ) -> BlResult<()> {
         let call = calls.get_item(index)?;
         let operator = call.get_item(0)?.extract::<String>()?;
-        assert_eq!(operator, expected_operator);
+        assert_eq!(operator, expected_operator, "operator for call {index}");
         let kwargs = call.get_item(1)?;
         let actual_count = kwargs.len()?;
-        assert_eq!(actual_count, expected_fields.len());
+        assert_eq!(
+            actual_count,
+            expected_fields.len(),
+            "{expected_operator} argument count"
+        );
         for (name, expected) in expected_fields {
             let value = kwargs.get_item(*name)?;
             match expected {
-                ExpectedValue::Bool(expected) => assert_eq!(value.extract::<bool>()?, *expected),
-                ExpectedValue::Float(expected) => assert_eq!(value.extract::<f64>()?, *expected),
+                ExpectedValue::Bool(expected) => assert_eq!(
+                    value.extract::<bool>()?,
+                    *expected,
+                    "{expected_operator}.{name} argument"
+                ),
+                ExpectedValue::Float(expected) => assert_eq!(
+                    value.extract::<f64>()?,
+                    *expected,
+                    "{expected_operator}.{name} argument"
+                ),
                 ExpectedValue::Integer(expected) => {
-                    assert_eq!(value.extract::<u32>()?, *expected);
+                    assert_eq!(
+                        value.extract::<u32>()?,
+                        *expected,
+                        "{expected_operator}.{name} argument"
+                    );
                 }
                 ExpectedValue::Text(expected) => {
-                    assert_eq!(value.extract::<String>()?, *expected);
+                    assert_eq!(
+                        value.extract::<String>()?,
+                        *expected,
+                        "{expected_operator}.{name} argument"
+                    );
                 }
                 ExpectedValue::Vector(expected) => {
-                    assert_eq!(value.extract::<[f64; 3]>()?, *expected);
+                    assert_eq!(
+                        value.extract::<[f64; 3]>()?,
+                        *expected,
+                        "{expected_operator}.{name} argument"
+                    );
                 }
             }
         }

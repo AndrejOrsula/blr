@@ -5,11 +5,14 @@ mod common;
 
 #[cfg(test)]
 mod tests {
-    use crate::common::rna_pointer;
-    use blr::Mesh;
-    use blr::prelude::*;
+    use crate::common;
+    use blr::prelude::PyObjectBase;
+    use blr::{
+        Attribute_data_type, Attribute_domain, BlError, BlResult, BlendProject, BlenderSession,
+        Mesh, Object,
+    };
     use pyo3::intern;
-    use pyo3::prelude::*;
+    use pyo3::prelude::{Bound, PyAny, PyAnyMethods, Python};
 
     fn foreach_get_f32(
         py: Python<'_>,
@@ -78,6 +81,8 @@ mod tests {
         reason = "linear live-Blender scenario covers every attribute type in one sequence"
     )]
     fn mesh_attributes_round_trip() {
+        use blr::{MeshAttributeExt, MeshExt, ObjectPrimitivesExt};
+
         Python::initialize();
         Python::attach(|py| {
             let session = BlenderSession::from_attached(py).expect("session");
@@ -87,30 +92,33 @@ mod tests {
                 Object::new_mesh_primitive_cube(access, 2.0, false, [0.0; 3], [0.0; 3], [1.0; 3])
                     .expect("cube");
             let mesh = Mesh::from_active(access).expect("active mesh");
-            let attributes = mesh.bind(py).getattr(intern!(py, "attributes")).unwrap();
+            let attributes = mesh
+                .bind(py)
+                .getattr(intern!(py, "attributes"))
+                .expect("Blender property exists");
 
-            let n_verts = mesh
+            let vertex_count = mesh
                 .bind(py)
                 .getattr(intern!(py, "attributes"))
-                .unwrap()
+                .expect("Blender property exists")
                 .call_method1(intern!(py, "domain_size"), ("POINT",))
-                .unwrap()
+                .expect("Blender method call succeeds")
                 .extract::<usize>()
-                .unwrap();
-            let n_loops = mesh
+                .expect("Python value has the expected type");
+            let loop_count = mesh
                 .bind(py)
                 .getattr(intern!(py, "attributes"))
-                .unwrap()
+                .expect("Blender property exists")
                 .call_method1(intern!(py, "domain_size"), ("CORNER",))
-                .unwrap()
+                .expect("Blender method call succeeds")
                 .extract::<usize>()
-                .unwrap();
-            assert_eq!(n_verts, 8);
-            assert_eq!(n_loops, 24);
+                .expect("Python value has the expected type");
+            assert_eq!(vertex_count, 8);
+            assert_eq!(loop_count, 24);
 
             // Float attribute on POINT, then read a value back.
             let temps: Vec<f32> = (0_u16..)
-                .take(n_verts)
+                .take(vertex_count)
                 .map(|i| f32::from(i) * 0.5)
                 .collect();
             let float_attr = mesh
@@ -120,215 +128,268 @@ mod tests {
                 float_attr
                     .bind(py)
                     .getattr(intern!(py, "data_type"))
-                    .unwrap()
+                    .expect("Blender property exists")
                     .extract::<String>()
-                    .unwrap(),
+                    .expect("Python value has the expected type"),
                 "FLOAT"
             );
             // Re-read element 3 directly to assert.
             let v3: f32 = float_attr
                 .bind(py)
                 .getattr(intern!(py, "data"))
-                .unwrap()
+                .expect("Blender property exists")
                 .call_method1(intern!(py, "__getitem__"), (3usize,))
-                .unwrap()
+                .expect("Blender method call succeeds")
                 .getattr(intern!(py, "value"))
-                .unwrap()
+                .expect("Blender property exists")
                 .extract()
-                .unwrap();
+                .expect("Python value has the expected type");
             assert!((v3 - 1.5).abs() < 1e-6);
-            let float_data = float_attr.bind(py).getattr(intern!(py, "data")).unwrap();
+            let float_data = float_attr
+                .bind(py)
+                .getattr(intern!(py, "data"))
+                .expect("Blender property exists");
             assert_f32_readback(
-                &foreach_get_f32(py, &float_data, "value", n_verts).unwrap(),
+                &foreach_get_f32(py, &float_data, "value", vertex_count)
+                    .expect("attribute readback succeeds"),
                 &temps,
                 "float attribute",
             );
 
             // Vector attribute on POINT.
-            let vecs: Vec<[f32; 3]> = (0_u16..)
-                .take(n_verts)
+            let vectors: Vec<[f32; 3]> = (0_u16..)
+                .take(vertex_count)
                 .map(|i| [f32::from(i), 0.0, 0.0])
                 .collect();
             let vector_attr = mesh
-                .set_vector_attribute(access, "vel", Attribute_domain::Point, &vecs)
+                .set_vector_attribute(access, "vel", Attribute_domain::Point, &vectors)
                 .expect("set vector");
-            let vector_data = vector_attr.bind(py).getattr(intern!(py, "data")).unwrap();
-            let vector_expected: Vec<f32> = vecs.iter().flatten().copied().collect();
+            let vector_data = vector_attr
+                .bind(py)
+                .getattr(intern!(py, "data"))
+                .expect("Blender property exists");
+            let vector_expected: Vec<f32> = vectors.iter().flatten().copied().collect();
             assert_f32_readback(
-                &foreach_get_f32(py, &vector_data, "vector", vector_expected.len()).unwrap(),
+                &foreach_get_f32(py, &vector_data, "vector", vector_expected.len())
+                    .expect("attribute readback succeeds"),
                 &vector_expected,
                 "vector attribute",
             );
 
-            let ints: Vec<i32> = (0..n_verts)
+            let ints: Vec<i32> = (0..vertex_count)
                 .map(|i| (i32::try_from(i).expect("cube vertex index fits i32") * 7) - 3)
                 .collect();
             let int_attr = mesh
                 .set_int_attribute(access, "ids", Attribute_domain::Point, &ints)
                 .expect("set int");
-            let int_data = int_attr.bind(py).getattr(intern!(py, "data")).unwrap();
+            let int_data = int_attr
+                .bind(py)
+                .getattr(intern!(py, "data"))
+                .expect("Blender property exists");
             assert_eq!(
-                foreach_get_i32(py, &int_data, "value", n_verts).unwrap(),
+                foreach_get_i32(py, &int_data, "value", vertex_count)
+                    .expect("attribute readback succeeds"),
                 ints,
                 "integer attribute readback"
             );
 
-            let bools: Vec<bool> = (0..n_verts).map(|i| i % 2 == 0).collect();
+            let bools: Vec<bool> = (0..vertex_count).map(|i| i % 2 == 0).collect();
             let bool_attr = mesh
                 .set_bool_attribute(access, "flags", Attribute_domain::Point, &bools)
                 .expect("set bool");
-            let bool_data = bool_attr.bind(py).getattr(intern!(py, "data")).unwrap();
+            let bool_data = bool_attr
+                .bind(py)
+                .getattr(intern!(py, "data"))
+                .expect("Blender property exists");
             assert_eq!(
-                foreach_get_bool(py, &bool_data, "value", n_verts).unwrap(),
+                foreach_get_bool(py, &bool_data, "value", vertex_count)
+                    .expect("attribute readback succeeds"),
                 bools,
                 "boolean attribute readback"
             );
 
             // Color attribute on CORNER — must become the active color.
-            let cols: Vec<[f32; 4]> = vec![[0.125, 0.25, 0.5, 1.0]; n_loops];
+            let color_values: Vec<[f32; 4]> = vec![[0.125, 0.25, 0.5, 1.0]; loop_count];
             let col_attr = mesh
-                .set_color_attribute(access, "Col", Attribute_domain::Corner, &cols)
+                .set_color_attribute(access, "Col", Attribute_domain::Corner, &color_values)
                 .expect("set color");
             let colors = mesh
                 .bind(py)
                 .getattr(intern!(py, "color_attributes"))
-                .unwrap();
+                .expect("Blender property exists");
             assert_eq!(
-                colors.len().unwrap(),
+                colors
+                    .len()
+                    .expect("Blender collection length is available"),
                 1,
                 "color write creates one color attribute"
             );
             let active_name: String = mesh
                 .bind(py)
                 .getattr(intern!(py, "color_attributes"))
-                .unwrap()
+                .expect("Blender property exists")
                 .getattr(intern!(py, "active_color"))
-                .unwrap()
+                .expect("Blender property exists")
                 .getattr(intern!(py, "name"))
-                .unwrap()
+                .expect("Blender property exists")
                 .extract()
-                .unwrap();
+                .expect("Python value has the expected type");
             assert_eq!(active_name, "Col");
             assert_eq!(
                 colors
                     .getattr(intern!(py, "active_color_index"))
-                    .unwrap()
+                    .expect("Blender property exists")
                     .extract::<i64>()
-                    .unwrap(),
+                    .expect("Python value has the expected type"),
                 0,
                 "the sole color attribute must be active at index zero"
             );
             assert_eq!(
-                rna_pointer(&colors.getattr(intern!(py, "active_color")).unwrap()).unwrap(),
-                rna_pointer(col_attr.bind(py).as_any()).unwrap(),
+                common::rna_pointer(
+                    &colors
+                        .getattr(intern!(py, "active_color"))
+                        .expect("Blender property exists")
+                )
+                .expect("RNA pointer is available"),
+                common::rna_pointer(col_attr.bind(py).as_any()).expect("RNA pointer is available"),
                 "active color pointer must be the returned attribute"
             );
             assert_eq!(
                 col_attr
                     .bind(py)
                     .getattr(intern!(py, "data_type"))
-                    .unwrap()
+                    .expect("Blender property exists")
                     .extract::<String>()
-                    .unwrap(),
+                    .expect("Python value has the expected type"),
                 "FLOAT_COLOR"
             );
-            let color_data = col_attr.bind(py).getattr(intern!(py, "data")).unwrap();
-            let color_expected: Vec<f32> = cols.iter().flatten().copied().collect();
+            let color_data = col_attr
+                .bind(py)
+                .getattr(intern!(py, "data"))
+                .expect("Blender property exists");
+            let color_expected: Vec<f32> = color_values.iter().flatten().copied().collect();
             assert_f32_readback(
-                &foreach_get_f32(py, &color_data, "color", color_expected.len()).unwrap(),
+                &foreach_get_f32(py, &color_data, "color", color_expected.len())
+                    .expect("attribute readback succeeds"),
                 &color_expected,
                 "color attribute",
             );
 
             // UV map — must appear in uv_layers and become the active render UV.
-            let uvs: Vec<[f32; 2]> = vec![[0.25, 0.75]; n_loops];
-            let uv_layers_before = mesh.bind(py).getattr(intern!(py, "uv_layers")).unwrap();
-            let uv_count_before = uv_layers_before.len().unwrap();
+            let uvs: Vec<[f32; 2]> = vec![[0.25, 0.75]; loop_count];
+            let uv_layers_before = mesh
+                .bind(py)
+                .getattr(intern!(py, "uv_layers"))
+                .expect("Blender property exists");
+            let uv_count_before = uv_layers_before
+                .len()
+                .expect("Blender collection length is available");
             mesh.set_uv_map(access, "UVMap", &uvs).expect("set uv");
-            let uv_layers = mesh.bind(py).getattr(intern!(py, "uv_layers")).unwrap();
+            let uv_layers = mesh
+                .bind(py)
+                .getattr(intern!(py, "uv_layers"))
+                .expect("Blender property exists");
             assert_eq!(
-                uv_layers.len().unwrap(),
+                uv_layers
+                    .len()
+                    .expect("Blender collection length is available"),
                 uv_count_before + 1,
                 "new UV map adds exactly one layer"
             );
             let first_uv = uv_layers
                 .call_method1(intern!(py, "get"), ("UVMap",))
-                .unwrap();
-            let first_uv_pointer = rna_pointer(&first_uv).unwrap();
+                .expect("Blender method call succeeds");
+            let first_uv_pointer =
+                common::rna_pointer(&first_uv).expect("RNA pointer is available");
             let display_uv: String = uv_layers
                 .getattr(intern!(py, "active"))
-                .unwrap()
+                .expect("Blender property exists")
                 .getattr(intern!(py, "name"))
-                .unwrap()
+                .expect("Blender property exists")
                 .extract()
-                .unwrap();
+                .expect("Python value has the expected type");
             assert_eq!(display_uv, "UVMap");
             let render_uv: String = uv_layers
                 .getattr(intern!(py, "active_render"))
-                .unwrap()
+                .expect("Blender property exists")
                 .getattr(intern!(py, "name"))
-                .unwrap()
+                .expect("Blender property exists")
                 .extract()
-                .unwrap();
+                .expect("Python value has the expected type");
             assert_eq!(render_uv, "UVMap");
             assert_eq!(
-                rna_pointer(&uv_layers.getattr(intern!(py, "active_render")).unwrap()).unwrap(),
+                common::rna_pointer(
+                    &uv_layers
+                        .getattr(intern!(py, "active_render"))
+                        .expect("Blender property exists")
+                )
+                .expect("RNA pointer is available"),
                 first_uv_pointer,
                 "new UV map becomes the exact active-render layer"
             );
             assert_eq!(
                 uv_layers
                     .getattr(intern!(py, "active_render_index"))
-                    .unwrap()
+                    .expect("Blender property exists")
                     .extract::<i64>()
-                    .unwrap(),
+                    .expect("Python value has the expected type"),
                 0,
                 "new UV map must be active-render at its collection index"
             );
-            let first_uv_data = first_uv.getattr(intern!(py, "data")).unwrap();
+            let first_uv_data = first_uv
+                .getattr(intern!(py, "data"))
+                .expect("Blender property exists");
             let uv_expected: Vec<f32> = uvs.iter().flatten().copied().collect();
             assert_f32_readback(
-                &foreach_get_f32(py, &first_uv_data, "uv", uv_expected.len()).unwrap(),
+                &foreach_get_f32(py, &first_uv_data, "uv", uv_expected.len())
+                    .expect("attribute readback succeeds"),
                 &uv_expected,
                 "UV map",
             );
 
             // A second, previously-absent UV map exercises the create branch (uv_layers.new)
             // and must become the sole active-render UV (active_render is exclusive).
-            let uvs2: Vec<[f32; 2]> = vec![[0.1, 0.2]; n_loops];
-            let uv_count_before_second = uv_layers.len().unwrap();
+            let uvs2: Vec<[f32; 2]> = vec![[0.1, 0.2]; loop_count];
+            let uv_count_before_second = uv_layers
+                .len()
+                .expect("Blender collection length is available");
             mesh.set_uv_map(access, "Secondary", &uvs2)
                 .expect("set second uv");
-            let uv_layers = mesh.bind(py).getattr(intern!(py, "uv_layers")).unwrap();
+            let uv_layers = mesh
+                .bind(py)
+                .getattr(intern!(py, "uv_layers"))
+                .expect("Blender property exists");
             assert_eq!(
-                uv_layers.len().unwrap(),
+                uv_layers
+                    .len()
+                    .expect("Blender collection length is available"),
                 uv_count_before_second + 1,
                 "second UV map adds exactly one layer"
             );
             assert_eq!(
-                rna_pointer(
+                common::rna_pointer(
                     &uv_layers
                         .call_method1(intern!(py, "get"), ("UVMap",))
-                        .unwrap()
+                        .expect("Blender method call succeeds")
                 )
-                .unwrap(),
+                .expect("RNA pointer is available"),
                 first_uv_pointer,
                 "existing UV layer retains its RNA identity"
             );
             let secondary_render: bool = uv_layers
                 .call_method1(intern!(py, "get"), ("Secondary",))
-                .unwrap()
+                .expect("Blender method call succeeds")
                 .getattr(intern!(py, "active_render"))
-                .unwrap()
+                .expect("Blender property exists")
                 .extract()
-                .unwrap();
+                .expect("Python value has the expected type");
             let first_render: bool = uv_layers
                 .call_method1(intern!(py, "get"), ("UVMap",))
-                .unwrap()
+                .expect("Blender method call succeeds")
                 .getattr(intern!(py, "active_render"))
-                .unwrap()
+                .expect("Blender property exists")
                 .extract()
-                .unwrap();
+                .expect("Python value has the expected type");
             assert!(
                 secondary_render,
                 "newly created UV map must be the active render UV"
@@ -338,32 +399,38 @@ mod tests {
                 "prior UV map must no longer be the active render UV"
             );
             assert_eq!(
-                rna_pointer(&uv_layers.getattr(intern!(py, "active_render")).unwrap()).unwrap(),
-                rna_pointer(
+                common::rna_pointer(
+                    &uv_layers
+                        .getattr(intern!(py, "active_render"))
+                        .expect("Blender property exists")
+                )
+                .expect("RNA pointer is available"),
+                common::rna_pointer(
                     &uv_layers
                         .call_method1(intern!(py, "get"), ("Secondary",))
-                        .unwrap()
+                        .expect("Blender method call succeeds")
                 )
-                .unwrap(),
+                .expect("RNA pointer is available"),
                 "active-render collection pointer follows the selected layer"
             );
             assert_eq!(
                 uv_layers
                     .getattr(intern!(py, "active_render_index"))
-                    .unwrap()
+                    .expect("Blender property exists")
                     .extract::<i64>()
-                    .unwrap(),
+                    .expect("Python value has the expected type"),
                 1,
                 "second UV map must be active-render at index one"
             );
             let secondary_data = uv_layers
                 .call_method1(intern!(py, "get"), ("Secondary",))
-                .unwrap()
+                .expect("Blender method call succeeds")
                 .getattr(intern!(py, "data"))
-                .unwrap();
+                .expect("Blender property exists");
             let uv_expected2: Vec<f32> = uvs2.iter().flatten().copied().collect();
             assert_f32_readback(
-                &foreach_get_f32(py, &secondary_data, "uv", uv_expected2.len()).unwrap(),
+                &foreach_get_f32(py, &secondary_data, "uv", uv_expected2.len())
+                    .expect("attribute readback succeeds"),
                 &uv_expected2,
                 "second UV map",
             );
@@ -374,68 +441,79 @@ mod tests {
             // display identity/index.
             let display_uv = uv_layers
                 .call_method1(intern!(py, "get"), ("UVMap",))
-                .unwrap();
+                .expect("Blender method call succeeds");
             let secondary_uv = uv_layers
                 .call_method1(intern!(py, "get"), ("Secondary",))
-                .unwrap();
+                .expect("Blender method call succeeds");
             uv_layers
                 .setattr(intern!(py, "active"), display_uv.clone())
-                .unwrap();
+                .expect("Blender property assignment succeeds");
             uv_layers
                 .setattr(intern!(py, "active_index"), 0_i64)
-                .unwrap();
-            let display_pointer_before = rna_pointer(&display_uv).unwrap();
+                .expect("Blender property assignment succeeds");
+            let display_pointer_before =
+                common::rna_pointer(&display_uv).expect("RNA pointer is available");
             let display_index_before: i64 = uv_layers
                 .getattr(intern!(py, "active_index"))
-                .unwrap()
+                .expect("Blender property exists")
                 .extract()
-                .unwrap();
-            let render_pointer_before =
-                rna_pointer(&uv_layers.getattr(intern!(py, "active_render")).unwrap()).unwrap();
+                .expect("Python value has the expected type");
+            let render_pointer_before = common::rna_pointer(
+                &uv_layers
+                    .getattr(intern!(py, "active_render"))
+                    .expect("Blender property exists"),
+            )
+            .expect("RNA pointer is available");
             let render_index_before: i64 = uv_layers
                 .getattr(intern!(py, "active_render_index"))
-                .unwrap()
+                .expect("Blender property exists")
                 .extract()
-                .unwrap();
-            assert_eq!(render_pointer_before, rna_pointer(&secondary_uv).unwrap());
+                .expect("Python value has the expected type");
+            assert_eq!(
+                render_pointer_before,
+                common::rna_pointer(&secondary_uv).expect("RNA pointer is available")
+            );
             mesh.set_uv_map(access, "Secondary", &uvs2)
                 .expect("reuse existing uv with distinct display/render state");
-            let uv_layers_after_reuse = mesh.bind(py).getattr(intern!(py, "uv_layers")).unwrap();
+            let uv_layers_after_reuse = mesh
+                .bind(py)
+                .getattr(intern!(py, "uv_layers"))
+                .expect("Blender property exists");
             assert_eq!(
-                rna_pointer(
+                common::rna_pointer(
                     &uv_layers_after_reuse
                         .getattr(intern!(py, "active"))
-                        .unwrap()
+                        .expect("Blender property exists")
                 )
-                .unwrap(),
+                .expect("RNA pointer is available"),
                 display_pointer_before,
                 "existing UV write preserves display-active identity"
             );
             assert_eq!(
                 uv_layers_after_reuse
                     .getattr(intern!(py, "active_index"))
-                    .unwrap()
+                    .expect("Blender property exists")
                     .extract::<i64>()
-                    .unwrap(),
+                    .expect("Python value has the expected type"),
                 display_index_before,
                 "existing UV write preserves display-active index"
             );
             assert_eq!(
-                rna_pointer(
+                common::rna_pointer(
                     &uv_layers_after_reuse
                         .getattr(intern!(py, "active_render"))
-                        .unwrap()
+                        .expect("Blender property exists")
                 )
-                .unwrap(),
+                .expect("RNA pointer is available"),
                 render_pointer_before,
                 "existing UV write retains active-render identity"
             );
             assert_eq!(
                 uv_layers_after_reuse
                     .getattr(intern!(py, "active_render_index"))
-                    .unwrap()
+                    .expect("Blender property exists")
                     .extract::<i64>()
-                    .unwrap(),
+                    .expect("Python value has the expected type"),
                 render_index_before,
                 "existing UV write retains active-render index"
             );
@@ -454,21 +532,25 @@ mod tests {
 
             // Length mismatch -> ValueError, and the mesh is untouched (validate-before-create:
             // no "bad" attribute is left behind).
-            let attribute_count_before_bad = attributes.len().unwrap();
+            let attribute_count_before_bad = attributes
+                .len()
+                .expect("Blender collection length is available");
             let bad =
                 mesh.set_float_attribute(access, "bad", Attribute_domain::Point, &[0.0f32, 1.0]);
             assert!(matches!(bad, Err(BlError::ValueError(_))));
             assert_eq!(
-                attributes.len().unwrap(),
+                attributes
+                    .len()
+                    .expect("Blender collection length is available"),
                 attribute_count_before_bad,
                 "length mismatch leaves generic attribute collection unchanged"
             );
             let bad_absent: bool = mesh
                 .bind(py)
                 .getattr(intern!(py, "attributes"))
-                .unwrap()
+                .expect("Blender property exists")
                 .call_method1(intern!(py, "get"), ("bad",))
-                .unwrap()
+                .expect("Blender method call succeeds")
                 .is_none();
             assert!(
                 bad_absent,
@@ -480,15 +562,20 @@ mod tests {
             let colors = mesh
                 .bind(py)
                 .getattr(intern!(py, "color_attributes"))
-                .unwrap();
-            let color_count = colors.len().unwrap();
+                .expect("Blender property exists");
+            let color_count = colors
+                .len()
+                .expect("Blender collection length is available");
             let default_color_before: String = colors
                 .getattr(intern!(py, "default_color_name"))
-                .unwrap()
+                .expect("Blender property exists")
                 .extract()
-                .unwrap();
-            let active_color_before = colors.getattr(intern!(py, "active_color")).unwrap();
-            let active_color_pointer = rna_pointer(&active_color_before).unwrap();
+                .expect("Python value has the expected type");
+            let active_color_before = colors
+                .getattr(intern!(py, "active_color"))
+                .expect("Blender property exists");
+            let active_color_pointer =
+                common::rna_pointer(&active_color_before).expect("RNA pointer is available");
             let bad_color = mesh.set_color_attribute(
                 access,
                 "bad_color",
@@ -499,19 +586,29 @@ mod tests {
             let colors_after = mesh
                 .bind(py)
                 .getattr(intern!(py, "color_attributes"))
-                .unwrap();
-            assert_eq!(colors_after.len().unwrap(), color_count);
+                .expect("Blender property exists");
+            assert_eq!(
+                colors_after
+                    .len()
+                    .expect("Blender collection length is available"),
+                color_count
+            );
             assert_eq!(
                 colors_after
                     .getattr(intern!(py, "default_color_name"))
-                    .unwrap()
+                    .expect("Blender property exists")
                     .extract::<String>()
-                    .unwrap(),
+                    .expect("Python value has the expected type"),
                 default_color_before,
                 "color length mismatch preserves exact default color name"
             );
             assert_eq!(
-                rna_pointer(&colors_after.getattr(intern!(py, "active_color")).unwrap()).unwrap(),
+                common::rna_pointer(
+                    &colors_after
+                        .getattr(intern!(py, "active_color"))
+                        .expect("Blender property exists")
+                )
+                .expect("RNA pointer is available"),
                 active_color_pointer,
                 "color length mismatch preserves active RNA identity"
             );
@@ -519,70 +616,97 @@ mod tests {
             // UV length mismatch must preserve the collection and active-render flags exactly.
             let secondary = uv_layers
                 .call_method1(intern!(py, "get"), ("Secondary",))
-                .unwrap();
-            let uv_count = uv_layers.len().unwrap();
-            let secondary_pointer = rna_pointer(&secondary).unwrap();
-            let active_pointer =
-                rna_pointer(&uv_layers.getattr(intern!(py, "active")).unwrap()).unwrap();
+                .expect("Blender method call succeeds");
+            let uv_count = uv_layers
+                .len()
+                .expect("Blender collection length is available");
+            let secondary_pointer =
+                common::rna_pointer(&secondary).expect("RNA pointer is available");
+            let active_pointer = common::rna_pointer(
+                &uv_layers
+                    .getattr(intern!(py, "active"))
+                    .expect("Blender property exists"),
+            )
+            .expect("RNA pointer is available");
             let active_index: i64 = uv_layers
                 .getattr(intern!(py, "active_index"))
-                .unwrap()
+                .expect("Blender property exists")
                 .extract()
-                .unwrap();
-            let active_render_pointer =
-                rna_pointer(&uv_layers.getattr(intern!(py, "active_render")).unwrap()).unwrap();
+                .expect("Python value has the expected type");
+            let active_render_pointer = common::rna_pointer(
+                &uv_layers
+                    .getattr(intern!(py, "active_render"))
+                    .expect("Blender property exists"),
+            )
+            .expect("RNA pointer is available");
             let active_render_index: i64 = uv_layers
                 .getattr(intern!(py, "active_render_index"))
-                .unwrap()
+                .expect("Blender property exists")
                 .extract()
-                .unwrap();
+                .expect("Python value has the expected type");
             let bad_uv = mesh.set_uv_map(access, "bad_uv", &[[0.0, 0.0]; 1]);
             assert!(matches!(bad_uv, Err(BlError::ValueError(_))));
-            let uv_layers_after = mesh.bind(py).getattr(intern!(py, "uv_layers")).unwrap();
-            assert_eq!(uv_layers_after.len().unwrap(), uv_count);
+            let uv_layers_after = mesh
+                .bind(py)
+                .getattr(intern!(py, "uv_layers"))
+                .expect("Blender property exists");
+            assert_eq!(
+                uv_layers_after
+                    .len()
+                    .expect("Blender collection length is available"),
+                uv_count
+            );
             let secondary_after = uv_layers_after
                 .call_method1(intern!(py, "get"), ("Secondary",))
-                .unwrap();
-            assert_eq!(rna_pointer(&secondary_after).unwrap(), secondary_pointer);
+                .expect("Blender method call succeeds");
             assert_eq!(
-                rna_pointer(
+                common::rna_pointer(&secondary_after).expect("RNA pointer is available"),
+                secondary_pointer
+            );
+            assert_eq!(
+                common::rna_pointer(
                     &uv_layers_after
                         .getattr(intern!(py, "active_render"))
-                        .unwrap()
+                        .expect("Blender property exists")
                 )
-                .unwrap(),
+                .expect("RNA pointer is available"),
                 active_render_pointer,
                 "UV length mismatch preserves active-render RNA identity"
             );
             assert_eq!(
-                rna_pointer(&uv_layers_after.getattr(intern!(py, "active")).unwrap()).unwrap(),
+                common::rna_pointer(
+                    &uv_layers_after
+                        .getattr(intern!(py, "active"))
+                        .expect("Blender property exists")
+                )
+                .expect("RNA pointer is available"),
                 active_pointer,
                 "UV length mismatch preserves display-active RNA identity"
             );
             assert_eq!(
                 uv_layers_after
                     .getattr(intern!(py, "active_index"))
-                    .unwrap()
+                    .expect("Blender property exists")
                     .extract::<i64>()
-                    .unwrap(),
+                    .expect("Python value has the expected type"),
                 active_index,
                 "UV length mismatch preserves display-active index"
             );
             assert_eq!(
                 uv_layers_after
                     .getattr(intern!(py, "active_render_index"))
-                    .unwrap()
+                    .expect("Blender property exists")
                     .extract::<i64>()
-                    .unwrap(),
+                    .expect("Python value has the expected type"),
                 active_render_index,
                 "UV length mismatch preserves active-render index"
             );
             assert!(
                 secondary_after
                     .getattr(intern!(py, "active_render"))
-                    .unwrap()
+                    .expect("Blender property exists")
                     .extract::<bool>()
-                    .unwrap()
+                    .expect("Python value has the expected type")
             );
 
             // Upsert reuse -> still exactly one "temp" attribute (no ".001").
@@ -591,9 +715,9 @@ mod tests {
             let no_dup: bool = mesh
                 .bind(py)
                 .getattr(intern!(py, "attributes"))
-                .unwrap()
+                .expect("Blender property exists")
                 .call_method1(intern!(py, "get"), ("temp.001",))
-                .unwrap()
+                .expect("Blender method call succeeds")
                 .is_none();
             assert!(no_dup, "upsert must not create a duplicate .001 attribute");
         });
@@ -606,6 +730,8 @@ mod tests {
         reason = "each bulk setter's non-finite rejection is checked against one shared snapshot"
     )]
     fn non_finite_bulk_inputs_leave_attribute_collections_unchanged() {
+        use blr::{MeshAttributeExt, MeshExt, ObjectPrimitivesExt};
+
         Python::initialize();
         Python::attach(|py| {
             let session = BlenderSession::from_attached(py).expect("session");
@@ -615,41 +741,53 @@ mod tests {
                 Object::new_mesh_primitive_cube(access, 2.0, false, [0.0; 3], [0.0; 3], [1.0; 3])
                     .expect("cube");
             let mesh = Mesh::from_active(access).expect("active mesh");
-            let n_verts: usize = mesh
+            let vertex_count: usize = mesh
                 .bind(py)
                 .getattr(intern!(py, "attributes"))
-                .unwrap()
+                .expect("Blender property exists")
                 .call_method1(intern!(py, "domain_size"), ("POINT",))
-                .unwrap()
+                .expect("Blender method call succeeds")
                 .extract::<i64>()
-                .unwrap()
+                .expect("Python value has the expected type")
                 .try_into()
-                .unwrap();
-            let n_loops: usize = mesh
+                .expect("domain size fits usize");
+            let loop_count: usize = mesh
                 .bind(py)
                 .getattr(intern!(py, "attributes"))
-                .unwrap()
+                .expect("Blender property exists")
                 .call_method1(intern!(py, "domain_size"), ("CORNER",))
-                .unwrap()
+                .expect("Blender method call succeeds")
                 .extract::<i64>()
-                .unwrap()
+                .expect("Python value has the expected type")
                 .try_into()
-                .unwrap();
+                .expect("domain size fits usize");
 
-            let attributes = mesh.bind(py).getattr(intern!(py, "attributes")).unwrap();
+            let attributes = mesh
+                .bind(py)
+                .getattr(intern!(py, "attributes"))
+                .expect("Blender property exists");
             let colors = mesh
                 .bind(py)
                 .getattr(intern!(py, "color_attributes"))
-                .unwrap();
-            let uv_layers = mesh.bind(py).getattr(intern!(py, "uv_layers")).unwrap();
+                .expect("Blender property exists");
+            let uv_layers = mesh
+                .bind(py)
+                .getattr(intern!(py, "uv_layers"))
+                .expect("Blender property exists");
             let counts = (
-                attributes.len().unwrap(),
-                colors.len().unwrap(),
-                uv_layers.len().unwrap(),
+                attributes
+                    .len()
+                    .expect("Blender collection length is available"),
+                colors
+                    .len()
+                    .expect("Blender collection length is available"),
+                uv_layers
+                    .len()
+                    .expect("Blender collection length is available"),
             );
 
-            let mut float_values = vec![0.0_f32; n_verts];
-            float_values[n_verts / 2] = f32::NAN;
+            let mut float_values = vec![0.0_f32; vertex_count];
+            float_values[vertex_count / 2] = f32::NAN;
             assert!(matches!(
                 mesh.set_float_attribute(
                     access,
@@ -660,8 +798,8 @@ mod tests {
                 Err(BlError::ValueError(_))
             ));
 
-            let mut vector_values = vec![[0.0_f32; 3]; n_verts];
-            vector_values[n_verts / 2][1] = f32::INFINITY;
+            let mut vector_values = vec![[0.0_f32; 3]; vertex_count];
+            vector_values[vertex_count / 2][1] = f32::INFINITY;
             assert!(matches!(
                 mesh.set_vector_attribute(
                     access,
@@ -672,8 +810,8 @@ mod tests {
                 Err(BlError::ValueError(_))
             ));
 
-            let mut color_values = vec![[0.0_f32; 4]; n_loops];
-            color_values[n_loops / 2][2] = f32::NEG_INFINITY;
+            let mut color_values = vec![[0.0_f32; 4]; loop_count];
+            color_values[loop_count / 2][2] = f32::NEG_INFINITY;
             assert!(matches!(
                 mesh.set_color_attribute(
                     access,
@@ -684,8 +822,8 @@ mod tests {
                 Err(BlError::ValueError(_))
             ));
 
-            let mut uv_values = vec![[0.0_f32; 2]; n_loops];
-            uv_values[n_loops / 2][0] = f32::NAN;
+            let mut uv_values = vec![[0.0_f32; 2]; loop_count];
+            uv_values[loop_count / 2][0] = f32::NAN;
             assert!(matches!(
                 mesh.set_uv_map(access, "bad_uv", &uv_values),
                 Err(BlError::ValueError(_))
@@ -693,9 +831,15 @@ mod tests {
 
             assert_eq!(
                 (
-                    attributes.len().unwrap(),
-                    colors.len().unwrap(),
-                    uv_layers.len().unwrap()
+                    attributes
+                        .len()
+                        .expect("Blender collection length is available"),
+                    colors
+                        .len()
+                        .expect("Blender collection length is available"),
+                    uv_layers
+                        .len()
+                        .expect("Blender collection length is available")
                 ),
                 counts,
                 "non-finite preflight must not create or remove collection members"
@@ -709,7 +853,7 @@ mod tests {
                 assert!(
                     collection
                         .call_method1(intern!(py, "get"), (name,))
-                        .unwrap()
+                        .expect("Blender method call succeeds")
                         .is_none(),
                     "failed {name} input must not leave a collection member"
                 );
@@ -720,6 +864,9 @@ mod tests {
     #[test]
     #[ignore = "requires a live bpy interpreter; run in the bpy container"]
     fn typed_attribute_collection_get_by_key_matches_remove() {
+        use blr::bpy::MeshMethods;
+        use blr::{MeshAttributeExt, MeshExt, ObjectPrimitivesExt};
+
         // Typed read surface: Mesh.attributes as PyCollection<Attribute> — len, indexed get, and
         // string-keyed lookup must agree. Backs `MeshAttributeExt::remove_attribute`.
         Python::initialize();
@@ -751,9 +898,9 @@ mod tests {
                 found
                     .bind(py)
                     .getattr(intern!(py, "name"))
-                    .unwrap()
+                    .expect("Blender property exists")
                     .extract::<String>()
-                    .unwrap(),
+                    .expect("Python value has the expected type"),
                 "fid"
             );
             assert!(
@@ -764,7 +911,10 @@ mod tests {
                 "missing key -> None"
             );
             assert!(
-                attributes.get(py, n).unwrap().is_none(),
+                attributes
+                    .get(py, n)
+                    .expect("collection lookup succeeds")
+                    .is_none(),
                 "out-of-range indexing is Ok(None)"
             );
 

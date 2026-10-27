@@ -6,17 +6,24 @@
 
 #[cfg(test)]
 mod tests {
+    use blr::blr_sys::PyObjectBase;
     use blr::blr_sys::bpy::types::{
-        GeometryNodeExtrudeMesh, GeometryNodeGroup, NodeGroupInput, NodeGroupOutput,
-        ShaderNodeGroup,
+        GeometryNodeExtrudeMesh, GeometryNodeGroup, NodeGroupInput, NodeGroupOutput, NodeMethods,
+        NodeSocketColor, NodeTreeMethods, ShaderNodeGroup,
     };
-    use blr::prelude::*;
+    use blr::prelude::{
+        BlError, BlResult, BlendProject, BlenderSession, NodeExt, NodeTreeExt,
+        NodeTreeInterfaceExt, NodeTreeNewExt,
+    };
     use blr::{GeometryNodeTree, NodeSocketFloat, ShaderNodeTree};
-    use pyo3::prelude::*;
+    use pyo3::Python;
+    use pyo3::types::PyAnyMethods;
 
     #[test]
     #[ignore = "requires a live bpy runtime; run with `--ignored` inside the bpy container"]
     fn nested_geometry_and_shader_groups() -> BlResult<()> {
+        use blr::blr_sys::bpy::types::NodeSocketFloatMethods;
+
         Python::initialize();
         Python::attach(|py| -> BlResult<()> {
             let session = BlenderSession::from_attached(py)?;
@@ -25,9 +32,9 @@ mod tests {
 
             // Reusable sub-group: Geometry in/out + a Scale float input driving an extrude.
             let sub = GeometryNodeTree::new(access, "Sub")?;
-            let iface = sub.interface(py)?.expect("node tree interface");
-            iface.add_geometry_io(access)?;
-            iface.add_input::<NodeSocketFloat>(access, "Scale")?;
+            let interface = sub.interface(py)?.expect("node tree interface");
+            interface.add_geometry_io(access)?;
+            interface.add_input::<NodeSocketFloat>(access, "Scale")?;
             let sub_in = sub.add_node::<NodeGroupInput>(access)?;
             let sub_out = sub.add_node::<NodeGroupOutput>(access)?;
             let extrude = sub.add_node::<GeometryNodeExtrudeMesh>(access)?;
@@ -37,8 +44,8 @@ mod tests {
 
             // Main tree instances the sub-group (type-safe: &GeometryNodeTree required).
             let main = GeometryNodeTree::new(access, "Main")?;
-            let main_iface = main.interface(py)?.expect("node tree interface");
-            main_iface.add_geometry_io(access)?;
+            let main_interface = main.interface(py)?.expect("node tree interface");
+            main_interface.add_geometry_io(access)?;
             let main_in = main.add_node::<NodeGroupInput>(access)?;
             let main_out = main.add_node::<NodeGroupOutput>(access)?;
             let group = main.add_group::<GeometryNodeGroup>(access, &sub)?;
@@ -61,9 +68,9 @@ mod tests {
 
             // Shader group instance: exposes its own interface too.
             let shader_sub = ShaderNodeTree::new(access, "ShaderSub")?;
-            let shader_iface = shader_sub.interface(py)?.expect("node tree interface");
-            shader_iface.add_input::<NodeSocketFloat>(access, "Fac")?;
-            shader_iface.add_output::<blr_sys::bpy::types::NodeSocketColor>(access, "Color")?;
+            let shader_interface = shader_sub.interface(py)?.expect("node tree interface");
+            shader_interface.add_input::<NodeSocketFloat>(access, "Fac")?;
+            shader_interface.add_output::<NodeSocketColor>(access, "Color")?;
             let shader_main = ShaderNodeTree::new(access, "ShaderMain")?;
             let shader_group = shader_main.add_group::<ShaderNodeGroup>(access, &shader_sub)?;
             shader_group.input(access, "Fac")?;
@@ -87,20 +94,7 @@ mod tests {
             let group_in = tree.add_node::<NodeGroupInput>(access)?;
             let group_out = tree.add_node::<NodeGroupOutput>(access)?;
 
-            let nodes = tree.nodes(py)?;
-            let n = nodes.len(py)?;
-            assert_eq!(n, 2, "tree has exactly the two added nodes");
-            assert!(!nodes.is_empty(py)?);
-            let mut seen = 0usize;
-            for node in nodes.iter(py)? {
-                let _name = node.name(py)?; // element is a live typed Node
-                seen += 1;
-            }
-            assert_eq!(seen, n, "iteration visits exactly len() elements");
-            assert!(
-                nodes.get(py, n)?.is_none(),
-                "out-of-range indexing is Ok(None)"
-            );
+            assert_node_collection_iteration(py, &tree)?;
 
             // Optional lookup distinguishes absence without converting it to an error. Required
             // lookup retains its detailed diagnostic for callers that need a node.
@@ -109,8 +103,14 @@ mod tests {
             let optional = tree
                 .try_find_node(access, group_in.name(py)?.as_str())?
                 .expect("named node is present");
-            assert!(optional.bind(py).eq(group_in.bind(py))?);
-            assert!(tree.try_find_node(access, "Nope")?.is_none());
+            assert!(
+                optional.bind(py).eq(group_in.bind(py))?,
+                "optional lookup returns the named node"
+            );
+            assert!(
+                tree.try_find_node(access, "Nope")?.is_none(),
+                "missing node name returns absence"
+            );
             let input_name = group_in.name(py)?;
             let output_name = group_out.name(py)?;
             match tree.find_node(access, "Nope") {
@@ -133,21 +133,41 @@ mod tests {
             let first = ensure_input()?;
             let first_count = idempotent.nodes(py)?.len(py)?;
             let second = ensure_input()?;
-            assert!(first.bind(py).eq(second.bind(py))?);
-            assert_eq!(first_count, 1);
-            assert_eq!(idempotent.nodes(py)?.len(py)?, first_count);
-            assert!(tree.try_find_node_of::<NodeGroupOutput>(access)?.is_some());
+            assert!(
+                first.bind(py).eq(second.bind(py))?,
+                "repeated find-or-create reuses the same node"
+            );
+            assert_eq!(first_count, 1, "first find-or-create adds one node");
+            assert_eq!(
+                idempotent.nodes(py)?.len(py)?,
+                first_count,
+                "second find-or-create does not add a node"
+            );
+            assert!(
+                tree.try_find_node_of::<NodeGroupOutput>(access)?.is_some(),
+                "tree contains a NodeGroupOutput"
+            );
             assert!(
                 tree.try_find_node_of::<GeometryNodeExtrudeMesh>(access)?
-                    .is_none()
+                    .is_none(),
+                "tree has no GeometryNodeExtrudeMesh"
             );
             let input_type: String = group_in.bind(py).getattr("type")?.extract()?;
             let output_type: String = group_out.bind(py).getattr("type")?.extract()?;
             match tree.find_node_of::<GeometryNodeExtrudeMesh>(access) {
                 Err(BlError::ValueError(message)) => {
-                    assert!(message.contains("present node types"));
-                    assert!(message.contains(input_type.as_str()));
-                    assert!(message.contains(output_type.as_str()));
+                    assert!(
+                        message.contains("present node types"),
+                        "missing-type error lists the present node types"
+                    );
+                    assert!(
+                        message.contains(input_type.as_str()),
+                        "missing-type error includes input type {input_type}"
+                    );
+                    assert!(
+                        message.contains(output_type.as_str()),
+                        "missing-type error includes output type {output_type}"
+                    );
                 }
                 other => panic!("expected detailed missing-type error, got {other:?}"),
             }
@@ -157,17 +177,40 @@ mod tests {
             let removed = GeometryNodeTree::new(access, "RemovedLookupTree")?;
             let node_groups = py.import("bpy")?.getattr("data")?.getattr("node_groups")?;
             node_groups.call_method1("remove", (&removed,))?;
-            assert!(matches!(
-                removed.try_find_node(access, "Missing"),
-                Err(BlError::PyError(_))
-            ));
-            assert!(matches!(
-                removed.try_find_node_of::<NodeGroupInput>(access),
-                Err(BlError::PyError(_))
-            ));
-            let _ = group_out; // kept alive for the node count above
+            assert!(
+                matches!(
+                    removed.try_find_node(access, "Missing"),
+                    Err(BlError::PyError(_))
+                ),
+                "name lookup preserves the removed tree Python error"
+            );
+            assert!(
+                matches!(
+                    removed.try_find_node_of::<NodeGroupInput>(access),
+                    Err(BlError::PyError(_))
+                ),
+                "type lookup preserves the removed tree Python error"
+            );
             Ok(())
         })
+    }
+
+    fn assert_node_collection_iteration(py: Python<'_>, tree: &GeometryNodeTree) -> BlResult<()> {
+        let nodes = tree.nodes(py)?;
+        let n = nodes.len(py)?;
+        assert_eq!(n, 2, "tree has exactly the two added nodes");
+        assert!(!nodes.is_empty(py)?);
+        let mut seen = 0usize;
+        for node in nodes.iter(py)? {
+            let _name = node.name(py)?; // element is a live typed Node
+            seen += 1;
+        }
+        assert_eq!(seen, n, "iteration visits exactly len() elements");
+        assert!(
+            nodes.get(py, n)?.is_none(),
+            "out-of-range indexing is Ok(None)"
+        );
+        Ok(())
     }
 
     #[test]
@@ -181,9 +224,9 @@ mod tests {
             let _blend = BlendProject::empty(&session)?;
             let access = session.access(py)?;
             let sub = GeometryNodeTree::new(access, "SocketTyped")?;
-            let iface = sub.interface(py)?.expect("node tree interface");
-            iface.add_geometry_io(access)?;
-            iface.add_input::<NodeSocketFloat>(access, "Scale")?;
+            let interface = sub.interface(py)?.expect("node tree interface");
+            interface.add_geometry_io(access)?;
+            interface.add_input::<NodeSocketFloat>(access, "Scale")?;
             let main = GeometryNodeTree::new(access, "SocketTypedMain")?;
             let group = main.add_group::<GeometryNodeGroup>(access, &sub)?;
 

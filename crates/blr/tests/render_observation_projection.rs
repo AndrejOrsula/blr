@@ -1,17 +1,25 @@
 //! Native projection-to-pass pixel oracles. Run each ignored test in a fresh Blender process.
 
-use blr::{
-    observation::{ObservationPasses, RenderObservationOptions},
-    prelude::*,
-    pyo3::{intern, prelude::*},
-    types::scene::Scene,
-};
+use blr::BlResult;
+use blr::BlendProject;
+use blr::BlenderSession;
+use blr::Object;
+use blr::blr_sys::PyObjectBase;
+use blr::bpy;
+use blr::observation::ObservationPasses;
+use blr::observation::RenderObservationOptions;
+use blr::types::scene::Scene;
+use pyo3::intern;
+use pyo3::prelude::Python;
+use pyo3::types::PyAnyMethods;
 
 const WIDTH: u32 = 48;
 const HEIGHT: u32 = 32;
 const PIXELS: usize = (WIDTH * HEIGHT) as usize;
 
 fn prepare_cpu_scene(py: Python<'_>) -> BlResult<(BlenderSession, BlendProject, Scene)> {
+    use blr::types::SceneExt;
+
     let session = BlenderSession::from_attached(py)?;
     let access = session.access(py)?;
     let project = BlendProject::empty(&session)?;
@@ -38,6 +46,10 @@ fn add_projection_target(
     scene: &Scene,
     camera_type: &str,
 ) -> BlResult<()> {
+    use blr::bpy::SceneMethods;
+    use blr::types::ObjectExt;
+    use blr::types::ObjectPrimitivesExt;
+
     let access = session.access(py)?;
     let cube = Object::new_mesh_primitive_cube(access, 2.0, true, [0.0; 3], [0.0; 3], [1.0; 3])?;
     cube.bind(py).setattr(intern!(py, "pass_index"), 23)?;
@@ -63,6 +75,8 @@ fn add_projection_target(
     reason = "the pixel aspect is set from exact literals and read back unchanged"
 )]
 fn projection_pixel_matches_passes(camera_type: &str) -> BlResult<()> {
+    use blr::types::SceneExt;
+
     Python::initialize();
     Python::attach(|py| -> BlResult<()> {
         let (session, _project, scene) = prepare_cpu_scene(py)?;
@@ -86,8 +100,16 @@ fn projection_pixel_matches_passes(camera_type: &str) -> BlResult<()> {
             (WIDTH, HEIGHT)
         );
         assert_eq!(observation.camera.pixel_aspect, [1.0, 1.5]);
-        assert!(observation.camera.lens_shift[0].abs() > 0.1);
-        assert!(observation.camera.lens_shift[1].abs() > 0.05);
+        assert!(
+            observation.camera.lens_shift[0].abs() > 0.1,
+            "{camera_type} camera horizontal lens shift was not retained: {:?}",
+            observation.camera.lens_shift
+        );
+        assert!(
+            observation.camera.lens_shift[1].abs() > 0.05,
+            "{camera_type} camera vertical lens shift was not retained: {:?}",
+            observation.camera.lens_shift
+        );
 
         let world_point = [0.25, -1.0, 0.25];
         let projected = observation.camera.project_world_point(world_point)?;
@@ -154,6 +176,10 @@ fn shifted_orthographic_projection_matches_rendered_index_and_depth_pixels() -> 
     reason = "Blender fills empty-scene passes with exact documented background constants"
 )]
 fn empty_scene_returns_documented_background_pass_values() -> BlResult<()> {
+    use blr::bpy::SceneMethods;
+    use blr::types::ObjectExt;
+    use blr::types::SceneExt;
+
     Python::initialize();
     Python::attach(|py| -> BlResult<()> {
         let (session, _project, scene) = prepare_cpu_scene(py)?;
@@ -186,9 +212,27 @@ fn empty_scene_returns_documented_background_pass_values() -> BlResult<()> {
         assert_eq!(depth.len(), PIXELS);
         assert_eq!(normals.len(), PIXELS);
         assert_eq!(indices.len(), PIXELS);
-        assert!(depth.iter().all(|value| *value == 1.0e10));
-        assert!(normals.iter().all(|normal| *normal == [0.0; 3]));
-        assert!(indices.iter().all(|index| *index == 0));
+        let unexpected_depth = depth
+            .iter()
+            .enumerate()
+            .find(|(_, value)| **value != 1.0e10);
+        assert!(
+            unexpected_depth.is_none(),
+            "empty-scene depth should use the documented background value 1.0e10; first mismatch: {unexpected_depth:?}"
+        );
+        let unexpected_normal = normals
+            .iter()
+            .enumerate()
+            .find(|(_, normal)| **normal != [0.0; 3]);
+        assert!(
+            unexpected_normal.is_none(),
+            "empty-scene normals should use the documented background value [0.0; 3]; first mismatch: {unexpected_normal:?}"
+        );
+        let unexpected_index = indices.iter().enumerate().find(|(_, index)| **index != 0);
+        assert!(
+            unexpected_index.is_none(),
+            "empty-scene object indices should be zero; first mismatch: {unexpected_index:?}"
+        );
         Ok(())
     })
 }

@@ -498,6 +498,7 @@ pub mod bpy {
             AfterSplit,
         }
         impl ActionConstraint_mix_mode {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Replace => "REPLACE",
@@ -615,6 +616,7 @@ pub mod bpy {
             ScaleZ,
         }
         impl ActionConstraint_transform_channel {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::LocationX => "LOCATION_X",
@@ -767,6 +769,7 @@ pub mod bpy {
             Preferences,
         }
         impl Area_type {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Empty => "EMPTY",
@@ -895,6 +898,7 @@ pub mod bpy {
             Ellipse,
         }
         impl AreaLight_shape {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Square => "SQUARE",
@@ -985,6 +989,7 @@ pub mod bpy {
             Rest,
         }
         impl Armature_pose_position {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Pose => "POSE",
@@ -1080,6 +1085,7 @@ pub mod bpy {
             Wire,
         }
         impl Armature_display_type {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Octahedral => "OCTAHEDRAL",
@@ -1172,6 +1178,7 @@ pub mod bpy {
             Head,
         }
         impl Armature_relation_line_position {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Tail => "TAIL",
@@ -1261,6 +1268,7 @@ pub mod bpy {
             FitCurve,
         }
         impl ArrayModifier_fit_type {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::FixedCount => "FIXED_COUNT",
@@ -1460,6 +1468,7 @@ pub mod bpy {
             World,
         }
         impl AssetRepresentation_id_type {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Action => "ACTION",
@@ -1671,6 +1680,7 @@ pub mod bpy {
             Preferences,
         }
         impl AssetShelf_bl_space_type {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Empty => "EMPTY",
@@ -1799,6 +1809,7 @@ pub mod bpy {
             ActivateForContextMenu,
         }
         impl AssetShelf_bl_options {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::NoAssetDrag => "NO_ASSET_DRAG",
@@ -1906,6 +1917,7 @@ pub mod bpy {
             Custom,
         }
         impl AssetShelf_asset_library_reference {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::All => "ALL",
@@ -2037,6 +2049,7 @@ pub mod bpy {
             ByteColor,
         }
         impl Attribute_data_type {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Float => "FLOAT",
@@ -2147,6 +2160,7 @@ pub mod bpy {
             Single,
         }
         impl Attribute_storage_type {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Array => "ARRAY",
@@ -2248,6 +2262,7 @@ pub mod bpy {
             Layer,
         }
         impl Attribute_domain {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Point => "POINT",
@@ -2344,6 +2359,7 @@ pub mod bpy {
             Edges,
         }
         impl BevelModifier_affect {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Vertices => "VERTICES",
@@ -2436,6 +2452,7 @@ pub mod bpy {
             Vgroup,
         }
         impl BevelModifier_limit_method {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::None => "NONE",
@@ -2535,6 +2552,7 @@ pub mod bpy {
             Absolute,
         }
         impl BevelModifier_offset_type {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Offset => "OFFSET",
@@ -2627,6 +2645,7 @@ pub mod bpy {
             Custom,
         }
         impl BevelModifier_profile_type {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Superellipse => "SUPERELLIPSE",
@@ -2719,6 +2738,7 @@ pub mod bpy {
             FstrAll,
         }
         impl BevelModifier_face_strength_mode {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::FstrNone => "FSTR_NONE",
@@ -2813,6 +2833,7 @@ pub mod bpy {
             MiterArc,
         }
         impl BevelModifier_miter_outer {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::MiterSharp => "MITER_SHARP",
@@ -2901,6 +2922,7 @@ pub mod bpy {
             MiterArc,
         }
         impl BevelModifier_miter_inner {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::MiterSharp => "MITER_SHARP",
@@ -2987,6 +3009,7 @@ pub mod bpy {
             Cutoff,
         }
         impl BevelModifier_vmesh_method {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Adj => "ADJ",
@@ -3085,6 +3108,7 @@ pub mod bpy {
             Wire,
         }
         impl Bone_display_type {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::ArmatureDefined => "ARMATURE_DEFINED",
@@ -3193,6 +3217,7 @@ pub mod bpy {
             NoneLegacy,
         }
         impl Bone_inherit_scale {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Full => "FULL",
@@ -3287,6 +3312,7 @@ pub mod bpy {
             Curved,
         }
         impl Bone_bbone_mapping_mode {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Straight => "STRAIGHT",
@@ -3379,6 +3405,7 @@ pub mod bpy {
             Tangent,
         }
         impl Bone_bbone_handle_type_start {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Auto => "AUTO",
@@ -3475,6 +3502,7 @@ pub mod bpy {
             Tangent,
         }
         impl Bone_bbone_handle_type_end {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Auto => "AUTO",
@@ -3568,6 +3596,7 @@ pub mod bpy {
             Difference,
         }
         impl BooleanModifier_operation {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Intersect => "INTERSECT",
@@ -3656,6 +3685,7 @@ pub mod bpy {
             Collection,
         }
         impl BooleanModifier_operand_type {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Object => "OBJECT",
@@ -3745,6 +3775,7 @@ pub mod bpy {
             Manifold,
         }
         impl BooleanModifier_solver {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Float => "FLOAT",
@@ -3833,6 +3864,7 @@ pub mod bpy {
             Transfer,
         }
         impl BooleanModifier_material_mode {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Index => "INDEX",
@@ -3922,6 +3954,7 @@ pub mod bpy {
             NoConnectRegions,
         }
         impl BooleanModifier_debug_options {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Separate => "SEPARATE",
@@ -4078,6 +4111,7 @@ pub mod bpy {
             AddAlpha,
         }
         impl Brush_blend {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Mix => "MIX",
@@ -4298,6 +4332,7 @@ pub mod bpy {
             Blur,
         }
         impl Brush_sculpt_brush_type {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Draw => "DRAW",
@@ -4456,6 +4491,7 @@ pub mod bpy {
             Smear,
         }
         impl Brush_vertex_brush_type {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Draw => "DRAW",
@@ -4552,6 +4588,7 @@ pub mod bpy {
             Smear,
         }
         impl Brush_weight_brush_type {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Draw => "DRAW",
@@ -4654,6 +4691,7 @@ pub mod bpy {
             Mask,
         }
         impl Brush_image_brush_type {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Draw => "DRAW",
@@ -4754,6 +4792,7 @@ pub mod bpy {
             Tint,
         }
         impl Brush_gpencil_brush_type {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Draw => "DRAW",
@@ -4853,6 +4892,7 @@ pub mod bpy {
             Replace,
         }
         impl Brush_gpencil_vertex_brush_type {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Draw => "DRAW",
@@ -4966,6 +5006,7 @@ pub mod bpy {
             Clone,
         }
         impl Brush_gpencil_sculpt_brush_type {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Smooth => "SMOOTH",
@@ -5072,6 +5113,7 @@ pub mod bpy {
             Smear,
         }
         impl Brush_gpencil_weight_brush_type {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Weight => "WEIGHT",
@@ -5189,6 +5231,7 @@ pub mod bpy {
             Slide,
         }
         impl Brush_curves_sculpt_brush_type {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::SelectionPaint => "SELECTION_PAINT",
@@ -5293,6 +5336,7 @@ pub mod bpy {
             Subtract,
         }
         impl Brush_direction {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Add => "ADD",
@@ -5394,6 +5438,7 @@ pub mod bpy {
             Curve,
         }
         impl Brush_stroke_method {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Dots => "DOTS",
@@ -5496,6 +5541,7 @@ pub mod bpy {
             Z,
         }
         impl Brush_sculpt_plane {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Area => "AREA",
@@ -5588,6 +5634,7 @@ pub mod bpy {
             Smooth,
         }
         impl Brush_mask_tool {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Draw => "DRAW",
@@ -5698,6 +5745,7 @@ pub mod bpy {
             Constant,
         }
         impl Brush_curve_distance_falloff_preset {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Custom => "CUSTOM",
@@ -5801,6 +5849,7 @@ pub mod bpy {
             ClothSim,
         }
         impl Brush_deform_target {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Geometry => "GEOMETRY",
@@ -5896,6 +5945,7 @@ pub mod bpy {
             Twist,
         }
         impl Brush_elastic_deform_type {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Grab => "GRAB",
@@ -5988,6 +6038,7 @@ pub mod bpy {
             Elastic,
         }
         impl Brush_snake_hook_deform_type {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Falloff => "FALLOFF",
@@ -6074,6 +6125,7 @@ pub mod bpy {
             SwapDepthAndHeight,
         }
         impl Brush_plane_inversion_mode {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::InvertDisplacement => "INVERT_DISPLACEMENT",
@@ -6164,6 +6216,7 @@ pub mod bpy {
             PlaneNormal,
         }
         impl Brush_project_ray_direction_type {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::ViewNormal => "VIEW_NORMAL",
@@ -6269,6 +6322,7 @@ pub mod bpy {
             SnakeHook,
         }
         impl Brush_cloth_deform_type {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Drag => "DRAG",
@@ -6369,6 +6423,7 @@ pub mod bpy {
             Plane,
         }
         impl Brush_cloth_force_falloff_type {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Radial => "RADIAL",
@@ -6458,6 +6513,7 @@ pub mod bpy {
             Dynamic,
         }
         impl Brush_cloth_simulation_area_type {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Local => "LOCAL",
@@ -6553,6 +6609,7 @@ pub mod bpy {
             LoopInvert,
         }
         impl Brush_boundary_falloff_type {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Constant => "CONSTANT",
@@ -6643,6 +6700,7 @@ pub mod bpy {
             Surface,
         }
         impl Brush_smooth_deform_type {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Laplacian => "LAPLACIAN",
@@ -6732,6 +6790,7 @@ pub mod bpy {
             Expand,
         }
         impl Brush_smear_deform_type {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Drag => "DRAG",
@@ -6823,6 +6882,7 @@ pub mod bpy {
             Expand,
         }
         impl Brush_slide_deform_type {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Drag => "DRAG",
@@ -6923,6 +6983,7 @@ pub mod bpy {
             Smooth,
         }
         impl Brush_boundary_deform_type {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Bend => "BEND",
@@ -7020,6 +7081,7 @@ pub mod bpy {
             SquashStretch,
         }
         impl Brush_pose_deform_type {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::RotateTwist => "ROTATE_TWIST",
@@ -7111,6 +7173,7 @@ pub mod bpy {
             FaceSetsFk,
         }
         impl Brush_pose_origin_type {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Topology => "TOPOLOGY",
@@ -7199,6 +7262,7 @@ pub mod bpy {
             Brush,
         }
         impl Brush_jitter_unit {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::View => "VIEW",
@@ -7285,6 +7349,7 @@ pub mod bpy {
             Projected,
         }
         impl Brush_falloff_shape {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Sphere => "SPHERE",
@@ -7371,6 +7436,7 @@ pub mod bpy {
             Gaussian,
         }
         impl Brush_blur_mode {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Box => "BOX",
@@ -7457,6 +7523,7 @@ pub mod bpy {
             Scene,
         }
         impl Brush_use_scene_spacing {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::View => "VIEW",
@@ -7546,6 +7613,7 @@ pub mod bpy {
             Cutoff,
         }
         impl Brush_use_pressure_masking {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::None => "NONE",
@@ -7634,6 +7702,7 @@ pub mod bpy {
             Scene,
         }
         impl Brush_use_locked_size {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::View => "VIEW",
@@ -7720,6 +7789,7 @@ pub mod bpy {
             Gradient,
         }
         impl Brush_color_type {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Color => "COLOR",
@@ -7809,6 +7879,7 @@ pub mod bpy {
             SpacingClamp,
         }
         impl Brush_gradient_stroke_mode {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Pressure => "PRESSURE",
@@ -7897,6 +7968,7 @@ pub mod bpy {
             Radial,
         }
         impl Brush_gradient_fill_mode {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Linear => "LINEAR",
@@ -7989,6 +8061,7 @@ pub mod bpy {
             Custom,
         }
         impl Camera_type {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Persp => "PERSP",
@@ -8082,6 +8155,7 @@ pub mod bpy {
             Vertical,
         }
         impl Camera_sensor_fit {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Auto => "AUTO",
@@ -8170,6 +8244,7 @@ pub mod bpy {
             Fov,
         }
         impl Camera_lens_unit {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Millimeters => "MILLIMETERS",
@@ -8271,6 +8346,7 @@ pub mod bpy {
             CentralCylindrical,
         }
         impl Camera_panorama_type {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Equirectangular => "EQUIRECTANGULAR",
@@ -8377,6 +8453,7 @@ pub mod bpy {
             External,
         }
         impl Camera_custom_mode {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Internal => "INTERNAL",
@@ -8466,6 +8543,7 @@ pub mod bpy {
             Cuboid,
         }
         impl CastModifier_cast_type {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Sphere => "SPHERE",
@@ -8560,6 +8638,7 @@ pub mod bpy {
             ClamptoZ,
         }
         impl ClampToConstraint_main_axis {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::ClamptoAuto => "CLAMPTO_AUTO",
@@ -8650,6 +8729,7 @@ pub mod bpy {
             Linear,
         }
         impl ClothSettings_bending_model {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Angular => "ANGULAR",
@@ -8748,6 +8828,7 @@ pub mod bpy {
             ForceIntersection,
         }
         impl Collection_lineart_usage {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Include => "INCLUDE",
@@ -8867,6 +8948,7 @@ pub mod bpy {
             Color08,
         }
         impl Collection_color_tag {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::None => "NONE",
@@ -8964,6 +9046,7 @@ pub mod bpy {
             Placeholder,
         }
         impl CompositorNodeRLayers_layer {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Placeholder => "PLACEHOLDER",
@@ -9129,6 +9212,7 @@ pub mod bpy {
             Shrinkwrap,
         }
         impl Constraint_type {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::CameraSolver => "CAMERA_SOLVER",
@@ -9280,6 +9364,7 @@ pub mod bpy {
             Local,
         }
         impl Constraint_owner_space {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::World => "WORLD",
@@ -9386,6 +9471,7 @@ pub mod bpy {
             LocalOwnerOrient,
         }
         impl Constraint_target_space {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::World => "WORLD",
@@ -9559,6 +9645,7 @@ pub mod bpy {
             VertexGreasePencil,
         }
         impl Context_mode {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::EditMesh => "EDIT_MESH",
@@ -9720,6 +9807,7 @@ pub mod bpy {
             Zyx,
         }
         impl CopyRotationConstraint_euler_order {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Auto => "AUTO",
@@ -9826,6 +9914,7 @@ pub mod bpy {
             Offset,
         }
         impl CopyRotationConstraint_mix_mode {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Replace => "REPLACE",
@@ -9933,6 +10022,7 @@ pub mod bpy {
             AfterSplit,
         }
         impl CopyTransformsConstraint_mix_mode {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Replace => "REPLACE",
@@ -10033,6 +10123,7 @@ pub mod bpy {
             Profile,
         }
         impl Curve_bevel_mode {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Round => "ROUND",
@@ -10121,6 +10212,7 @@ pub mod bpy {
             V3d,
         }
         impl Curve_dimensions {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::V2d => "2D",
@@ -10213,6 +10305,7 @@ pub mod bpy {
             Half,
         }
         impl Curve_fill_mode {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Full => "FULL",
@@ -10303,6 +10396,7 @@ pub mod bpy {
             Cdt,
         }
         impl Curve_fill_solver {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::SweepLine => "SWEEP_LINE",
@@ -10389,6 +10483,7 @@ pub mod bpy {
             Nonzero,
         }
         impl Curve_fill_rule {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::EvenOdd => "EVEN_ODD",
@@ -10478,6 +10573,7 @@ pub mod bpy {
             Tangent,
         }
         impl Curve_twist_mode {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::ZUp => "Z_UP",
@@ -10569,6 +10665,7 @@ pub mod bpy {
             Add,
         }
         impl Curve_taper_radius_mode {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Override => "OVERRIDE",
@@ -10660,6 +10757,7 @@ pub mod bpy {
             Spline,
         }
         impl Curve_bevel_factor_mapping_start {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Resolution => "RESOLUTION",
@@ -10752,6 +10850,7 @@ pub mod bpy {
             Spline,
         }
         impl Curve_bevel_factor_mapping_end {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Resolution => "RESOLUTION",
@@ -10840,6 +10939,7 @@ pub mod bpy {
             Curve,
         }
         impl Curves_selection_domain {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Point => "POINT",
@@ -10938,6 +11038,7 @@ pub mod bpy {
             TrackNegativeZ,
         }
         impl DampedTrackConstraint_track_axis {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::TrackX => "TRACK_X",
@@ -11036,6 +11137,7 @@ pub mod bpy {
             Dissolve,
         }
         impl DecimateModifier_decimate_type {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Collapse => "COLLAPSE",
@@ -11124,6 +11226,7 @@ pub mod bpy {
             Z,
         }
         impl DecimateModifier_symmetry_axis {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::X => "X",
@@ -11221,6 +11324,7 @@ pub mod bpy {
             Uv,
         }
         impl DecimateModifier_delimit {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Normal => "NORMAL",
@@ -11313,6 +11417,7 @@ pub mod bpy {
             Render,
         }
         impl Depsgraph_mode {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Viewport => "VIEWPORT",
@@ -11408,6 +11513,7 @@ pub mod bpy {
             RgbToXyz,
         }
         impl DisplaceModifier_direction {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::X => "X",
@@ -11502,6 +11608,7 @@ pub mod bpy {
             Global,
         }
         impl DisplaceModifier_space {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Local => "LOCAL",
@@ -11594,6 +11701,7 @@ pub mod bpy {
             Uv,
         }
         impl DisplaceModifier_texture_coords {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Local => "LOCAL",
@@ -11684,6 +11792,7 @@ pub mod bpy {
             Brush,
         }
         impl DynamicPaintModifier_ui_type {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Canvas => "CANVAS",
@@ -11782,6 +11891,7 @@ pub mod bpy {
             Wire,
         }
         impl EditBone_display_type {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::ArmatureDefined => "ARMATURE_DEFINED",
@@ -11890,6 +12000,7 @@ pub mod bpy {
             NoneLegacy,
         }
         impl EditBone_inherit_scale {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Full => "FULL",
@@ -11984,6 +12095,7 @@ pub mod bpy {
             Curved,
         }
         impl EditBone_bbone_mapping_mode {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Straight => "STRAIGHT",
@@ -12076,6 +12188,7 @@ pub mod bpy {
             Tangent,
         }
         impl EditBone_bbone_handle_type_start {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Auto => "AUTO",
@@ -12173,6 +12286,7 @@ pub mod bpy {
             Tangent,
         }
         impl EditBone_bbone_handle_type_end {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Auto => "AUTO",
@@ -12263,6 +12377,7 @@ pub mod bpy {
             Linear,
         }
         impl FCurve_extrapolation {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Constant => "CONSTANT",
@@ -12355,6 +12470,7 @@ pub mod bpy {
             Custom,
         }
         impl FCurve_color_mode {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::AutoRainbow => "AUTO_RAINBOW",
@@ -12445,6 +12561,7 @@ pub mod bpy {
             ContAccel,
         }
         impl FCurve_auto_smoothing {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::None => "NONE",
@@ -12567,6 +12684,7 @@ pub mod bpy {
             Wind,
         }
         impl FieldSettings_type {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::None => "NONE",
@@ -12686,6 +12804,7 @@ pub mod bpy {
             Points,
         }
         impl FieldSettings_shape {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Point => "POINT",
@@ -12781,6 +12900,7 @@ pub mod bpy {
             Tube,
         }
         impl FieldSettings_falloff_type {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Cone => "CONE",
@@ -12872,6 +12992,7 @@ pub mod bpy {
             Rgb,
         }
         impl FieldSettings_texture_mode {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Curl => "CURL",
@@ -12963,6 +13084,7 @@ pub mod bpy {
             Both,
         }
         impl FieldSettings_z_direction {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Positive => "POSITIVE",
@@ -13066,6 +13188,7 @@ pub mod bpy {
             Wave,
         }
         impl FieldSettings_guide_kink_type {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::None => "NONE",
@@ -13162,6 +13285,7 @@ pub mod bpy {
             Z,
         }
         impl FieldSettings_guide_kink_axis {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::X => "X",
@@ -13262,6 +13386,7 @@ pub mod bpy {
             FloorNegativeZ,
         }
         impl FloorConstraint_floor_location {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::FloorX => "FLOOR_X",
@@ -13356,6 +13481,7 @@ pub mod bpy {
             Liquid,
         }
         impl FluidDomainSettings_domain_type {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Gas => "GAS",
@@ -13445,6 +13571,7 @@ pub mod bpy {
             Nearest,
         }
         impl FluidDomainSettings_highres_sampling {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Fullsample => "FULLSAMPLE",
@@ -13535,6 +13662,7 @@ pub mod bpy {
             Apic,
         }
         impl FluidDomainSettings_simulation_method {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Flip => "FLIP",
@@ -13623,6 +13751,7 @@ pub mod bpy {
             Union,
         }
         impl FluidDomainSettings_mesh_generator {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Improved => "IMPROVED",
@@ -13710,6 +13839,7 @@ pub mod bpy {
             Pushout,
         }
         impl FluidDomainSettings_sndparticle_boundary {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Delete => "DELETE",
@@ -13808,6 +13938,7 @@ pub mod bpy {
             SprayFoamBubbles,
         }
         impl FluidDomainSettings_sndparticle_combined_export {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Off => "OFF",
@@ -13906,6 +14037,7 @@ pub mod bpy {
             Effector,
         }
         impl FluidDomainSettings_guide_source {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Domain => "DOMAIN",
@@ -13996,6 +14128,7 @@ pub mod bpy {
             Raw,
         }
         impl FluidDomainSettings_cache_mesh_format {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Uni => "UNI",
@@ -14089,6 +14222,7 @@ pub mod bpy {
             Raw,
         }
         impl FluidDomainSettings_cache_data_format {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Uni => "UNI",
@@ -14182,6 +14316,7 @@ pub mod bpy {
             Raw,
         }
         impl FluidDomainSettings_cache_particle_format {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Uni => "UNI",
@@ -14276,6 +14411,7 @@ pub mod bpy {
             Raw,
         }
         impl FluidDomainSettings_cache_noise_format {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Uni => "UNI",
@@ -14369,6 +14505,7 @@ pub mod bpy {
             All,
         }
         impl FluidDomainSettings_cache_type {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Replay => "REPLAY",
@@ -14460,6 +14597,7 @@ pub mod bpy {
             None,
         }
         impl FluidDomainSettings_openvdb_cache_compress_type {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Zip => "ZIP",
@@ -14549,6 +14687,7 @@ pub mod bpy {
             None,
         }
         impl FluidDomainSettings_openvdb_data_depth {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::None => "NONE",
@@ -14638,6 +14777,7 @@ pub mod bpy {
             Z,
         }
         impl FluidDomainSettings_slice_axis {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Auto => "AUTO",
@@ -14731,6 +14871,7 @@ pub mod bpy {
             Closest,
         }
         impl FluidDomainSettings_display_interpolation {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Linear => "LINEAR",
@@ -14825,6 +14966,7 @@ pub mod bpy {
             Mac,
         }
         impl FluidDomainSettings_vector_display_type {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Needle => "NEEDLE",
@@ -14918,6 +15060,7 @@ pub mod bpy {
             Force,
         }
         impl FluidDomainSettings_vector_field {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::FluidVelocity => "FLUID_VELOCITY",
@@ -15004,6 +15147,7 @@ pub mod bpy {
             None,
         }
         impl FluidDomainSettings_color_ramp_field {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::None => "NONE",
@@ -15093,6 +15237,7 @@ pub mod bpy {
             Range,
         }
         impl FluidDomainSettings_gridlines_color_field {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::None => "NONE",
@@ -15196,6 +15341,7 @@ pub mod bpy {
             Outflow,
         }
         impl FluidDomainSettings_gridlines_cell_filter {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::None => "NONE",
@@ -15293,6 +15439,7 @@ pub mod bpy {
             Guide,
         }
         impl FluidEffectorSettings_effector_type {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Collision => "COLLISION",
@@ -15386,6 +15533,7 @@ pub mod bpy {
             Averaged,
         }
         impl FluidEffectorSettings_guide_mode {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Maximum => "MAXIMUM",
@@ -15483,6 +15631,7 @@ pub mod bpy {
             Liquid,
         }
         impl FluidFlowSettings_flow_type {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Smoke => "SMOKE",
@@ -15576,6 +15725,7 @@ pub mod bpy {
             Geometry,
         }
         impl FluidFlowSettings_flow_behavior {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Inflow => "INFLOW",
@@ -15661,6 +15811,7 @@ pub mod bpy {
             None,
         }
         impl FluidFlowSettings_flow_source {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::None => "NONE",
@@ -15745,6 +15896,7 @@ pub mod bpy {
             Uv,
         }
         impl FluidFlowSettings_texture_map_type {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Auto => "AUTO",
@@ -15838,6 +15990,7 @@ pub mod bpy {
             Effector,
         }
         impl FluidModifier_fluid_type {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::None => "NONE",
@@ -15940,6 +16093,7 @@ pub mod bpy {
             TrackNegativeZ,
         }
         impl FollowPathConstraint_forward_axis {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::ForwardX => "FORWARD_X",
@@ -16038,6 +16192,7 @@ pub mod bpy {
             UpZ,
         }
         impl FollowPathConstraint_up_axis {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::UpX => "UP_X",
@@ -16129,6 +16284,7 @@ pub mod bpy {
             Crop,
         }
         impl FollowTrackConstraint_frame_method {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Stretch => "STRETCH",
@@ -16230,6 +16386,7 @@ pub mod bpy {
             Texture,
         }
         impl FreestyleLineStyle_panel {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Strokes => "STROKES",
@@ -16330,6 +16487,7 @@ pub mod bpy {
             Relative,
         }
         impl FreestyleLineStyle_thickness_position {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Center => "CENTER",
@@ -16422,6 +16580,7 @@ pub mod bpy {
             Sketchy,
         }
         impl FreestyleLineStyle_chaining {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Plain => "PLAIN",
@@ -16514,6 +16673,7 @@ pub mod bpy {
             ProjectedY,
         }
         impl FreestyleLineStyle_sort_key {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::DistanceFromCamera => "DISTANCE_FROM_CAMERA",
@@ -16606,6 +16766,7 @@ pub mod bpy {
             Reverse,
         }
         impl FreestyleLineStyle_sort_order {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Default => "DEFAULT",
@@ -16701,6 +16862,7 @@ pub mod bpy {
             Last,
         }
         impl FreestyleLineStyle_integration_type {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Mean => "MEAN",
@@ -16797,6 +16959,7 @@ pub mod bpy {
             Square,
         }
         impl FreestyleLineStyle_caps {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Butt => "BUTT",
@@ -16897,6 +17060,7 @@ pub mod bpy {
             Instance,
         }
         impl GeometryAttributeConstraint_domain {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Point => "POINT",
@@ -16995,6 +17159,7 @@ pub mod bpy {
             Float4x4,
         }
         impl GeometryAttributeConstraint_data_type {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Vector => "VECTOR",
@@ -17094,6 +17259,7 @@ pub mod bpy {
             AfterSplit,
         }
         impl GeometryAttributeConstraint_mix_mode {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Replace => "REPLACE",
@@ -17254,6 +17420,7 @@ pub mod bpy {
             IntVector,
         }
         impl GeometryNodeClosureToListItem_socket_type {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Float => "FLOAT",
@@ -17399,6 +17566,7 @@ pub mod bpy {
             Single,
         }
         impl GeometryNodeClosureToListItem_structure_type {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Auto => "AUTO",
@@ -17500,6 +17668,7 @@ pub mod bpy {
             Faces,
         }
         impl GeometryNodeExtrudeMesh_mode {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Vertices => "VERTICES",
@@ -17639,6 +17808,7 @@ pub mod bpy {
             Preferences,
         }
         impl GizmoGroup_bl_space_type {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Empty => "EMPTY",
@@ -17806,6 +17976,7 @@ pub mod bpy {
             Scrubbing,
         }
         impl GizmoGroup_bl_region_type {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Window => "WINDOW",
@@ -17948,6 +18119,7 @@ pub mod bpy {
             VrRedraws,
         }
         impl GizmoGroup_bl_options {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::V3d => "3D",
@@ -18052,6 +18224,7 @@ pub mod bpy {
             V3d,
         }
         impl GreasePencil_stroke_depth_order {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::V2d => "2D",
@@ -18141,6 +18314,7 @@ pub mod bpy {
             Selected,
         }
         impl GreasePencil_onion_mode {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Absolute => "ABSOLUTE",
@@ -18244,6 +18418,7 @@ pub mod bpy {
             Generated,
         }
         impl GreasePencil_onion_keyframe_type {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::All => "ALL",
@@ -18452,6 +18627,7 @@ pub mod bpy {
             World,
         }
         impl ID_id_type {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Action => "ACTION",
@@ -18654,6 +18830,7 @@ pub mod bpy {
             Ffmpeg,
         }
         impl Image_file_format {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Avif => "AVIF",
@@ -18782,6 +18959,7 @@ pub mod bpy {
             Tiled,
         }
         impl Image_source {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::File => "FILE",
@@ -18885,6 +19063,7 @@ pub mod bpy {
             Compositing,
         }
         impl Image_type {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Image => "IMAGE",
@@ -18980,6 +19159,7 @@ pub mod bpy {
             ColorGrid,
         }
         impl Image_generated_type {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Blank => "BLANK",
@@ -19074,6 +19254,7 @@ pub mod bpy {
             None,
         }
         impl Image_alpha_mode {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Straight => "STRAIGHT",
@@ -19164,6 +19345,7 @@ pub mod bpy {
             Stereo3d,
         }
         impl Image_views_format {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Individual => "INDIVIDUAL",
@@ -19253,6 +19435,7 @@ pub mod bpy {
             Video,
         }
         impl ImageFormatSettings_media_type {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Image => "IMAGE",
@@ -19385,6 +19568,7 @@ pub mod bpy {
             Ffmpeg,
         }
         impl ImageFormatSettings_file_format {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Avif => "AVIF",
@@ -19504,6 +19688,7 @@ pub mod bpy {
             Rgba,
         }
         impl ImageFormatSettings_color_mode {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Bw => "BW",
@@ -19601,6 +19786,7 @@ pub mod bpy {
             V32,
         }
         impl ImageFormatSettings_color_depth {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::V8 => "8",
@@ -19719,6 +19905,7 @@ pub mod bpy {
             B44a,
         }
         impl ImageFormatSettings_exr_codec {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::None => "NONE",
@@ -19823,6 +20010,7 @@ pub mod bpy {
             J2k,
         }
         impl ImageFormatSettings_jpeg2k_codec {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Jp2 => "JP2",
@@ -19916,6 +20104,7 @@ pub mod bpy {
             Packbits,
         }
         impl ImageFormatSettings_tiff_codec {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::None => "NONE",
@@ -20009,6 +20198,7 @@ pub mod bpy {
             Multiview,
         }
         impl ImageFormatSettings_views_format {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Individual => "INDIVIDUAL",
@@ -20098,6 +20288,7 @@ pub mod bpy {
             Override,
         }
         impl ImageFormatSettings_color_management {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::FollowScene => "FOLLOW_SCENE",
@@ -20195,6 +20386,7 @@ pub mod bpy {
             AutoClamped,
         }
         impl Keyframe_handle_left_type {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Free => "FREE",
@@ -20296,6 +20488,7 @@ pub mod bpy {
             AutoClamped,
         }
         impl Keyframe_handle_right_type {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Free => "FREE",
@@ -20421,6 +20614,7 @@ pub mod bpy {
             Elastic,
         }
         impl Keyframe_interpolation {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Constant => "CONSTANT",
@@ -20541,6 +20735,7 @@ pub mod bpy {
             Generated,
         }
         impl Keyframe_type {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Keyframe => "KEYFRAME",
@@ -20641,6 +20836,7 @@ pub mod bpy {
             EaseInOut,
         }
         impl Keyframe_easing {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Auto => "AUTO",
@@ -20731,6 +20927,7 @@ pub mod bpy {
             Target,
         }
         impl KinematicConstraint_reference_axis {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Bone => "BONE",
@@ -20818,6 +21015,7 @@ pub mod bpy {
             Distance,
         }
         impl KinematicConstraint_ik_type {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::CopyPose => "COPY_POSE",
@@ -20907,6 +21105,7 @@ pub mod bpy {
             LimitdistOnsurface,
         }
         impl KinematicConstraint_limit_mode {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::LimitdistInside => "LIMITDIST_INSIDE",
@@ -21007,6 +21206,7 @@ pub mod bpy {
             KeyBspline,
         }
         impl Lattice_interpolation_type_u {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::KeyLinear => "KEY_LINEAR",
@@ -21103,6 +21303,7 @@ pub mod bpy {
             KeyBspline,
         }
         impl Lattice_interpolation_type_v {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::KeyLinear => "KEY_LINEAR",
@@ -21199,6 +21400,7 @@ pub mod bpy {
             KeyBspline,
         }
         impl Lattice_interpolation_type_w {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::KeyLinear => "KEY_LINEAR",
@@ -21295,6 +21497,7 @@ pub mod bpy {
             Area,
         }
         impl Light_type {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Point => "POINT",
@@ -21388,6 +21591,7 @@ pub mod bpy {
             Volume,
         }
         impl LightProbe_type {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Sphere => "SPHERE",
@@ -21479,6 +21683,7 @@ pub mod bpy {
             LimitdistOnsurface,
         }
         impl LimitDistanceConstraint_limit_mode {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::LimitdistInside => "LIMITDIST_INSIDE",
@@ -21589,6 +21794,7 @@ pub mod bpy {
             Zyx,
         }
         impl LimitRotationConstraint_euler_order {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Auto => "AUTO",
@@ -21698,6 +21904,7 @@ pub mod bpy {
             TrackNegativeZ,
         }
         impl LockedTrackConstraint_track_axis {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::TrackX => "TRACK_X",
@@ -21796,6 +22003,7 @@ pub mod bpy {
             LockZ,
         }
         impl LockedTrackConstraint_lock_axis {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::LockX => "LOCK_X",
@@ -21887,6 +22095,7 @@ pub mod bpy {
             SamevolZ,
         }
         impl MaintainVolumeConstraint_free_axis {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::SamevolX => "SAMEVOL_X",
@@ -21979,6 +22188,7 @@ pub mod bpy {
             SingleAxis,
         }
         impl MaintainVolumeConstraint_mode {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Strict => "STRICT",
@@ -22067,6 +22277,7 @@ pub mod bpy {
             Blended,
         }
         impl Material_surface_render_method {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Dithered => "DITHERED",
@@ -22156,6 +22367,7 @@ pub mod bpy {
             Both,
         }
         impl Material_displacement_method {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Bump => "BUMP",
@@ -22250,6 +22462,7 @@ pub mod bpy {
             Blend,
         }
         impl Material_blend_method {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Opaque => "OPAQUE",
@@ -22340,6 +22553,7 @@ pub mod bpy {
             Slab,
         }
         impl Material_thickness_mode {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Sphere => "SPHERE",
@@ -22426,6 +22640,7 @@ pub mod bpy {
             Accurate,
         }
         impl Material_volume_intersection_method {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Fast => "FAST",
@@ -22528,6 +22743,7 @@ pub mod bpy {
             Fluid,
         }
         impl Material_preview_render_type {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Flat => "FLAT",
@@ -22624,6 +22840,7 @@ pub mod bpy {
             Data,
         }
         impl MaterialSlot_link {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Object => "OBJECT",
@@ -22713,6 +22930,7 @@ pub mod bpy {
             Corner,
         }
         impl Mesh_normals_domain {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Point => "POINT",
@@ -22801,6 +23019,7 @@ pub mod bpy {
             Quad,
         }
         impl Mesh_remesh_mode {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Voxel => "VOXEL",
@@ -22893,6 +23112,7 @@ pub mod bpy {
             Never,
         }
         impl MetaBall_update_method {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::UpdateAlways => "UPDATE_ALWAYS",
@@ -23226,6 +23446,7 @@ pub mod bpy {
             Surface,
         }
         impl Modifier_type {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::GreasePencilVertexWeightProximity => {
@@ -23542,6 +23763,7 @@ pub mod bpy {
             Movie,
         }
         impl MovieClip_source {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Sequence => "SEQUENCE",
@@ -23628,6 +23850,7 @@ pub mod bpy {
             PrevFrame,
         }
         impl MovieTrackingTrack_pattern_match {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Keyframe => "KEYFRAME",
@@ -23724,6 +23947,7 @@ pub mod bpy {
             Loc,
         }
         impl MovieTrackingTrack_motion_model {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Perspective => "Perspective",
@@ -23824,6 +24048,7 @@ pub mod bpy {
             Sound,
         }
         impl NlaStrip_type {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Clip => "CLIP",
@@ -23917,6 +24142,7 @@ pub mod bpy {
             HoldForward,
         }
         impl NlaStrip_extrapolation {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Nothing => "NOTHING",
@@ -24014,6 +24240,7 @@ pub mod bpy {
             Multiply,
         }
         impl NlaStrip_blend_type {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Replace => "REPLACE",
@@ -24112,6 +24339,7 @@ pub mod bpy {
             None,
         }
         impl Node_warning_propagation {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::All => "ALL",
@@ -24249,6 +24477,7 @@ pub mod bpy {
             Group,
         }
         impl Node_color_tag {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::None => "NONE",
@@ -24431,6 +24660,7 @@ pub mod bpy {
             IntVector,
         }
         impl NodeClosureInputItem_socket_type {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Float => "FLOAT",
@@ -24574,6 +24804,7 @@ pub mod bpy {
             Single,
         }
         impl NodeClosureInputItem_structure_type {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Auto => "AUTO",
@@ -24735,6 +24966,7 @@ pub mod bpy {
             IntVector,
         }
         impl NodeClosureOutputItem_socket_type {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Float => "FLOAT",
@@ -24878,6 +25110,7 @@ pub mod bpy {
             Single,
         }
         impl NodeClosureOutputItem_structure_type {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Auto => "AUTO",
@@ -25040,6 +25273,7 @@ pub mod bpy {
             IntVector,
         }
         impl NodeCombineBundleItem_socket_type {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Float => "FLOAT",
@@ -25183,6 +25417,7 @@ pub mod bpy {
             Single,
         }
         impl NodeCombineBundleItem_structure_type {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Auto => "AUTO",
@@ -25345,6 +25580,7 @@ pub mod bpy {
             IntVector,
         }
         impl NodeEvaluateClosureInputItem_socket_type {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Float => "FLOAT",
@@ -25490,6 +25726,7 @@ pub mod bpy {
             Single,
         }
         impl NodeEvaluateClosureInputItem_structure_type {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Auto => "AUTO",
@@ -25654,6 +25891,7 @@ pub mod bpy {
             IntVector,
         }
         impl NodeEvaluateClosureOutputItem_socket_type {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Float => "FLOAT",
@@ -25799,6 +26037,7 @@ pub mod bpy {
             Single,
         }
         impl NodeEvaluateClosureOutputItem_structure_type {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Auto => "AUTO",
@@ -25963,6 +26202,7 @@ pub mod bpy {
             IntVector,
         }
         impl NodeGetBundleItem_socket_type {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Float => "FLOAT",
@@ -26105,6 +26345,7 @@ pub mod bpy {
             Single,
         }
         impl NodeGetBundleItem_structure_type {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Auto => "AUTO",
@@ -26266,6 +26507,7 @@ pub mod bpy {
             IntVector,
         }
         impl NodeSeparateBundleItem_socket_type {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Float => "FLOAT",
@@ -26409,6 +26651,7 @@ pub mod bpy {
             Single,
         }
         impl NodeSeparateBundleItem_structure_type {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Auto => "AUTO",
@@ -26574,6 +26817,7 @@ pub mod bpy {
             IntVector,
         }
         impl NodeSocket_type {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Custom => "CUSTOM",
@@ -26727,6 +26971,7 @@ pub mod bpy {
             List,
         }
         impl NodeSocket_display_shape {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Circle => "CIRCLE",
@@ -26839,6 +27084,7 @@ pub mod bpy {
             Single,
         }
         impl NodeSocket_inferred_structure_type {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Auto => "AUTO",
@@ -27000,6 +27246,7 @@ pub mod bpy {
             IntVector,
         }
         impl NodeStoreBundleItem_socket_type {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Float => "FLOAT",
@@ -27142,6 +27389,7 @@ pub mod bpy {
             Single,
         }
         impl NodeStoreBundleItem_structure_type {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Auto => "AUTO",
@@ -27282,6 +27530,7 @@ pub mod bpy {
             Group,
         }
         impl NodeTree_color_tag {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::None => "NONE",
@@ -27410,6 +27659,7 @@ pub mod bpy {
             Geometry,
         }
         impl NodeTree_type {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Undefined => "UNDEFINED",
@@ -27504,6 +27754,7 @@ pub mod bpy {
             Panel,
         }
         impl NodeTreeInterfaceItem_item_type {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Socket => "SOCKET",
@@ -27587,6 +27838,7 @@ pub mod bpy {
             Default,
         }
         impl NodeTreeInterfaceSocket_socket_type {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Default => "DEFAULT",
@@ -27672,6 +27924,7 @@ pub mod bpy {
             Output,
         }
         impl NodeTreeInterfaceSocket_in_out {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Input => "INPUT",
@@ -27773,6 +28026,7 @@ pub mod bpy {
             Layer,
         }
         impl NodeTreeInterfaceSocket_attribute_domain {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Point => "POINT",
@@ -27884,6 +28138,7 @@ pub mod bpy {
             Single,
         }
         impl NodeTreeInterfaceSocket_structure_type {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Auto => "AUTO",
@@ -28007,6 +28262,7 @@ pub mod bpy {
             SelfObject,
         }
         impl NodeTreeInterfaceSocket_default_input {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Value => "VALUE",
@@ -28117,6 +28373,7 @@ pub mod bpy {
             Disk,
         }
         impl NodesModifier_bake_target {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Packed => "PACKED",
@@ -28206,6 +28463,7 @@ pub mod bpy {
             Disk,
         }
         impl NodesModifierBake_bake_target {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Inherit => "INHERIT",
@@ -28294,6 +28552,7 @@ pub mod bpy {
             Still,
         }
         impl NodesModifierBake_bake_mode {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Animation => "ANIMATION",
@@ -28422,6 +28681,7 @@ pub mod bpy {
             Speaker,
         }
         impl Object_type {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Mesh => "MESH",
@@ -28572,6 +28832,7 @@ pub mod bpy {
             SculptCurves,
         }
         impl Object_mode {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Object => "OBJECT",
@@ -28702,6 +28963,7 @@ pub mod bpy {
             Bone,
         }
         impl Object_parent_type {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Object => "OBJECT",
@@ -28808,6 +29070,7 @@ pub mod bpy {
             NegZ,
         }
         impl Object_track_axis {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::PosX => "POS_X",
@@ -28902,6 +29165,7 @@ pub mod bpy {
             Z,
         }
         impl Object_up_axis {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::X => "X",
@@ -29008,6 +29272,7 @@ pub mod bpy {
             AxisAngle,
         }
         impl Object_rotation_mode {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Quaternion => "QUATERNION",
@@ -29124,6 +29389,7 @@ pub mod bpy {
             Image,
         }
         impl Object_empty_display_type {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::PlainAxes => "PLAIN_AXES",
@@ -29225,6 +29491,7 @@ pub mod bpy {
             Back,
         }
         impl Object_empty_image_depth {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Default => "DEFAULT",
@@ -29316,6 +29583,7 @@ pub mod bpy {
             Back,
         }
         impl Object_empty_image_side {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::DoubleSided => "DOUBLE_SIDED",
@@ -29410,6 +29678,7 @@ pub mod bpy {
             Collection,
         }
         impl Object_instance_type {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::None => "NONE",
@@ -29506,6 +29775,7 @@ pub mod bpy {
             Textured,
         }
         impl Object_display_type {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Bounds => "BOUNDS",
@@ -29605,6 +29875,7 @@ pub mod bpy {
             Capsule,
         }
         impl Object_display_bounds_type {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Box => "BOX",
@@ -29727,6 +29998,7 @@ pub mod bpy {
             ModalPriority,
         }
         impl Operator_bl_options {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Register => "REGISTER",
@@ -29907,6 +30179,7 @@ pub mod bpy {
             ZoomOut,
         }
         impl Operator_bl_cursor_pending {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Default => "DEFAULT",
@@ -30041,6 +30314,7 @@ pub mod bpy {
             Hair,
         }
         impl ParticleSettings_type {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Emitter => "EMITTER",
@@ -30130,6 +30404,7 @@ pub mod bpy {
             Volume,
         }
         impl ParticleSettings_emit_from {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Vert => "VERT",
@@ -30221,6 +30496,7 @@ pub mod bpy {
             Grid,
         }
         impl ParticleSettings_distribution {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Jit => "JIT",
@@ -30318,6 +30594,7 @@ pub mod bpy {
             Fluid,
         }
         impl ParticleSettings_physics_type {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::No => "NO",
@@ -30434,6 +30711,7 @@ pub mod bpy {
             ObZ,
         }
         impl ParticleSettings_rotation_mode {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::None => "NONE",
@@ -30554,6 +30832,7 @@ pub mod bpy {
             Rand,
         }
         impl ParticleSettings_angular_velocity_mode {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::None => "NONE",
@@ -30657,6 +30936,7 @@ pub mod bpy {
             Near,
         }
         impl ParticleSettings_react_event {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Death => "DEATH",
@@ -30757,6 +31037,7 @@ pub mod bpy {
             Axis,
         }
         impl ParticleSettings_display_method {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::None => "NONE",
@@ -30863,6 +31144,7 @@ pub mod bpy {
             Collection,
         }
         impl ParticleSettings_render_type {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::None => "NONE",
@@ -30963,6 +31245,7 @@ pub mod bpy {
             Acceleration,
         }
         impl ParticleSettings_display_color {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::None => "NONE",
@@ -31056,6 +31339,7 @@ pub mod bpy {
             Interpolated,
         }
         impl ParticleSettings_child_type {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::None => "NONE",
@@ -31141,6 +31425,7 @@ pub mod bpy {
             Default,
         }
         impl ParticleSettings_material_slot {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Default => "DEFAULT",
@@ -31231,6 +31516,7 @@ pub mod bpy {
             Rk4,
         }
         impl ParticleSettings_integrator {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Euler => "EULER",
@@ -31333,6 +31619,7 @@ pub mod bpy {
             Spiral,
         }
         impl ParticleSettings_kink {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::No => "NO",
@@ -31427,6 +31714,7 @@ pub mod bpy {
             Z,
         }
         impl ParticleSettings_kink_axis {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::X => "X",
@@ -31527,6 +31815,7 @@ pub mod bpy {
             Z,
         }
         impl PivotConstraint_rotation_range {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::AlwaysActive => "ALWAYS_ACTIVE",
@@ -31623,6 +31912,7 @@ pub mod bpy {
             Itasc,
         }
         impl Pose_ik_solver {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Legacy => "LEGACY",
@@ -31727,6 +32017,7 @@ pub mod bpy {
             AxisAngle,
         }
         impl PoseBone_rotation_mode {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Quaternion => "QUATERNION",
@@ -31870,6 +32161,7 @@ pub mod bpy {
             Experimental,
         }
         impl Preferences_active_section {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Interface => "INTERFACE",
@@ -32001,6 +32293,7 @@ pub mod bpy {
             Collection,
         }
         impl Property_type {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Boolean => "BOOLEAN",
@@ -32205,6 +32498,7 @@ pub mod bpy {
             LayerMember,
         }
         impl Property_subtype {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::None => "NONE",
@@ -32409,6 +32703,7 @@ pub mod bpy {
             Frequency,
         }
         impl Property_unit {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::None => "NONE",
@@ -32570,6 +32865,7 @@ pub mod bpy {
             Scrubbing,
         }
         impl Region_type {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Window => "WINDOW",
@@ -32709,6 +33005,7 @@ pub mod bpy {
             QuadSplit,
         }
         impl Region_alignment {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::None => "NONE",
@@ -32808,6 +33105,7 @@ pub mod bpy {
             Unsupported,
         }
         impl Region_active_panel_category {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Unsupported => "UNSUPPORTED",
@@ -32895,6 +33193,7 @@ pub mod bpy {
             Camera,
         }
         impl RegionView3D_view_perspective {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Persp => "PERSP",
@@ -32989,6 +33288,7 @@ pub mod bpy {
             Voxel,
         }
         impl RemeshModifier_mode {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Blocks => "BLOCKS",
@@ -33088,6 +33388,7 @@ pub mod bpy {
             V8,
         }
         impl RenderSettings_preview_pixel_size {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Auto => "AUTO",
@@ -33181,6 +33482,7 @@ pub mod bpy {
             Fixed,
         }
         impl RenderSettings_threads_mode {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Auto => "AUTO",
@@ -33270,6 +33572,7 @@ pub mod bpy {
             End,
         }
         impl RenderSettings_motion_blur_position {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Start => "START",
@@ -33362,6 +33665,7 @@ pub mod bpy {
             Cylinder,
         }
         impl RenderSettings_hair_type {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Strand => "STRAND",
@@ -33459,6 +33763,7 @@ pub mod bpy {
             Filter16,
         }
         impl RenderSettings_anisotropic_filter {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Filter0 => "FILTER_0",
@@ -33552,6 +33857,7 @@ pub mod bpy {
             Strips,
         }
         impl RenderSettings_metadata_input {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Scene => "SCENE",
@@ -33644,6 +33950,7 @@ pub mod bpy {
             Rendered,
         }
         impl RenderSettings_sequencer_gl_preview {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Wireframe => "WIREFRAME",
@@ -33735,6 +34042,7 @@ pub mod bpy {
             Multiview,
         }
         impl RenderSettings_views_format {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Stereo3d => "STEREO_3D",
@@ -33818,6 +34126,7 @@ pub mod bpy {
             BlenderEevee,
         }
         impl RenderSettings_engine {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::BlenderEevee => "BLENDER_EEVEE",
@@ -33902,6 +34211,7 @@ pub mod bpy {
             Relative,
         }
         impl RenderSettings_line_thickness_mode {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Absolute => "ABSOLUTE",
@@ -33989,6 +34299,7 @@ pub mod bpy {
             Gpu,
         }
         impl RenderSettings_compositor_device {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Cpu => "CPU",
@@ -34076,6 +34387,7 @@ pub mod bpy {
             Full,
         }
         impl RenderSettings_compositor_precision {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Auto => "AUTO",
@@ -34166,6 +34478,7 @@ pub mod bpy {
             Gpu,
         }
         impl RenderSettings_compositor_denoise_device {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Auto => "AUTO",
@@ -34260,6 +34573,7 @@ pub mod bpy {
             Fast,
         }
         impl RenderSettings_compositor_denoise_preview_quality {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::High => "HIGH",
@@ -34355,6 +34669,7 @@ pub mod bpy {
             Fast,
         }
         impl RenderSettings_compositor_denoise_final_quality {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::High => "HIGH",
@@ -34513,6 +34828,7 @@ pub mod bpy {
             IntVector,
         }
         impl RepeatItem_socket_type {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Float => "FLOAT",
@@ -34661,6 +34977,7 @@ pub mod bpy {
             Motor,
         }
         impl RigidBodyConstraint_type {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Fixed => "FIXED",
@@ -34759,6 +35076,7 @@ pub mod bpy {
             Spring2,
         }
         impl RigidBodyConstraint_spring_type {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Spring1 => "SPRING1",
@@ -34845,6 +35163,7 @@ pub mod bpy {
             Passive,
         }
         impl RigidBodyObject_type {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Active => "ACTIVE",
@@ -34934,6 +35253,7 @@ pub mod bpy {
             Final,
         }
         impl RigidBodyObject_mesh_source {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Base => "BASE",
@@ -35040,6 +35360,7 @@ pub mod bpy {
             Compound,
         }
         impl RigidBodyObject_collision_shape {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Box => "BOX",
@@ -35138,6 +35459,7 @@ pub mod bpy {
             Second,
         }
         impl Scene_time_jump_unit {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Frame => "FRAME",
@@ -35227,6 +35549,7 @@ pub mod bpy {
             AudioSync,
         }
         impl Scene_sync_mode {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::None => "NONE",
@@ -35324,6 +35647,7 @@ pub mod bpy {
             Bounce,
         }
         impl Scene_playback_loop_mode {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Infinite => "INFINITE",
@@ -35431,6 +35755,7 @@ pub mod bpy {
             ExponentClamped,
         }
         impl Scene_audio_distance_model {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::None => "NONE",
@@ -35529,6 +35854,7 @@ pub mod bpy {
             MultiGgx,
         }
         impl ShaderNodeBsdfPrincipled_distribution {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Ggx => "GGX",
@@ -35623,6 +35949,7 @@ pub mod bpy {
             RandomWalkLegacy,
         }
         impl ShaderNodeBsdfPrincipled_subsurface_method {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Burley => "BURLEY",
@@ -35835,6 +36162,7 @@ pub mod bpy {
             Degrees,
         }
         impl ShaderNodeMath_operation {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Add => "ADD",
@@ -36008,6 +36336,7 @@ pub mod bpy {
             BlenderWorld,
         }
         impl ShaderNodeNormalMap_space {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Tangent => "TANGENT",
@@ -36100,6 +36429,7 @@ pub mod bpy {
             Directx,
         }
         impl ShaderNodeNormalMap_convention {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Opengl => "OPENGL",
@@ -36186,6 +36516,7 @@ pub mod bpy {
             Displaced,
         }
         impl ShaderNodeNormalMap_base {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Original => "ORIGINAL",
@@ -36272,6 +36603,7 @@ pub mod bpy {
             MirrorBall,
         }
         impl ShaderNodeTexEnvironment_projection {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Equirectangular => "EQUIRECTANGULAR",
@@ -36361,6 +36693,7 @@ pub mod bpy {
             Smart,
         }
         impl ShaderNodeTexEnvironment_interpolation {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Linear => "Linear",
@@ -36459,6 +36792,7 @@ pub mod bpy {
             Tube,
         }
         impl ShaderNodeTexImage_projection {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Flat => "FLAT",
@@ -36551,6 +36885,7 @@ pub mod bpy {
             Smart,
         }
         impl ShaderNodeTexImage_interpolation {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Linear => "Linear",
@@ -36648,6 +36983,7 @@ pub mod bpy {
             Mirror,
         }
         impl ShaderNodeTexImage_extension {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Repeat => "REPEAT",
@@ -36744,6 +37080,7 @@ pub mod bpy {
             KeyBspline,
         }
         impl ShapeKey_interpolation {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::KeyLinear => "KEY_LINEAR",
@@ -36840,6 +37177,7 @@ pub mod bpy {
             TargetProject,
         }
         impl ShrinkwrapConstraint_shrinkwrap_type {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::NearestSurface => "NEAREST_SURFACE",
@@ -36941,6 +37279,7 @@ pub mod bpy {
             AboveSurface,
         }
         impl ShrinkwrapConstraint_wrap_mode {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::OnSurface => "ON_SURFACE",
@@ -37045,6 +37384,7 @@ pub mod bpy {
             NegZ,
         }
         impl ShrinkwrapConstraint_project_axis {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::PosX => "POS_X",
@@ -37149,6 +37489,7 @@ pub mod bpy {
             Local,
         }
         impl ShrinkwrapConstraint_project_axis_space {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::World => "WORLD",
@@ -37248,6 +37589,7 @@ pub mod bpy {
             Back,
         }
         impl ShrinkwrapConstraint_cull_face {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Off => "OFF",
@@ -37348,6 +37690,7 @@ pub mod bpy {
             TrackNegativeZ,
         }
         impl ShrinkwrapConstraint_track_axis {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::TrackX => "TRACK_X",
@@ -37448,6 +37791,7 @@ pub mod bpy {
             TargetProject,
         }
         impl ShrinkwrapModifier_wrap_method {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::NearestSurfacepoint => "NEAREST_SURFACEPOINT",
@@ -37549,6 +37893,7 @@ pub mod bpy {
             AboveSurface,
         }
         impl ShrinkwrapModifier_wrap_mode {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::OnSurface => "ON_SURFACE",
@@ -37644,6 +37989,7 @@ pub mod bpy {
             Back,
         }
         impl ShrinkwrapModifier_cull_face {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Off => "OFF",
@@ -37738,6 +38084,7 @@ pub mod bpy {
             Stretch,
         }
         impl SimpleDeformModifier_deform_method {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Twist => "TWIST",
@@ -37829,6 +38176,7 @@ pub mod bpy {
             Z,
         }
         impl SimpleDeformModifier_deform_axis {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::X => "X",
@@ -37984,6 +38332,7 @@ pub mod bpy {
             IntVector,
         }
         impl SimulationStateItem_socket_type {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Float => "FLOAT",
@@ -38129,6 +38478,7 @@ pub mod bpy {
             Layer,
         }
         impl SimulationStateItem_attribute_domain {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Point => "POINT",
@@ -38236,6 +38586,7 @@ pub mod bpy {
             Minmax,
         }
         impl SoftBodySettings_collision_type {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Manual => "MANUAL",
@@ -38328,6 +38679,7 @@ pub mod bpy {
             LiftForce,
         }
         impl SoftBodySettings_aerodynamics_type {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Simple => "SIMPLE",
@@ -38415,6 +38767,7 @@ pub mod bpy {
             NonManifold,
         }
         impl SolidifyModifier_solidify_mode {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Extrude => "EXTRUDE",
@@ -38504,6 +38857,7 @@ pub mod bpy {
             Constraints,
         }
         impl SolidifyModifier_nonmanifold_thickness_mode {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Fixed => "FIXED",
@@ -38599,6 +38953,7 @@ pub mod bpy {
             Flat,
         }
         impl SolidifyModifier_nonmanifold_boundary_mode {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::None => "NONE",
@@ -38741,6 +39096,7 @@ pub mod bpy {
             Preferences,
         }
         impl Space_type {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Empty => "EMPTY",
@@ -38878,6 +39234,7 @@ pub mod bpy {
             Cone,
         }
         impl SpaceView3D_tracks_display_type {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::PlainAxes => "PLAIN_AXES",
@@ -38974,6 +39331,7 @@ pub mod bpy {
             RightEye,
         }
         impl SpaceView3D_stereo_3d_eye {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::LeftEye => "LEFT_EYE",
@@ -39063,6 +39421,7 @@ pub mod bpy {
             S3d,
         }
         impl SpaceView3D_stereo_3d_camera {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Left => "LEFT",
@@ -39157,6 +39516,7 @@ pub mod bpy {
             VolumePreserve,
         }
         impl SplineIKConstraint_xz_scale_mode {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::None => "NONE",
@@ -39253,6 +39613,7 @@ pub mod bpy {
             BoneOriginal,
         }
         impl SplineIKConstraint_y_scale_mode {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::None => "NONE",
@@ -39347,6 +39708,7 @@ pub mod bpy {
             NoVolume,
         }
         impl StretchToConstraint_volume {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::VolumeXzx => "VOLUME_XZX",
@@ -39440,6 +39802,7 @@ pub mod bpy {
             SwingY,
         }
         impl StretchToConstraint_keep_axis {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::PlaneX => "PLANE_X",
@@ -39594,6 +39957,7 @@ pub mod bpy {
             Colormix,
         }
         impl Strip_type {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Image => "IMAGE",
@@ -39796,6 +40160,7 @@ pub mod bpy {
             GammaCross,
         }
         impl Strip_blend_type {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Replace => "REPLACE",
@@ -39954,6 +40319,7 @@ pub mod bpy {
             Color09,
         }
         impl Strip_color_tag {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::None => "NONE",
@@ -40083,6 +40449,7 @@ pub mod bpy {
             Echo,
         }
         impl StripModifier_type {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::BrightContrast => "BRIGHT_CONTRAST",
@@ -40187,6 +40554,7 @@ pub mod bpy {
             Id,
         }
         impl StripModifier_input_mask_type {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Strip => "STRIP",
@@ -40273,6 +40641,7 @@ pub mod bpy {
             Absolute,
         }
         impl StripModifier_mask_time {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Relative => "RELATIVE",
@@ -40371,6 +40740,7 @@ pub mod bpy {
             SmoothAll,
         }
         impl SubsurfModifier_uv_smooth {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::None => "NONE",
@@ -40477,6 +40847,7 @@ pub mod bpy {
             All,
         }
         impl SubsurfModifier_boundary_smooth {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::PreserveCorners => "PRESERVE_CORNERS",
@@ -40565,6 +40936,7 @@ pub mod bpy {
             Simple,
         }
         impl SubsurfModifier_subdivision_type {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::CatmullClark => "CATMULL_CLARK",
@@ -40652,6 +41024,7 @@ pub mod bpy {
             Object,
         }
         impl SubsurfModifier_adaptive_space {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Pixel => "PIXEL",
@@ -40738,6 +41111,7 @@ pub mod bpy {
             Spaces,
         }
         impl Text_indentation {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Tabs => "TABS",
@@ -40833,6 +41207,7 @@ pub mod bpy {
             Flush,
         }
         impl TextCurve_align_x {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Left => "LEFT",
@@ -40934,6 +41309,7 @@ pub mod bpy {
             Bottom,
         }
         impl TextCurve_align_y {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Top => "TOP",
@@ -41029,6 +41405,7 @@ pub mod bpy {
             Truncate,
         }
         impl TextCurve_overflow {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::None => "NONE",
@@ -41147,6 +41524,7 @@ pub mod bpy {
             Wood,
         }
         impl Texture_type {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::None => "NONE",
@@ -41295,6 +41673,7 @@ pub mod bpy {
             Value,
         }
         impl TextureSlot_blend_type {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Mix => "MIX",
@@ -41406,6 +41785,7 @@ pub mod bpy {
             Default,
         }
         impl TextureSlot_output_node {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Default => "DEFAULT",
@@ -41493,6 +41873,7 @@ pub mod bpy {
             All,
         }
         impl ToolSettings_vertex_group_user {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::None => "NONE",
@@ -41584,6 +41965,7 @@ pub mod bpy {
             OtherDeform,
         }
         impl ToolSettings_vertex_group_subset {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::All => "ALL",
@@ -41673,6 +42055,7 @@ pub mod bpy {
             Fallback,
         }
         impl ToolSettings_workspace_tool_type {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Default => "DEFAULT",
@@ -41778,6 +42161,7 @@ pub mod bpy {
             Random,
         }
         impl ToolSettings_proportional_edit_falloff {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Smooth => "SMOOTH",
@@ -41887,6 +42271,7 @@ pub mod bpy {
             ActiveElement,
         }
         impl ToolSettings_transform_pivot_point {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::BoundingBoxCenter => "BOUNDING_BOX_CENTER",
@@ -42011,6 +42396,7 @@ pub mod bpy {
             FaceNearest,
         }
         impl ToolSettings_snap_elements {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Increment => "INCREMENT",
@@ -42138,6 +42524,7 @@ pub mod bpy {
             FaceMidpoint,
         }
         impl ToolSettings_snap_elements_base {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Increment => "INCREMENT",
@@ -42240,6 +42627,7 @@ pub mod bpy {
             FaceNearest,
         }
         impl ToolSettings_snap_elements_individual {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::FaceProject => "FACE_PROJECT",
@@ -42331,6 +42719,7 @@ pub mod bpy {
             Marker,
         }
         impl ToolSettings_snap_anim_element {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Frame => "FRAME",
@@ -42427,6 +42816,7 @@ pub mod bpy {
             Strip,
         }
         impl ToolSettings_snap_playhead_element {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Frame => "FRAME",
@@ -42523,6 +42913,7 @@ pub mod bpy {
             Vertex,
         }
         impl ToolSettings_snap_uv_element {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Increment => "INCREMENT",
@@ -42617,6 +43008,7 @@ pub mod bpy {
             Active,
         }
         impl ToolSettings_snap_target {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Closest => "CLOSEST",
@@ -42707,6 +43099,7 @@ pub mod bpy {
             Z,
         }
         impl ToolSettings_plane_axis {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::X => "X",
@@ -42798,6 +43191,7 @@ pub mod bpy {
             CursorView,
         }
         impl ToolSettings_plane_depth {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Surface => "SURFACE",
@@ -42886,6 +43280,7 @@ pub mod bpy {
             Default,
         }
         impl ToolSettings_plane_orientation {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Surface => "SURFACE",
@@ -42972,6 +43367,7 @@ pub mod bpy {
             Default,
         }
         impl ToolSettings_snap_elements_tool {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Geometry => "GEOMETRY",
@@ -43064,6 +43460,7 @@ pub mod bpy {
             Stroke,
         }
         impl ToolSettings_gpencil_stroke_placement_view3d {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Origin => "ORIGIN",
@@ -43161,6 +43558,7 @@ pub mod bpy {
             First,
         }
         impl ToolSettings_gpencil_stroke_snap_mode {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::None => "NONE",
@@ -43254,6 +43652,7 @@ pub mod bpy {
             Segment,
         }
         impl ToolSettings_gpencil_selectmode_edit {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Point => "POINT",
@@ -43344,6 +43743,7 @@ pub mod bpy {
             View,
         }
         impl ToolSettings_annotation_stroke_placement_view2d {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Image => "IMAGE",
@@ -43437,6 +43837,7 @@ pub mod bpy {
             Surface,
         }
         impl ToolSettings_annotation_stroke_placement_view3d {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Cursor => "CURSOR",
@@ -43529,6 +43930,7 @@ pub mod bpy {
             ReplaceKeys,
         }
         impl ToolSettings_auto_keying_mode {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::AddReplaceKeys => "ADD_REPLACE_KEYS",
@@ -43627,6 +44029,7 @@ pub mod bpy {
             Generated,
         }
         impl ToolSettings_keyframe_type {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Keyframe => "KEYFRAME",
@@ -43724,6 +44127,7 @@ pub mod bpy {
             Face,
         }
         impl ToolSettings_uv_select_mode {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Vertex => "VERTEX",
@@ -43815,6 +44219,7 @@ pub mod bpy {
             SharedVertex,
         }
         impl ToolSettings_uv_sticky_select_mode {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Disabled => "DISABLED",
@@ -43916,6 +44321,7 @@ pub mod bpy {
             TrackNegativeZ,
         }
         impl TrackToConstraint_track_axis {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::TrackX => "TRACK_X",
@@ -44013,6 +44419,7 @@ pub mod bpy {
             UpZ,
         }
         impl TrackToConstraint_up_axis {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::UpX => "UP_X",
@@ -44104,6 +44511,7 @@ pub mod bpy {
             Scale,
         }
         impl TransformConstraint_map_from {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Location => "LOCATION",
@@ -44195,6 +44603,7 @@ pub mod bpy {
             Scale,
         }
         impl TransformConstraint_map_to {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Location => "LOCATION",
@@ -44283,6 +44692,7 @@ pub mod bpy {
             Z,
         }
         impl TransformConstraint_map_to_x_from {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::X => "X",
@@ -44372,6 +44782,7 @@ pub mod bpy {
             Z,
         }
         impl TransformConstraint_map_to_y_from {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::X => "X",
@@ -44461,6 +44872,7 @@ pub mod bpy {
             Z,
         }
         impl TransformConstraint_map_to_z_from {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::X => "X",
@@ -44577,6 +44989,7 @@ pub mod bpy {
             SwingTwistZ,
         }
         impl TransformConstraint_from_rotation_mode {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Auto => "AUTO",
@@ -44698,6 +45111,7 @@ pub mod bpy {
             Zyx,
         }
         impl TransformConstraint_to_euler_order {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Auto => "AUTO",
@@ -44795,6 +45209,7 @@ pub mod bpy {
             Add,
         }
         impl TransformConstraint_mix_mode {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Replace => "REPLACE",
@@ -44887,6 +45302,7 @@ pub mod bpy {
             After,
         }
         impl TransformConstraint_mix_mode_rot {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Replace => "REPLACE",
@@ -44978,6 +45394,7 @@ pub mod bpy {
             Multiply,
         }
         impl TransformConstraint_mix_mode_scale {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Replace => "REPLACE",
@@ -45065,6 +45482,7 @@ pub mod bpy {
             Compact,
         }
         impl UIList_layout_type {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Default => "DEFAULT",
@@ -45157,6 +45575,7 @@ pub mod bpy {
             PingPong,
         }
         impl Volume_sequence_mode {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Clip => "CLIP",
@@ -45247,6 +45666,7 @@ pub mod bpy {
             Frame,
         }
         impl Volume_velocity_unit {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Second => "SECOND",
@@ -45339,6 +45759,7 @@ pub mod bpy {
             Uv,
         }
         impl WaveModifier_texture_coords {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Local => "LOCAL",
@@ -45429,6 +45850,7 @@ pub mod bpy {
             Connected,
         }
         impl WeldModifier_mode {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::All => "ALL",
@@ -45515,6 +45937,7 @@ pub mod bpy {
             Community,
         }
         impl WindowManager_addon_support {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Official => "OFFICIAL",
@@ -45604,6 +46027,7 @@ pub mod bpy {
             Theme,
         }
         impl WindowManager_extension_type {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::All => "ALL",
@@ -45725,6 +46149,7 @@ pub mod bpy {
             WeightGreasePencil,
         }
         impl WorkSpace_object_mode {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::Object => "OBJECT",
@@ -45850,6 +46275,7 @@ pub mod bpy {
             Custom,
         }
         impl WorkSpace_asset_library_reference {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::All => "ALL",
@@ -45957,6 +46383,7 @@ pub mod bpy {
             V4096,
         }
         impl World_probe_resolution {
+            #[must_use]
             pub fn as_py_name(self) -> &'static ::core::primitive::str {
                 match self {
                     Self::V128 => "128",
@@ -46421,6 +46848,7 @@ pub mod bpy {
         impl ::core::convert::AsRef<ID> for Action {
             #[inline]
             fn as_ref(&self) -> &ID {
+                // SAFETY: both types are transparent wrappers around the same Py<PyAny>; the cast preserves layout and the borrow remains valid.
                 unsafe { &*(self as *const Self as *const ID) }
             }
         }
@@ -46910,6 +47338,7 @@ pub mod bpy {
         impl ::core::convert::AsRef<Constraint> for ActionConstraint {
             #[inline]
             fn as_ref(&self) -> &Constraint {
+                // SAFETY: both types are transparent wrappers around the same Py<PyAny>; the cast preserves layout and the borrow remains valid.
                 unsafe { &*(self as *const Self as *const Constraint) }
             }
         }
@@ -48077,6 +48506,7 @@ pub mod bpy {
         impl ::core::convert::AsRef<Light> for AreaLight {
             #[inline]
             fn as_ref(&self) -> &Light {
+                // SAFETY: both types are transparent wrappers around the same Py<PyAny>; the cast preserves layout and the borrow remains valid.
                 unsafe { &*(self as *const Self as *const Light) }
             }
         }
@@ -48093,6 +48523,7 @@ pub mod bpy {
         impl ::core::convert::AsRef<ID> for AreaLight {
             #[inline]
             fn as_ref(&self) -> &ID {
+                // SAFETY: both types are transparent wrappers around the same Py<PyAny>; the cast preserves layout and the borrow remains valid.
                 unsafe { &*(self as *const Self as *const ID) }
             }
         }
@@ -48530,6 +48961,7 @@ pub mod bpy {
         impl ::core::convert::AsRef<ID> for Armature {
             #[inline]
             fn as_ref(&self) -> &ID {
+                // SAFETY: both types are transparent wrappers around the same Py<PyAny>; the cast preserves layout and the borrow remains valid.
                 unsafe { &*(self as *const Self as *const ID) }
             }
         }
@@ -48728,6 +49160,7 @@ pub mod bpy {
         impl ::core::convert::AsRef<Constraint> for ArmatureConstraint {
             #[inline]
             fn as_ref(&self) -> &Constraint {
+                // SAFETY: both types are transparent wrappers around the same Py<PyAny>; the cast preserves layout and the borrow remains valid.
                 unsafe { &*(self as *const Self as *const Constraint) }
             }
         }
@@ -49247,6 +49680,7 @@ pub mod bpy {
         impl ::core::convert::AsRef<Modifier> for ArrayModifier {
             #[inline]
             fn as_ref(&self) -> &Modifier {
+                // SAFETY: both types are transparent wrappers around the same Py<PyAny>; the cast preserves layout and the borrow remains valid.
                 unsafe { &*(self as *const Self as *const Modifier) }
             }
         }
@@ -51675,6 +52109,7 @@ pub mod bpy {
         impl ::core::convert::AsRef<Modifier> for BevelModifier {
             #[inline]
             fn as_ref(&self) -> &Modifier {
+                // SAFETY: both types are transparent wrappers around the same Py<PyAny>; the cast preserves layout and the borrow remains valid.
                 unsafe { &*(self as *const Self as *const Modifier) }
             }
         }
@@ -54099,6 +54534,7 @@ pub mod bpy {
         impl ::core::convert::AsRef<Modifier> for BooleanModifier {
             #[inline]
             fn as_ref(&self) -> &Modifier {
+                // SAFETY: both types are transparent wrappers around the same Py<PyAny>; the cast preserves layout and the borrow remains valid.
                 unsafe { &*(self as *const Self as *const Modifier) }
             }
         }
@@ -58707,6 +59143,7 @@ pub mod bpy {
         impl ::core::convert::AsRef<ID> for Brush {
             #[inline]
             fn as_ref(&self) -> &ID {
+                // SAFETY: both types are transparent wrappers around the same Py<PyAny>; the cast preserves layout and the borrow remains valid.
                 unsafe { &*(self as *const Self as *const ID) }
             }
         }
@@ -60229,6 +60666,7 @@ pub mod bpy {
         impl ::core::convert::AsRef<ID> for Camera {
             #[inline]
             fn as_ref(&self) -> &ID {
+                // SAFETY: both types are transparent wrappers around the same Py<PyAny>; the cast preserves layout and the borrow remains valid.
                 unsafe { &*(self as *const Self as *const ID) }
             }
         }
@@ -60388,6 +60826,7 @@ pub mod bpy {
         impl ::core::convert::AsRef<Constraint> for CameraSolverConstraint {
             #[inline]
             fn as_ref(&self) -> &Constraint {
+                // SAFETY: both types are transparent wrappers around the same Py<PyAny>; the cast preserves layout and the borrow remains valid.
                 unsafe { &*(self as *const Self as *const Constraint) }
             }
         }
@@ -60788,6 +61227,7 @@ pub mod bpy {
         impl ::core::convert::AsRef<Modifier> for CastModifier {
             #[inline]
             fn as_ref(&self) -> &Modifier {
+                // SAFETY: both types are transparent wrappers around the same Py<PyAny>; the cast preserves layout and the borrow remains valid.
                 unsafe { &*(self as *const Self as *const Modifier) }
             }
         }
@@ -61211,6 +61651,7 @@ pub mod bpy {
         impl ::core::convert::AsRef<Constraint> for ChildOfConstraint {
             #[inline]
             fn as_ref(&self) -> &Constraint {
+                // SAFETY: both types are transparent wrappers around the same Py<PyAny>; the cast preserves layout and the borrow remains valid.
                 unsafe { &*(self as *const Self as *const Constraint) }
             }
         }
@@ -61394,6 +61835,7 @@ pub mod bpy {
         impl ::core::convert::AsRef<Constraint> for ClampToConstraint {
             #[inline]
             fn as_ref(&self) -> &Constraint {
+                // SAFETY: both types are transparent wrappers around the same Py<PyAny>; the cast preserves layout and the borrow remains valid.
                 unsafe { &*(self as *const Self as *const Constraint) }
             }
         }
@@ -62001,6 +62443,7 @@ pub mod bpy {
         impl ::core::convert::AsRef<Modifier> for ClothModifier {
             #[inline]
             fn as_ref(&self) -> &Modifier {
+                // SAFETY: both types are transparent wrappers around the same Py<PyAny>; the cast preserves layout and the borrow remains valid.
                 unsafe { &*(self as *const Self as *const Modifier) }
             }
         }
@@ -63909,6 +64352,7 @@ pub mod bpy {
         impl ::core::convert::AsRef<ID> for Collection {
             #[inline]
             fn as_ref(&self) -> &ID {
+                // SAFETY: both types are transparent wrappers around the same Py<PyAny>; the cast preserves layout and the borrow remains valid.
                 unsafe { &*(self as *const Self as *const ID) }
             }
         }
@@ -64033,6 +64477,7 @@ pub mod bpy {
         impl ::core::convert::AsRef<Modifier> for CollisionModifier {
             #[inline]
             fn as_ref(&self) -> &Modifier {
+                // SAFETY: both types are transparent wrappers around the same Py<PyAny>; the cast preserves layout and the borrow remains valid.
                 unsafe { &*(self as *const Self as *const Modifier) }
             }
         }
@@ -64598,6 +65043,7 @@ pub mod bpy {
         impl ::core::convert::AsRef<NodeInternal> for CompositorNode {
             #[inline]
             fn as_ref(&self) -> &NodeInternal {
+                // SAFETY: both types are transparent wrappers around the same Py<PyAny>; the cast preserves layout and the borrow remains valid.
                 unsafe { &*(self as *const Self as *const NodeInternal) }
             }
         }
@@ -64614,6 +65060,7 @@ pub mod bpy {
         impl ::core::convert::AsRef<Node> for CompositorNode {
             #[inline]
             fn as_ref(&self) -> &Node {
+                // SAFETY: both types are transparent wrappers around the same Py<PyAny>; the cast preserves layout and the borrow remains valid.
                 unsafe { &*(self as *const Self as *const Node) }
             }
         }
@@ -64771,6 +65218,7 @@ pub mod bpy {
         impl ::core::convert::AsRef<CompositorNode> for CompositorNodeBlur {
             #[inline]
             fn as_ref(&self) -> &CompositorNode {
+                // SAFETY: both types are transparent wrappers around the same Py<PyAny>; the cast preserves layout and the borrow remains valid.
                 unsafe { &*(self as *const Self as *const CompositorNode) }
             }
         }
@@ -64787,6 +65235,7 @@ pub mod bpy {
         impl ::core::convert::AsRef<NodeInternal> for CompositorNodeBlur {
             #[inline]
             fn as_ref(&self) -> &NodeInternal {
+                // SAFETY: both types are transparent wrappers around the same Py<PyAny>; the cast preserves layout and the borrow remains valid.
                 unsafe { &*(self as *const Self as *const NodeInternal) }
             }
         }
@@ -64803,6 +65252,7 @@ pub mod bpy {
         impl ::core::convert::AsRef<Node> for CompositorNodeBlur {
             #[inline]
             fn as_ref(&self) -> &Node {
+                // SAFETY: both types are transparent wrappers around the same Py<PyAny>; the cast preserves layout and the borrow remains valid.
                 unsafe { &*(self as *const Self as *const Node) }
             }
         }
@@ -64985,6 +65435,7 @@ pub mod bpy {
         impl ::core::convert::AsRef<CompositorNode> for CompositorNodeGroup {
             #[inline]
             fn as_ref(&self) -> &CompositorNode {
+                // SAFETY: both types are transparent wrappers around the same Py<PyAny>; the cast preserves layout and the borrow remains valid.
                 unsafe { &*(self as *const Self as *const CompositorNode) }
             }
         }
@@ -65003,6 +65454,7 @@ pub mod bpy {
         impl ::core::convert::AsRef<NodeInternal> for CompositorNodeGroup {
             #[inline]
             fn as_ref(&self) -> &NodeInternal {
+                // SAFETY: both types are transparent wrappers around the same Py<PyAny>; the cast preserves layout and the borrow remains valid.
                 unsafe { &*(self as *const Self as *const NodeInternal) }
             }
         }
@@ -65021,6 +65473,7 @@ pub mod bpy {
         impl ::core::convert::AsRef<Node> for CompositorNodeGroup {
             #[inline]
             fn as_ref(&self) -> &Node {
+                // SAFETY: both types are transparent wrappers around the same Py<PyAny>; the cast preserves layout and the borrow remains valid.
                 unsafe { &*(self as *const Self as *const Node) }
             }
         }
@@ -65229,6 +65682,7 @@ pub mod bpy {
         impl ::core::convert::AsRef<CompositorNode> for CompositorNodeRLayers {
             #[inline]
             fn as_ref(&self) -> &CompositorNode {
+                // SAFETY: both types are transparent wrappers around the same Py<PyAny>; the cast preserves layout and the borrow remains valid.
                 unsafe { &*(self as *const Self as *const CompositorNode) }
             }
         }
@@ -65247,6 +65701,7 @@ pub mod bpy {
         impl ::core::convert::AsRef<NodeInternal> for CompositorNodeRLayers {
             #[inline]
             fn as_ref(&self) -> &NodeInternal {
+                // SAFETY: both types are transparent wrappers around the same Py<PyAny>; the cast preserves layout and the borrow remains valid.
                 unsafe { &*(self as *const Self as *const NodeInternal) }
             }
         }
@@ -65265,6 +65720,7 @@ pub mod bpy {
         impl ::core::convert::AsRef<Node> for CompositorNodeRLayers {
             #[inline]
             fn as_ref(&self) -> &Node {
+                // SAFETY: both types are transparent wrappers around the same Py<PyAny>; the cast preserves layout and the borrow remains valid.
                 unsafe { &*(self as *const Self as *const Node) }
             }
         }
@@ -65428,6 +65884,7 @@ pub mod bpy {
         impl ::core::convert::AsRef<NodeTree> for CompositorNodeTree {
             #[inline]
             fn as_ref(&self) -> &NodeTree {
+                // SAFETY: both types are transparent wrappers around the same Py<PyAny>; the cast preserves layout and the borrow remains valid.
                 unsafe { &*(self as *const Self as *const NodeTree) }
             }
         }
@@ -65444,6 +65901,7 @@ pub mod bpy {
         impl ::core::convert::AsRef<ID> for CompositorNodeTree {
             #[inline]
             fn as_ref(&self) -> &ID {
+                // SAFETY: both types are transparent wrappers around the same Py<PyAny>; the cast preserves layout and the borrow remains valid.
                 unsafe { &*(self as *const Self as *const ID) }
             }
         }
@@ -65601,6 +66059,7 @@ pub mod bpy {
         impl ::core::convert::AsRef<CompositorNode> for CompositorNodeZcombine {
             #[inline]
             fn as_ref(&self) -> &CompositorNode {
+                // SAFETY: both types are transparent wrappers around the same Py<PyAny>; the cast preserves layout and the borrow remains valid.
                 unsafe { &*(self as *const Self as *const CompositorNode) }
             }
         }
@@ -65619,6 +66078,7 @@ pub mod bpy {
         impl ::core::convert::AsRef<NodeInternal> for CompositorNodeZcombine {
             #[inline]
             fn as_ref(&self) -> &NodeInternal {
+                // SAFETY: both types are transparent wrappers around the same Py<PyAny>; the cast preserves layout and the borrow remains valid.
                 unsafe { &*(self as *const Self as *const NodeInternal) }
             }
         }
@@ -65637,6 +66097,7 @@ pub mod bpy {
         impl ::core::convert::AsRef<Node> for CompositorNodeZcombine {
             #[inline]
             fn as_ref(&self) -> &Node {
+                // SAFETY: both types are transparent wrappers around the same Py<PyAny>; the cast preserves layout and the borrow remains valid.
                 unsafe { &*(self as *const Self as *const Node) }
             }
         }
@@ -66776,6 +67237,7 @@ pub mod bpy {
         impl ::core::convert::AsRef<Constraint> for CopyLocationConstraint {
             #[inline]
             fn as_ref(&self) -> &Constraint {
+                // SAFETY: both types are transparent wrappers around the same Py<PyAny>; the cast preserves layout and the borrow remains valid.
                 unsafe { &*(self as *const Self as *const Constraint) }
             }
         }
@@ -67153,6 +67615,7 @@ pub mod bpy {
         impl ::core::convert::AsRef<Constraint> for CopyRotationConstraint {
             #[inline]
             fn as_ref(&self) -> &Constraint {
+                // SAFETY: both types are transparent wrappers around the same Py<PyAny>; the cast preserves layout and the borrow remains valid.
                 unsafe { &*(self as *const Self as *const Constraint) }
             }
         }
@@ -67482,6 +67945,7 @@ pub mod bpy {
         impl ::core::convert::AsRef<Constraint> for CopyScaleConstraint {
             #[inline]
             fn as_ref(&self) -> &Constraint {
+                // SAFETY: both types are transparent wrappers around the same Py<PyAny>; the cast preserves layout and the borrow remains valid.
                 unsafe { &*(self as *const Self as *const Constraint) }
             }
         }
@@ -67739,6 +68203,7 @@ pub mod bpy {
         impl ::core::convert::AsRef<Constraint> for CopyTransformsConstraint {
             #[inline]
             fn as_ref(&self) -> &Constraint {
+                // SAFETY: both types are transparent wrappers around the same Py<PyAny>; the cast preserves layout and the borrow remains valid.
                 unsafe { &*(self as *const Self as *const Constraint) }
             }
         }
@@ -68835,6 +69300,7 @@ pub mod bpy {
         impl ::core::convert::AsRef<ID> for Curve {
             #[inline]
             fn as_ref(&self) -> &ID {
+                // SAFETY: both types are transparent wrappers around the same Py<PyAny>; the cast preserves layout and the borrow remains valid.
                 unsafe { &*(self as *const Self as *const ID) }
             }
         }
@@ -69389,6 +69855,7 @@ pub mod bpy {
         impl ::core::convert::AsRef<ID> for Curves {
             #[inline]
             fn as_ref(&self) -> &ID {
+                // SAFETY: both types are transparent wrappers around the same Py<PyAny>; the cast preserves layout and the borrow remains valid.
                 unsafe { &*(self as *const Self as *const ID) }
             }
         }
@@ -69620,6 +70087,7 @@ pub mod bpy {
         impl ::core::convert::AsRef<Constraint> for DampedTrackConstraint {
             #[inline]
             fn as_ref(&self) -> &Constraint {
+                // SAFETY: both types are transparent wrappers around the same Py<PyAny>; the cast preserves layout and the borrow remains valid.
                 unsafe { &*(self as *const Self as *const Constraint) }
             }
         }
@@ -70036,6 +70504,7 @@ pub mod bpy {
         impl ::core::convert::AsRef<Modifier> for DecimateModifier {
             #[inline]
             fn as_ref(&self) -> &Modifier {
+                // SAFETY: both types are transparent wrappers around the same Py<PyAny>; the cast preserves layout and the borrow remains valid.
                 unsafe { &*(self as *const Self as *const Modifier) }
             }
         }
@@ -70744,6 +71213,7 @@ pub mod bpy {
         impl ::core::convert::AsRef<Modifier> for DisplaceModifier {
             #[inline]
             fn as_ref(&self) -> &Modifier {
+                // SAFETY: both types are transparent wrappers around the same Py<PyAny>; the cast preserves layout and the borrow remains valid.
                 unsafe { &*(self as *const Self as *const Modifier) }
             }
         }
@@ -70905,6 +71375,7 @@ pub mod bpy {
         impl ::core::convert::AsRef<Modifier> for DynamicPaintModifier {
             #[inline]
             fn as_ref(&self) -> &Modifier {
+                // SAFETY: both types are transparent wrappers around the same Py<PyAny>; the cast preserves layout and the borrow remains valid.
                 unsafe { &*(self as *const Self as *const Modifier) }
             }
         }
@@ -74545,6 +75016,7 @@ pub mod bpy {
         impl ::core::convert::AsRef<Constraint> for FloorConstraint {
             #[inline]
             fn as_ref(&self) -> &Constraint {
+                // SAFETY: both types are transparent wrappers around the same Py<PyAny>; the cast preserves layout and the borrow remains valid.
                 unsafe { &*(self as *const Self as *const Constraint) }
             }
         }
@@ -79581,6 +80053,7 @@ pub mod bpy {
         impl ::core::convert::AsRef<Modifier> for FluidModifier {
             #[inline]
             fn as_ref(&self) -> &Modifier {
+                // SAFETY: both types are transparent wrappers around the same Py<PyAny>; the cast preserves layout and the borrow remains valid.
                 unsafe { &*(self as *const Self as *const Modifier) }
             }
         }
@@ -79884,6 +80357,7 @@ pub mod bpy {
         impl ::core::convert::AsRef<Constraint> for FollowPathConstraint {
             #[inline]
             fn as_ref(&self) -> &Constraint {
+                // SAFETY: both types are transparent wrappers around the same Py<PyAny>; the cast preserves layout and the borrow remains valid.
                 unsafe { &*(self as *const Self as *const Constraint) }
             }
         }
@@ -80213,6 +80687,7 @@ pub mod bpy {
         impl ::core::convert::AsRef<Constraint> for FollowTrackConstraint {
             #[inline]
             fn as_ref(&self) -> &Constraint {
+                // SAFETY: both types are transparent wrappers around the same Py<PyAny>; the cast preserves layout and the borrow remains valid.
                 unsafe { &*(self as *const Self as *const Constraint) }
             }
         }
@@ -81555,6 +82030,7 @@ pub mod bpy {
         impl ::core::convert::AsRef<ID> for FreestyleLineStyle {
             #[inline]
             fn as_ref(&self) -> &ID {
+                // SAFETY: both types are transparent wrappers around the same Py<PyAny>; the cast preserves layout and the borrow remains valid.
                 unsafe { &*(self as *const Self as *const ID) }
             }
         }
@@ -81906,6 +82382,7 @@ pub mod bpy {
         impl ::core::convert::AsRef<Constraint> for GeometryAttributeConstraint {
             #[inline]
             fn as_ref(&self) -> &Constraint {
+                // SAFETY: both types are transparent wrappers around the same Py<PyAny>; the cast preserves layout and the borrow remains valid.
                 unsafe { &*(self as *const Self as *const Constraint) }
             }
         }
@@ -82019,6 +82496,7 @@ pub mod bpy {
         impl ::core::convert::AsRef<NodeInternal> for GeometryNode {
             #[inline]
             fn as_ref(&self) -> &NodeInternal {
+                // SAFETY: both types are transparent wrappers around the same Py<PyAny>; the cast preserves layout and the borrow remains valid.
                 unsafe { &*(self as *const Self as *const NodeInternal) }
             }
         }
@@ -82035,6 +82513,7 @@ pub mod bpy {
         impl ::core::convert::AsRef<Node> for GeometryNode {
             #[inline]
             fn as_ref(&self) -> &Node {
+                // SAFETY: both types are transparent wrappers around the same Py<PyAny>; the cast preserves layout and the borrow remains valid.
                 unsafe { &*(self as *const Self as *const Node) }
             }
         }
@@ -82256,6 +82735,7 @@ pub mod bpy {
         impl ::core::convert::AsRef<GeometryNode> for GeometryNodeBake {
             #[inline]
             fn as_ref(&self) -> &GeometryNode {
+                // SAFETY: both types are transparent wrappers around the same Py<PyAny>; the cast preserves layout and the borrow remains valid.
                 unsafe { &*(self as *const Self as *const GeometryNode) }
             }
         }
@@ -82272,6 +82752,7 @@ pub mod bpy {
         impl ::core::convert::AsRef<NodeInternal> for GeometryNodeBake {
             #[inline]
             fn as_ref(&self) -> &NodeInternal {
+                // SAFETY: both types are transparent wrappers around the same Py<PyAny>; the cast preserves layout and the borrow remains valid.
                 unsafe { &*(self as *const Self as *const NodeInternal) }
             }
         }
@@ -82288,6 +82769,7 @@ pub mod bpy {
         impl ::core::convert::AsRef<Node> for GeometryNodeBake {
             #[inline]
             fn as_ref(&self) -> &Node {
+                // SAFETY: both types are transparent wrappers around the same Py<PyAny>; the cast preserves layout and the borrow remains valid.
                 unsafe { &*(self as *const Self as *const Node) }
             }
         }
@@ -82509,6 +82991,7 @@ pub mod bpy {
         impl ::core::convert::AsRef<GeometryNode> for GeometryNodeClosureToList {
             #[inline]
             fn as_ref(&self) -> &GeometryNode {
+                // SAFETY: both types are transparent wrappers around the same Py<PyAny>; the cast preserves layout and the borrow remains valid.
                 unsafe { &*(self as *const Self as *const GeometryNode) }
             }
         }
@@ -82527,6 +83010,7 @@ pub mod bpy {
         impl ::core::convert::AsRef<NodeInternal> for GeometryNodeClosureToList {
             #[inline]
             fn as_ref(&self) -> &NodeInternal {
+                // SAFETY: both types are transparent wrappers around the same Py<PyAny>; the cast preserves layout and the borrow remains valid.
                 unsafe { &*(self as *const Self as *const NodeInternal) }
             }
         }
@@ -82545,6 +83029,7 @@ pub mod bpy {
         impl ::core::convert::AsRef<Node> for GeometryNodeClosureToList {
             #[inline]
             fn as_ref(&self) -> &Node {
+                // SAFETY: both types are transparent wrappers around the same Py<PyAny>; the cast preserves layout and the borrow remains valid.
                 unsafe { &*(self as *const Self as *const Node) }
             }
         }
@@ -82920,6 +83405,7 @@ pub mod bpy {
         impl ::core::convert::AsRef<GeometryNode> for GeometryNodeExtrudeMesh {
             #[inline]
             fn as_ref(&self) -> &GeometryNode {
+                // SAFETY: both types are transparent wrappers around the same Py<PyAny>; the cast preserves layout and the borrow remains valid.
                 unsafe { &*(self as *const Self as *const GeometryNode) }
             }
         }
@@ -82938,6 +83424,7 @@ pub mod bpy {
         impl ::core::convert::AsRef<NodeInternal> for GeometryNodeExtrudeMesh {
             #[inline]
             fn as_ref(&self) -> &NodeInternal {
+                // SAFETY: both types are transparent wrappers around the same Py<PyAny>; the cast preserves layout and the borrow remains valid.
                 unsafe { &*(self as *const Self as *const NodeInternal) }
             }
         }
@@ -82956,6 +83443,7 @@ pub mod bpy {
         impl ::core::convert::AsRef<Node> for GeometryNodeExtrudeMesh {
             #[inline]
             fn as_ref(&self) -> &Node {
+                // SAFETY: both types are transparent wrappers around the same Py<PyAny>; the cast preserves layout and the borrow remains valid.
                 unsafe { &*(self as *const Self as *const Node) }
             }
         }
@@ -83115,6 +83603,7 @@ pub mod bpy {
         impl ::core::convert::AsRef<GeometryNode> for GeometryNodeGetGeometryBundle {
             #[inline]
             fn as_ref(&self) -> &GeometryNode {
+                // SAFETY: both types are transparent wrappers around the same Py<PyAny>; the cast preserves layout and the borrow remains valid.
                 unsafe { &*(self as *const Self as *const GeometryNode) }
             }
         }
@@ -83133,6 +83622,7 @@ pub mod bpy {
         impl ::core::convert::AsRef<NodeInternal> for GeometryNodeGetGeometryBundle {
             #[inline]
             fn as_ref(&self) -> &NodeInternal {
+                // SAFETY: both types are transparent wrappers around the same Py<PyAny>; the cast preserves layout and the borrow remains valid.
                 unsafe { &*(self as *const Self as *const NodeInternal) }
             }
         }
@@ -83151,6 +83641,7 @@ pub mod bpy {
         impl ::core::convert::AsRef<Node> for GeometryNodeGetGeometryBundle {
             #[inline]
             fn as_ref(&self) -> &Node {
+                // SAFETY: both types are transparent wrappers around the same Py<PyAny>; the cast preserves layout and the borrow remains valid.
                 unsafe { &*(self as *const Self as *const Node) }
             }
         }
@@ -83335,6 +83826,7 @@ pub mod bpy {
         impl ::core::convert::AsRef<GeometryNode> for GeometryNodeGroup {
             #[inline]
             fn as_ref(&self) -> &GeometryNode {
+                // SAFETY: both types are transparent wrappers around the same Py<PyAny>; the cast preserves layout and the borrow remains valid.
                 unsafe { &*(self as *const Self as *const GeometryNode) }
             }
         }
@@ -83351,6 +83843,7 @@ pub mod bpy {
         impl ::core::convert::AsRef<NodeInternal> for GeometryNodeGroup {
             #[inline]
             fn as_ref(&self) -> &NodeInternal {
+                // SAFETY: both types are transparent wrappers around the same Py<PyAny>; the cast preserves layout and the borrow remains valid.
                 unsafe { &*(self as *const Self as *const NodeInternal) }
             }
         }
@@ -83367,6 +83860,7 @@ pub mod bpy {
         impl ::core::convert::AsRef<Node> for GeometryNodeGroup {
             #[inline]
             fn as_ref(&self) -> &Node {
+                // SAFETY: both types are transparent wrappers around the same Py<PyAny>; the cast preserves layout and the borrow remains valid.
                 unsafe { &*(self as *const Self as *const Node) }
             }
         }
@@ -83561,6 +84055,7 @@ pub mod bpy {
         impl ::core::convert::AsRef<GeometryNode> for GeometryNodeRepeatInput {
             #[inline]
             fn as_ref(&self) -> &GeometryNode {
+                // SAFETY: both types are transparent wrappers around the same Py<PyAny>; the cast preserves layout and the borrow remains valid.
                 unsafe { &*(self as *const Self as *const GeometryNode) }
             }
         }
@@ -83579,6 +84074,7 @@ pub mod bpy {
         impl ::core::convert::AsRef<NodeInternal> for GeometryNodeRepeatInput {
             #[inline]
             fn as_ref(&self) -> &NodeInternal {
+                // SAFETY: both types are transparent wrappers around the same Py<PyAny>; the cast preserves layout and the borrow remains valid.
                 unsafe { &*(self as *const Self as *const NodeInternal) }
             }
         }
@@ -83597,6 +84093,7 @@ pub mod bpy {
         impl ::core::convert::AsRef<Node> for GeometryNodeRepeatInput {
             #[inline]
             fn as_ref(&self) -> &Node {
+                // SAFETY: both types are transparent wrappers around the same Py<PyAny>; the cast preserves layout and the borrow remains valid.
                 unsafe { &*(self as *const Self as *const Node) }
             }
         }
@@ -83842,6 +84339,7 @@ pub mod bpy {
         impl ::core::convert::AsRef<GeometryNode> for GeometryNodeRepeatOutput {
             #[inline]
             fn as_ref(&self) -> &GeometryNode {
+                // SAFETY: both types are transparent wrappers around the same Py<PyAny>; the cast preserves layout and the borrow remains valid.
                 unsafe { &*(self as *const Self as *const GeometryNode) }
             }
         }
@@ -83860,6 +84358,7 @@ pub mod bpy {
         impl ::core::convert::AsRef<NodeInternal> for GeometryNodeRepeatOutput {
             #[inline]
             fn as_ref(&self) -> &NodeInternal {
+                // SAFETY: both types are transparent wrappers around the same Py<PyAny>; the cast preserves layout and the borrow remains valid.
                 unsafe { &*(self as *const Self as *const NodeInternal) }
             }
         }
@@ -83878,6 +84377,7 @@ pub mod bpy {
         impl ::core::convert::AsRef<Node> for GeometryNodeRepeatOutput {
             #[inline]
             fn as_ref(&self) -> &Node {
+                // SAFETY: both types are transparent wrappers around the same Py<PyAny>; the cast preserves layout and the borrow remains valid.
                 unsafe { &*(self as *const Self as *const Node) }
             }
         }
@@ -84037,6 +84537,7 @@ pub mod bpy {
         impl ::core::convert::AsRef<GeometryNode> for GeometryNodeSetGeometryBundle {
             #[inline]
             fn as_ref(&self) -> &GeometryNode {
+                // SAFETY: both types are transparent wrappers around the same Py<PyAny>; the cast preserves layout and the borrow remains valid.
                 unsafe { &*(self as *const Self as *const GeometryNode) }
             }
         }
@@ -84055,6 +84556,7 @@ pub mod bpy {
         impl ::core::convert::AsRef<NodeInternal> for GeometryNodeSetGeometryBundle {
             #[inline]
             fn as_ref(&self) -> &NodeInternal {
+                // SAFETY: both types are transparent wrappers around the same Py<PyAny>; the cast preserves layout and the borrow remains valid.
                 unsafe { &*(self as *const Self as *const NodeInternal) }
             }
         }
@@ -84073,6 +84575,7 @@ pub mod bpy {
         impl ::core::convert::AsRef<Node> for GeometryNodeSetGeometryBundle {
             #[inline]
             fn as_ref(&self) -> &Node {
+                // SAFETY: both types are transparent wrappers around the same Py<PyAny>; the cast preserves layout and the borrow remains valid.
                 unsafe { &*(self as *const Self as *const Node) }
             }
         }
@@ -84232,6 +84735,7 @@ pub mod bpy {
         impl ::core::convert::AsRef<GeometryNode> for GeometryNodeSetPosition {
             #[inline]
             fn as_ref(&self) -> &GeometryNode {
+                // SAFETY: both types are transparent wrappers around the same Py<PyAny>; the cast preserves layout and the borrow remains valid.
                 unsafe { &*(self as *const Self as *const GeometryNode) }
             }
         }
@@ -84250,6 +84754,7 @@ pub mod bpy {
         impl ::core::convert::AsRef<NodeInternal> for GeometryNodeSetPosition {
             #[inline]
             fn as_ref(&self) -> &NodeInternal {
+                // SAFETY: both types are transparent wrappers around the same Py<PyAny>; the cast preserves layout and the borrow remains valid.
                 unsafe { &*(self as *const Self as *const NodeInternal) }
             }
         }
@@ -84268,6 +84773,7 @@ pub mod bpy {
         impl ::core::convert::AsRef<Node> for GeometryNodeSetPosition {
             #[inline]
             fn as_ref(&self) -> &Node {
+                // SAFETY: both types are transparent wrappers around the same Py<PyAny>; the cast preserves layout and the borrow remains valid.
                 unsafe { &*(self as *const Self as *const Node) }
             }
         }
@@ -84464,6 +84970,7 @@ pub mod bpy {
         impl ::core::convert::AsRef<GeometryNode> for GeometryNodeSimulationInput {
             #[inline]
             fn as_ref(&self) -> &GeometryNode {
+                // SAFETY: both types are transparent wrappers around the same Py<PyAny>; the cast preserves layout and the borrow remains valid.
                 unsafe { &*(self as *const Self as *const GeometryNode) }
             }
         }
@@ -84482,6 +84989,7 @@ pub mod bpy {
         impl ::core::convert::AsRef<NodeInternal> for GeometryNodeSimulationInput {
             #[inline]
             fn as_ref(&self) -> &NodeInternal {
+                // SAFETY: both types are transparent wrappers around the same Py<PyAny>; the cast preserves layout and the borrow remains valid.
                 unsafe { &*(self as *const Self as *const NodeInternal) }
             }
         }
@@ -84500,6 +85008,7 @@ pub mod bpy {
         impl ::core::convert::AsRef<Node> for GeometryNodeSimulationInput {
             #[inline]
             fn as_ref(&self) -> &Node {
+                // SAFETY: both types are transparent wrappers around the same Py<PyAny>; the cast preserves layout and the borrow remains valid.
                 unsafe { &*(self as *const Self as *const Node) }
             }
         }
@@ -84721,6 +85230,7 @@ pub mod bpy {
         impl ::core::convert::AsRef<GeometryNode> for GeometryNodeSimulationOutput {
             #[inline]
             fn as_ref(&self) -> &GeometryNode {
+                // SAFETY: both types are transparent wrappers around the same Py<PyAny>; the cast preserves layout and the borrow remains valid.
                 unsafe { &*(self as *const Self as *const GeometryNode) }
             }
         }
@@ -84739,6 +85249,7 @@ pub mod bpy {
         impl ::core::convert::AsRef<NodeInternal> for GeometryNodeSimulationOutput {
             #[inline]
             fn as_ref(&self) -> &NodeInternal {
+                // SAFETY: both types are transparent wrappers around the same Py<PyAny>; the cast preserves layout and the borrow remains valid.
                 unsafe { &*(self as *const Self as *const NodeInternal) }
             }
         }
@@ -84757,6 +85268,7 @@ pub mod bpy {
         impl ::core::convert::AsRef<Node> for GeometryNodeSimulationOutput {
             #[inline]
             fn as_ref(&self) -> &Node {
+                // SAFETY: both types are transparent wrappers around the same Py<PyAny>; the cast preserves layout and the borrow remains valid.
                 unsafe { &*(self as *const Self as *const Node) }
             }
         }
@@ -85184,6 +85696,7 @@ pub mod bpy {
         impl ::core::convert::AsRef<NodeTree> for GeometryNodeTree {
             #[inline]
             fn as_ref(&self) -> &NodeTree {
+                // SAFETY: both types are transparent wrappers around the same Py<PyAny>; the cast preserves layout and the borrow remains valid.
                 unsafe { &*(self as *const Self as *const NodeTree) }
             }
         }
@@ -85200,6 +85713,7 @@ pub mod bpy {
         impl ::core::convert::AsRef<ID> for GeometryNodeTree {
             #[inline]
             fn as_ref(&self) -> &ID {
+                // SAFETY: both types are transparent wrappers around the same Py<PyAny>; the cast preserves layout and the borrow remains valid.
                 unsafe { &*(self as *const Self as *const ID) }
             }
         }
@@ -86108,6 +86622,7 @@ pub mod bpy {
         impl ::core::convert::AsRef<ID> for GreasePencil {
             #[inline]
             fn as_ref(&self) -> &ID {
+                // SAFETY: both types are transparent wrappers around the same Py<PyAny>; the cast preserves layout and the borrow remains valid.
                 unsafe { &*(self as *const Self as *const ID) }
             }
         }
@@ -87885,6 +88400,7 @@ pub mod bpy {
         impl ::core::convert::AsRef<ID> for Image {
             #[inline]
             fn as_ref(&self) -> &ID {
+                // SAFETY: both types are transparent wrappers around the same Py<PyAny>; the cast preserves layout and the borrow remains valid.
                 unsafe { &*(self as *const Self as *const ID) }
             }
         }
@@ -88730,6 +89246,7 @@ pub mod bpy {
         impl ::core::convert::AsRef<ID> for Key {
             #[inline]
             fn as_ref(&self) -> &ID {
+                // SAFETY: both types are transparent wrappers around the same Py<PyAny>; the cast preserves layout and the borrow remains valid.
                 unsafe { &*(self as *const Self as *const ID) }
             }
         }
@@ -89845,6 +90362,7 @@ pub mod bpy {
         impl ::core::convert::AsRef<Constraint> for KinematicConstraint {
             #[inline]
             fn as_ref(&self) -> &Constraint {
+                // SAFETY: both types are transparent wrappers around the same Py<PyAny>; the cast preserves layout and the borrow remains valid.
                 unsafe { &*(self as *const Self as *const Constraint) }
             }
         }
@@ -90263,6 +90781,7 @@ pub mod bpy {
         impl ::core::convert::AsRef<ID> for Lattice {
             #[inline]
             fn as_ref(&self) -> &ID {
+                // SAFETY: both types are transparent wrappers around the same Py<PyAny>; the cast preserves layout and the borrow remains valid.
                 unsafe { &*(self as *const Self as *const ID) }
             }
         }
@@ -91074,6 +91593,7 @@ pub mod bpy {
         impl ::core::convert::AsRef<ID> for Light {
             #[inline]
             fn as_ref(&self) -> &ID {
+                // SAFETY: both types are transparent wrappers around the same Py<PyAny>; the cast preserves layout and the borrow remains valid.
                 unsafe { &*(self as *const Self as *const ID) }
             }
         }
@@ -91498,6 +92018,7 @@ pub mod bpy {
         impl ::core::convert::AsRef<ID> for LightProbe {
             #[inline]
             fn as_ref(&self) -> &ID {
+                // SAFETY: both types are transparent wrappers around the same Py<PyAny>; the cast preserves layout and the borrow remains valid.
                 unsafe { &*(self as *const Self as *const ID) }
             }
         }
@@ -91777,6 +92298,7 @@ pub mod bpy {
         impl ::core::convert::AsRef<Constraint> for LimitDistanceConstraint {
             #[inline]
             fn as_ref(&self) -> &Constraint {
+                // SAFETY: both types are transparent wrappers around the same Py<PyAny>; the cast preserves layout and the borrow remains valid.
                 unsafe { &*(self as *const Self as *const Constraint) }
             }
         }
@@ -92202,6 +92724,7 @@ pub mod bpy {
         impl ::core::convert::AsRef<Constraint> for LimitLocationConstraint {
             #[inline]
             fn as_ref(&self) -> &Constraint {
+                // SAFETY: both types are transparent wrappers around the same Py<PyAny>; the cast preserves layout and the borrow remains valid.
                 unsafe { &*(self as *const Self as *const Constraint) }
             }
         }
@@ -92603,6 +93126,7 @@ pub mod bpy {
         impl ::core::convert::AsRef<Constraint> for LimitRotationConstraint {
             #[inline]
             fn as_ref(&self) -> &Constraint {
+                // SAFETY: both types are transparent wrappers around the same Py<PyAny>; the cast preserves layout and the borrow remains valid.
                 unsafe { &*(self as *const Self as *const Constraint) }
             }
         }
@@ -93028,6 +93552,7 @@ pub mod bpy {
         impl ::core::convert::AsRef<Constraint> for LimitScaleConstraint {
             #[inline]
             fn as_ref(&self) -> &Constraint {
+                // SAFETY: both types are transparent wrappers around the same Py<PyAny>; the cast preserves layout and the borrow remains valid.
                 unsafe { &*(self as *const Self as *const Constraint) }
             }
         }
@@ -93285,6 +93810,7 @@ pub mod bpy {
         impl ::core::convert::AsRef<Constraint> for LockedTrackConstraint {
             #[inline]
             fn as_ref(&self) -> &Constraint {
+                // SAFETY: both types are transparent wrappers around the same Py<PyAny>; the cast preserves layout and the borrow remains valid.
                 unsafe { &*(self as *const Self as *const Constraint) }
             }
         }
@@ -93470,6 +93996,7 @@ pub mod bpy {
         impl ::core::convert::AsRef<Constraint> for MaintainVolumeConstraint {
             #[inline]
             fn as_ref(&self) -> &Constraint {
+                // SAFETY: both types are transparent wrappers around the same Py<PyAny>; the cast preserves layout and the borrow remains valid.
                 unsafe { &*(self as *const Self as *const Constraint) }
             }
         }
@@ -93682,6 +94209,7 @@ pub mod bpy {
         impl ::core::convert::AsRef<ID> for Mask {
             #[inline]
             fn as_ref(&self) -> &ID {
+                // SAFETY: both types are transparent wrappers around the same Py<PyAny>; the cast preserves layout and the borrow remains valid.
                 unsafe { &*(self as *const Self as *const ID) }
             }
         }
@@ -94642,6 +95170,7 @@ pub mod bpy {
         impl ::core::convert::AsRef<ID> for Material {
             #[inline]
             fn as_ref(&self) -> &ID {
+                // SAFETY: both types are transparent wrappers around the same Py<PyAny>; the cast preserves layout and the borrow remains valid.
                 unsafe { &*(self as *const Self as *const ID) }
             }
         }
@@ -96164,6 +96693,7 @@ pub mod bpy {
         impl ::core::convert::AsRef<ID> for Mesh {
             #[inline]
             fn as_ref(&self) -> &ID {
+                // SAFETY: both types are transparent wrappers around the same Py<PyAny>; the cast preserves layout and the borrow remains valid.
                 unsafe { &*(self as *const Self as *const ID) }
             }
         }
@@ -97072,6 +97602,7 @@ pub mod bpy {
         impl ::core::convert::AsRef<ID> for MetaBall {
             #[inline]
             fn as_ref(&self) -> &ID {
+                // SAFETY: both types are transparent wrappers around the same Py<PyAny>; the cast preserves layout and the borrow remains valid.
                 unsafe { &*(self as *const Self as *const ID) }
             }
         }
@@ -97567,6 +98098,7 @@ pub mod bpy {
         impl ::core::convert::AsRef<Modifier> for MirrorModifier {
             #[inline]
             fn as_ref(&self) -> &Modifier {
+                // SAFETY: both types are transparent wrappers around the same Py<PyAny>; the cast preserves layout and the borrow remains valid.
                 unsafe { &*(self as *const Self as *const Modifier) }
             }
         }
@@ -98325,6 +98857,7 @@ pub mod bpy {
         impl ::core::convert::AsRef<ID> for MovieClip {
             #[inline]
             fn as_ref(&self) -> &ID {
+                // SAFETY: both types are transparent wrappers around the same Py<PyAny>; the cast preserves layout and the borrow remains valid.
                 unsafe { &*(self as *const Self as *const ID) }
             }
         }
@@ -101504,6 +102037,7 @@ pub mod bpy {
         impl ::core::convert::AsRef<NodeInternal> for NodeClosureInput {
             #[inline]
             fn as_ref(&self) -> &NodeInternal {
+                // SAFETY: both types are transparent wrappers around the same Py<PyAny>; the cast preserves layout and the borrow remains valid.
                 unsafe { &*(self as *const Self as *const NodeInternal) }
             }
         }
@@ -101520,6 +102054,7 @@ pub mod bpy {
         impl ::core::convert::AsRef<Node> for NodeClosureInput {
             #[inline]
             fn as_ref(&self) -> &Node {
+                // SAFETY: both types are transparent wrappers around the same Py<PyAny>; the cast preserves layout and the borrow remains valid.
                 unsafe { &*(self as *const Self as *const Node) }
             }
         }
@@ -101952,6 +102487,7 @@ pub mod bpy {
         impl ::core::convert::AsRef<NodeInternal> for NodeClosureOutput {
             #[inline]
             fn as_ref(&self) -> &NodeInternal {
+                // SAFETY: both types are transparent wrappers around the same Py<PyAny>; the cast preserves layout and the borrow remains valid.
                 unsafe { &*(self as *const Self as *const NodeInternal) }
             }
         }
@@ -101968,6 +102504,7 @@ pub mod bpy {
         impl ::core::convert::AsRef<Node> for NodeClosureOutput {
             #[inline]
             fn as_ref(&self) -> &Node {
+                // SAFETY: both types are transparent wrappers around the same Py<PyAny>; the cast preserves layout and the borrow remains valid.
                 unsafe { &*(self as *const Self as *const Node) }
             }
         }
@@ -102363,6 +102900,7 @@ pub mod bpy {
         impl ::core::convert::AsRef<NodeInternal> for NodeCombineBundle {
             #[inline]
             fn as_ref(&self) -> &NodeInternal {
+                // SAFETY: both types are transparent wrappers around the same Py<PyAny>; the cast preserves layout and the borrow remains valid.
                 unsafe { &*(self as *const Self as *const NodeInternal) }
             }
         }
@@ -102379,6 +102917,7 @@ pub mod bpy {
         impl ::core::convert::AsRef<Node> for NodeCombineBundle {
             #[inline]
             fn as_ref(&self) -> &Node {
+                // SAFETY: both types are transparent wrappers around the same Py<PyAny>; the cast preserves layout and the borrow remains valid.
                 unsafe { &*(self as *const Self as *const Node) }
             }
         }
@@ -102815,6 +103354,7 @@ pub mod bpy {
         impl ::core::convert::AsRef<NodeInternal> for NodeEvaluateClosure {
             #[inline]
             fn as_ref(&self) -> &NodeInternal {
+                // SAFETY: both types are transparent wrappers around the same Py<PyAny>; the cast preserves layout and the borrow remains valid.
                 unsafe { &*(self as *const Self as *const NodeInternal) }
             }
         }
@@ -102833,6 +103373,7 @@ pub mod bpy {
         impl ::core::convert::AsRef<Node> for NodeEvaluateClosure {
             #[inline]
             fn as_ref(&self) -> &Node {
+                // SAFETY: both types are transparent wrappers around the same Py<PyAny>; the cast preserves layout and the borrow remains valid.
                 unsafe { &*(self as *const Self as *const Node) }
             }
         }
@@ -103395,6 +103936,7 @@ pub mod bpy {
         impl ::core::convert::AsRef<NodeInternal> for NodeGetBundleItem {
             #[inline]
             fn as_ref(&self) -> &NodeInternal {
+                // SAFETY: both types are transparent wrappers around the same Py<PyAny>; the cast preserves layout and the borrow remains valid.
                 unsafe { &*(self as *const Self as *const NodeInternal) }
             }
         }
@@ -103411,6 +103953,7 @@ pub mod bpy {
         impl ::core::convert::AsRef<Node> for NodeGetBundleItem {
             #[inline]
             fn as_ref(&self) -> &Node {
+                // SAFETY: both types are transparent wrappers around the same Py<PyAny>; the cast preserves layout and the borrow remains valid.
                 unsafe { &*(self as *const Self as *const Node) }
             }
         }
@@ -103566,6 +104109,7 @@ pub mod bpy {
         impl ::core::convert::AsRef<NodeInternal> for NodeGetNestedBundlePaths {
             #[inline]
             fn as_ref(&self) -> &NodeInternal {
+                // SAFETY: both types are transparent wrappers around the same Py<PyAny>; the cast preserves layout and the borrow remains valid.
                 unsafe { &*(self as *const Self as *const NodeInternal) }
             }
         }
@@ -103584,6 +104128,7 @@ pub mod bpy {
         impl ::core::convert::AsRef<Node> for NodeGetNestedBundlePaths {
             #[inline]
             fn as_ref(&self) -> &Node {
+                // SAFETY: both types are transparent wrappers around the same Py<PyAny>; the cast preserves layout and the borrow remains valid.
                 unsafe { &*(self as *const Self as *const Node) }
             }
         }
@@ -103741,6 +104286,7 @@ pub mod bpy {
         impl ::core::convert::AsRef<NodeInternal> for NodeGroupInput {
             #[inline]
             fn as_ref(&self) -> &NodeInternal {
+                // SAFETY: both types are transparent wrappers around the same Py<PyAny>; the cast preserves layout and the borrow remains valid.
                 unsafe { &*(self as *const Self as *const NodeInternal) }
             }
         }
@@ -103757,6 +104303,7 @@ pub mod bpy {
         impl ::core::convert::AsRef<Node> for NodeGroupInput {
             #[inline]
             fn as_ref(&self) -> &Node {
+                // SAFETY: both types are transparent wrappers around the same Py<PyAny>; the cast preserves layout and the borrow remains valid.
                 unsafe { &*(self as *const Self as *const Node) }
             }
         }
@@ -103937,6 +104484,7 @@ pub mod bpy {
         impl ::core::convert::AsRef<NodeInternal> for NodeGroupOutput {
             #[inline]
             fn as_ref(&self) -> &NodeInternal {
+                // SAFETY: both types are transparent wrappers around the same Py<PyAny>; the cast preserves layout and the borrow remains valid.
                 unsafe { &*(self as *const Self as *const NodeInternal) }
             }
         }
@@ -103953,6 +104501,7 @@ pub mod bpy {
         impl ::core::convert::AsRef<Node> for NodeGroupOutput {
             #[inline]
             fn as_ref(&self) -> &Node {
+                // SAFETY: both types are transparent wrappers around the same Py<PyAny>; the cast preserves layout and the borrow remains valid.
                 unsafe { &*(self as *const Self as *const Node) }
             }
         }
@@ -104062,6 +104611,7 @@ pub mod bpy {
         impl ::core::convert::AsRef<Node> for NodeInternal {
             #[inline]
             fn as_ref(&self) -> &Node {
+                // SAFETY: both types are transparent wrappers around the same Py<PyAny>; the cast preserves layout and the borrow remains valid.
                 unsafe { &*(self as *const Self as *const Node) }
             }
         }
@@ -104217,6 +104767,7 @@ pub mod bpy {
         impl ::core::convert::AsRef<NodeInternal> for NodeJoinBundle {
             #[inline]
             fn as_ref(&self) -> &NodeInternal {
+                // SAFETY: both types are transparent wrappers around the same Py<PyAny>; the cast preserves layout and the borrow remains valid.
                 unsafe { &*(self as *const Self as *const NodeInternal) }
             }
         }
@@ -104233,6 +104784,7 @@ pub mod bpy {
         impl ::core::convert::AsRef<Node> for NodeJoinBundle {
             #[inline]
             fn as_ref(&self) -> &Node {
+                // SAFETY: both types are transparent wrappers around the same Py<PyAny>; the cast preserves layout and the borrow remains valid.
                 unsafe { &*(self as *const Self as *const Node) }
             }
         }
@@ -104841,6 +105393,7 @@ pub mod bpy {
         impl ::core::convert::AsRef<NodeInternal> for NodeSeparateBundle {
             #[inline]
             fn as_ref(&self) -> &NodeInternal {
+                // SAFETY: both types are transparent wrappers around the same Py<PyAny>; the cast preserves layout and the borrow remains valid.
                 unsafe { &*(self as *const Self as *const NodeInternal) }
             }
         }
@@ -104857,6 +105410,7 @@ pub mod bpy {
         impl ::core::convert::AsRef<Node> for NodeSeparateBundle {
             #[inline]
             fn as_ref(&self) -> &Node {
+                // SAFETY: both types are transparent wrappers around the same Py<PyAny>; the cast preserves layout and the borrow remains valid.
                 unsafe { &*(self as *const Self as *const Node) }
             }
         }
@@ -105807,6 +106361,7 @@ pub mod bpy {
         impl ::core::convert::AsRef<NodeSocketStandard> for NodeSocketBool {
             #[inline]
             fn as_ref(&self) -> &NodeSocketStandard {
+                // SAFETY: both types are transparent wrappers around the same Py<PyAny>; the cast preserves layout and the borrow remains valid.
                 unsafe { &*(self as *const Self as *const NodeSocketStandard) }
             }
         }
@@ -105823,6 +106378,7 @@ pub mod bpy {
         impl ::core::convert::AsRef<NodeSocket> for NodeSocketBool {
             #[inline]
             fn as_ref(&self) -> &NodeSocket {
+                // SAFETY: both types are transparent wrappers around the same Py<PyAny>; the cast preserves layout and the borrow remains valid.
                 unsafe { &*(self as *const Self as *const NodeSocket) }
             }
         }
@@ -105935,6 +106491,7 @@ pub mod bpy {
         impl ::core::convert::AsRef<NodeSocketStandard> for NodeSocketBundle {
             #[inline]
             fn as_ref(&self) -> &NodeSocketStandard {
+                // SAFETY: both types are transparent wrappers around the same Py<PyAny>; the cast preserves layout and the borrow remains valid.
                 unsafe { &*(self as *const Self as *const NodeSocketStandard) }
             }
         }
@@ -105951,6 +106508,7 @@ pub mod bpy {
         impl ::core::convert::AsRef<NodeSocket> for NodeSocketBundle {
             #[inline]
             fn as_ref(&self) -> &NodeSocket {
+                // SAFETY: both types are transparent wrappers around the same Py<PyAny>; the cast preserves layout and the borrow remains valid.
                 unsafe { &*(self as *const Self as *const NodeSocket) }
             }
         }
@@ -106063,6 +106621,7 @@ pub mod bpy {
         impl ::core::convert::AsRef<NodeSocketStandard> for NodeSocketClosure {
             #[inline]
             fn as_ref(&self) -> &NodeSocketStandard {
+                // SAFETY: both types are transparent wrappers around the same Py<PyAny>; the cast preserves layout and the borrow remains valid.
                 unsafe { &*(self as *const Self as *const NodeSocketStandard) }
             }
         }
@@ -106079,6 +106638,7 @@ pub mod bpy {
         impl ::core::convert::AsRef<NodeSocket> for NodeSocketClosure {
             #[inline]
             fn as_ref(&self) -> &NodeSocket {
+                // SAFETY: both types are transparent wrappers around the same Py<PyAny>; the cast preserves layout and the borrow remains valid.
                 unsafe { &*(self as *const Self as *const NodeSocket) }
             }
         }
@@ -106216,6 +106776,7 @@ pub mod bpy {
         impl ::core::convert::AsRef<NodeSocketStandard> for NodeSocketColor {
             #[inline]
             fn as_ref(&self) -> &NodeSocketStandard {
+                // SAFETY: both types are transparent wrappers around the same Py<PyAny>; the cast preserves layout and the borrow remains valid.
                 unsafe { &*(self as *const Self as *const NodeSocketStandard) }
             }
         }
@@ -106232,6 +106793,7 @@ pub mod bpy {
         impl ::core::convert::AsRef<NodeSocket> for NodeSocketColor {
             #[inline]
             fn as_ref(&self) -> &NodeSocket {
+                // SAFETY: both types are transparent wrappers around the same Py<PyAny>; the cast preserves layout and the borrow remains valid.
                 unsafe { &*(self as *const Self as *const NodeSocket) }
             }
         }
@@ -106369,6 +106931,7 @@ pub mod bpy {
         impl ::core::convert::AsRef<NodeSocketStandard> for NodeSocketFloat {
             #[inline]
             fn as_ref(&self) -> &NodeSocketStandard {
+                // SAFETY: both types are transparent wrappers around the same Py<PyAny>; the cast preserves layout and the borrow remains valid.
                 unsafe { &*(self as *const Self as *const NodeSocketStandard) }
             }
         }
@@ -106385,6 +106948,7 @@ pub mod bpy {
         impl ::core::convert::AsRef<NodeSocket> for NodeSocketFloat {
             #[inline]
             fn as_ref(&self) -> &NodeSocket {
+                // SAFETY: both types are transparent wrappers around the same Py<PyAny>; the cast preserves layout and the borrow remains valid.
                 unsafe { &*(self as *const Self as *const NodeSocket) }
             }
         }
@@ -106522,6 +107086,7 @@ pub mod bpy {
         impl ::core::convert::AsRef<NodeSocketStandard> for NodeSocketFloatFactor {
             #[inline]
             fn as_ref(&self) -> &NodeSocketStandard {
+                // SAFETY: both types are transparent wrappers around the same Py<PyAny>; the cast preserves layout and the borrow remains valid.
                 unsafe { &*(self as *const Self as *const NodeSocketStandard) }
             }
         }
@@ -106540,6 +107105,7 @@ pub mod bpy {
         impl ::core::convert::AsRef<NodeSocket> for NodeSocketFloatFactor {
             #[inline]
             fn as_ref(&self) -> &NodeSocket {
+                // SAFETY: both types are transparent wrappers around the same Py<PyAny>; the cast preserves layout and the borrow remains valid.
                 unsafe { &*(self as *const Self as *const NodeSocket) }
             }
         }
@@ -106654,6 +107220,7 @@ pub mod bpy {
         impl ::core::convert::AsRef<NodeSocketStandard> for NodeSocketGeometry {
             #[inline]
             fn as_ref(&self) -> &NodeSocketStandard {
+                // SAFETY: both types are transparent wrappers around the same Py<PyAny>; the cast preserves layout and the borrow remains valid.
                 unsafe { &*(self as *const Self as *const NodeSocketStandard) }
             }
         }
@@ -106670,6 +107237,7 @@ pub mod bpy {
         impl ::core::convert::AsRef<NodeSocket> for NodeSocketGeometry {
             #[inline]
             fn as_ref(&self) -> &NodeSocket {
+                // SAFETY: both types are transparent wrappers around the same Py<PyAny>; the cast preserves layout and the borrow remains valid.
                 unsafe { &*(self as *const Self as *const NodeSocket) }
             }
         }
@@ -106807,6 +107375,7 @@ pub mod bpy {
         impl ::core::convert::AsRef<NodeSocketStandard> for NodeSocketInt {
             #[inline]
             fn as_ref(&self) -> &NodeSocketStandard {
+                // SAFETY: both types are transparent wrappers around the same Py<PyAny>; the cast preserves layout and the borrow remains valid.
                 unsafe { &*(self as *const Self as *const NodeSocketStandard) }
             }
         }
@@ -106823,6 +107392,7 @@ pub mod bpy {
         impl ::core::convert::AsRef<NodeSocket> for NodeSocketInt {
             #[inline]
             fn as_ref(&self) -> &NodeSocket {
+                // SAFETY: both types are transparent wrappers around the same Py<PyAny>; the cast preserves layout and the borrow remains valid.
                 unsafe { &*(self as *const Self as *const NodeSocket) }
             }
         }
@@ -106933,6 +107503,7 @@ pub mod bpy {
         impl ::core::convert::AsRef<NodeSocket> for NodeSocketStandard {
             #[inline]
             fn as_ref(&self) -> &NodeSocket {
+                // SAFETY: both types are transparent wrappers around the same Py<PyAny>; the cast preserves layout and the borrow remains valid.
                 unsafe { &*(self as *const Self as *const NodeSocket) }
             }
         }
@@ -107070,6 +107641,7 @@ pub mod bpy {
         impl ::core::convert::AsRef<NodeSocketStandard> for NodeSocketString {
             #[inline]
             fn as_ref(&self) -> &NodeSocketStandard {
+                // SAFETY: both types are transparent wrappers around the same Py<PyAny>; the cast preserves layout and the borrow remains valid.
                 unsafe { &*(self as *const Self as *const NodeSocketStandard) }
             }
         }
@@ -107086,6 +107658,7 @@ pub mod bpy {
         impl ::core::convert::AsRef<NodeSocket> for NodeSocketString {
             #[inline]
             fn as_ref(&self) -> &NodeSocket {
+                // SAFETY: both types are transparent wrappers around the same Py<PyAny>; the cast preserves layout and the borrow remains valid.
                 unsafe { &*(self as *const Self as *const NodeSocket) }
             }
         }
@@ -107223,6 +107796,7 @@ pub mod bpy {
         impl ::core::convert::AsRef<NodeSocketStandard> for NodeSocketVector {
             #[inline]
             fn as_ref(&self) -> &NodeSocketStandard {
+                // SAFETY: both types are transparent wrappers around the same Py<PyAny>; the cast preserves layout and the borrow remains valid.
                 unsafe { &*(self as *const Self as *const NodeSocketStandard) }
             }
         }
@@ -107239,6 +107813,7 @@ pub mod bpy {
         impl ::core::convert::AsRef<NodeSocket> for NodeSocketVector {
             #[inline]
             fn as_ref(&self) -> &NodeSocket {
+                // SAFETY: both types are transparent wrappers around the same Py<PyAny>; the cast preserves layout and the borrow remains valid.
                 unsafe { &*(self as *const Self as *const NodeSocket) }
             }
         }
@@ -107443,6 +108018,7 @@ pub mod bpy {
         impl ::core::convert::AsRef<NodeInternal> for NodeStoreBundleItem {
             #[inline]
             fn as_ref(&self) -> &NodeInternal {
+                // SAFETY: both types are transparent wrappers around the same Py<PyAny>; the cast preserves layout and the borrow remains valid.
                 unsafe { &*(self as *const Self as *const NodeInternal) }
             }
         }
@@ -107461,6 +108037,7 @@ pub mod bpy {
         impl ::core::convert::AsRef<Node> for NodeStoreBundleItem {
             #[inline]
             fn as_ref(&self) -> &Node {
+                // SAFETY: both types are transparent wrappers around the same Py<PyAny>; the cast preserves layout and the borrow remains valid.
                 unsafe { &*(self as *const Self as *const Node) }
             }
         }
@@ -107998,6 +108575,7 @@ pub mod bpy {
         impl ::core::convert::AsRef<ID> for NodeTree {
             #[inline]
             fn as_ref(&self) -> &ID {
+                // SAFETY: both types are transparent wrappers around the same Py<PyAny>; the cast preserves layout and the borrow remains valid.
                 unsafe { &*(self as *const Self as *const ID) }
             }
         }
@@ -109111,6 +109689,7 @@ pub mod bpy {
         impl ::core::convert::AsRef<NodeTreeInterfaceItem> for NodeTreeInterfaceSocket {
             #[inline]
             fn as_ref(&self) -> &NodeTreeInterfaceItem {
+                // SAFETY: both types are transparent wrappers around the same Py<PyAny>; the cast preserves layout and the borrow remains valid.
                 unsafe { &*(self as *const Self as *const NodeTreeInterfaceItem) }
             }
         }
@@ -109755,6 +110334,7 @@ pub mod bpy {
         impl ::core::convert::AsRef<Modifier> for NodesModifier {
             #[inline]
             fn as_ref(&self) -> &Modifier {
+                // SAFETY: both types are transparent wrappers around the same Py<PyAny>; the cast preserves layout and the borrow remains valid.
                 unsafe { &*(self as *const Self as *const Modifier) }
             }
         }
@@ -113419,6 +113999,7 @@ pub mod bpy {
         impl ::core::convert::AsRef<ID> for Object {
             #[inline]
             fn as_ref(&self) -> &ID {
+                // SAFETY: both types are transparent wrappers around the same Py<PyAny>; the cast preserves layout and the borrow remains valid.
                 unsafe { &*(self as *const Self as *const ID) }
             }
         }
@@ -113650,6 +114231,7 @@ pub mod bpy {
         impl ::core::convert::AsRef<Constraint> for ObjectSolverConstraint {
             #[inline]
             fn as_ref(&self) -> &Constraint {
+                // SAFETY: both types are transparent wrappers around the same Py<PyAny>; the cast preserves layout and the borrow remains valid.
                 unsafe { &*(self as *const Self as *const Constraint) }
             }
         }
@@ -118179,6 +118761,7 @@ pub mod bpy {
         impl ::core::convert::AsRef<ID> for ParticleSettings {
             #[inline]
             fn as_ref(&self) -> &ID {
+                // SAFETY: both types are transparent wrappers around the same Py<PyAny>; the cast preserves layout and the borrow remains valid.
                 unsafe { &*(self as *const Self as *const ID) }
             }
         }
@@ -119655,6 +120238,7 @@ pub mod bpy {
         impl ::core::convert::AsRef<Constraint> for PivotConstraint {
             #[inline]
             fn as_ref(&self) -> &Constraint {
+                // SAFETY: both types are transparent wrappers around the same Py<PyAny>; the cast preserves layout and the borrow remains valid.
                 unsafe { &*(self as *const Self as *const Constraint) }
             }
         }
@@ -119850,6 +120434,7 @@ pub mod bpy {
         impl ::core::convert::AsRef<ID> for PointCloud {
             #[inline]
             fn as_ref(&self) -> &ID {
+                // SAFETY: both types are transparent wrappers around the same Py<PyAny>; the cast preserves layout and the borrow remains valid.
                 unsafe { &*(self as *const Self as *const ID) }
             }
         }
@@ -120178,6 +120763,7 @@ pub mod bpy {
         impl ::core::convert::AsRef<Light> for PointLight {
             #[inline]
             fn as_ref(&self) -> &Light {
+                // SAFETY: both types are transparent wrappers around the same Py<PyAny>; the cast preserves layout and the borrow remains valid.
                 unsafe { &*(self as *const Self as *const Light) }
             }
         }
@@ -120194,6 +120780,7 @@ pub mod bpy {
         impl ::core::convert::AsRef<ID> for PointLight {
             #[inline]
             fn as_ref(&self) -> &ID {
+                // SAFETY: both types are transparent wrappers around the same Py<PyAny>; the cast preserves layout and the borrow remains valid.
                 unsafe { &*(self as *const Self as *const ID) }
             }
         }
@@ -124225,6 +124812,7 @@ pub mod bpy {
         impl ::core::convert::AsRef<Modifier> for RemeshModifier {
             #[inline]
             fn as_ref(&self) -> &Modifier {
+                // SAFETY: both types are transparent wrappers around the same Py<PyAny>; the cast preserves layout and the borrow remains valid.
                 unsafe { &*(self as *const Self as *const Modifier) }
             }
         }
@@ -130467,6 +131055,7 @@ pub mod bpy {
         impl ::core::convert::AsRef<ID> for Scene {
             #[inline]
             fn as_ref(&self) -> &ID {
+                // SAFETY: both types are transparent wrappers around the same Py<PyAny>; the cast preserves layout and the borrow remains valid.
                 unsafe { &*(self as *const Self as *const ID) }
             }
         }
@@ -130919,6 +131508,7 @@ pub mod bpy {
         impl ::core::convert::AsRef<ID> for Screen {
             #[inline]
             fn as_ref(&self) -> &ID {
+                // SAFETY: both types are transparent wrappers around the same Py<PyAny>; the cast preserves layout and the borrow remains valid.
                 unsafe { &*(self as *const Self as *const ID) }
             }
         }
@@ -131030,6 +131620,7 @@ pub mod bpy {
         impl ::core::convert::AsRef<NodeInternal> for ShaderNode {
             #[inline]
             fn as_ref(&self) -> &NodeInternal {
+                // SAFETY: both types are transparent wrappers around the same Py<PyAny>; the cast preserves layout and the borrow remains valid.
                 unsafe { &*(self as *const Self as *const NodeInternal) }
             }
         }
@@ -131046,6 +131637,7 @@ pub mod bpy {
         impl ::core::convert::AsRef<Node> for ShaderNode {
             #[inline]
             fn as_ref(&self) -> &Node {
+                // SAFETY: both types are transparent wrappers around the same Py<PyAny>; the cast preserves layout and the borrow remains valid.
                 unsafe { &*(self as *const Self as *const Node) }
             }
         }
@@ -131203,6 +131795,7 @@ pub mod bpy {
         impl ::core::convert::AsRef<ShaderNode> for ShaderNodeBackground {
             #[inline]
             fn as_ref(&self) -> &ShaderNode {
+                // SAFETY: both types are transparent wrappers around the same Py<PyAny>; the cast preserves layout and the borrow remains valid.
                 unsafe { &*(self as *const Self as *const ShaderNode) }
             }
         }
@@ -131221,6 +131814,7 @@ pub mod bpy {
         impl ::core::convert::AsRef<NodeInternal> for ShaderNodeBackground {
             #[inline]
             fn as_ref(&self) -> &NodeInternal {
+                // SAFETY: both types are transparent wrappers around the same Py<PyAny>; the cast preserves layout and the borrow remains valid.
                 unsafe { &*(self as *const Self as *const NodeInternal) }
             }
         }
@@ -131239,6 +131833,7 @@ pub mod bpy {
         impl ::core::convert::AsRef<Node> for ShaderNodeBackground {
             #[inline]
             fn as_ref(&self) -> &Node {
+                // SAFETY: both types are transparent wrappers around the same Py<PyAny>; the cast preserves layout and the borrow remains valid.
                 unsafe { &*(self as *const Self as *const Node) }
             }
         }
@@ -131447,6 +132042,7 @@ pub mod bpy {
         impl ::core::convert::AsRef<ShaderNode> for ShaderNodeBsdfPrincipled {
             #[inline]
             fn as_ref(&self) -> &ShaderNode {
+                // SAFETY: both types are transparent wrappers around the same Py<PyAny>; the cast preserves layout and the borrow remains valid.
                 unsafe { &*(self as *const Self as *const ShaderNode) }
             }
         }
@@ -131465,6 +132061,7 @@ pub mod bpy {
         impl ::core::convert::AsRef<NodeInternal> for ShaderNodeBsdfPrincipled {
             #[inline]
             fn as_ref(&self) -> &NodeInternal {
+                // SAFETY: both types are transparent wrappers around the same Py<PyAny>; the cast preserves layout and the borrow remains valid.
                 unsafe { &*(self as *const Self as *const NodeInternal) }
             }
         }
@@ -131483,6 +132080,7 @@ pub mod bpy {
         impl ::core::convert::AsRef<Node> for ShaderNodeBsdfPrincipled {
             #[inline]
             fn as_ref(&self) -> &Node {
+                // SAFETY: both types are transparent wrappers around the same Py<PyAny>; the cast preserves layout and the borrow remains valid.
                 unsafe { &*(self as *const Self as *const Node) }
             }
         }
@@ -131667,6 +132265,7 @@ pub mod bpy {
         impl ::core::convert::AsRef<ShaderNode> for ShaderNodeGroup {
             #[inline]
             fn as_ref(&self) -> &ShaderNode {
+                // SAFETY: both types are transparent wrappers around the same Py<PyAny>; the cast preserves layout and the borrow remains valid.
                 unsafe { &*(self as *const Self as *const ShaderNode) }
             }
         }
@@ -131683,6 +132282,7 @@ pub mod bpy {
         impl ::core::convert::AsRef<NodeInternal> for ShaderNodeGroup {
             #[inline]
             fn as_ref(&self) -> &NodeInternal {
+                // SAFETY: both types are transparent wrappers around the same Py<PyAny>; the cast preserves layout and the borrow remains valid.
                 unsafe { &*(self as *const Self as *const NodeInternal) }
             }
         }
@@ -131699,6 +132299,7 @@ pub mod bpy {
         impl ::core::convert::AsRef<Node> for ShaderNodeGroup {
             #[inline]
             fn as_ref(&self) -> &Node {
+                // SAFETY: both types are transparent wrappers around the same Py<PyAny>; the cast preserves layout and the borrow remains valid.
                 unsafe { &*(self as *const Self as *const Node) }
             }
         }
@@ -131905,6 +132506,7 @@ pub mod bpy {
         impl ::core::convert::AsRef<ShaderNode> for ShaderNodeMath {
             #[inline]
             fn as_ref(&self) -> &ShaderNode {
+                // SAFETY: both types are transparent wrappers around the same Py<PyAny>; the cast preserves layout and the borrow remains valid.
                 unsafe { &*(self as *const Self as *const ShaderNode) }
             }
         }
@@ -131921,6 +132523,7 @@ pub mod bpy {
         impl ::core::convert::AsRef<NodeInternal> for ShaderNodeMath {
             #[inline]
             fn as_ref(&self) -> &NodeInternal {
+                // SAFETY: both types are transparent wrappers around the same Py<PyAny>; the cast preserves layout and the borrow remains valid.
                 unsafe { &*(self as *const Self as *const NodeInternal) }
             }
         }
@@ -131937,6 +132540,7 @@ pub mod bpy {
         impl ::core::convert::AsRef<Node> for ShaderNodeMath {
             #[inline]
             fn as_ref(&self) -> &Node {
+                // SAFETY: both types are transparent wrappers around the same Py<PyAny>; the cast preserves layout and the borrow remains valid.
                 unsafe { &*(self as *const Self as *const Node) }
             }
         }
@@ -132191,6 +132795,7 @@ pub mod bpy {
         impl ::core::convert::AsRef<ShaderNode> for ShaderNodeNormalMap {
             #[inline]
             fn as_ref(&self) -> &ShaderNode {
+                // SAFETY: both types are transparent wrappers around the same Py<PyAny>; the cast preserves layout and the borrow remains valid.
                 unsafe { &*(self as *const Self as *const ShaderNode) }
             }
         }
@@ -132209,6 +132814,7 @@ pub mod bpy {
         impl ::core::convert::AsRef<NodeInternal> for ShaderNodeNormalMap {
             #[inline]
             fn as_ref(&self) -> &NodeInternal {
+                // SAFETY: both types are transparent wrappers around the same Py<PyAny>; the cast preserves layout and the borrow remains valid.
                 unsafe { &*(self as *const Self as *const NodeInternal) }
             }
         }
@@ -132227,6 +132833,7 @@ pub mod bpy {
         impl ::core::convert::AsRef<Node> for ShaderNodeNormalMap {
             #[inline]
             fn as_ref(&self) -> &Node {
+                // SAFETY: both types are transparent wrappers around the same Py<PyAny>; the cast preserves layout and the borrow remains valid.
                 unsafe { &*(self as *const Self as *const Node) }
             }
         }
@@ -132498,6 +133105,7 @@ pub mod bpy {
         impl ::core::convert::AsRef<ShaderNode> for ShaderNodeTexEnvironment {
             #[inline]
             fn as_ref(&self) -> &ShaderNode {
+                // SAFETY: both types are transparent wrappers around the same Py<PyAny>; the cast preserves layout and the borrow remains valid.
                 unsafe { &*(self as *const Self as *const ShaderNode) }
             }
         }
@@ -132516,6 +133124,7 @@ pub mod bpy {
         impl ::core::convert::AsRef<NodeInternal> for ShaderNodeTexEnvironment {
             #[inline]
             fn as_ref(&self) -> &NodeInternal {
+                // SAFETY: both types are transparent wrappers around the same Py<PyAny>; the cast preserves layout and the borrow remains valid.
                 unsafe { &*(self as *const Self as *const NodeInternal) }
             }
         }
@@ -132534,6 +133143,7 @@ pub mod bpy {
         impl ::core::convert::AsRef<Node> for ShaderNodeTexEnvironment {
             #[inline]
             fn as_ref(&self) -> &Node {
+                // SAFETY: both types are transparent wrappers around the same Py<PyAny>; the cast preserves layout and the borrow remains valid.
                 unsafe { &*(self as *const Self as *const Node) }
             }
         }
@@ -132853,6 +133463,7 @@ pub mod bpy {
         impl ::core::convert::AsRef<ShaderNode> for ShaderNodeTexImage {
             #[inline]
             fn as_ref(&self) -> &ShaderNode {
+                // SAFETY: both types are transparent wrappers around the same Py<PyAny>; the cast preserves layout and the borrow remains valid.
                 unsafe { &*(self as *const Self as *const ShaderNode) }
             }
         }
@@ -132869,6 +133480,7 @@ pub mod bpy {
         impl ::core::convert::AsRef<NodeInternal> for ShaderNodeTexImage {
             #[inline]
             fn as_ref(&self) -> &NodeInternal {
+                // SAFETY: both types are transparent wrappers around the same Py<PyAny>; the cast preserves layout and the borrow remains valid.
                 unsafe { &*(self as *const Self as *const NodeInternal) }
             }
         }
@@ -132885,6 +133497,7 @@ pub mod bpy {
         impl ::core::convert::AsRef<Node> for ShaderNodeTexImage {
             #[inline]
             fn as_ref(&self) -> &Node {
+                // SAFETY: both types are transparent wrappers around the same Py<PyAny>; the cast preserves layout and the borrow remains valid.
                 unsafe { &*(self as *const Self as *const Node) }
             }
         }
@@ -133016,6 +133629,7 @@ pub mod bpy {
         impl ::core::convert::AsRef<NodeTree> for ShaderNodeTree {
             #[inline]
             fn as_ref(&self) -> &NodeTree {
+                // SAFETY: both types are transparent wrappers around the same Py<PyAny>; the cast preserves layout and the borrow remains valid.
                 unsafe { &*(self as *const Self as *const NodeTree) }
             }
         }
@@ -133032,6 +133646,7 @@ pub mod bpy {
         impl ::core::convert::AsRef<ID> for ShaderNodeTree {
             #[inline]
             fn as_ref(&self) -> &ID {
+                // SAFETY: both types are transparent wrappers around the same Py<PyAny>; the cast preserves layout and the borrow remains valid.
                 unsafe { &*(self as *const Self as *const ID) }
             }
         }
@@ -133845,6 +134460,7 @@ pub mod bpy {
         impl ::core::convert::AsRef<Constraint> for ShrinkwrapConstraint {
             #[inline]
             fn as_ref(&self) -> &Constraint {
+                // SAFETY: both types are transparent wrappers around the same Py<PyAny>; the cast preserves layout and the borrow remains valid.
                 unsafe { &*(self as *const Self as *const Constraint) }
             }
         }
@@ -134342,6 +134958,7 @@ pub mod bpy {
         impl ::core::convert::AsRef<Modifier> for ShrinkwrapModifier {
             #[inline]
             fn as_ref(&self) -> &Modifier {
+                // SAFETY: both types are transparent wrappers around the same Py<PyAny>; the cast preserves layout and the borrow remains valid.
                 unsafe { &*(self as *const Self as *const Modifier) }
             }
         }
@@ -134717,6 +135334,7 @@ pub mod bpy {
         impl ::core::convert::AsRef<Modifier> for SimpleDeformModifier {
             #[inline]
             fn as_ref(&self) -> &Modifier {
+                // SAFETY: both types are transparent wrappers around the same Py<PyAny>; the cast preserves layout and the borrow remains valid.
                 unsafe { &*(self as *const Self as *const Modifier) }
             }
         }
@@ -135034,6 +135652,7 @@ pub mod bpy {
         impl ::core::convert::AsRef<Modifier> for SoftBodyModifier {
             #[inline]
             fn as_ref(&self) -> &Modifier {
+                // SAFETY: both types are transparent wrappers around the same Py<PyAny>; the cast preserves layout and the borrow remains valid.
                 unsafe { &*(self as *const Self as *const Modifier) }
             }
         }
@@ -136883,6 +137502,7 @@ pub mod bpy {
         impl ::core::convert::AsRef<Modifier> for SolidifyModifier {
             #[inline]
             fn as_ref(&self) -> &Modifier {
+                // SAFETY: both types are transparent wrappers around the same Py<PyAny>; the cast preserves layout and the borrow remains valid.
                 unsafe { &*(self as *const Self as *const Modifier) }
             }
         }
@@ -139133,6 +139753,7 @@ pub mod bpy {
         impl ::core::convert::AsRef<Space> for SpaceView3D {
             #[inline]
             fn as_ref(&self) -> &Space {
+                // SAFETY: both types are transparent wrappers around the same Py<PyAny>; the cast preserves layout and the borrow remains valid.
                 unsafe { &*(self as *const Self as *const Space) }
             }
         }
@@ -139547,6 +140168,7 @@ pub mod bpy {
         impl ::core::convert::AsRef<ID> for Speaker {
             #[inline]
             fn as_ref(&self) -> &ID {
+                // SAFETY: both types are transparent wrappers around the same Py<PyAny>; the cast preserves layout and the borrow remains valid.
                 unsafe { &*(self as *const Self as *const ID) }
             }
         }
@@ -140018,6 +140640,7 @@ pub mod bpy {
         impl ::core::convert::AsRef<Constraint> for SplineIKConstraint {
             #[inline]
             fn as_ref(&self) -> &Constraint {
+                // SAFETY: both types are transparent wrappers around the same Py<PyAny>; the cast preserves layout and the borrow remains valid.
                 unsafe { &*(self as *const Self as *const Constraint) }
             }
         }
@@ -140442,6 +141065,7 @@ pub mod bpy {
         impl ::core::convert::AsRef<Light> for SpotLight {
             #[inline]
             fn as_ref(&self) -> &Light {
+                // SAFETY: both types are transparent wrappers around the same Py<PyAny>; the cast preserves layout and the borrow remains valid.
                 unsafe { &*(self as *const Self as *const Light) }
             }
         }
@@ -140458,6 +141082,7 @@ pub mod bpy {
         impl ::core::convert::AsRef<ID> for SpotLight {
             #[inline]
             fn as_ref(&self) -> &ID {
+                // SAFETY: both types are transparent wrappers around the same Py<PyAny>; the cast preserves layout and the borrow remains valid.
                 unsafe { &*(self as *const Self as *const ID) }
             }
         }
@@ -140881,6 +141506,7 @@ pub mod bpy {
         impl ::core::convert::AsRef<Constraint> for StretchToConstraint {
             #[inline]
             fn as_ref(&self) -> &Constraint {
+                // SAFETY: both types are transparent wrappers around the same Py<PyAny>; the cast preserves layout and the borrow remains valid.
                 unsafe { &*(self as *const Self as *const Constraint) }
             }
         }
@@ -142634,6 +143260,7 @@ pub mod bpy {
         impl ::core::convert::AsRef<Modifier> for SubsurfModifier {
             #[inline]
             fn as_ref(&self) -> &Modifier {
+                // SAFETY: both types are transparent wrappers around the same Py<PyAny>; the cast preserves layout and the borrow remains valid.
                 unsafe { &*(self as *const Self as *const Modifier) }
             }
         }
@@ -143034,6 +143661,7 @@ pub mod bpy {
         impl ::core::convert::AsRef<Light> for SunLight {
             #[inline]
             fn as_ref(&self) -> &Light {
+                // SAFETY: both types are transparent wrappers around the same Py<PyAny>; the cast preserves layout and the borrow remains valid.
                 unsafe { &*(self as *const Self as *const Light) }
             }
         }
@@ -143050,6 +143678,7 @@ pub mod bpy {
         impl ::core::convert::AsRef<ID> for SunLight {
             #[inline]
             fn as_ref(&self) -> &ID {
+                // SAFETY: both types are transparent wrappers around the same Py<PyAny>; the cast preserves layout and the borrow remains valid.
                 unsafe { &*(self as *const Self as *const ID) }
             }
         }
@@ -143542,6 +144171,7 @@ pub mod bpy {
         impl ::core::convert::AsRef<ID> for Text {
             #[inline]
             fn as_ref(&self) -> &ID {
+                // SAFETY: both types are transparent wrappers around the same Py<PyAny>; the cast preserves layout and the borrow remains valid.
                 unsafe { &*(self as *const Self as *const ID) }
             }
         }
@@ -144302,6 +144932,7 @@ pub mod bpy {
         impl ::core::convert::AsRef<Curve> for TextCurve {
             #[inline]
             fn as_ref(&self) -> &Curve {
+                // SAFETY: both types are transparent wrappers around the same Py<PyAny>; the cast preserves layout and the borrow remains valid.
                 unsafe { &*(self as *const Self as *const Curve) }
             }
         }
@@ -144318,6 +144949,7 @@ pub mod bpy {
         impl ::core::convert::AsRef<ID> for TextCurve {
             #[inline]
             fn as_ref(&self) -> &ID {
+                // SAFETY: both types are transparent wrappers around the same Py<PyAny>; the cast preserves layout and the borrow remains valid.
                 unsafe { &*(self as *const Self as *const ID) }
             }
         }
@@ -144749,6 +145381,7 @@ pub mod bpy {
         impl ::core::convert::AsRef<ID> for Texture {
             #[inline]
             fn as_ref(&self) -> &ID {
+                // SAFETY: both types are transparent wrappers around the same Py<PyAny>; the cast preserves layout and the borrow remains valid.
                 unsafe { &*(self as *const Self as *const ID) }
             }
         }
@@ -144861,6 +145494,7 @@ pub mod bpy {
         impl ::core::convert::AsRef<NodeTree> for TextureNodeTree {
             #[inline]
             fn as_ref(&self) -> &NodeTree {
+                // SAFETY: both types are transparent wrappers around the same Py<PyAny>; the cast preserves layout and the borrow remains valid.
                 unsafe { &*(self as *const Self as *const NodeTree) }
             }
         }
@@ -144877,6 +145511,7 @@ pub mod bpy {
         impl ::core::convert::AsRef<ID> for TextureNodeTree {
             #[inline]
             fn as_ref(&self) -> &ID {
+                // SAFETY: both types are transparent wrappers around the same Py<PyAny>; the cast preserves layout and the borrow remains valid.
                 unsafe { &*(self as *const Self as *const ID) }
             }
         }
@@ -148503,6 +149138,7 @@ pub mod bpy {
         impl ::core::convert::AsRef<Constraint> for TrackToConstraint {
             #[inline]
             fn as_ref(&self) -> &Constraint {
+                // SAFETY: both types are transparent wrappers around the same Py<PyAny>; the cast preserves layout and the borrow remains valid.
                 unsafe { &*(self as *const Self as *const Constraint) }
             }
         }
@@ -148665,6 +149301,7 @@ pub mod bpy {
         impl ::core::convert::AsRef<Constraint> for TransformCacheConstraint {
             #[inline]
             fn as_ref(&self) -> &Constraint {
+                // SAFETY: both types are transparent wrappers around the same Py<PyAny>; the cast preserves layout and the borrow remains valid.
                 unsafe { &*(self as *const Self as *const Constraint) }
             }
         }
@@ -149954,6 +150591,7 @@ pub mod bpy {
         impl ::core::convert::AsRef<Constraint> for TransformConstraint {
             #[inline]
             fn as_ref(&self) -> &Constraint {
+                // SAFETY: both types are transparent wrappers around the same Py<PyAny>; the cast preserves layout and the borrow remains valid.
                 unsafe { &*(self as *const Self as *const Constraint) }
             }
         }
@@ -152675,6 +153313,7 @@ pub mod bpy {
         impl ::core::convert::AsRef<ID> for Volume {
             #[inline]
             fn as_ref(&self) -> &ID {
+                // SAFETY: both types are transparent wrappers around the same Py<PyAny>; the cast preserves layout and the borrow remains valid.
                 unsafe { &*(self as *const Self as *const ID) }
             }
         }
@@ -153385,6 +154024,7 @@ pub mod bpy {
         impl ::core::convert::AsRef<Modifier> for WaveModifier {
             #[inline]
             fn as_ref(&self) -> &Modifier {
+                // SAFETY: both types are transparent wrappers around the same Py<PyAny>; the cast preserves layout and the borrow remains valid.
                 unsafe { &*(self as *const Self as *const Modifier) }
             }
         }
@@ -153615,6 +154255,7 @@ pub mod bpy {
         impl ::core::convert::AsRef<Modifier> for WeldModifier {
             #[inline]
             fn as_ref(&self) -> &Modifier {
+                // SAFETY: both types are transparent wrappers around the same Py<PyAny>; the cast preserves layout and the borrow remains valid.
                 unsafe { &*(self as *const Self as *const Modifier) }
             }
         }
@@ -155509,6 +156150,7 @@ pub mod bpy {
         impl ::core::convert::AsRef<ID> for WindowManager {
             #[inline]
             fn as_ref(&self) -> &ID {
+                // SAFETY: both types are transparent wrappers around the same Py<PyAny>; the cast preserves layout and the borrow remains valid.
                 unsafe { &*(self as *const Self as *const ID) }
             }
         }
@@ -155908,6 +156550,7 @@ pub mod bpy {
         impl ::core::convert::AsRef<Modifier> for WireframeModifier {
             #[inline]
             fn as_ref(&self) -> &Modifier {
+                // SAFETY: both types are transparent wrappers around the same Py<PyAny>; the cast preserves layout and the borrow remains valid.
                 unsafe { &*(self as *const Self as *const Modifier) }
             }
         }
@@ -156251,6 +156894,7 @@ pub mod bpy {
         impl ::core::convert::AsRef<ID> for WorkSpace {
             #[inline]
             fn as_ref(&self) -> &ID {
+                // SAFETY: both types are transparent wrappers around the same Py<PyAny>; the cast preserves layout and the borrow remains valid.
                 unsafe { &*(self as *const Self as *const ID) }
             }
         }
@@ -156727,6 +157371,7 @@ pub mod bpy {
         impl ::core::convert::AsRef<ID> for World {
             #[inline]
             fn as_ref(&self) -> &ID {
+                // SAFETY: both types are transparent wrappers around the same Py<PyAny>; the cast preserves layout and the borrow remains valid.
                 unsafe { &*(self as *const Self as *const ID) }
             }
         }

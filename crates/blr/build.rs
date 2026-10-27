@@ -17,10 +17,9 @@
 //!   relocations, and the embedded interpreter's C extensions resolve Python C-API
 //!   symbols from the host executable). Linux targets only: any other target OS fails
 //!   the build instead of receiving these Linux link flags.
-use std::{
-    env, fs,
-    path::{Path, PathBuf},
-};
+use std::env;
+use std::fs;
+use std::path::{Path, PathBuf};
 
 fn main() {
     let manifest_dir = PathBuf::from(
@@ -198,11 +197,9 @@ fn parse_embed_nopie(value: Option<&str>) -> Result<bool, String> {
 #[cfg(test)]
 mod tests {
     use super::{embed_nopie_link_directives, parse_embed_nopie, workspace_root_readme};
-    use std::{
-        fs,
-        path::PathBuf,
-        sync::atomic::{AtomicUsize, Ordering},
-    };
+    use std::fs;
+    use std::path::PathBuf;
+    use std::sync::atomic::{AtomicUsize, Ordering};
 
     static NEXT_FIXTURE: AtomicUsize = AtomicUsize::new(0);
 

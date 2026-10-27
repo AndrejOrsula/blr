@@ -31,16 +31,16 @@
 #[path = "support/provenance.rs"]
 mod provenance;
 
-use std::{
-    env,
-    io::{self, Write as _},
-    path::PathBuf,
-    process::Command,
-};
+use std::env;
+use std::io;
+use std::path::PathBuf;
+use std::process::Command;
 
 /// Reports a skipped opt-in gate on the process stderr. libtest captures `eprintln!` output from a
 /// passing test, which would make a skipped gate look the same as a verified one.
 fn report_skipped(gate: &str) {
+    use std::io::Write as _;
+
     // A failed diagnostic write must not fail the skipped test; the skip itself is the result.
     let _ = writeln!(
         io::stderr().lock(),
@@ -169,7 +169,7 @@ fn enum_variant_mirror_matches_generator() {
     // Step 2 — the generator must accept the provider's kept set without a collision/reject.
     let mut command = provenance.generator_command();
     command.env("CARGO_TARGET_DIR", temp.path("generator-target"));
-    let status = command
+    let output = command
         .arg("--ir")
         .arg(ir.path())
         .arg("-o")
@@ -177,14 +177,18 @@ fn enum_variant_mirror_matches_generator() {
         .arg("--report")
         .arg(&report)
         .args(provenance.emit_flags())
-        .status()
+        .output()
         .expect("failed to spawn pyo3_bindgen CLI");
-    let emitted = std::fs::read_to_string(&out).unwrap_or_default();
     assert!(
-        status.success(),
-        "generator rejected the provider's deduped enum ({status}); sanitize_variant diverged from \
-         enum_variant_ident (kept a colliding or unrepresentable member)"
+        output.status.success(),
+        "generator rejected the provider's deduped enum ({}); sanitize_variant diverged from \
+         enum_variant_ident (kept a colliding or unrepresentable member)\nstdout:\n{}\nstderr:\n{}",
+        output.status,
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
     );
+    let emitted = std::fs::read_to_string(&out)
+        .unwrap_or_else(|error| panic!("read generated output {}: {error}", out.display()));
 
     let mut variants = emitted_variants(&emitted, "Camera_test_enum");
     variants.sort();

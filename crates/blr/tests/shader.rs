@@ -7,12 +7,22 @@
 #[cfg(test)]
 mod tests {
     use blr::NodeSocketFloat;
+    use blr::blr_sys::PyObjectBase;
     use blr::blr_sys::bpy::types::{
-        Material, NodeSocketColor, NodeSocketFloatFactor, ShaderNodeBackground,
-        ShaderNodeBsdfPrincipled, ShaderNodeTexImage, ShaderNodeTexImageMethods, World,
+        Material, NodeSocketColor, NodeSocketColorMethods, NodeSocketFloatFactor, NodeTreeMethods,
+        ShaderNodeBackground, ShaderNodeBsdfPrincipled, ShaderNodeTexImage,
+        ShaderNodeTexImageMethods, World,
     };
-    use blr::prelude::*;
-    use pyo3::{exceptions::PyRuntimeError, intern, prelude::*};
+    use blr::bpy;
+    use blr::bpy::NodeSocketMethods;
+    use blr::error::BlError;
+    use blr::project::BlendProject;
+    use blr::result::BlResult;
+    use blr::runtime::{BlenderSession, SessionAccess};
+    use blr::types::{MaterialExt, NodeExt, NodeTreeExt, Object};
+    use pyo3::exceptions::PyRuntimeError;
+    use pyo3::intern;
+    use pyo3::prelude::*;
     use std::path::PathBuf;
 
     /// Seeds a tiny PNG on disk via bpy so the load-from-path material/world methods have a file.
@@ -101,6 +111,12 @@ mod tests {
     #[test]
     #[ignore = "requires a live bpy runtime; run alone (one test per process) inside the bpy container"]
     fn zone_families_match_shader_and_dynamic_tree_support() -> BlResult<()> {
+        use blr::blr_sys::bpy::types::NodeMethods;
+        use blr::types::{
+            GeometryNodeRepeatInputExt, NodeClosureInputExt, NodeTreeClosureExt, NodeTreeNewExt,
+            NodeTreeRepeatExt, NodeTreeSimulationExt,
+        };
+
         Python::initialize();
         Python::attach(|py| -> BlResult<()> {
             let session = BlenderSession::from_attached(py)?;
@@ -153,6 +169,10 @@ mod tests {
     #[test]
     #[ignore = "requires a live bpy runtime; run alone (one test per process) inside the bpy container"]
     fn material_base_color_invalidates_evaluated_reservations() -> BlResult<()> {
+        use blr::MeshGeometryExt;
+        use blr::ObjectPrimitivesExt;
+        use blr::types::ObjectExt;
+
         Python::initialize();
         Python::attach(|py| -> BlResult<()> {
             let session = BlenderSession::from_attached(py)?;
@@ -160,8 +180,9 @@ mod tests {
             let _blend = BlendProject::empty(&session)?;
             let material = Material::new(access, "Reservation Invalidation")?;
 
-            let successful_cube =
-                Object::new_mesh_primitive_cube(access, 2.0, true, [0.0; 3], [0.0; 3], [1.0; 3])?;
+            let successful_cube = Object::new_mesh_primitive_cube(
+                access, 2.0, /* calc_uvs */ true, [0.0; 3], [0.0; 3], [1.0; 3],
+            )?;
             let depsgraph = bpy::evaluated_depsgraph_get(py)?;
             let mut success_reservation = successful_cube.evaluated_mesh(access, &depsgraph)?;
             material.set_base_color(access, [0.2, 0.4, 0.6, 1.0])?;
@@ -177,7 +198,7 @@ mod tests {
             let failed_cube = Object::new_mesh_primitive_cube(
                 access,
                 2.0,
-                true,
+                /* calc_uvs */ true,
                 [3.0, 0.0, 0.0],
                 [0.0; 3],
                 [1.0; 3],
@@ -216,6 +237,11 @@ mod tests {
         reason = "linear live-Blender scenario builds and checks material and world in one sequence"
     )]
     fn shader_material_and_world_on_core() -> BlResult<()> {
+        use blr::blr_sys::bpy::types::{
+            NodeSocketFloatFactorMethods, NodeSocketFloatMethods, WorldMethods,
+        };
+        use blr::types::WorldExt;
+
         Python::initialize();
         Python::attach(|py| -> BlResult<()> {
             let session = BlenderSession::from_attached(py)?;
@@ -315,34 +341,22 @@ mod tests {
                 bsdf.input(access, "Normal")?.is_linked(py)?,
                 "Normal input linked after normal map"
             );
-            let image_ptrs = material_tree
-                .nodes(py)?
-                .iter(py)?
-                .into_iter()
-                .filter_map(|node| {
-                    let is_image = node
-                        .bind(py)
-                        .getattr(intern!(py, "bl_idname"))
-                        .ok()?
-                        .extract::<String>()
-                        .ok()?
-                        == "ShaderNodeTexImage";
-                    if !is_image {
-                        return None;
-                    }
-                    let image = node
-                        .downcast::<ShaderNodeTexImage>(py)
-                        .ok()?
-                        .image(py)
-                        .ok()??;
-                    image
-                        .bind(py)
-                        .call_method0(intern!(py, "as_pointer"))
-                        .ok()?
-                        .extract::<usize>()
-                        .ok()
-                })
-                .collect::<Vec<_>>();
+            let mut image_ptrs = Vec::new();
+            for node in material_tree.nodes(py)?.iter(py)? {
+                let node_type: String =
+                    node.bind(py).getattr(intern!(py, "bl_idname"))?.extract()?;
+                if node_type != "ShaderNodeTexImage" {
+                    continue;
+                }
+                let Some(image) = node.downcast::<ShaderNodeTexImage>(py)?.image(py)? else {
+                    continue;
+                };
+                let pointer: usize = image
+                    .bind(py)
+                    .call_method0(intern!(py, "as_pointer"))?
+                    .extract()?;
+                image_ptrs.push(pointer);
+            }
             assert_eq!(image_ptrs.len(), 2, "both image nodes have an image");
             assert!(
                 image_ptrs.contains(&base_image_ptr),
@@ -409,6 +423,9 @@ mod tests {
         reason = "linear live-Blender scenario checks shared-image reuse and preservation in order"
     )]
     fn borrowed_base_color_image_reuses_and_preserves_shared_image() -> BlResult<()> {
+        use blr::ImageExt;
+        use blr::types::Image;
+
         Python::initialize();
         Python::attach(|py| -> BlResult<()> {
             let session = BlenderSession::from_attached(py)?;
@@ -532,6 +549,8 @@ mod tests {
     #[test]
     #[ignore = "requires a live bpy runtime; run alone (one test per process) inside the bpy container"]
     fn material_texture_colorspace_and_metallic() -> BlResult<()> {
+        use blr::blr_sys::bpy::types::NodeSocketFloatFactorMethods;
+
         Python::initialize();
         Python::attach(|py| -> BlResult<()> {
             // Helper: read the colorspace name of a tree's (single) image-texture node.

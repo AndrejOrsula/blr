@@ -1,5 +1,8 @@
 //! Utilities for locating and configuring the Blender application binary.
-use crate::{bpy, error::BlError, result::Result, runtime::SessionAccess};
+use crate::bpy;
+use crate::error::BlError;
+use crate::result::Result;
+use crate::runtime::SessionAccess;
 use std::path::PathBuf;
 
 /// The executable this crate looks for when autodetecting Blender.
@@ -26,9 +29,10 @@ fn locate_binary(program: &str) -> Result<PathBuf> {
 ///
 /// # Errors
 ///
-/// Returns [`BlError::DependencyError`] when no `blender` executable is on `PATH`, and propagates
-/// the Python error if the assignment itself fails. A resolved executable path that is not valid
-/// UTF-8 is rejected before the Python assignment.
+/// Returns [`BlError::DependencyError`] if no `blender` executable is on `PATH` or the runtime
+/// has been invalidated, [`BlError::ValueError`] if called off the owner thread or the resolved
+/// path is not valid UTF-8, and [`BlError::PyError`] if importing `bpy`, accessing `bpy.app`, or
+/// assigning its `binary_path` fails.
 pub fn try_autoupdate_app_binary_path(access: SessionAccess<'_, '_>) -> Result<()> {
     let binary = locate_binary(BLENDER_PROGRAM)?;
     bpy::app::set_binary_path(access.checked_python()?, &binary)

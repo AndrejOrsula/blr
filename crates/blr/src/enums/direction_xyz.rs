@@ -1,5 +1,6 @@
 //! Signed XYZ axis direction for Blender operator arguments.
-use crate::{BlError, result::Result};
+use crate::BlError;
+use crate::result::Result;
 use std::fmt;
 
 /// Signed axis direction for IO operator arguments that spell negative axes `-X`, such as the
@@ -205,13 +206,23 @@ mod axis_enum_tests {
                 (DirectionXYZ::NegY, "NEGATIVE_Y"),
                 (DirectionXYZ::NegZ, "NEGATIVE_Z"),
             ] {
-                let owned = AxisEnum::from(direction).into_pyobject(py).unwrap();
-                let borrowed = (&AxisEnum::from(direction)).into_pyobject(py).unwrap();
+                let owned = AxisEnum::from(direction)
+                    .into_pyobject(py)
+                    .expect("AxisEnum converts to a Python string");
+                let borrowed = (&AxisEnum::from(direction))
+                    .into_pyobject(py)
+                    .expect("borrowed AxisEnum converts to a Python string");
 
                 assert!(owned.is_instance_of::<::pyo3::types::PyString>());
                 assert!(borrowed.is_instance_of::<::pyo3::types::PyString>());
-                assert_eq!(owned.to_str().unwrap(), expected);
-                assert_eq!(borrowed.to_str().unwrap(), expected);
+                assert_eq!(
+                    owned.to_str().expect("converted axis is valid UTF-8"),
+                    expected
+                );
+                assert_eq!(
+                    borrowed.to_str().expect("converted axis is valid UTF-8"),
+                    expected
+                );
             }
         });
     }
@@ -233,8 +244,17 @@ mod tests {
             DirectionXYZ::NegY,
             DirectionXYZ::NegZ,
         ] {
-            assert_eq!(DirectionXYZ::try_from(v.to_string().as_str()).unwrap(), v);
-            assert_eq!(v.to_string().parse::<DirectionXYZ>().unwrap(), v);
+            assert_eq!(
+                DirectionXYZ::try_from(v.to_string().as_str())
+                    .expect("DirectionXYZ display token parses"),
+                v
+            );
+            assert_eq!(
+                v.to_string()
+                    .parse::<DirectionXYZ>()
+                    .expect("DirectionXYZ string parses"),
+                v
+            );
         }
         let try_from_error = DirectionXYZ::try_from("nonsense").unwrap_err();
         let from_str_error = "nonsense".parse::<DirectionXYZ>().unwrap_err();
@@ -254,15 +274,35 @@ mod tests {
                 (DirectionXYZ::NegY, "-Y", "NEGATIVE_Y"),
                 (DirectionXYZ::NegZ, "-Z", "NEGATIVE_Z"),
             ] {
-                let owned = direction.into_pyobject(py).unwrap();
-                let borrowed = (&direction).into_pyobject(py).unwrap();
+                let owned = direction
+                    .into_pyobject(py)
+                    .expect("DirectionXYZ converts to a Python string");
+                let borrowed = (&direction)
+                    .into_pyobject(py)
+                    .expect("borrowed DirectionXYZ converts to a Python string");
 
                 assert!(owned.is_instance_of::<::pyo3::types::PyString>());
                 assert!(borrowed.is_instance_of::<::pyo3::types::PyString>());
-                assert_eq!(owned.to_str().unwrap(), expected);
-                assert_eq!(borrowed.to_str().unwrap(), expected);
-                assert_eq!(owned.extract::<DirectionXYZ>().unwrap(), direction);
-                assert_eq!(borrowed.extract::<DirectionXYZ>().unwrap(), direction);
+                assert_eq!(
+                    owned.to_str().expect("converted axis is valid UTF-8"),
+                    expected
+                );
+                assert_eq!(
+                    borrowed.to_str().expect("converted axis is valid UTF-8"),
+                    expected
+                );
+                assert_eq!(
+                    owned
+                        .extract::<DirectionXYZ>()
+                        .expect("emitted DirectionXYZ string extracts"),
+                    direction
+                );
+                assert_eq!(
+                    borrowed
+                        .extract::<DirectionXYZ>()
+                        .expect("emitted DirectionXYZ string extracts"),
+                    direction
+                );
                 assert_eq!(
                     crate::domain::OperatorValue::from(direction),
                     crate::domain::OperatorValue::String(expected.to_owned())
@@ -279,12 +319,16 @@ mod tests {
     fn direction_xyz_python_extraction_preserves_diagnostics() {
         ::pyo3::Python::initialize();
         ::pyo3::Python::attach(|py| {
-            let invalid = "nonsense".into_pyobject(py).unwrap();
+            let invalid = "nonsense"
+                .into_pyobject(py)
+                .expect("invalid-axis test string is representable in Python");
             let error = invalid.extract::<DirectionXYZ>().unwrap_err();
             assert!(error.is_instance_of::<::pyo3::exceptions::PyValueError>(py));
             assert!(error.to_string().contains("Invalid axis: nonsense"));
 
-            let not_a_string = 42_u8.into_pyobject(py).unwrap();
+            let not_a_string = 42_u8
+                .into_pyobject(py)
+                .expect("non-string test integer is representable in Python");
             let error = not_a_string.extract::<DirectionXYZ>().unwrap_err();
             assert!(error.is_instance_of::<::pyo3::exceptions::PyTypeError>(py));
         });

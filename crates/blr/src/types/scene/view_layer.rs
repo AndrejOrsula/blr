@@ -1,11 +1,15 @@
 //! Ergonomics for the generated [`ViewLayer`] newtype.
-use crate::utils::{pyx::rna_pointer, transaction};
-use crate::{bpy, error::BlError, result::Result, runtime::SessionAccess};
-use blr_sys::{
-    PyObjectBase, PyTypeMarker,
-    bpy::types::{SceneMethods, ViewLayer, Window, WindowMethods},
-};
-use pyo3::{intern, prelude::*, types::PyDict};
+use crate::bpy;
+use crate::error::BlError;
+use crate::result::Result;
+use crate::runtime::SessionAccess;
+use crate::utils::python_helpers;
+use crate::utils::transaction;
+use blr_sys::bpy::types::{ViewLayer, Window};
+use blr_sys::{PyCollection, PyObjectBase, PyTypeMarker};
+use pyo3::Python;
+use pyo3::intern;
+use pyo3::types::{PyAnyMethods, PyDict};
 
 // Re-exported so callers get the generated RNA accessors (objects, name, ...) in scope.
 pub use blr_sys::bpy::types::ViewLayerMethods;
@@ -19,14 +23,11 @@ fn combine_cleanup_errors(errors: Vec<BlError>) -> Option<BlError> {
         })
 }
 
-fn view_layer_pointers(
-    py: Python<'_>,
-    layers: &blr_sys::PyCollection<ViewLayer>,
-) -> Result<Vec<usize>> {
+fn view_layer_pointers(py: Python<'_>, layers: &PyCollection<ViewLayer>) -> Result<Vec<usize>> {
     layers
         .iter(py)?
         .into_iter()
-        .map(|layer| rna_pointer(layer.bind(py).as_any()))
+        .map(|layer| python_helpers::rna_pointer(layer.bind(py).as_any()))
         .collect()
 }
 
@@ -36,7 +37,7 @@ fn view_layer_pointers(
 /// counts as a complete delta.
 fn new_view_layers(
     py: Python<'_>,
-    layers: &blr_sys::PyCollection<ViewLayer>,
+    layers: &PyCollection<ViewLayer>,
     previous_pointers: &[usize],
 ) -> (Vec<ViewLayer>, Result<()>) {
     let mut added = Vec::new();
@@ -45,7 +46,7 @@ fn new_view_layers(
         Err(error) => return (added, Err(error.into())),
     };
     for candidate in candidates {
-        match rna_pointer(candidate.bind(py).as_any()) {
+        match python_helpers::rna_pointer(candidate.bind(py).as_any()) {
             Ok(pointer) if !previous_pointers.contains(&pointer) => added.push(candidate),
             Ok(_) => {}
             Err(error) => return (added, Err(error)),
@@ -81,14 +82,16 @@ fn restore_view_layer(
     py: Python<'_>,
     window: &Window,
     previous: &ViewLayer,
-    layers: &blr_sys::PyCollection<ViewLayer>,
+    layers: &PyCollection<ViewLayer>,
     previous_pointers: &[usize],
 ) -> Result<()> {
+    use blr_sys::bpy::types::WindowMethods;
+
     let mut errors = Vec::new();
     if let Err(error) = window.set_view_layer(py, previous) {
         errors.push(error.into());
     }
-    let expected_pointer = match rna_pointer(previous.bind(py).as_any()) {
+    let expected_pointer = match python_helpers::rna_pointer(previous.bind(py).as_any()) {
         Ok(pointer) => Some(pointer),
         Err(error) => {
             errors.push(error);
@@ -96,7 +99,7 @@ fn restore_view_layer(
         }
     };
     match bpy::context::view_layer(py) {
-        Ok(Some(current)) => match rna_pointer(current.bind(py).as_any()) {
+        Ok(Some(current)) => match python_helpers::rna_pointer(current.bind(py).as_any()) {
             Ok(current_pointer) if Some(current_pointer) != expected_pointer => {
                 errors.push(BlError::ValueError(format!(
                     "view-layer rollback restored identity {current_pointer}, expected {expected_pointer:?}"
@@ -258,6 +261,9 @@ pub trait ViewLayerExt: Sized {
 }
 
 fn add_view_layer(access: SessionAccess<'_, '_>, kind: &str) -> Result<ViewLayer> {
+    use blr_sys::bpy::types::SceneMethods;
+    use pyo3::types::PyDictMethods;
+
     let py = access.checked_python()?;
     let scene = bpy::context::scene(py)?.ok_or_else(|| {
         BlError::ValueError("view_layer_add requires a scene in the context".to_owned())
@@ -326,8 +332,8 @@ fn add_view_layer(access: SessionAccess<'_, '_>, kind: &str) -> Result<ViewLayer
                     "view_layer_add did not leave a view layer in the context".to_owned(),
                 )
             })?;
-            let current_pointer = rna_pointer(current.bind(py).as_any())?;
-            let created_pointer = rna_pointer(created.bind(py).as_any())?;
+            let current_pointer = python_helpers::rna_pointer(current.bind(py).as_any())?;
+            let created_pointer = python_helpers::rna_pointer(created.bind(py).as_any())?;
             if current_pointer != created_pointer {
                 return Err(BlError::ValueError(
                     "view_layer_add did not activate the created view layer".to_owned(),
@@ -399,7 +405,9 @@ impl ViewLayerExt for ViewLayer {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::{cell::RefCell, ffi::CString, rc::Rc};
+    use std::cell::RefCell;
+    use std::ffi::CString;
+    use std::rc::Rc;
 
     #[derive(Debug, Default, PartialEq, Eq)]
     struct FakeViewLayerState {
@@ -785,6 +793,8 @@ sys.modules['bpy.types'] = fake_types
     }
 
     fn fake_layer_pointers(py: Python<'_>) -> Result<Vec<usize>> {
+        use blr_sys::bpy::types::SceneMethods;
+
         let scene = bpy::context::scene(py)?
             .ok_or_else(|| BlError::ValueError("fake scene is unavailable".to_owned()))?;
         let layers = scene.view_layers(py)?;
@@ -795,7 +805,7 @@ sys.modules['bpy.types'] = fake_types
         let active = bpy::context::view_layer(py)?.ok_or_else(|| {
             BlError::ValueError("fake active view layer is unavailable".to_owned())
         })?;
-        rna_pointer(active.bind(py).as_any())
+        python_helpers::rna_pointer(active.bind(py).as_any())
     }
 
     #[test]

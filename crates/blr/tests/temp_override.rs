@@ -1,6 +1,7 @@
 //! Live Blender regressions for temporary context override ordering.
-use blr::{BlError, BlResult, BlendProject, BlenderSession, Object, ObjectExt, TempOverride};
-use pyo3::{prelude::*, types::PyDict};
+use blr::{BlError, BlResult, BlendProject, BlenderSession, Object, TempOverride};
+use pyo3::prelude::Python;
+use pyo3::types::{PyAnyMethods, PyDict, PyDictMethods};
 use std::ffi::CString;
 
 fn scene_name(py: Python<'_>) -> BlResult<String> {
@@ -42,7 +43,10 @@ fn explicit_close_rejects_out_of_order_and_restores_nested_scene_context() -> Bl
         let Err(error) = outer.close(access) else {
             panic!("outer close must reject while inner override is active");
         };
-        assert!(matches!(error, BlError::ValueError(message) if message.contains("LIFO")));
+        assert!(
+            matches!(&error, BlError::ValueError(message) if message.contains("LIFO")),
+            "expected LIFO error, got: {error:?}"
+        );
         assert_eq!(scene_name(py)?, baseline);
 
         inner.close(access)?;
@@ -84,7 +88,15 @@ fn out_of_order_drop_defers_scene_restoration_until_inner_close() -> BlResult<()
 
 #[test]
 #[ignore = "requires a live bpy runtime; run with `--ignored` inside the Blender 5.2 container"]
+#[expect(
+    clippy::too_many_lines,
+    reason = "the live regression keeps proxy injection, failed exit, access rejection, and restoration in order"
+)]
 fn retained_access_rejects_calls_after_override_exit_failure() -> BlResult<()> {
+    use blr::domain::{OperatorArguments, OperatorId, OperatorRequest};
+    use blr::runtime::{BlenderOperatorExecutor, OperatorExecutionError, OperatorExecutor};
+    use blr::types::objects::ObjectExt;
+
     Python::initialize();
     Python::attach(|py| {
         let session = BlenderSession::from_attached(py)?;
@@ -135,47 +147,56 @@ bpy.context = _BlrFailingOverrideProxy(bpy.context)
             let overrides = PyDict::new(access.raw_python());
             let follow_up_overrides = PyDict::new(access.raw_python());
             let mut guard = TempOverride::new(access, &overrides)?;
-            let exit_error = guard
-                .close(access)
-                .expect_err("injected __exit__ failure must be returned");
+            let exit_error = guard.close(access).expect_err("override exit error");
             assert!(
                 exit_error
                     .to_string()
-                    .contains("injected override exit failure")
+                    .contains("injected override exit failure"),
+                "unexpected override exit error: {exit_error}"
             );
 
-            assert!(matches!(
-                object.object_type(access),
-                Err(BlError::DependencyError(_))
-            ));
-            assert!(matches!(
-                object.translate(access, [4.0, 5.0, 6.0]),
-                Err(BlError::DependencyError(_))
-            ));
-            let request = blr::domain::OperatorRequest::new(
-                blr::domain::OperatorId::new("test", "operation"),
-                blr::domain::OperatorArguments::new(),
+            let object_type = object.object_type(access);
+            assert!(
+                matches!(&object_type, Err(BlError::DependencyError(_))),
+                "object_type after failed cleanup: {object_type:?}"
             );
-            let mut executor = blr::runtime::BlenderOperatorExecutor::new(access);
-            assert!(matches!(
-                blr::runtime::OperatorExecutor::execute(&mut executor, &request),
-                Err(blr::runtime::OperatorExecutionError::Adapter(_))
-            ));
-            assert!(matches!(
-                TempOverride::new(access, &follow_up_overrides),
-                Err(BlError::DependencyError(_))
-            ));
+            let translation = object.translate(access, [4.0, 5.0, 6.0]);
+            assert!(
+                matches!(&translation, Err(BlError::DependencyError(_))),
+                "translate after failed cleanup: {translation:?}"
+            );
+            let request = OperatorRequest::new(
+                OperatorId::new("test", "operation"),
+                OperatorArguments::new(),
+            );
+            let mut executor = BlenderOperatorExecutor::new(access);
+            let operator_result = OperatorExecutor::execute(&mut executor, &request);
+            assert!(
+                matches!(&operator_result, Err(OperatorExecutionError::Adapter(_))),
+                "operator after failed cleanup: {operator_result:?}"
+            );
+            let follow_up_result = TempOverride::new(access, &follow_up_overrides);
+            assert!(
+                matches!(&follow_up_result, Err(BlError::DependencyError(_))),
+                "override after failed cleanup: {follow_up_result:?}"
+            );
             Ok(())
         });
 
-        assert!(matches!(result, Err(BlError::DependencyError(_))));
+        assert!(
+            matches!(&result, Err(BlError::DependencyError(_))),
+            "session invalidation after cleanup: {result:?}"
+        );
         assert_eq!(proxy.getattr("enter_calls")?.extract::<usize>()?, 1);
         assert_eq!(proxy.getattr("exit_calls")?.extract::<usize>()?, 1);
-        assert!(proxy.getattr("scene")?.is(&initial_scene));
+        assert!(
+            proxy.getattr("scene")?.is(&initial_scene),
+            "failed override exit must restore scene identity"
+        );
         assert_eq!(
             raw_object.getattr("location")?.extract::<[f32; 3]>()?,
             initial_location,
-            "translate must reject before changing location after failed __exit__"
+            "failed override exit must leave object location unchanged"
         );
         bpy.setattr("context", original_context)?;
         Ok(())

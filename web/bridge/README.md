@@ -122,6 +122,14 @@ boundary keeps standalone commands and lockfile resolution separate from the rep
 The `blr` dependency is a relative path to `../../crates/blr`, so the checkout can be moved without
 rewriting a developer-specific path.
 
+Native executable links opt into the Linux static-Python contract with
+`BLR_SYS_EMBED_NOPIE=1`. The bridge emits `-no-pie` and `-Wl,--export-dynamic` for its own
+executable targets so embedded Python extensions can resolve Python C-API symbols from the host
+executable. Unset or `0` leaves normal builds unchanged; other values fail, and `1` is supported
+only on Linux. These Cargo link arguments do not propagate through the bridge's `rlib` or
+`staticlib`: standalone consumers that embed the static Python runtime own the same executable
+link requirements. The Emscripten runtime build unsets this native-only setting.
+
 Native development and Blender 5.2.2 qualification use Rust 1.92. The browser runtime uses a
 separate `wasm32-unknown-emscripten` build with Rust `nightly-2026-10-21` and Emscripten SDK
 6.0.13. That nightly toolchain is specific to the Emscripten runtime build; it does not change

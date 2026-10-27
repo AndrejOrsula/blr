@@ -1,33 +1,39 @@
 //! A complete procedural mesh, texture, save, GLB export and native CPU render workflow.
 
-use blr::{
-    Material, Mesh, Scene,
-    gltf::GlbPreset,
-    prelude::*,
-    pyo3::{
-        prelude::*,
-        types::{PyBytes, PyDict, PyList},
-    },
+use blr::bpy::CameraMethods;
+use blr::bpy::IDMethods;
+use blr::bpy::ImageMethods;
+use blr::gltf::{GlbConversionError, GlbExportReport, GlbPreset};
+use blr::prelude::PyObjectBase;
+use blr::prelude::{
+    BlError, BlResult, BlendProject, BlenderSession, Image, ImageExt,
+    ImageFormatSettings_file_format, Light_type, MaterialExt, Object, ObjectExt, SceneExt,
+    SessionAccess, bpy, bpy_version,
 };
-use std::{
-    collections::HashSet,
-    ffi::OsString,
-    fmt::Write as _,
-    fs::{self, OpenOptions},
-    io::Write,
-    path::{Path, PathBuf},
-    process::ExitCode,
-};
+use blr::pyo3::prelude::{Bound, PyAnyMethods, PyDictMethods, PyListMethods, Python};
+use blr::pyo3::types::{PyBytes, PyDict, PyList};
+use blr::{Material, Mesh, Scene};
+use std::collections::HashSet;
+use std::ffi::OsString;
+use std::fmt::Write as _;
+use std::fs::{self, OpenOptions};
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
 
-pub(crate) const HELP: &str = "Usage: procedural_asset --output NEW_DIRECTORY [OPTIONS]\n\
+pub(crate) fn help(program: &str, segments: &str, radius: &str, resolution: &str) -> String {
+    format!(
+        "Usage: {program} --output NEW_DIRECTORY [OPTIONS]\n\
   --seed U32         Texture seed (default 7)\n\
-  --segments 3..64   Prism sides (default 8)\n\
-  --radius 0.25..4   Bottom radius in meters (default 1)\n\
+  --segments 3..64   {segments} (default 8)\n\
+  --radius 0.25..4   {radius} in meters (default 1)\n\
   --height 0.5..6    Height in meters (default 2)\n\
-  --resolution 64..1024  Square preview size (default 256)\n\
+  --resolution 64..1024  {resolution} (default 256)\n\
   --help            Show help without starting Blender\n\
 The parent directory must exist. Existing directories are never overwritten.\n\
-Partial outputs remain on failure; only manifest.json certifies completion.";
+Partial outputs remain on failure; only manifest.json certifies completion."
+    )
+}
 
 #[derive(Clone, Debug)]
 pub(crate) struct Options {
@@ -226,6 +232,8 @@ pub(crate) fn author_geometry(
     output: &Path,
     data: Geometry,
 ) -> BlResult<(Scene, Image)> {
+    use blr::{CameraExt, LightExt, MeshAttributeExt, MeshExt, WorldExt};
+
     let py = access.raw_python();
     let scene = Scene::current(access)?.ok_or_else(|| invalid("empty scene is missing"))?;
     let asset = Object::new_mesh(access, [0.0; 3], [0.0; 3])?;
@@ -335,6 +343,8 @@ pub(crate) fn manifest_record<'py>(
     output: &Path,
     scene: &Scene,
 ) -> BlResult<Bound<'py, PyDict>> {
+    use blr::MeshGeometryExt;
+
     let py = access.raw_python();
     let record = PyDict::new(py);
     record.set_item("schema_version", 1)?;
@@ -431,12 +441,12 @@ fn add_glb_conversion_record(
     py: Python<'_>,
     record: &Bound<'_, PyDict>,
     output: &Path,
-    glb_report: &blr::gltf::GlbExportReport,
+    glb_report: &GlbExportReport,
 ) -> BlResult<()> {
     let conversion = PyDict::new(py);
     conversion.set_item("scene_unit_scale", glb_report.scene_unit_scale)?;
     conversion.set_item("coordinate_policy", &glb_report.coordinate_policy)?;
-    conversion.set_item("effective_options", glb_report.effective_options.clone())?;
+    conversion.set_item("effective_options", &glb_report.effective_options)?;
     let candidates = PyList::empty(py);
     for object in &glb_report.selected_candidates {
         let observed = PyDict::new(py);
@@ -481,7 +491,7 @@ fn manifest_record_with_glb<'py>(
     options: &Options,
     output: &Path,
     scene: &Scene,
-    glb_report: &blr::gltf::GlbExportReport,
+    glb_report: &GlbExportReport,
 ) -> BlResult<Bound<'py, PyDict>> {
     let py = access.raw_python();
     let record = manifest_record(access, options, output, scene)?;
@@ -489,7 +499,7 @@ fn manifest_record_with_glb<'py>(
     Ok(record)
 }
 
-fn observed_glb_error(error: blr::gltf::GlbConversionError<blr::gltf::GlbExportReport>) -> BlError {
+fn observed_glb_error(error: GlbConversionError<GlbExportReport>) -> BlError {
     let mut message = format!("GLB export failed at {:?}: {}", error.stage, error.source);
     if let Some(report) = error.report {
         write!(
@@ -606,7 +616,15 @@ pub(crate) fn run_with_checkpoint(
 fn main() -> ExitCode {
     match Options::parse(std::env::args_os().skip(1)) {
         Ok(None) => {
-            println!("{HELP}");
+            println!(
+                "{}",
+                help(
+                    "procedural_asset",
+                    "Prism sides",
+                    "Bottom radius",
+                    "Square preview size"
+                )
+            );
             ExitCode::SUCCESS
         }
         Ok(Some(options)) => match run(&options) {
@@ -623,7 +641,15 @@ fn main() -> ExitCode {
             }
         },
         Err(error) => {
-            eprintln!("{error}\n{HELP}");
+            eprintln!(
+                "{error}\n{}",
+                help(
+                    "procedural_asset",
+                    "Prism sides",
+                    "Bottom radius",
+                    "Square preview size"
+                )
+            );
             ExitCode::from(2)
         }
     }
@@ -632,6 +658,7 @@ fn main() -> ExitCode {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use blr::gltf::GlbConversionStage;
 
     #[test]
     fn observed_glb_path_is_recorded_as_a_portable_recipe_relative_path() {
@@ -649,10 +676,10 @@ mod tests {
 
     #[test]
     fn observed_glb_cli_error_keeps_primary_and_partial_observations() {
-        let error = blr::gltf::GlbConversionError {
-            stage: blr::gltf::GlbConversionStage::Operation,
+        let error = GlbConversionError {
+            stage: GlbConversionStage::Operation,
             source: BlError::ValueError("export operator failed".to_owned()),
-            report: Some(Box::new(blr::gltf::GlbExportReport {
+            report: Some(Box::new(GlbExportReport {
                 effective_options: Vec::new(),
                 path: PathBuf::from("/tmp/asset.glb"),
                 scene_unit_scale: 1.0,

@@ -4,13 +4,14 @@ use std::collections::HashSet;
 
 use blr_sys::PyObjectBase;
 use blr_sys::bpy::types::{Bone, Object, Object_mode, PoseBone};
-use pyo3::{intern, prelude::*};
+use pyo3::intern;
+use pyo3::prelude::*;
 
 use crate::error::BlError;
 use crate::result::Result;
 use crate::runtime::SessionAccess;
-use crate::types::armature::{BoneSpec, build_bones, validate_bone_plan};
-use crate::utils::pyx::{finish_with_cleanup, get_opt};
+use crate::types::armature::{self, BoneSpec};
+use crate::utils::python_helpers;
 
 use super::context;
 
@@ -28,14 +29,14 @@ pub(super) fn add_bones(
     for bone in existing.try_iter()? {
         existing_names.insert(bone?.getattr(intern!(py, "name"))?.extract::<String>()?);
     }
-    validate_bone_plan(bones, &existing_names)?;
+    armature::validate_bone_plan(bones, &existing_names)?;
     if bones.is_empty() {
         return Ok(());
     }
 
     with_edit_mode(
         || context::set_mode(object, access, Object_mode::Edit),
-        || build_bones(object, py, bones),
+        || armature::build_bones(object, py, bones),
         || context::set_mode(object, access, Object_mode::Object),
     )
 }
@@ -46,9 +47,9 @@ fn with_edit_mode<T>(
     exit: impl FnOnce() -> Result<()>,
 ) -> Result<T> {
     match enter() {
-        Ok(()) => finish_with_cleanup(body(), exit()),
+        Ok(()) => python_helpers::finish_with_cleanup(body(), exit()),
         Err(primary) if mode_entry_may_have_changed(&primary) => {
-            finish_with_cleanup(Err(primary), exit())
+            python_helpers::finish_with_cleanup(Err(primary), exit())
         }
         Err(primary) => Err(primary),
     }
@@ -86,7 +87,7 @@ pub(super) fn bone(
     name: &str,
 ) -> Result<Option<Bone>> {
     let py = access.checked_python()?;
-    get_opt(
+    python_helpers::get_opt(
         &object
             .bind(py)
             .getattr(intern!(py, "data"))?
@@ -116,7 +117,7 @@ pub(super) fn pose_bone(
         .bind(py)
         .getattr(intern!(py, "pose"))?
         .getattr(intern!(py, "bones"))?;
-    get_opt(&bones, py, name)
+    python_helpers::get_opt(&bones, py, name)
 }
 
 pub(super) fn pose_bones(object: &Object, access: SessionAccess<'_, '_>) -> Result<Vec<PoseBone>> {

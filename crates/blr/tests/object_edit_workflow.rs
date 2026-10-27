@@ -1,15 +1,18 @@
 //! Isolated live-Blender coverage for project-owned object inventory and checked local edits.
 
-use blr::prelude::*;
+use blr::bpy;
+use blr::bpy::IDMethods;
+use blr::prelude::{BlError, BlResult, BlenderSession, Object, Object_rotation_mode, TempOverride};
 use blr::project::{
-    ObjectEditState, ObjectInventoryScope, ObjectNameSelection, ObjectRotation, ObjectTransform,
-    ObjectTransformEdit,
+    BlendProject, ObjectEditState, ObjectInventoryScope, ObjectNameSelection, ObjectRotation,
+    ObjectTransform, ObjectTransformEdit,
 };
-use pyo3::{
-    intern,
-    prelude::*,
-    types::{PyDict, PyType},
-};
+use blr_sys::PyObjectBase;
+use blr_sys::bpy::types::Scene;
+use pyo3::intern;
+use pyo3::prelude::{Bound, PyAny, PyModule, PyResult, Python};
+use pyo3::types::PyAnyMethods;
+use pyo3::types::{PyDict, PyType};
 use std::collections::BTreeSet;
 
 fn start_project(py: Python<'_>) -> BlResult<(BlenderSession, BlendProject)> {
@@ -104,6 +107,8 @@ fn assert_edit_partial(error: BlError, completed_steps: usize, message: &str) {
 #[ignore = "requires live Blender; run this case in its own native test process"]
 fn inventories_are_owned_scoped_bounded_and_names_do_not_prove_truncated_uniqueness() -> BlResult<()>
 {
+    use blr::bpy::BlendDataMethods;
+
     Python::initialize();
     Python::attach(|py| -> BlResult<()> {
         let (_session, project) = start_project(py)?;
@@ -162,9 +167,8 @@ fn inventories_are_owned_scoped_bounded_and_names_do_not_prove_truncated_uniquen
             !truncated.is_complete(),
             "factory document has more than one object"
         );
-        let truncated_name = truncated.objects()[0].name.clone();
         assert!(matches!(
-            truncated.select_unique_name(&truncated_name),
+            truncated.select_unique_name(&truncated.objects()[0].name),
             ObjectNameSelection::Incomplete | ObjectNameSelection::Ambiguous
         ));
         assert_eq!(
@@ -179,6 +183,10 @@ fn inventories_are_owned_scoped_bounded_and_names_do_not_prove_truncated_uniquen
 #[test]
 #[ignore = "requires live Blender; run this case in its own native test process"]
 fn rename_preserves_selector_but_delete_recreate_and_scene_change_do_not_rebind() -> BlResult<()> {
+    use blr::ObjectExt;
+    use blr::bpy::BlendDataMethods;
+    use pyo3::types::PyDictMethods;
+
     Python::initialize();
     Python::attach(|py| -> BlResult<()> {
         let (session, project) = start_project(py)?;
@@ -224,7 +232,7 @@ fn rename_preserves_selector_but_delete_recreate_and_scene_change_do_not_rebind(
             .scenes(py)?
             .bind(py)
             .call_method1(intern!(py, "new"), ("Edit Alternate Scene",))?
-            .extract::<blr_sys::bpy::types::Scene>()?;
+            .extract::<Scene>()?;
         let overrides = PyDict::new(py);
         overrides.set_item(intern!(py, "scene"), &other_scene)?;
         let mut scene_override = TempOverride::new(session.access(py)?, &overrides)?;
@@ -249,6 +257,7 @@ fn rename_preserves_selector_but_delete_recreate_and_scene_change_do_not_rebind(
 )]
 fn checked_transform_applies_noops_conflicts_and_preserves_context_for_all_rotation_modes()
 -> BlResult<()> {
+    use blr::ObjectExt;
     Python::initialize();
     Python::attach(|py| -> BlResult<()> {
         let (session, project) = start_project(py)?;
@@ -386,6 +395,10 @@ fn checked_transform_applies_noops_conflicts_and_preserves_context_for_all_rotat
 #[test]
 #[ignore = "requires live Blender; run this case in its own native test process"]
 fn preflight_and_noop_preserve_held_evaluated_mesh_before_setter_invalidation() -> BlResult<()> {
+    use blr::MeshGeometryExt;
+    use blr::ObjectExt;
+    use blr::ObjectPrimitivesExt;
+
     Python::initialize();
     Python::attach(|py| -> BlResult<()> {
         let (session, project) = start_project(py)?;
@@ -458,6 +471,10 @@ fn preflight_and_noop_preserve_held_evaluated_mesh_before_setter_invalidation() 
 #[test]
 #[ignore = "requires live Blender; run this case in its own native test process"]
 fn failed_setter_attempt_is_partial_and_invalidates_held_evaluated_mesh() -> BlResult<()> {
+    use blr::MeshGeometryExt;
+    use blr::ObjectExt;
+    use blr::ObjectPrimitivesExt;
+
     Python::initialize();
     Python::attach(|py| -> BlResult<()> {
         let (session, project) = start_project(py)?;
@@ -525,6 +542,7 @@ fn failed_setter_attempt_is_partial_and_invalidates_held_evaluated_mesh() -> BlR
 #[test]
 #[ignore = "requires live Blender; run this case in its own native test process"]
 fn invalid_edits_are_rejected_before_context_or_transform_mutation() -> BlResult<()> {
+    use blr::ObjectExt;
     Python::initialize();
     Python::attach(|py| -> BlResult<()> {
         let (session, project) = start_project(py)?;
@@ -586,6 +604,7 @@ fn invalid_edits_are_rejected_before_context_or_transform_mutation() -> BlResult
     reason = "f32-representable transform values round-trip unchanged through Blender's RNA storage"
 )]
 fn injected_setter_failure_reports_production_partial_steps_and_applied_prefix() -> BlResult<()> {
+    use blr::ObjectExt;
     Python::initialize();
     Python::attach(|py| -> BlResult<()> {
         let (session, project) = start_project(py)?;
@@ -637,6 +656,7 @@ fn injected_setter_failure_reports_production_partial_steps_and_applied_prefix()
 #[test]
 #[ignore = "requires live Blender; run this case in its own native test process"]
 fn injected_readback_failure_reports_production_partial_steps_and_keeps_target() -> BlResult<()> {
+    use blr::ObjectExt;
     Python::initialize();
     Python::attach(|py| -> BlResult<()> {
         let (session, project) = start_project(py)?;

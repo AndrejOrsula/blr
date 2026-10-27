@@ -19,11 +19,40 @@ use crate::{
 use std::{
     any::Any,
     cell::Cell,
-    panic::{AssertUnwindSafe, catch_unwind, resume_unwind},
+    panic::{AssertUnwindSafe, resume_unwind},
 };
 
 type RollbackAction<'a> = Box<dyn FnOnce() -> Result<()> + 'a>;
 type PanicPayload = Box<dyn Any + Send>;
+
+/// Distinguishes a fence which stopped before calling Blender from a call that was attempted.
+///
+/// A dispatched operation can still have changed Blender when it returns an error, and its
+/// trailing fence can fail after a successful call. Both belong to `Attempted`.
+#[must_use = "dispatch outcome must be classified or converted to a result"]
+pub(crate) enum DispatchOutcome<T> {
+    Blocked(BlError),
+    Attempted(Result<T>),
+}
+
+impl<T> DispatchOutcome<T> {
+    pub(crate) fn into_result(self) -> Result<T> {
+        match self {
+            Self::Blocked(error) => Err(error),
+            Self::Attempted(result) => result,
+        }
+    }
+
+    pub(crate) fn map_attempted<U>(
+        self,
+        map: impl FnOnce(Result<T>) -> Result<U>,
+    ) -> DispatchOutcome<U> {
+        match self {
+            Self::Blocked(error) => DispatchOutcome::Blocked(error),
+            Self::Attempted(result) => DispatchOutcome::Attempted(map(result)),
+        }
+    }
+}
 
 /// Why a plan stopped before it committed.
 enum Abort {
@@ -56,7 +85,7 @@ impl DeferredUnwind {
 
     /// Runs `f` as its own unwind boundary, so a panic cannot skip the remaining rollback.
     fn contain(&mut self, f: impl FnOnce()) {
-        if let Err(payload) = catch_unwind(AssertUnwindSafe(f)) {
+        if let Err(payload) = std::panic::catch_unwind(AssertUnwindSafe(f)) {
             self.defer(payload);
         }
     }
@@ -64,7 +93,7 @@ impl DeferredUnwind {
     /// Runs one inverse. Its panic is an uncertain cleanup: it is reported like a failed inverse
     /// and deferred, so the remaining inverses still run.
     fn inverse(&mut self, inverse: RollbackAction<'_>) -> Result<()> {
-        catch_unwind(AssertUnwindSafe(inverse)).unwrap_or_else(|payload| {
+        std::panic::catch_unwind(AssertUnwindSafe(inverse)).unwrap_or_else(|payload| {
             let error = BlError::DependencyError(format!(
                 "rollback action panicked: {}",
                 panic_message(payload.as_ref()),
@@ -90,10 +119,19 @@ impl DeferredUnwind {
     }
 }
 
+#[derive(Clone, Copy)]
+struct RunState {
+    depth: usize,
+    invalidation_pending: bool,
+}
+
 thread_local! {
     /// Nesting depth of [`run`] on this thread, and whether a contained panic is still waiting for
     /// the outermost run to invalidate the runtime.
-    static RUN_SCOPE: Cell<(usize, bool)> = const { Cell::new((0, false)) };
+    static RUN_SCOPE: Cell<RunState> = const { Cell::new(RunState {
+        depth: 0,
+        invalidation_pending: false,
+    }) };
 }
 
 /// Keeps terminal invalidation behind the outermost [`run`]'s rollback loop.
@@ -107,8 +145,11 @@ struct RunScope;
 impl RunScope {
     fn enter() -> Self {
         let _ = RUN_SCOPE.try_with(|scope| {
-            let (depth, pending) = scope.get();
-            scope.set((depth.saturating_add(1), pending));
+            let state = scope.get();
+            scope.set(RunState {
+                depth: state.depth.saturating_add(1),
+                invalidation_pending: state.invalidation_pending,
+            });
         });
         Self
     }
@@ -118,10 +159,13 @@ impl Drop for RunScope {
     fn drop(&mut self) {
         let invalidate = RUN_SCOPE
             .try_with(|scope| {
-                let (depth, pending) = scope.get();
-                let depth = depth.saturating_sub(1);
-                let invalidate = depth == 0 && pending;
-                scope.set((depth, pending && !invalidate));
+                let state = scope.get();
+                let depth = state.depth.saturating_sub(1);
+                let invalidate = depth == 0 && state.invalidation_pending;
+                scope.set(RunState {
+                    depth,
+                    invalidation_pending: state.invalidation_pending && !invalidate,
+                });
                 invalidate
             })
             .unwrap_or(false);
@@ -137,8 +181,11 @@ impl Drop for RunScope {
 /// thread-local scope the runtime is invalidated at once.
 fn mark_uncertain() {
     let marked = RUN_SCOPE.try_with(|scope| {
-        let (depth, _) = scope.get();
-        scope.set((depth, true));
+        let state = scope.get();
+        scope.set(RunState {
+            depth: state.depth,
+            invalidation_pending: true,
+        });
     });
     if marked.is_err() {
         invalidate_runtime();
@@ -156,14 +203,14 @@ fn resume_uncertain(payload: PanicPayload) -> ! {
 }
 
 fn invalidate_runtime() {
-    if let Err(nested) = catch_unwind(BlenderSession::invalidate_after_unwind) {
+    if let Err(nested) = std::panic::catch_unwind(BlenderSession::invalidate_after_unwind) {
         discard(nested);
     }
 }
 
 /// Drops a secondary panic payload without letting its destructor unwind.
 fn discard(payload: PanicPayload) {
-    if let Err(nested) = catch_unwind(AssertUnwindSafe(move || drop(payload))) {
+    if let Err(nested) = std::panic::catch_unwind(AssertUnwindSafe(move || drop(payload))) {
         std::mem::forget(nested);
     }
 }
@@ -238,11 +285,54 @@ impl<'a> RollbackRunner<'a> {
         }
     }
 
+    /// Applies a fenced, non-restorable step without claiming a mutation when its leading fence
+    /// prevented the Blender call. Once dispatch starts, an error remains partial because the
+    /// postcondition may be uncertain.
+    pub(crate) fn non_restorable_dispatch<T>(
+        &mut self,
+        apply: impl FnOnce() -> DispatchOutcome<T>,
+    ) -> Result<T> {
+        match apply() {
+            DispatchOutcome::Blocked(error) => Err(error),
+            DispatchOutcome::Attempted(result) => self.non_restorable_step(|| result),
+        }
+    }
+
+    /// Registers an exact inverse before dispatch, then discards only that inverse when the
+    /// leading fence proves that Blender was never called. The inverse remains available for an
+    /// attempted call, including an error or unwind whose mutation postcondition is uncertain.
+    pub(crate) fn non_restorable_dispatch_with_rollback<T>(
+        &mut self,
+        apply: impl FnOnce() -> DispatchOutcome<T>,
+        rollback: impl FnOnce() -> Result<()> + 'a,
+    ) -> Result<T> {
+        let rollback_count = self.rollback_actions.len();
+        self.register_rollback(rollback);
+        match apply() {
+            DispatchOutcome::Blocked(error) => {
+                debug_assert_eq!(self.rollback_actions.len(), rollback_count + 1);
+                self.rollback_actions.pop();
+                Err(error)
+            }
+            DispatchOutcome::Attempted(result) => self.non_restorable_step(|| result),
+        }
+    }
+
     /// Applies a mutation for which no inverse is available. A failure from this call is
     /// immediately partial; if it succeeds and a later step fails, the later primary error is
     /// wrapped as partial before ordinary rollback actions run.
     pub(crate) fn irreversible_step<T>(&mut self, apply: impl FnOnce() -> Result<T>) -> Result<T> {
         let value = self.non_restorable_step(apply)?;
+        self.irreversible_steps += 1;
+        Ok(value)
+    }
+
+    /// Fenced counterpart to [`Self::irreversible_step`].
+    pub(crate) fn irreversible_dispatch<T>(
+        &mut self,
+        apply: impl FnOnce() -> DispatchOutcome<T>,
+    ) -> Result<T> {
+        let value = self.non_restorable_dispatch(apply)?;
         self.irreversible_steps += 1;
         Ok(value)
     }
@@ -331,10 +421,9 @@ impl<'a> RollbackRunner<'a> {
                 failed_rollback_count += skipped_count;
                 break;
             }
-            let rollback = self
-                .rollback_actions
-                .pop()
-                .expect("rollback action exists after nonempty check");
+            let Some(rollback) = self.rollback_actions.pop() else {
+                break;
+            };
             if let Err(error) = unwind.inverse(rollback) {
                 unwind.contain(|| {
                     tracing::warn!(
@@ -400,7 +489,7 @@ where
     // Declared first so it drops last: after the rollback below has finished.
     let _scope = RunScope::enter();
     let mut runner = RollbackRunner::new(operation);
-    let primary = match catch_unwind(AssertUnwindSafe(|| plan(&mut runner))) {
+    let primary = match std::panic::catch_unwind(AssertUnwindSafe(|| plan(&mut runner))) {
         Ok(Ok(value)) => return Ok(value),
         Ok(Err(primary)) => Abort::Error(primary),
         Err(payload) => Abort::Panic(payload),
@@ -442,6 +531,81 @@ mod tests {
     use super::*;
     use std::cell::RefCell;
     use std::rc::Rc;
+
+    #[test]
+    fn blocked_dispatch_is_not_partial_without_prior_mutation() {
+        let result = run("blocked first dispatch", |runner| {
+            runner.non_restorable_dispatch(|| {
+                DispatchOutcome::<()>::Blocked(BlError::DependencyError(
+                    "leading fence failed".to_owned(),
+                ))
+            })
+        });
+        assert!(matches!(
+            result,
+            Err(BlError::DependencyError(message)) if message == "leading fence failed"
+        ));
+    }
+
+    #[test]
+    fn blocked_dispatch_discards_its_unused_pre_registered_inverse() {
+        let inverse_calls = Cell::new(0);
+        let result = run("blocked with inverse", |runner| {
+            let inverse_calls = &inverse_calls;
+            runner.non_restorable_dispatch_with_rollback(
+                || {
+                    DispatchOutcome::<()>::Blocked(BlError::DependencyError(
+                        "leading fence failed".to_owned(),
+                    ))
+                },
+                move || {
+                    inverse_calls.set(inverse_calls.get() + 1);
+                    Ok(())
+                },
+            )
+        });
+        assert!(matches!(result, Err(BlError::DependencyError(_))));
+        assert_eq!(inverse_calls.get(), 0);
+    }
+
+    #[test]
+    fn attempted_dispatch_error_is_partial() {
+        let result = run("attempted dispatch", |runner| {
+            runner.non_restorable_dispatch(|| {
+                DispatchOutcome::<()>::Attempted(Err(BlError::ValueError(
+                    "setter failed".to_owned(),
+                )))
+            })
+        });
+        assert!(matches!(
+            result,
+            Err(BlError::PartialMutation {
+                operation: "attempted dispatch",
+                completed_steps: 0,
+                source,
+            }) if matches!(&*source, BlError::ValueError(message) if message == "setter failed")
+        ));
+    }
+
+    #[test]
+    fn prior_irreversible_step_keeps_later_blocked_dispatch_partial() {
+        let result = run("prior irreversible dispatch", |runner| {
+            runner.irreversible_dispatch(|| DispatchOutcome::<()>::Attempted(Ok(())))?;
+            runner.non_restorable_dispatch(|| {
+                DispatchOutcome::<()>::Blocked(BlError::DependencyError(
+                    "later leading fence failed".to_owned(),
+                ))
+            })
+        });
+        assert!(matches!(
+            result,
+            Err(BlError::PartialMutation {
+                operation: "prior irreversible dispatch",
+                completed_steps: 1,
+                source,
+            }) if matches!(&*source, BlError::DependencyError(message) if message == "later leading fence failed")
+        ));
+    }
 
     #[derive(Debug, Default, PartialEq, Eq)]
     struct RecordingGraph {
@@ -719,8 +883,8 @@ mod tests {
 
     #[test]
     fn successful_recording_plans_have_no_rollback_activity() {
-        recording_interface(None, &[]).unwrap();
-        recording_zone(None, &[]).unwrap();
+        recording_interface(None, &[]).expect("recording interface fixture succeeds");
+        recording_zone(None, &[]).expect("recording zone fixture succeeds");
     }
 
     #[test]
@@ -767,7 +931,7 @@ mod tests {
                 Ok(())
             })
         });
-        result.expect_err("pair failure must be returned");
+        drop(result.expect_err("pair failure must be returned"));
 
         assert_eq!(
             log.event_messages(),
@@ -966,7 +1130,7 @@ mod tests {
         let invalidated = BlenderSession::install_process_runtime_for_test();
         let order = Order::default();
         let (unwind, log) = crate::utils::test_tracing::with_capture(|| {
-            catch_unwind(AssertUnwindSafe(|| {
+            std::panic::catch_unwind(AssertUnwindSafe(|| {
                 run("panicking plan", |runner| -> Result<()> {
                     runner.step(|| Ok(()))?;
                     runner.register_rollback(record(&order, "first"));
@@ -1018,7 +1182,7 @@ mod tests {
 
         let order = Order::default();
         let (unwind, log) = crate::utils::test_tracing::with_capture(|| {
-            catch_unwind(AssertUnwindSafe(|| {
+            std::panic::catch_unwind(AssertUnwindSafe(|| {
                 run("panicking inverse", |runner| -> Result<()> {
                     runner.register_rollback(record(&order, "first"));
                     let panicking = Rc::clone(&order);
@@ -1067,7 +1231,7 @@ mod tests {
         let order = Order::default();
         let unwind =
             tracing::subscriber::with_default(PanicOnMessage("mutation rollback started"), || {
-                catch_unwind(AssertUnwindSafe(|| {
+                std::panic::catch_unwind(AssertUnwindSafe(|| {
                     run("traced rollback", |runner| -> Result<()> {
                         runner.register_rollback(record(&order, "first"));
                         runner.register_rollback(record(&order, "second"));
@@ -1112,7 +1276,7 @@ mod tests {
         let invalidated: Rc<dyn Fn() -> bool> =
             Rc::new(BlenderSession::install_process_runtime_for_test());
         let observed = Observed::default();
-        let unwind = catch_unwind(AssertUnwindSafe(|| {
+        let unwind = std::panic::catch_unwind(AssertUnwindSafe(|| {
             run("outer plan", |outer| -> Result<()> {
                 outer.register_rollback(observe(&observed, &invalidated, "outer"));
                 run("inner plan", |inner| -> Result<()> {
@@ -1140,7 +1304,7 @@ mod tests {
         let invalidated: Rc<dyn Fn() -> bool> =
             Rc::new(BlenderSession::install_process_runtime_for_test());
         let observed = Observed::default();
-        let unwind = catch_unwind(AssertUnwindSafe(|| {
+        let unwind = std::panic::catch_unwind(AssertUnwindSafe(|| {
             run("outer plan", |outer| -> Result<()> {
                 outer.register_rollback(observe(&observed, &invalidated, "first"));
                 let inner_inverse = observe(&observed, &invalidated, "inner");

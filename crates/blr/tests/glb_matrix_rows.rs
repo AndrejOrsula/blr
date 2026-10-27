@@ -1,8 +1,6 @@
-use blr::{
-    BlError,
-    gltf::GlbObjectDescription,
-    math::{mat4_from_rows, mat4_to_rows},
-};
+use blr::BlError;
+use blr::gltf::GlbObjectDescription;
+use blr::math;
 
 fn description(matrix_world: Vec<Vec<f64>>) -> GlbObjectDescription {
     GlbObjectDescription {
@@ -25,7 +23,7 @@ fn matrix_world_rows_preserves_row_order_and_converts_to_math_matrix() {
 
     let rows = object.matrix_world_rows().expect("four by four matrix");
     assert_eq!(rows, expected);
-    assert_eq!(mat4_to_rows(&mat4_from_rows(rows)), expected);
+    assert_eq!(math::mat4_to_rows(&math::mat4_from_rows(rows)), expected);
 }
 
 #[test]
@@ -67,11 +65,16 @@ fn matrix_world_rows_preserves_all_f64_values() {
     let object = description(expected.into_iter().map(Vec::from).collect());
 
     let actual = object.matrix_world_rows().expect("valid matrix shape");
-    for (actual, expected) in actual
+    let components = actual
         .into_iter()
         .flatten()
         .zip(expected.into_iter().flatten())
-    {
-        assert_eq!(actual.to_bits(), expected.to_bits());
+        .enumerate();
+    for (index, (actual, expected)) in components {
+        assert_eq!(
+            actual.to_bits(),
+            expected.to_bits(),
+            "matrix_world component {index} did not preserve its f64 bits"
+        );
     }
 }

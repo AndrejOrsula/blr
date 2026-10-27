@@ -14,10 +14,10 @@
 //! use blr::prelude::*;
 //! use blr::Object;
 //!
-//! let session = BlenderSession::initialize().unwrap();
-//! let _blend = BlendProject::empty(&session).unwrap();
-//! session
-//!     .with_python(|access| {
+//! fn main() -> BlResult<()> {
+//!     let session = BlenderSession::initialize()?;
+//!     let _blend = BlendProject::empty(&session)?;
+//!     session.with_python(|access| {
 //!         let cube = Object::new_mesh_primitive_cube(
 //!             access,
 //!             1.0,
@@ -30,21 +30,26 @@
 //!         group.assign(access, &[0, 1, 2], 0.5, VertexGroupAssign::Replace)?;
 //!         let _w: Option<f64> = group.vertex_weight(access, 0)?;
 //!         Ok(())
-//!     })
-//!     .unwrap();
+//!     })?;
+//!     Ok(())
+//! }
 //! ```
 use blr_sys::PyObjectBase;
 use blr_sys::bpy::types::VertexGroup;
 use pyo3::exceptions::PyRuntimeError;
-use pyo3::{intern, prelude::*};
+use pyo3::intern;
+use pyo3::prelude::{PyErr, Python};
+use pyo3::types::PyAnyMethods;
 
+use crate::error::BlError;
+use crate::result::Result;
 use crate::runtime::SessionAccess;
-use crate::{error::BlError, result::Result};
 
 const VERTEX_NOT_IN_GROUP: &str = "Vertex not in group";
 const BLENDER_VERTEX_NOT_IN_GROUP: &str = "Error: Vertex not in group\n";
 
 fn is_vertex_not_in_group(py: Python<'_>, error: &PyErr) -> bool {
+    use pyo3::types::PyStringMethods;
     error.is_instance_of::<PyRuntimeError>(py)
         && error.value(py).str().is_ok_and(|message| {
             matches!(

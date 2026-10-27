@@ -11,19 +11,35 @@
 //! names.
 #![allow(dead_code)] // included by two independent targets; each uses a subset
 
-use std::{
-    collections::BTreeMap,
-    env,
-    ffi::OsStr,
-    fs::{self, DirBuilder, File, OpenOptions},
-    io::{self, ErrorKind, Seek, SeekFrom},
-    path::{Component, Path, PathBuf},
-    process::{Command, Output},
-    sync::atomic::{AtomicU64, Ordering},
-};
+use std::collections::BTreeMap;
+use std::env;
+use std::ffi::OsStr;
+use std::fs;
+use std::fs::DirBuilder;
+use std::fs::File;
+use std::fs::OpenOptions;
+use std::io;
+use std::io::ErrorKind;
+use std::io::Seek;
+use std::io::SeekFrom;
+use std::path::Component;
+use std::path::Path;
+use std::path::PathBuf;
+use std::process::Command;
+use std::process::Output;
+use std::sync::atomic::AtomicU64;
+use std::sync::atomic::Ordering;
+
+pub type ValidationResult<T> = Result<T, String>;
 
 #[cfg(unix)]
-use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt};
+use std::os::unix::fs::DirBuilderExt;
+#[cfg(unix)]
+use std::os::unix::fs::MetadataExt;
+#[cfg(unix)]
+use std::os::unix::fs::OpenOptionsExt;
+#[cfg(unix)]
+use std::os::unix::fs::PermissionsExt;
 
 const EXPECTED_MANIFEST_VERSION: u64 = 1;
 const EXPECTED_GENERATOR_REPOSITORY: &str = "https://github.com/AndrejOrsula/pyo3_bindgen";
@@ -89,46 +105,60 @@ impl SecureTempFile {
     /// Fail closed if the path was replaced or redirected while the child had
     /// access to it. Unix compares the descriptor's device/inode identity;
     /// other platforms still reject a symlink or non-regular replacement.
-    pub fn assert_path_identity(&self) {
-        let path_metadata = fs::symlink_metadata(&self.path).unwrap_or_else(|error| {
-            panic!(
+    pub fn try_assert_path_identity(&self) -> ValidationResult<()> {
+        let path_metadata = fs::symlink_metadata(&self.path).map_err(|error| {
+            format!(
                 "secure temporary file {} disappeared during child handoff: {error}",
                 self.path.display()
             )
-        });
-        assert!(
-            path_metadata.file_type().is_file(),
-            "secure temporary file {} was replaced by a non-regular path",
-            self.path.display()
-        );
+        })?;
+        if !path_metadata.file_type().is_file() {
+            return Err(format!(
+                "secure temporary file {} was replaced by a non-regular path",
+                self.path.display()
+            ));
+        }
         #[cfg(unix)]
-        assert_eq!(
-            path_metadata.mode() & 0o777,
-            0o600,
-            "secure temporary file {} permissions changed during child handoff",
-            self.path.display()
-        );
+        if path_metadata.mode() & 0o777 != 0o600 {
+            return Err(format!(
+                "secure temporary file {} permissions changed during child handoff",
+                self.path.display()
+            ));
+        }
         #[cfg(unix)]
         {
-            let descriptor_metadata = self.file.metadata().unwrap_or_else(|error| {
-                panic!(
+            let descriptor_metadata = self.file.metadata().map_err(|error| {
+                format!(
                     "failed to inspect secure temporary descriptor {}: {error}",
                     self.path.display()
                 )
-            });
-            assert_eq!(
-                descriptor_metadata.dev(),
-                path_metadata.dev(),
-                "secure temporary file {} changed device during child handoff",
-                self.path.display()
-            );
-            assert_eq!(
-                descriptor_metadata.ino(),
-                path_metadata.ino(),
-                "secure temporary file {} was replaced during child handoff",
-                self.path.display()
-            );
+            })?;
+            if descriptor_metadata.dev() != path_metadata.dev() {
+                return Err(format!(
+                    "secure temporary file {} changed device during child handoff",
+                    self.path.display()
+                ));
+            }
+            if descriptor_metadata.ino() != path_metadata.ino() {
+                return Err(format!(
+                    "secure temporary file {} was replaced during child handoff",
+                    self.path.display()
+                ));
+            }
         }
+        Ok(())
+    }
+
+    /// Assert that the child-visible path still names the reserved file.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the path cannot be inspected or is not a regular file. On Unix,
+    /// also panics if permissions or descriptor metadata cannot be checked, or
+    /// if permissions or device/inode identity differ from the open descriptor.
+    pub fn assert_path_identity(&self) {
+        self.try_assert_path_identity()
+            .unwrap_or_else(|error| panic!("{error}"));
     }
 
     fn path_identity_matches(&self) -> bool {
@@ -161,6 +191,11 @@ impl AsRef<Path> for SecureTempFile {
 
 impl SecureTempDir {
     /// Create a private temporary directory using an exclusive directory create.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `prefix` is empty or contains anything except ASCII letters,
+    /// digits, `_`, or `-`, or if the directory cannot be securely created.
     pub fn new(prefix: &str) -> Self {
         assert!(
             !prefix.is_empty()
@@ -213,6 +248,11 @@ impl SecureTempDir {
     }
 
     /// Return a safe child path that may be created by a cooperating child process.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `name` is empty, absolute, or does not contain exactly one
+    /// normal path component.
     pub fn path(&self, name: &str) -> PathBuf {
         assert_safe_leaf(name);
         self.path.join(name)
@@ -226,21 +266,38 @@ impl SecureTempDir {
     /// Reserve a child file with an exclusive create and mode 0600 on Unix.
     /// Keep the returned descriptor alive through every child handoff, then
     /// call [`SecureTempFile::assert_path_identity`] before consuming output.
-    pub fn create_file(&self, name: &str) -> SecureTempFile {
+    ///
+    /// # Panics
+    ///
+    /// Panics if `name` is not a safe single filename component. File creation
+    /// and identity failures are returned as `Err`.
+    pub fn try_create_file(&self, name: &str) -> ValidationResult<SecureTempFile> {
         let path = self.path(name);
         let mut options = OpenOptions::new();
         options.read(true).write(true).create_new(true);
         #[cfg(unix)]
         options.mode(0o600);
-        let file = options.open(&path).unwrap_or_else(|error| {
-            panic!(
+        let file = options.open(&path).map_err(|error| {
+            format!(
                 "failed to reserve secure temporary file {}: {error}",
                 path.display()
             )
-        });
+        })?;
         let reserved = SecureTempFile { path, file };
-        reserved.assert_path_identity();
-        reserved
+        reserved.try_assert_path_identity()?;
+        Ok(reserved)
+    }
+
+    /// Reserve a child file, panicking if creation or identity checks fail.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `name` is not a safe single filename component or if the file
+    /// cannot be reserved and verified. Use [`Self::try_create_file`] to handle
+    /// file creation and identity errors; it also panics for an invalid name.
+    pub fn create_file(&self, name: &str) -> SecureTempFile {
+        self.try_create_file(name)
+            .unwrap_or_else(|error| panic!("{error}"))
     }
 }
 
@@ -248,12 +305,24 @@ impl AtomicOutput {
     /// Reserve an exclusive 0600 staging file in the destination's directory.
     /// The destination must have a real, non-symlink parent; an existing
     /// destination must be a regular non-symlink file.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `target` has no filename, its parent or working directory cannot
+    /// be resolved, the parent is redirected, is not a directory, or cannot be
+    /// opened and synced; if the destination cannot be inspected or is not a
+    /// regular file; or if a staging file cannot be reserved and verified.
     #[cfg(unix)]
     pub fn new(target: &Path) -> Self {
         Self::new_unix(target)
     }
 
     /// Durable atomic output publication is unavailable on non-Unix platforms.
+    ///
+    /// # Panics
+    ///
+    /// Always panics because durable atomic output publication is unsupported
+    /// on this platform.
     #[cfg(not(unix))]
     pub fn new(_target: &Path) -> Self {
         panic!("durable atomic output publication is unsupported on this platform");
@@ -355,6 +424,10 @@ impl AtomicOutput {
     }
 
     /// The reserved owner staging path.
+    ///
+    /// # Panics
+    ///
+    /// Panics after the staging file has been published.
     pub fn path(&self) -> &Path {
         &self
             .staged
@@ -367,6 +440,11 @@ impl AtomicOutput {
     /// The generator is free to atomically replace its own private output path;
     /// this copy keeps the final destination under the owner's inode-checked
     /// publication protocol.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the staging file was already published or its path no longer
+    /// matches the reserved file. File I/O failures are returned.
     pub fn stage_from(&mut self, source: &Path) -> io::Result<()> {
         let staged = self
             .staged
@@ -396,6 +474,11 @@ impl AtomicOutput {
     /// containing directory. On non-Unix platforms construction fails closed
     /// because the required replacement and directory-sync guarantees are not
     /// portable here.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the staging file was already published or its path no longer
+    /// matches the reserved file. Publication I/O failures are returned.
     pub fn publish(&mut self) -> io::Result<()> {
         let staged = self
             .staged
@@ -498,24 +581,25 @@ pub struct Provenance {
     clippy::too_many_lines,
     reason = "one fail-closed loader checks every manifest field against the file it names"
 )]
-pub fn load(root: &Path) -> Provenance {
-    let root = root.canonicalize().unwrap_or_else(|error| {
-        panic!(
+pub fn try_load(root: &Path) -> ValidationResult<Provenance> {
+    let root = root.canonicalize().map_err(|error| {
+        format!(
             "blr_sys crate root {} is not readable: {error}",
             root.display()
         )
-    });
-    assert!(
-        root.is_dir(),
-        "blr_sys crate root {} is not a directory",
-        root.display()
-    );
+    })?;
+    if !root.is_dir() {
+        return Err(format!(
+            "blr_sys crate root {} is not a directory",
+            root.display()
+        ));
+    }
 
-    let manifest = contained_file(
+    let manifest = try_contained_file(
         &root,
         &root.join("generated/provenance.json"),
         "provenance manifest",
-    );
+    )?;
     let flatten = r#"
 import json, re, sys
 
@@ -610,112 +694,132 @@ emit("output.bytes", output_bytes)
 for key in ["classes", "enums", "module_anchors", "operators_dropped"]:
     emit("output.counts." + key, output_counts[key])
 "#;
-    let parsed = run_python(flatten, &[&manifest], "parse generated/provenance.json");
-    assert!(
-        parsed.status.success(),
-        "{} is UNPARSEABLE, incomplete, or has invalid field types — refusing to run against an unverifiable generator.\n--- python stderr ---\n{}",
-        manifest.display(),
-        String::from_utf8_lossy(&parsed.stderr)
-    );
-    let fields = parse_fields(&parsed, "provenance flattener");
-    let field = |key: &str| -> String {
+    let parsed = try_run_python(flatten, &[&manifest], "parse generated/provenance.json")?;
+    if !parsed.status.success() {
+        return Err(format!(
+            "{} is UNPARSEABLE, incomplete, or has invalid field types — refusing to run against an unverifiable generator.\n--- python stderr ---\n{}",
+            manifest.display(),
+            String::from_utf8_lossy(&parsed.stderr)
+        ));
+    }
+    let fields = try_parse_fields(&parsed, "provenance flattener")?;
+    let field = |key: &str| -> ValidationResult<String> {
         fields
             .get(key)
-            .unwrap_or_else(|| panic!("provenance flattener output is missing `{key}`"))
-            .clone()
+            .cloned()
+            .ok_or_else(|| format!("provenance flattener output is missing `{key}`"))
     };
 
-    let manifest_version = parse_u64(&field("manifest_version"), "manifest_version");
-    assert_eq!(
-        manifest_version, EXPECTED_MANIFEST_VERSION,
-        "generated/provenance.json declares manifest_version {manifest_version}, but this tooling only understands version {EXPECTED_MANIFEST_VERSION}"
-    );
-    let blender = field("blender");
+    let manifest_version = try_parse_u64(&field("manifest_version")?, "manifest_version")?;
+    if manifest_version != EXPECTED_MANIFEST_VERSION {
+        return Err(format!(
+            "generated/provenance.json declares manifest_version {manifest_version}, but this tooling only understands version {EXPECTED_MANIFEST_VERSION}"
+        ));
+    }
+    let blender = field("blender")?;
     let expected_blender = expected_blender();
-    assert_eq!(
-        blender, expected_blender,
-        "generated/provenance.json declares Blender {blender}, but this crate is pinned to {expected_blender}"
-    );
-    let generator_repository = field("generator.repository");
-    assert_eq!(
-        generator_repository, EXPECTED_GENERATOR_REPOSITORY,
-        "generated/provenance.json declares generator repository {generator_repository}, expected {EXPECTED_GENERATOR_REPOSITORY}"
-    );
-    let pyo3_version = field("pyo3_version");
-    assert_eq!(
-        pyo3_version, EXPECTED_PYO3_VERSION,
-        "generated/provenance.json declares PyO3 {pyo3_version}, expected {EXPECTED_PYO3_VERSION}"
-    );
-    let flags = split_flags(&field("flags"));
+    if blender != expected_blender {
+        return Err(format!(
+            "generated/provenance.json declares Blender {blender}, but this crate is pinned to {expected_blender}"
+        ));
+    }
+    let generator_repository = field("generator.repository")?;
+    if generator_repository != EXPECTED_GENERATOR_REPOSITORY {
+        return Err(format!(
+            "generated/provenance.json declares generator repository {generator_repository}, expected {EXPECTED_GENERATOR_REPOSITORY}"
+        ));
+    }
+    let pyo3_version = field("pyo3_version")?;
+    if pyo3_version != EXPECTED_PYO3_VERSION {
+        return Err(format!(
+            "generated/provenance.json declares PyO3 {pyo3_version}, expected {EXPECTED_PYO3_VERSION}"
+        ));
+    }
+    let flags = split_flags(&field("flags")?);
     let expected_flags: Vec<String> = EXPECTED_EMIT_FLAGS
         .iter()
         .map(|flag| (*flag).to_owned())
         .collect();
-    assert_eq!(
-        flags, expected_flags,
-        "generated/provenance.json emit flags do not match the pinned generator invocation"
-    );
-    let ir_schema_version = parse_u64(&field("ir.schema_version"), "ir.schema_version");
-    assert_eq!(
-        ir_schema_version, EXPECTED_IR_SCHEMA_VERSION,
-        "generated/provenance.json records IR schema version {ir_schema_version}, but the provider emits v{EXPECTED_IR_SCHEMA_VERSION}"
-    );
+    if flags != expected_flags {
+        return Err(
+            "generated/provenance.json emit flags do not match the pinned generator invocation"
+                .to_owned(),
+        );
+    }
+    let ir_schema_version = try_parse_u64(&field("ir.schema_version")?, "ir.schema_version")?;
+    if ir_schema_version != EXPECTED_IR_SCHEMA_VERSION {
+        return Err(format!(
+            "generated/provenance.json records IR schema version {ir_schema_version}, but the provider emits v{EXPECTED_IR_SCHEMA_VERSION}"
+        ));
+    }
 
-    let schema_raw = field("schema.path");
-    let provider_raw = field("provider.path");
-    let output_raw = field("output.path");
-    assert_eq!(
-        schema_raw, EXPECTED_SCHEMA_PATH,
-        "provenance schema.path is not the pinned RNA dump"
-    );
-    assert_eq!(
-        provider_raw, EXPECTED_PROVIDER_PATH,
-        "provenance provider.path is not the pinned provider"
-    );
-    assert_eq!(
-        output_raw, EXPECTED_OUTPUT_PATH,
-        "provenance output.path is not the committed generated artifact"
-    );
+    let schema_raw = field("schema.path")?;
+    let provider_raw = field("provider.path")?;
+    let output_raw = field("output.path")?;
+    if schema_raw != EXPECTED_SCHEMA_PATH {
+        return Err("provenance schema.path is not the pinned RNA dump".to_owned());
+    }
+    if provider_raw != EXPECTED_PROVIDER_PATH {
+        return Err("provenance provider.path is not the pinned provider".to_owned());
+    }
+    if output_raw != EXPECTED_OUTPUT_PATH {
+        return Err("provenance output.path is not the committed generated artifact".to_owned());
+    }
 
-    let schema_path = resolve_manifest_file(&root, &schema_raw, "schema.path");
-    let provider_path = resolve_manifest_file(&root, &provider_raw, "provider.path");
-    let output_path = resolve_manifest_file(&root, &output_raw, "output.path");
+    let schema_path = try_resolve_manifest_file(&root, &schema_raw, "schema.path")?;
+    let provider_path = try_resolve_manifest_file(&root, &provider_raw, "provider.path")?;
+    let output_path = try_resolve_manifest_file(&root, &output_raw, "output.path")?;
     let output_counts = OutputCounts {
-        classes: parse_u64(&field("output.counts.classes"), "output.counts.classes"),
-        enums: parse_u64(&field("output.counts.enums"), "output.counts.enums"),
-        module_anchors: parse_u64(
-            &field("output.counts.module_anchors"),
+        classes: try_parse_u64(&field("output.counts.classes")?, "output.counts.classes")?,
+        enums: try_parse_u64(&field("output.counts.enums")?, "output.counts.enums")?,
+        module_anchors: try_parse_u64(
+            &field("output.counts.module_anchors")?,
             "output.counts.module_anchors",
-        ),
-        operators_dropped: parse_u64(
-            &field("output.counts.operators_dropped"),
+        )?,
+        operators_dropped: try_parse_u64(
+            &field("output.counts.operators_dropped")?,
             "output.counts.operators_dropped",
-        ),
+        )?,
     };
 
-    Provenance {
+    Ok(Provenance {
         root,
         blender,
         schema_path,
-        schema_sha256: field("schema.sha256"),
+        schema_sha256: field("schema.sha256")?,
         provider_path,
-        provider_sha256: field("provider.sha256"),
+        provider_sha256: field("provider.sha256")?,
         generator_repository,
-        generator_revision: field("generator.revision"),
+        generator_revision: field("generator.revision")?,
         pyo3_version,
         emit_flags: flags,
         ir_schema_version,
         output_path,
-        output_sha256: field("output.sha256"),
-        output_bytes: parse_u64(&field("output.bytes"), "output.bytes"),
+        output_sha256: field("output.sha256")?,
+        output_bytes: try_parse_u64(&field("output.bytes")?, "output.bytes")?,
         output_counts,
-    }
+    })
+}
+
+/// Load and validate provenance, panicking when validation or its dependencies fail.
+///
+/// # Panics
+///
+/// Panics if the root, manifest, or referenced files are unavailable or invalid,
+/// or if Python cannot parse and validate the manifest. Use [`try_load`] to handle
+/// validation failures.
+pub fn load(root: &Path) -> Provenance {
+    try_load(root).unwrap_or_else(|error| panic!("{error}"))
+}
+
+fn try_parse_u64(value: &str, field: &str) -> ValidationResult<u64> {
+    value
+        .parse()
+        .map_err(|_| format!("provenance field `{field}` value `{value}` is not an integer"))
 }
 
 fn parse_u64(value: &str, field: &str) -> u64 {
-    value
-        .parse()
-        .unwrap_or_else(|_| panic!("provenance field `{field}` value `{value}` is not an integer"))
+    try_parse_u64(value, field).unwrap_or_else(|error| panic!("{error}"))
 }
 
 fn split_flags(value: &str) -> Vec<String> {
@@ -726,23 +830,26 @@ fn split_flags(value: &str) -> Vec<String> {
     }
 }
 
-fn parse_fields(output: &Output, context: &str) -> BTreeMap<String, String> {
+fn try_parse_fields(output: &Output, context: &str) -> ValidationResult<BTreeMap<String, String>> {
     let text = String::from_utf8(output.stdout.clone())
-        .unwrap_or_else(|error| panic!("{context} emitted non-UTF-8 output: {error}"));
+        .map_err(|error| format!("{context} emitted non-UTF-8 output: {error}"))?;
     let mut fields = BTreeMap::new();
     for line in text.lines() {
         let (key, value) = line
             .split_once('\t')
-            .unwrap_or_else(|| panic!("{context} emitted a malformed line: {line:?}"));
-        assert!(
-            fields.insert(key.to_owned(), value.to_owned()).is_none(),
-            "{context} emitted duplicate field `{key}`"
-        );
+            .ok_or_else(|| format!("{context} emitted a malformed line: {line:?}"))?;
+        if fields.insert(key.to_owned(), value.to_owned()).is_some() {
+            return Err(format!("{context} emitted duplicate field `{key}`"));
+        }
     }
-    fields
+    Ok(fields)
 }
 
-fn run_python(script: &str, args: &[&Path], context: &str) -> Output {
+fn parse_fields(output: &Output, context: &str) -> BTreeMap<String, String> {
+    try_parse_fields(output, context).unwrap_or_else(|error| panic!("{error}"))
+}
+
+fn try_run_python(script: &str, args: &[&Path], context: &str) -> ValidationResult<Output> {
     let mut command = Command::new(python_interpreter());
     command.arg("-c").arg(script);
     for arg in args {
@@ -750,43 +857,60 @@ fn run_python(script: &str, args: &[&Path], context: &str) -> Output {
     }
     command
         .output()
-        .unwrap_or_else(|error| panic!("failed to spawn Python for {context}: {error}"))
+        .map_err(|error| format!("failed to spawn Python for {context}: {error}"))
 }
 
-fn contained_file(root: &Path, candidate: &Path, label: &str) -> PathBuf {
-    let canonical = candidate.canonicalize().unwrap_or_else(|error| {
-        panic!(
+fn run_python(script: &str, args: &[&Path], context: &str) -> Output {
+    try_run_python(script, args, context).unwrap_or_else(|error| panic!("{error}"))
+}
+
+fn try_contained_file(root: &Path, candidate: &Path, label: &str) -> ValidationResult<PathBuf> {
+    let canonical = candidate.canonicalize().map_err(|error| {
+        format!(
             "{label} {} is missing or unreadable: {error}",
             candidate.display()
         )
-    });
-    assert!(
-        canonical.starts_with(root),
-        "{label} {} resolves outside the blr_sys crate root {}",
-        candidate.display(),
-        root.display()
-    );
-    assert!(
-        canonical.is_file(),
-        "{label} {} is not a regular file",
-        canonical.display()
-    );
-    canonical
+    })?;
+    if !canonical.starts_with(root) {
+        return Err(format!(
+            "{label} {} resolves outside the blr_sys crate root {}",
+            candidate.display(),
+            root.display()
+        ));
+    }
+    if !canonical.is_file() {
+        return Err(format!(
+            "{label} {} is not a regular file",
+            canonical.display()
+        ));
+    }
+    Ok(canonical)
+}
+
+fn contained_file(root: &Path, candidate: &Path, label: &str) -> PathBuf {
+    try_contained_file(root, candidate, label).unwrap_or_else(|error| panic!("{error}"))
+}
+
+fn try_resolve_manifest_file(root: &Path, raw: &str, label: &str) -> ValidationResult<PathBuf> {
+    let relative = Path::new(raw);
+    if relative.is_absolute() {
+        return Err(format!(
+            "provenance {label} must be crate-relative: {raw:?}"
+        ));
+    }
+    if relative
+        .components()
+        .any(|component| matches!(component, Component::ParentDir))
+    {
+        return Err(format!(
+            "provenance {label} contains parent traversal: {raw:?}"
+        ));
+    }
+    try_contained_file(root, &root.join(relative), label)
 }
 
 fn resolve_manifest_file(root: &Path, raw: &str, label: &str) -> PathBuf {
-    let relative = Path::new(raw);
-    assert!(
-        !relative.is_absolute(),
-        "provenance {label} must be crate-relative: {raw:?}"
-    );
-    assert!(
-        relative
-            .components()
-            .all(|component| !matches!(component, Component::ParentDir)),
-        "provenance {label} contains parent traversal: {raw:?}"
-    );
-    contained_file(root, &root.join(relative), label)
+    try_resolve_manifest_file(root, raw, label).unwrap_or_else(|error| panic!("{error}"))
 }
 
 /// The interpreter used by the provenance helpers.
@@ -795,55 +919,69 @@ pub fn python_interpreter() -> std::ffi::OsString {
 }
 
 /// SHA-256 of a file, via Python's stdlib `hashlib` (lowercase hex).
-pub fn sha256_file(path: &Path) -> String {
-    let out = run_python(
+pub fn try_sha256_file(path: &Path) -> ValidationResult<String> {
+    let out = try_run_python(
         "import hashlib, sys; print(hashlib.sha256(open(sys.argv[1], 'rb').read()).hexdigest())",
         &[path],
         &format!("hash {}", path.display()),
-    );
-    assert!(
-        out.status.success(),
-        "failed to hash {}: {}",
-        path.display(),
-        String::from_utf8_lossy(&out.stderr)
-    );
-    String::from_utf8_lossy(&out.stdout).trim().to_string()
+    )?;
+    if !out.status.success() {
+        return Err(format!(
+            "failed to hash {}: {}",
+            path.display(),
+            String::from_utf8_lossy(&out.stderr)
+        ));
+    }
+    Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
 }
 
-fn cargo_executable() -> std::ffi::OsString {
+/// Return a file's SHA-256, panicking if Python cannot hash the file.
+///
+/// # Panics
+///
+/// Panics if Python cannot be started or reports a file hashing error. Use
+/// [`try_sha256_file`] to handle these failures.
+pub fn sha256_file(path: &Path) -> String {
+    try_sha256_file(path).unwrap_or_else(|error| panic!("{error}"))
+}
+
+fn try_cargo_executable() -> ValidationResult<std::ffi::OsString> {
     let candidate = env::var_os("CARGO").unwrap_or_else(|| std::ffi::OsString::from("cargo"));
     let path = Path::new(&candidate);
-    let name = path.file_name().and_then(OsStr::to_str).unwrap_or_else(|| {
-        panic!(
+    let name = path.file_name().and_then(OsStr::to_str).ok_or_else(|| {
+        format!(
             "CARGO does not name a cargo executable: `{}`",
             path.display()
         )
-    });
-    assert!(
-        matches!(name, "cargo" | "cargo.exe"),
-        "CARGO must name cargo or cargo.exe, got `{}`",
-        path.display()
-    );
+    })?;
+    if !matches!(name, "cargo" | "cargo.exe") {
+        return Err(format!(
+            "CARGO must name cargo or cargo.exe, got `{}`",
+            path.display()
+        ));
+    }
     if path.components().count() > 1 {
-        let metadata = fs::metadata(path).unwrap_or_else(|error| {
-            panic!(
+        let metadata = fs::metadata(path).map_err(|error| {
+            format!(
                 "CARGO executable `{}` is missing or unreadable: {error}",
                 path.display()
             )
-        });
-        assert!(
-            metadata.is_file(),
-            "CARGO executable `{}` is not a regular file",
-            path.display()
-        );
+        })?;
+        if !metadata.is_file() {
+            return Err(format!(
+                "CARGO executable `{}` is not a regular file",
+                path.display()
+            ));
+        }
         #[cfg(unix)]
-        assert!(
-            metadata.permissions().mode() & 0o111 != 0,
-            "CARGO executable `{}` is not executable",
-            path.display()
-        );
+        if metadata.permissions().mode() & 0o111 == 0 {
+            return Err(format!(
+                "CARGO executable `{}` is not executable",
+                path.display()
+            ));
+        }
     }
-    candidate
+    Ok(candidate)
 }
 
 fn repository_identity(value: &str) -> String {
@@ -887,7 +1025,7 @@ struct SchemaMetadata {
     clippy::too_many_lines,
     reason = "the embedded Python schema reader is kept inline with its Rust result parsing"
 )]
-fn schema_metadata(path: &Path) -> SchemaMetadata {
+fn try_schema_metadata(path: &Path) -> ValidationResult<SchemaMetadata> {
     let script = r#"
 import json, sys
 
@@ -1087,64 +1225,73 @@ print("blender\t%s" % ".".join(str(item) for item in version))
 for key, value in computed.items():
     print("counts.%s\t%s" % (key, value))
     "#;
-    let output = run_python(
+    let output = try_run_python(
         script,
         &[path],
         &format!("validate RNA schema {}", path.display()),
-    );
-    assert!(
-        output.status.success(),
-        "RNA schema {} failed internal count/version validation:\n{}",
-        path.display(),
-        String::from_utf8_lossy(&output.stderr)
-    );
-    let fields = parse_fields(&output, "RNA schema validator");
-    let field = |key: &str| -> &str {
+    )?;
+    if !output.status.success() {
+        return Err(format!(
+            "RNA schema {} failed internal count/version validation:\n{}",
+            path.display(),
+            String::from_utf8_lossy(&output.stderr)
+        ));
+    }
+    let fields = try_parse_fields(&output, "RNA schema validator")?;
+    let field = |key: &str| -> ValidationResult<String> {
         fields
             .get(key)
-            .unwrap_or_else(|| panic!("RNA schema validator omitted `{key}`"))
+            .cloned()
+            .ok_or_else(|| format!("RNA schema validator omitted `{key}`"))
     };
-    SchemaMetadata {
-        blender: field("blender").to_owned(),
-        types: parse_u64(field("counts.types"), "schema counts.types"),
-        operators: parse_u64(field("counts.operators"), "schema counts.operators"),
-        functions: parse_u64(field("counts.functions"), "schema counts.functions"),
-        functions_on_types: parse_u64(
-            field("counts.functions_on_types"),
+    Ok(SchemaMetadata {
+        blender: field("blender")?,
+        types: try_parse_u64(&field("counts.types")?, "schema counts.types")?,
+        operators: try_parse_u64(&field("counts.operators")?, "schema counts.operators")?,
+        functions: try_parse_u64(&field("counts.functions")?, "schema counts.functions")?,
+        functions_on_types: try_parse_u64(
+            &field("counts.functions_on_types")?,
             "schema counts.functions_on_types",
-        ),
-        function_args_total: parse_u64(
-            field("counts.function_args_total"),
+        )?,
+        function_args_total: try_parse_u64(
+            &field("counts.function_args_total")?,
             "schema counts.function_args_total",
-        ),
-        operator_args_total: parse_u64(
-            field("counts.operator_args_total"),
+        )?,
+        operator_args_total: try_parse_u64(
+            &field("counts.operator_args_total")?,
             "schema counts.operator_args_total",
-        ),
-        properties_total: parse_u64(
-            field("counts.properties_total"),
+        )?,
+        properties_total: try_parse_u64(
+            &field("counts.properties_total")?,
             "schema counts.properties_total",
-        ),
-        enum_properties: parse_u64(
-            field("counts.enum_properties"),
+        )?,
+        enum_properties: try_parse_u64(
+            &field("counts.enum_properties")?,
             "schema counts.enum_properties",
-        ),
-        typed_pointer_props: parse_u64(
-            field("counts.typed_pointer_props"),
+        )?,
+        typed_pointer_props: try_parse_u64(
+            &field("counts.typed_pointer_props")?,
             "schema counts.typed_pointer_props",
-        ),
-        max_inheritance_depth: parse_u64(
-            field("counts.max_inheritance_depth"),
+        )?,
+        max_inheritance_depth: try_parse_u64(
+            &field("counts.max_inheritance_depth")?,
             "schema counts.max_inheritance_depth",
-        ),
-    }
+        )?,
+    })
+}
+
+fn schema_metadata(path: &Path) -> SchemaMetadata {
+    try_schema_metadata(path).unwrap_or_else(|error| panic!("{error}"))
 }
 
 #[expect(
     clippy::too_many_lines,
     reason = "the embedded Python output counter is kept inline with its Rust result parsing"
 )]
-fn generated_output_counts(output_path: &Path, schema_path: &Path) -> OutputCounts {
+fn try_generated_output_counts(
+    output_path: &Path,
+    schema_path: &Path,
+) -> ValidationResult<OutputCounts> {
     let script = r##"
 import json, sys
 
@@ -1315,14 +1462,14 @@ while index < len(tokens):
 
 if brace_stack or module_path:
     raise ValueError("generated Rust has an unterminated module or block")
+if operator_modules or operator_functions:
+    raise ValueError("generated Rust contains bpy.ops operators despite the blocklist")
 if modules != [("bpy",), ("bpy", "types")]:
     raise ValueError("generated Rust must contain exactly the bpy and bpy::types modules")
 if len(classes) != len(set(classes)) or len(enums) != len(set(enums)):
     raise ValueError("generated Rust has duplicate direct bpy::types items")
 if sorted(root_functions) != ["context", "data"]:
     raise ValueError("generated bpy module anchors must be exactly data and context")
-if operator_modules or operator_functions:
-    raise ValueError("generated Rust contains bpy.ops operators despite the blocklist")
 
 counts = {
     "classes": len(classes),
@@ -1333,101 +1480,133 @@ counts = {
 for key, value in counts.items():
     print("%s\t%s" % (key, value))
     "##;
-    let output = run_python(
+    let output = try_run_python(
         script,
         &[output_path, schema_path],
         &format!(
             "recompute generated output counts for {}",
             output_path.display()
         ),
-    );
-    assert!(
-        output.status.success(),
-        "generated output {} failed structural count validation:\n{}",
-        output_path.display(),
-        String::from_utf8_lossy(&output.stderr)
-    );
-    let fields = parse_fields(&output, "generated output counter");
-    let field = |key: &str| -> &str {
+    )?;
+    if !output.status.success() {
+        return Err(format!(
+            "generated output {} failed structural count validation:\n{}",
+            output_path.display(),
+            String::from_utf8_lossy(&output.stderr)
+        ));
+    }
+    let fields = try_parse_fields(&output, "generated output counter")?;
+    let field = |key: &str| -> ValidationResult<String> {
         fields
             .get(key)
-            .unwrap_or_else(|| panic!("generated output counter omitted `{key}`"))
+            .cloned()
+            .ok_or_else(|| format!("generated output counter omitted `{key}`"))
     };
-    OutputCounts {
-        classes: parse_u64(field("classes"), "output counts.classes"),
-        enums: parse_u64(field("enums"), "output counts.enums"),
-        module_anchors: parse_u64(field("module_anchors"), "output counts.module_anchors"),
-        operators_dropped: parse_u64(
-            field("operators_dropped"),
+    Ok(OutputCounts {
+        classes: try_parse_u64(&field("classes")?, "output counts.classes")?,
+        enums: try_parse_u64(&field("enums")?, "output counts.enums")?,
+        module_anchors: try_parse_u64(&field("module_anchors")?, "output counts.module_anchors")?,
+        operators_dropped: try_parse_u64(
+            &field("operators_dropped")?,
             "output counts.operators_dropped",
-        ),
-    }
+        )?,
+    })
+}
+
+fn generated_output_counts(output_path: &Path, schema_path: &Path) -> OutputCounts {
+    try_generated_output_counts(output_path, schema_path).unwrap_or_else(|error| panic!("{error}"))
 }
 
 impl Provenance {
     /// Stale-manifest guard: the pinned schema and provider script on disk must
     /// hash to exactly what the manifest recorded, and the schema's own version
     /// and counts must recompute to the declared values, before any pipeline runs.
-    pub fn assert_inputs_fresh(&self) {
+    pub fn try_assert_inputs_fresh(&self) -> ValidationResult<()> {
         for (name, path, recorded) in [
             ("schema", &self.schema_path, &self.schema_sha256),
             ("provider", &self.provider_path, &self.provider_sha256),
         ] {
-            let actual = sha256_file(path);
-            assert_eq!(
-                &actual,
-                recorded,
-                "STALE MANIFEST: {name} {} hashes to {actual}, but generated/provenance.json records {recorded}; update the manifest together with an intentional regeneration or restore the file",
-                path.display()
-            );
+            let actual = try_sha256_file(path)?;
+            if &actual != recorded {
+                return Err(format!(
+                    "STALE MANIFEST: {name} {} hashes to {actual}, but generated/provenance.json records {recorded}; update the manifest together with an intentional regeneration or restore the file",
+                    path.display()
+                ));
+            }
         }
 
-        let metadata = schema_metadata(&self.schema_path);
-        assert_eq!(
-            metadata.blender, self.blender,
-            "provenance Blender version {} does not match the recomputed schema version {}",
-            self.blender, metadata.blender
-        );
+        let metadata = try_schema_metadata(&self.schema_path)?;
+        if metadata.blender != self.blender {
+            return Err(format!(
+                "provenance Blender version {} does not match the recomputed schema version {}",
+                self.blender, metadata.blender
+            ));
+        }
+        Ok(())
+    }
+
+    /// Assert that the pinned inputs still match the provenance manifest.
+    ///
+    /// # Panics
+    ///
+    /// Panics if an input cannot be hashed or is stale, or if Python cannot start
+    /// or validate the schema metadata. Use [`Self::try_assert_inputs_fresh`] to
+    /// handle errors.
+    pub fn assert_inputs_fresh(&self) {
+        self.try_assert_inputs_fresh()
+            .unwrap_or_else(|error| panic!("{error}"));
     }
 
     /// Bind the committed artifact to the manifest: its byte count, SHA-256,
     /// and generated structural counts must all match the recorded identity.
-    pub fn assert_output_bound(&self) {
-        let bytes = fs::read(&self.output_path).unwrap_or_else(|error| {
-            panic!("failed to read {}: {error}", self.output_path.display())
-        });
+    pub fn try_assert_output_bound(&self) -> ValidationResult<()> {
+        let bytes = fs::read(&self.output_path)
+            .map_err(|error| format!("failed to read {}: {error}", self.output_path.display()))?;
         let actual_len = bytes.len() as u64;
-        let actual_sha = sha256_file(&self.output_path);
-        assert_eq!(
-            actual_len,
-            self.output_bytes,
-            "committed {} has {actual_len} bytes, but generated/provenance.json records {}",
-            self.output_path.display(),
-            self.output_bytes
-        );
-        assert_eq!(
-            actual_sha,
-            self.output_sha256,
-            "committed {} has SHA-256 {actual_sha}, but generated/provenance.json records {}",
-            self.output_path.display(),
-            self.output_sha256
-        );
+        let actual_sha = try_sha256_file(&self.output_path)?;
+        if actual_len != self.output_bytes {
+            return Err(format!(
+                "committed {} has {actual_len} bytes, but generated/provenance.json records {}",
+                self.output_path.display(),
+                self.output_bytes
+            ));
+        }
+        if actual_sha != self.output_sha256 {
+            return Err(format!(
+                "committed {} has SHA-256 {actual_sha}, but generated/provenance.json records {}",
+                self.output_path.display(),
+                self.output_sha256
+            ));
+        }
 
-        let actual_counts = generated_output_counts(&self.output_path, &self.schema_path);
-        assert_eq!(
-            actual_counts,
-            self.output_counts,
-            "generated output counts for {} are {:?}, but generated/provenance.json records {:?}",
-            self.output_path.display(),
-            actual_counts,
-            self.output_counts
-        );
+        let actual_counts = try_generated_output_counts(&self.output_path, &self.schema_path)?;
+        if actual_counts != self.output_counts {
+            return Err(format!(
+                "generated output counts for {} are {:?}, but generated/provenance.json records {:?}",
+                self.output_path.display(),
+                actual_counts,
+                self.output_counts
+            ));
+        }
+        Ok(())
+    }
+
+    /// Assert that the committed generated artifact matches the manifest.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the artifact cannot be read, its hash, size, or structural
+    /// counts differ from the manifest, or Python cannot start or validate it.
+    /// Use [`Self::try_assert_output_bound`] to handle errors.
+    pub fn assert_output_bound(&self) {
+        self.try_assert_output_bound()
+            .unwrap_or_else(|error| panic!("{error}"));
     }
 
     /// Verify that the provider emitted the IR envelope version recorded by the
     /// manifest before handing the file to the generator.
-    pub fn assert_ir_bound(&self, ir_path: &Path) {
-        let output = run_python(
+    pub fn try_assert_ir_bound(&self, ir_path: &Path) -> ValidationResult<()> {
+        let output = try_run_python(
             r#"
 import json, sys
 with open(sys.argv[1], encoding="utf-8") as stream:
@@ -1443,14 +1622,27 @@ if not isinstance(document["schema"], dict):
 "#,
             &[ir_path, Path::new(&self.ir_schema_version.to_string())],
             &format!("validate generated IR envelope {}", ir_path.display()),
-        );
-        assert!(
-            output.status.success(),
-            "provider IR {} does not match provenance ir.schema_version {}:\n{}",
-            ir_path.display(),
-            self.ir_schema_version,
-            String::from_utf8_lossy(&output.stderr)
-        );
+        )?;
+        if !output.status.success() {
+            return Err(format!(
+                "provider IR {} does not match provenance ir.schema_version {}:\n{}",
+                ir_path.display(),
+                self.ir_schema_version,
+                String::from_utf8_lossy(&output.stderr)
+            ));
+        }
+        Ok(())
+    }
+
+    /// Assert that a provider output uses the manifest's IR envelope version.
+    ///
+    /// # Panics
+    ///
+    /// Panics if Python cannot start, the file cannot be read, or its envelope
+    /// is invalid. Use [`Self::try_assert_ir_bound`] to handle errors.
+    pub fn assert_ir_bound(&self, ir_path: &Path) {
+        self.try_assert_ir_bound(ir_path)
+            .unwrap_or_else(|error| panic!("{error}"));
     }
 
     /// Return the exact, manifest-bound emitter flags.
@@ -1465,44 +1657,44 @@ if not isinstance(document["schema"], dict):
     /// supplied manifest to be the canonical tracked-root `Cargo.toml`, the
     /// checkout to be clean and at the pinned revision, and its lockfile to
     /// resolve exactly the manifest's `PyO3` version.
-    pub fn generator_command(&self) -> Command {
+    pub fn try_generator_command(&self) -> ValidationResult<Command> {
         if let Some(bin) = env::var_os("PYO3_BINDGEN_BIN") {
-            assert_eq!(
-                env::var("PYO3_BINDGEN_BIN_UNPINNED_OK").as_deref(),
-                Ok("1"),
-                "PYO3_BINDGEN_BIN is set, which bypasses the pinned-generator checkout check; set PYO3_BINDGEN_BIN_UNPINNED_OK=1 to explicitly acknowledge an unpinned generator binary, or unset PYO3_BINDGEN_BIN"
-            );
+            if env::var("PYO3_BINDGEN_BIN_UNPINNED_OK").as_deref() != Ok("1") {
+                return Err("PYO3_BINDGEN_BIN is set, which bypasses the pinned-generator checkout check; set PYO3_BINDGEN_BIN_UNPINNED_OK=1 to explicitly acknowledge an unpinned generator binary, or unset PYO3_BINDGEN_BIN".to_owned());
+            }
             let mut command = Command::new(bin);
             command
                 .env("PYO3_BINDGEN_PYO3_VERSION", &self.pyo3_version)
                 .env_remove("BLR_SCHEMA_IR_ALLOW_ABSENT_USED_TYPES");
-            return command;
+            return Ok(command);
         }
 
         let manifest = env::var_os("PYO3_BINDGEN_MANIFEST_DIR").map_or_else(
             || self.root.join("../../../pyo3_bindgen/Cargo.toml"),
             PathBuf::from,
         );
-        let manifest_metadata = fs::symlink_metadata(&manifest).unwrap_or_else(|error| {
-            panic!(
+        let manifest_metadata = fs::symlink_metadata(&manifest).map_err(|error| {
+            format!(
                 "generator manifest {} is missing or unreadable: {error}",
                 manifest.display()
             )
-        });
-        assert!(
-            manifest_metadata.file_type().is_file(),
-            "generator manifest {} must be a regular, non-symlink file",
-            manifest.display()
-        );
-        let manifest = manifest.canonicalize().unwrap_or_else(|error| {
-            panic!(
+        })?;
+        if !manifest_metadata.file_type().is_file() {
+            return Err(format!(
+                "generator manifest {} must be a regular, non-symlink file",
+                manifest.display()
+            ));
+        }
+        let manifest = manifest.canonicalize().map_err(|error| {
+            format!(
                 "generator manifest {} is missing or unreadable: {error}",
                 manifest.display()
             )
-        });
-        self.assert_checkout_pinned(&manifest);
+        })?;
+        self.try_assert_checkout_pinned(&manifest)?;
 
-        let mut command = Command::new(cargo_executable());
+        let cargo = try_cargo_executable()?;
+        let mut command = Command::new(cargo);
         command
             .env("PYO3_BINDGEN_PYO3_VERSION", &self.pyo3_version)
             .env_remove("BLR_SCHEMA_IR_ALLOW_ABSENT_USED_TYPES")
@@ -1514,7 +1706,18 @@ if not isinstance(document["schema"], dict):
             .arg("-p")
             .arg("pyo3_bindgen_cli")
             .arg("--");
-        command
+        Ok(command)
+    }
+
+    /// Resolve the generator command, panicking if the pinned-generator checks fail.
+    ///
+    /// # Panics
+    ///
+    /// Panics if generator resolution fails or an unpinned binary has not been
+    /// explicitly acknowledged. Use [`Self::try_generator_command`] to handle errors.
+    pub fn generator_command(&self) -> Command {
+        self.try_generator_command()
+            .unwrap_or_else(|error| panic!("{error}"))
     }
 
     /// The generator checkout must be exactly the pinned revision with a clean
@@ -1523,22 +1726,23 @@ if not isinstance(document["schema"], dict):
         clippy::too_many_lines,
         reason = "one fail-closed check covers every pinned-checkout precondition in sequence"
     )]
-    fn assert_checkout_pinned(&self, manifest: &Path) {
-        assert_eq!(
-            manifest.file_name(),
-            Some(OsStr::new("Cargo.toml")),
-            "generator manifest {} must be named Cargo.toml",
-            manifest.display()
-        );
-        assert!(
-            manifest.is_file(),
-            "generator manifest {} is not a regular file",
-            manifest.display()
-        );
+    fn try_assert_checkout_pinned(&self, manifest: &Path) -> ValidationResult<()> {
+        if manifest.file_name() != Some(OsStr::new("Cargo.toml")) {
+            return Err(format!(
+                "generator manifest {} must be named Cargo.toml",
+                manifest.display()
+            ));
+        }
+        if !manifest.is_file() {
+            return Err(format!(
+                "generator manifest {} is not a regular file",
+                manifest.display()
+            ));
+        }
 
         let checkout = manifest
             .parent()
-            .unwrap_or_else(|| panic!("{} has no parent directory", manifest.display()));
+            .ok_or_else(|| format!("{} has no parent directory", manifest.display()))?;
         let fix = format!(
             "fix (clean scratch clone at the pin):\n  git clone {} <scratch> && git -C <scratch> checkout {}\n  export PYO3_BINDGEN_MANIFEST_DIR=<scratch>/Cargo.toml",
             self.generator_repository, self.generator_revision
@@ -1549,65 +1753,74 @@ if not isinstance(document["schema"], dict):
             .arg(checkout)
             .args(["rev-parse", "--show-toplevel"])
             .output()
-            .expect("failed to spawn git to locate the generator repository root");
-        assert!(
-            root_output.status.success(),
-            "could not locate the generator repository root for {}:\n{}\n{fix}",
-            manifest.display(),
-            String::from_utf8_lossy(&root_output.stderr)
-        );
+            .map_err(|error| {
+                format!("failed to spawn git to locate the generator repository root: {error}")
+            })?;
+        if !root_output.status.success() {
+            return Err(format!(
+                "could not locate the generator repository root for {}:\n{}\n{fix}",
+                manifest.display(),
+                String::from_utf8_lossy(&root_output.stderr)
+            ));
+        }
         let git_root = PathBuf::from(String::from_utf8_lossy(&root_output.stdout).trim())
             .canonicalize()
-            .unwrap_or_else(|error| panic!("generator git root is not canonical: {error}"));
-        assert_eq!(
-            manifest,
-            &git_root.join("Cargo.toml"),
-            "PYO3_BINDGEN_MANIFEST_DIR must name the exact tracked-root Cargo.toml (got {}, root {}); refusing nested or redirected manifests\n{fix}",
-            manifest.display(),
-            git_root.display()
-        );
+            .map_err(|error| format!("generator git root is not canonical: {error}"))?;
+        if manifest != git_root.join("Cargo.toml") {
+            return Err(format!(
+                "PYO3_BINDGEN_MANIFEST_DIR must name the exact tracked-root Cargo.toml (got {}, root {}); refusing nested or redirected manifests\n{fix}",
+                manifest.display(),
+                git_root.display()
+            ));
+        }
 
         let remote = Command::new("git")
             .arg("-C")
             .arg(&git_root)
             .args(["remote", "get-url", "origin"])
             .output()
-            .expect("failed to spawn git to verify the generator repository remote");
-        assert!(
-            remote.status.success(),
-            "generator checkout {} has no readable origin remote; refusing to run an unbound source tree\n{fix}",
-            git_root.display()
-        );
+            .map_err(|error| {
+                format!("failed to spawn git to verify the generator repository remote: {error}")
+            })?;
+        if !remote.status.success() {
+            return Err(format!(
+                "generator checkout {} has no readable origin remote; refusing to run an unbound source tree\n{fix}",
+                git_root.display()
+            ));
+        }
         let actual_remote = repository_identity(&String::from_utf8_lossy(&remote.stdout));
         let expected_remote = repository_identity(&self.generator_repository);
-        assert_eq!(
-            actual_remote,
-            expected_remote,
-            "generator checkout {} origin remote {actual_remote:?} is not bound to the manifest repository {expected_remote:?}; refusing to run an ambiguously sourced generator\n{fix}",
-            git_root.display()
-        );
+        if actual_remote != expected_remote {
+            return Err(format!(
+                "generator checkout {} origin remote {actual_remote:?} is not bound to the manifest repository {expected_remote:?}; refusing to run an ambiguously sourced generator\n{fix}",
+                git_root.display()
+            ));
+        }
 
         let head = Command::new("git")
             .arg("-C")
             .arg(&git_root)
             .args(["rev-parse", "HEAD"])
             .output()
-            .expect("failed to spawn git to verify the generator checkout revision");
-        assert!(
-            head.status.success(),
-            "could not resolve the generator revision at {}:\n{}\n{fix}",
-            git_root.display(),
-            String::from_utf8_lossy(&head.stderr)
-        );
+            .map_err(|error| {
+                format!("failed to spawn git to verify the generator checkout revision: {error}")
+            })?;
+        if !head.status.success() {
+            return Err(format!(
+                "could not resolve the generator revision at {}:\n{}\n{fix}",
+                git_root.display(),
+                String::from_utf8_lossy(&head.stderr)
+            ));
+        }
         let head = String::from_utf8_lossy(&head.stdout).trim().to_owned();
-        assert_eq!(
-            head,
-            self.generator_revision,
-            "generator checkout {} is at revision {}, but generated/provenance.json pins {}; refusing to run an unpinned generator (this check never mutates the checkout)\n{fix}",
-            git_root.display(),
-            head,
-            self.generator_revision
-        );
+        if head != self.generator_revision {
+            return Err(format!(
+                "generator checkout {} is at revision {}, but generated/provenance.json pins {}; refusing to run an unpinned generator (this check never mutates the checkout)\n{fix}",
+                git_root.display(),
+                head,
+                self.generator_revision
+            ));
+        }
 
         let status = Command::new("git")
             .arg("-C")
@@ -1619,65 +1832,76 @@ if not isinstance(document["schema"], dict):
                 "--untracked-files=all",
             ])
             .output()
-            .expect("failed to spawn git to verify the generator checkout is clean");
-        assert!(
-            status.status.success(),
-            "could not verify the generator checkout at {} is clean:\n{}\n{fix}",
-            git_root.display(),
-            String::from_utf8_lossy(&status.stderr)
-        );
+            .map_err(|error| {
+                format!("failed to spawn git to verify the generator checkout is clean: {error}")
+            })?;
+        if !status.status.success() {
+            return Err(format!(
+                "could not verify the generator checkout at {} is clean:\n{}\n{fix}",
+                git_root.display(),
+                String::from_utf8_lossy(&status.stderr)
+            ));
+        }
         let dirt = String::from_utf8_lossy(&status.stdout).trim().to_owned();
-        assert!(
-            dirt.is_empty(),
-            "generator checkout {} has uncommitted or ignored files; refusing to run sources that do not match pinned revision {}\n{fix}\n--- git status --porcelain --ignored ---\n{dirt}",
-            git_root.display(),
-            self.generator_revision
-        );
+        if !dirt.is_empty() {
+            return Err(format!(
+                "generator checkout {} has uncommitted or ignored files; refusing to run sources that do not match pinned revision {}\n{fix}\n--- git status --porcelain --ignored ---\n{dirt}",
+                git_root.display(),
+                self.generator_revision
+            ));
+        }
 
         let tracked = Command::new("git")
             .arg("-C")
             .arg(&git_root)
             .args(["ls-files", "--error-unmatch", "--stage", "Cargo.toml"])
             .output()
-            .expect("failed to spawn git to verify the generator manifest is tracked");
-        assert!(
-            tracked.status.success(),
-            "the generator manifest {} is not tracked at pinned revision {}; refusing to run an arbitrary package\n{fix}",
-            manifest.display(),
-            self.generator_revision
-        );
+            .map_err(|error| {
+                format!("failed to spawn git to verify the generator manifest is tracked: {error}")
+            })?;
+        if !tracked.status.success() {
+            return Err(format!(
+                "the generator manifest {} is not tracked at pinned revision {}; refusing to run an arbitrary package\n{fix}",
+                manifest.display(),
+                self.generator_revision
+            ));
+        }
 
         let lock = git_root.join("Cargo.lock");
-        assert!(
-            fs::symlink_metadata(&lock).is_ok_and(|metadata| metadata.file_type().is_file()),
-            "generator checkout {} has no regular, non-symlink Cargo.lock\n{fix}",
-            git_root.display()
-        );
-        let canonical_lock = lock.canonicalize().unwrap_or_else(|error| {
-            panic!(
+        if !fs::symlink_metadata(&lock).is_ok_and(|metadata| metadata.file_type().is_file()) {
+            return Err(format!(
+                "generator checkout {} has no regular, non-symlink Cargo.lock\n{fix}",
+                git_root.display()
+            ));
+        }
+        let canonical_lock = lock.canonicalize().map_err(|error| {
+            format!(
                 "generator lockfile {} is missing or unreadable: {error}\n{fix}",
                 lock.display()
             )
-        });
-        assert_eq!(
-            canonical_lock,
-            lock,
-            "generator lockfile {} must resolve to the exact tracked repository-root Cargo.lock\n{fix}",
-            lock.display()
-        );
+        })?;
+        if canonical_lock != lock {
+            return Err(format!(
+                "generator lockfile {} must resolve to the exact tracked repository-root Cargo.lock\n{fix}",
+                lock.display()
+            ));
+        }
         let tracked_lock = Command::new("git")
             .arg("-C")
             .arg(&git_root)
             .args(["ls-files", "--error-unmatch", "--stage", "Cargo.lock"])
             .output()
-            .expect("failed to spawn git to verify the generator lockfile is tracked");
-        assert!(
-            tracked_lock.status.success(),
-            "the generator lockfile {} is not tracked at pinned revision {}; refusing to run an arbitrary dependency resolution\n{fix}",
-            lock.display(),
-            self.generator_revision
-        );
-        let lock_check = run_python(
+            .map_err(|error| {
+                format!("failed to spawn git to verify the generator lockfile is tracked: {error}")
+            })?;
+        if !tracked_lock.status.success() {
+            return Err(format!(
+                "the generator lockfile {} is not tracked at pinned revision {}; refusing to run an arbitrary dependency resolution\n{fix}",
+                lock.display(),
+                self.generator_revision
+            ));
+        }
+        let lock_check = try_run_python(
             r#"
 import re, sys
 with open(sys.argv[1], encoding="utf-8") as stream:
@@ -1693,13 +1917,15 @@ if versions != [sys.argv[2]]:
 "#,
             &[&lock, Path::new(&self.pyo3_version)],
             "validate generator Cargo.lock PyO3 version",
-        );
-        assert!(
-            lock_check.status.success(),
-            "generator checkout {} does not resolve PyO3 {} from its tracked lockfile:\n{}\n{fix}",
-            git_root.display(),
-            self.pyo3_version,
-            String::from_utf8_lossy(&lock_check.stderr)
-        );
+        )?;
+        if !lock_check.status.success() {
+            return Err(format!(
+                "generator checkout {} does not resolve PyO3 {} from its tracked lockfile:\n{}\n{fix}",
+                git_root.display(),
+                self.pyo3_version,
+                String::from_utf8_lossy(&lock_check.stderr)
+            ));
+        }
+        Ok(())
     }
 }

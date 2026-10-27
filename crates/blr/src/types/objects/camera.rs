@@ -4,12 +4,17 @@
 //! `set_angle`, `set_type`, ...), so this trait only adds the paired-axis combos that would
 //! otherwise need two calls. Obtain a [`Camera`] from a camera object via
 //! [`ObjectExt::camera_data`](super::object::ObjectExt::camera_data).
+use crate::error::BlError;
 use crate::result::Result;
+use crate::runtime;
 use crate::runtime::SessionAccess;
-use crate::utils::{pyx::finish_with_cleanup, transaction};
-use crate::{error::BlError, runtime, types::Object, types::Scene};
+use crate::types::{Object, Scene};
+use crate::utils::python_helpers::finish_with_cleanup;
+use crate::utils::transaction;
 use blr_sys::PyObjectBase;
-use pyo3::{intern, prelude::*, types::PyDict};
+use pyo3::Bound;
+use pyo3::intern;
+use pyo3::types::{PyAny, PyAnyMethods, PyDict};
 
 // Re-exported (publicly) so callers can name the type / enum and reach the generated intrinsic
 // setters via `blr::types::*` without importing from `blr_sys`; the `pub use` of `CameraMethods`
@@ -24,9 +29,10 @@ pub trait CameraExt: Sized {
     ///
     /// # Errors
     ///
-    /// A failure is reported as [`crate::BlError::PartialMutation`] with the count of preceding
-    /// successful assignments and the original Python error; earlier values remain assigned and
-    /// are not rolled back.
+    /// A failure after an assignment is dispatched is reported as
+    /// [`crate::BlError::PartialMutation`] with the count of preceding successful assignments;
+    /// earlier values remain assigned and are not rolled back. A leading fence failure before the
+    /// first assignment is returned as an ordinary error.
     fn set_clip(&self, access: SessionAccess<'_, '_>, start: f64, end: f64) -> Result<()>;
     /// Sets `sensor_width`, then `sensor_height`, in millimetres.
     ///
@@ -34,9 +40,10 @@ pub trait CameraExt: Sized {
     ///
     /// # Errors
     ///
-    /// A failure is reported as [`crate::BlError::PartialMutation`] with the count of preceding
-    /// successful assignments and the original Python error; earlier values remain assigned and
-    /// are not rolled back.
+    /// A failure after an assignment is dispatched is reported as
+    /// [`crate::BlError::PartialMutation`] with the count of preceding successful assignments;
+    /// earlier values remain assigned and are not rolled back. A leading fence failure before the
+    /// first assignment is returned as an ordinary error.
     fn set_sensor(&self, access: SessionAccess<'_, '_>, width: f64, height: f64) -> Result<()>;
 }
 
@@ -44,13 +51,13 @@ impl CameraExt for Camera {
     fn set_clip(&self, access: SessionAccess<'_, '_>, start: f64, end: f64) -> Result<()> {
         let py = access.checked_python()?;
         transaction::run("Camera::set_clip", |runner| {
-            runner.non_restorable_step(|| {
-                crate::types::objects::mesh_geometry::fenced(|| self.set_clip_start(py, start))
-                    .map_err(Into::into)
+            runner.irreversible_dispatch(|| {
+                crate::types::objects::mesh_geometry::fenced_outcome(|| {
+                    self.set_clip_start(py, start)
+                })
             })?;
-            runner.non_restorable_step(|| {
-                crate::types::objects::mesh_geometry::fenced(|| self.set_clip_end(py, end))
-                    .map_err(Into::into)
+            runner.irreversible_dispatch(|| {
+                crate::types::objects::mesh_geometry::fenced_outcome(|| self.set_clip_end(py, end))
             })?;
             Ok(())
         })
@@ -59,13 +66,15 @@ impl CameraExt for Camera {
     fn set_sensor(&self, access: SessionAccess<'_, '_>, width: f64, height: f64) -> Result<()> {
         let py = access.checked_python()?;
         transaction::run("Camera::set_sensor", |runner| {
-            runner.non_restorable_step(|| {
-                crate::types::objects::mesh_geometry::fenced(|| self.set_sensor_width(py, width))
-                    .map_err(Into::into)
+            runner.irreversible_dispatch(|| {
+                crate::types::objects::mesh_geometry::fenced_outcome(|| {
+                    self.set_sensor_width(py, width)
+                })
             })?;
-            runner.non_restorable_step(|| {
-                crate::types::objects::mesh_geometry::fenced(|| self.set_sensor_height(py, height))
-                    .map_err(Into::into)
+            runner.irreversible_dispatch(|| {
+                crate::types::objects::mesh_geometry::fenced_outcome(|| {
+                    self.set_sensor_height(py, height)
+                })
             })?;
             Ok(())
         })
@@ -100,6 +109,7 @@ pub enum CameraProjection {
 }
 
 /// One projected world-space point, with image and clipping membership reported separately.
+#[must_use]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct CameraProjectedPoint {
     /// Pixel coordinates with top-left origin and integer pixel centers.
@@ -185,14 +195,16 @@ impl CameraCalibration {
         object: &Object,
         scene: &Scene,
     ) -> Result<Self> {
+        use pyo3::types::PyDictMethods;
+
         let py = access.checked_python()?;
         let epoch = runtime::current_document_epoch()?;
         let (width, height, resolution, resolution_percentage, pixel_aspect, frame, subframe) = {
             let bpy = py.import(intern!(py, "bpy"))?;
             let context = bpy.getattr(intern!(py, "context"))?;
             let current_scene = context.getattr(intern!(py, "scene"))?;
-            if crate::utils::pyx::rna_pointer(&current_scene)?
-                != crate::utils::pyx::rna_pointer(scene.bind(py))?
+            if crate::utils::python_helpers::rna_pointer(&current_scene)?
+                != crate::utils::python_helpers::rna_pointer(scene.bind(py))?
             {
                 return Err(BlError::ValueError(
                     "camera calibration scene must be the current context scene".to_owned(),
@@ -205,11 +217,11 @@ impl CameraCalibration {
                     "camera calibration requires a camera object".to_owned(),
                 ));
             }
-            let object_pointer = crate::utils::pyx::rna_pointer(object_value)?;
+            let object_pointer = crate::utils::python_helpers::rna_pointer(object_value)?;
             let scene_objects = scene.bind(py).getattr(intern!(py, "objects"))?;
             let mut belongs_to_scene = false;
             for candidate in scene_objects.try_iter()? {
-                if crate::utils::pyx::rna_pointer(&candidate?)? == object_pointer {
+                if crate::utils::python_helpers::rna_pointer(&candidate?)? == object_pointer {
                     belongs_to_scene = true;
                     break;
                 }
@@ -297,7 +309,6 @@ impl CameraCalibration {
                 view_layer.call_method0(intern!(py, "update"))
             })
         };
-        let update = update.map_err(Into::into);
         let integrity = access.ensure_document_epoch(epoch);
         finish_with_cleanup(update, integrity)?;
 
@@ -708,7 +719,8 @@ mod calibration_tests {
             [0.0, 0.0, 2.0, 5.0],
             [0.0, 0.0, 0.0, 1.0],
         ];
-        let inverse = inverse_camera_transform(matrix).unwrap();
+        let inverse = inverse_camera_transform(matrix)
+            .expect("extreme finite camera scales should normalize");
         assert_eq!(inverse[0][0], 1.0);
         assert_eq!(inverse[1][1], 1.0);
         assert_eq!(inverse[2][2], 1.0);
@@ -729,7 +741,11 @@ mod calibration_tests {
             [0.0, 0.0, 4.0, 0.0],
             [0.0, 0.0, 0.0, 1.0],
         ];
-        assert_eq!(inverse_camera_transform(reflection).unwrap()[0][0], -1.0);
+        assert_eq!(
+            inverse_camera_transform(reflection)
+                .expect("valid reflected camera transform should invert")[0][0],
+            -1.0
+        );
 
         let mut shear = reflection;
         shear[0][1] = 4e-6;
@@ -769,7 +785,8 @@ mod calibration_tests {
         };
 
         let source = source_for_epsilon(0.9e-6);
-        let world_to_camera = inverse_camera_transform(source).unwrap();
+        let world_to_camera =
+            inverse_camera_transform(source).expect("basis within camera tolerance should invert");
         assert!(validate_world_to_camera(world_to_camera).is_ok());
         assert!(inverse_camera_transform(source_for_epsilon(1.0001e-6)).is_err());
     }

@@ -27,25 +27,21 @@
 //! `blr_sys` drift tooling shells out to) and `syn` (the `tracing_contract.rs`
 //! tradition). No live Blender and no generator checkout are required.
 
-use std::{
-    collections::{BTreeMap, BTreeSet},
-    path::{Path, PathBuf},
-    process::Command,
-    sync::OnceLock,
-};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::OnceLock;
 
-use blr::{
-    BlError,
-    domain::{OperatorArguments, OperatorId, OperatorValue},
-    enums::{AxisEnum, DirectionXYZ, FbxObjectType, PlyImportColors},
-    export::{
-        AbcExporter, BlendExport, DaeExporter, FbxExporter, GltfExporter, ObjExporter, PlyExporter,
-        StlExporter, UsdExporter, X3dExporter,
-    },
-    import::{
-        AbcImporter, BlendImport, DaeImporter, FbxImporter, GltfImporter, ObjImporter, PlyImporter,
-        StlImporter, SvgImporter, UsdImporter, X3dImporter,
-    },
+use blr::BlError;
+use blr::domain::{OperatorArguments, OperatorId, OperatorValue};
+use blr::enums::{AxisEnum, DirectionXYZ, FbxObjectType, PlyImportColors};
+use blr::export::{
+    AbcExporter, DaeExporter, FbxExporter, GltfExporter, ObjExporter, PlyExporter, StlExporter,
+    UsdExporter, X3dExporter,
+};
+use blr::import::{
+    AbcImporter, DaeImporter, FbxImporter, GltfImporter, ObjImporter, PlyImporter, StlImporter,
+    SvgImporter, UsdImporter, X3dImporter,
 };
 
 // ---------------------------------------------------------------------------------------------
@@ -174,7 +170,7 @@ for key in sorted(ops):
 
 #[derive(Debug, Default)]
 struct ArgInfo {
-    ty: String,
+    type_name: String,
     is_flag: bool,
     default_str: String,
     tokens: BTreeSet<String>,
@@ -272,14 +268,14 @@ fn projection() -> &'static Projection {
                 }
                 "ARG" => {
                     let (op, ident) = (col().to_string(), col().to_string());
-                    let (ty, flag) = (col().to_string(), col() == "1");
+                    let (type_name, flag) = (col().to_string(), col() == "1");
                     let info = projection
                         .args
                         .entry(op)
                         .or_default()
                         .entry(ident)
                         .or_default();
-                    info.ty = ty;
+                    info.type_name = type_name;
                     info.is_flag = flag;
                 }
                 "DEFAULT" => {
@@ -349,6 +345,9 @@ struct CuratedIo {
 /// `import_export_inventory_is_complete` proves this list covers every `BlendImport`/
 /// `BlendExport` impl in the sources, so a new format cannot dodge the parity gate.
 fn curated_io() -> Vec<CuratedIo> {
+    use blr::export::BlendExport;
+    use blr::import::BlendImport;
+
     // `BlendImport` and `BlendExport` expose the same probe surface (`operator`,
     // `operator_arguments`, `EXTENSIONS`); each type implements exactly one of them,
     // so a single macro arm resolves unambiguously for both families.
@@ -704,7 +703,7 @@ fn import_export_operators_match_pinned_schema() {
             };
             let excepted =
                 |token: &str| ENUM_TOKEN_EXCEPTIONS.contains(&(dotted.as_str(), key, token));
-            match (arg.ty.as_str(), value) {
+            match (arg.type_name.as_str(), value) {
                 ("boolean", OperatorValue::Bool(_))
                 | ("int", OperatorValue::Signed(_) | OperatorValue::Unsigned(_))
                 | ("float", OperatorValue::Float(_))
@@ -771,7 +770,7 @@ fn import_export_operators_match_pinned_schema() {
 }
 
 fn schema_default_value(arg: &ArgInfo) -> OperatorValue {
-    match arg.ty.as_str() {
+    match arg.type_name.as_str() {
         "boolean" => match arg.default_str.as_str() {
             "True" => OperatorValue::Bool(true),
             "False" => OperatorValue::Bool(false),
@@ -800,6 +799,8 @@ fn schema_default_value(arg: &ArgInfo) -> OperatorValue {
     reason = "the full 31-key PLY schema partition is checked in one table-driven gate"
 )]
 fn ply_importer_matches_pinned_blender_52_options() {
+    use blr::import::BlendImport;
+
     let projection = projection();
     let io = curated_io()
         .into_iter()
@@ -876,7 +877,10 @@ fn ply_importer_matches_pinned_blender_52_options() {
         let arg = schema_args
             .get(key)
             .unwrap_or_else(|| panic!("{dotted} is missing supported argument `{key}`"));
-        assert_eq!(arg.ty, expected_type, "schema type for {dotted}.{key}");
+        assert_eq!(
+            arg.type_name, expected_type,
+            "schema type for {dotted}.{key}"
+        );
         let expected = schema_default_value(arg);
         assert_eq!(
             io.arguments.get(key),
@@ -1175,7 +1179,7 @@ fn typed_import_export_enum_fields_match_pinned_schema() {
         );
         let schema_arg = &projection.args[contract.operator][contract.argument];
         assert_eq!(
-            schema_arg.ty, "enum",
+            schema_arg.type_name, "enum",
             "RNA type for {}.{}",
             contract.operator, contract.argument
         );
@@ -1217,7 +1221,7 @@ fn typed_import_export_enum_fields_match_pinned_schema() {
     );
 
     let dynamic_format = &projection.args["export_scene.gltf"]["export_format"];
-    assert_eq!(dynamic_format.ty, "enum");
+    assert_eq!(dynamic_format.type_name, "enum");
     assert!(!dynamic_format.is_flag);
     assert!(
         dynamic_format.tokens.is_empty(),
@@ -1232,7 +1236,7 @@ fn typed_import_export_enum_fields_match_pinned_schema() {
     );
 
     let flag = &projection.args["export_scene.fbx"]["object_types"];
-    assert_eq!(flag.ty, "enum");
+    assert_eq!(flag.type_name, "enum");
     assert!(
         flag.is_flag,
         "FBX object_types must remain an enum flag set"
@@ -1271,7 +1275,7 @@ fn typed_import_export_enum_fields_match_pinned_schema() {
         schema_default, expected_flag,
         "FBX schema default membership"
     );
-    let expected_flag_wire: std::collections::HashSet<String> = expected_flag.into_iter().collect();
+    let expected_flag_wire: HashSet<String> = expected_flag.into_iter().collect();
     assert_eq!(
         io_by_operator["export_scene.fbx"]
             .arguments

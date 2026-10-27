@@ -2,7 +2,9 @@
 set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
+# shellcheck source=web/runtime/path_guard.sh
 source "$SCRIPT_DIR/path_guard.sh"
+# shellcheck source=web/runtime/activate-emsdk.sh
 source "$SCRIPT_DIR/activate-emsdk.sh"
 
 build_dir=""
@@ -34,6 +36,10 @@ output_dir="$(blr_runtime_require_outside_checkout "$output_dir" output-dir "$RE
 blr_runtime_require_not_within "$output_dir" output-dir "$build_dir" >/dev/null
 [[ "$jobs" =~ ^[1-4]$ ]] || { echo 'jobs must be between 1 and 4' >&2; exit 2; }
 [[ -f "$build_dir/Makefile" && -f "$build_dir/CMakeCache.txt" ]] || { echo 'build-dir is not a configured CMake tree' >&2; exit 2; }
+node_version="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["emscripten"]["node_version"])' "$SCRIPT_DIR/pins.json")"
+node_install_path="$(python3 -c 'import json,sys; version=json.load(open(sys.argv[1]))["emscripten"]["node_version"]; print("node/" + version.removeprefix(chr(118)) + "_64bit")' "$SCRIPT_DIR/pins.json")"
+node="$emsdk/$node_install_path/bin/node"
+[[ -x "$node" ]] || { echo 'pinned Emscripten Node is missing' >&2; exit 1; }
 source_root="$(sed -n 's/^CMAKE_HOME_DIRECTORY:INTERNAL=//p' "$build_dir/CMakeCache.txt")"
 sysroot="$(sed -n 's/^CMAKE_FIND_ROOT_PATH:[A-Z_]*=//p' "$build_dir/CMakeCache.txt")"
 toolchain="$(sed -n 's/^CMAKE_TOOLCHAIN_FILE:[A-Z_]*=//p' "$build_dir/CMakeCache.txt")"
@@ -95,6 +101,8 @@ expect_cache_value CMAKE_EXE_LINKER_FLAGS '-pthread -fexceptions -sERROR_ON_UNDE
 expect_cache_value CMAKE_GENERATOR 'Unix Makefiles'
 expect_cache_value PYTHON_VERSION 3.13
 expect_cache_value BLR_RUNTIME_EM_CACHE "$em_cache"
+expect_cache_value CMAKE_CROSSCOMPILING_EMULATOR "$node"
+expect_cache_value NODE_JS_EXECUTABLE "$node"
 expected_make="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["host_tools"]["make"]["path"])' "$SCRIPT_DIR/pins.json")"
 [[ "$(realpath -e -- "$(cache_value CMAKE_MAKE_PROGRAM)")" = "$(realpath -e -- "$expected_make")" ]] || { echo 'configured make program does not match pinned host make' >&2; exit 1; }
 [[ "$(realpath -e -- "$(cache_value CMAKE_PREFIX_PATH)")" = "$sysroot" ]] || { echo 'CMake prefix path does not match verified sysroot' >&2; exit 1; }
@@ -110,9 +118,6 @@ done
 for input in "$source_root" "$sysroot" "$toolchain" "$emsdk" "$cache_root" "$rust_root" "$bridge_receipt" "$python_receipt" "$python_native" "$runtime_assets" "$host_shader_tool" "$rust_staticlib" "$em_cache"; do
   blr_runtime_require_disjoint "$output_dir" output-dir "$input" input-root
 done
-node_version="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["emscripten"]["node_version"])' "$SCRIPT_DIR/pins.json")"
-node_install_path="$(python3 -c 'import json,sys; version=json.load(open(sys.argv[1]))["emscripten"]["node_version"]; print("node/" + version.removeprefix(chr(118)) + "_64bit")' "$SCRIPT_DIR/pins.json")"
-node="$emsdk/$node_install_path/bin/node"
 expected_node_sha="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["emscripten"]["tool_sha256"]["node"])' "$SCRIPT_DIR/pins.json")"
 printf '%s  %s\n' "$expected_node_sha" "$node" | sha256sum -c -
 [[ "$("$node" --version)" = "$node_version" ]] || { printf 'expected pinned Node %s\n' "$node_version" >&2; exit 1; }
@@ -137,7 +142,7 @@ log="$cache_root/blender-build-$output_id.log"
 set -o noclobber
 exec {log_fd}> "$log"
 set +o noclobber
-if cmake --build "$build_dir" --target blender --parallel "$jobs" >&"$log_fd" 2>&1; then
+if PATH="$(dirname -- "$node"):$PATH" cmake --build "$build_dir" --target blender --parallel "$jobs" >&"$log_fd" 2>&1; then
   :
 else
   rc=$?

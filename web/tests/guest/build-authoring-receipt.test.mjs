@@ -15,6 +15,24 @@ const sourcePaths = [
   "crates/blr/src/domain/scene.rs",
   "web/guest/blr_demo.rs",
   builderPath,
+  "web/site/compiler-inputs.js",
+  "web/site/compiler/cache-manifest.json",
+  "web/site/compiler/asset-loading.js",
+  "web/site/compiler/decode-worker.js",
+  "web/site/compiler/brotli-dec-wasm/pkg/brotli_dec_wasm.js",
+  "web/site/compiler/direct-host/index.js",
+  "web/site/compiler/direct-host/worker.js",
+  "web/site/compiler/guest/runner.js",
+  "web/site/compiler/guest/wasm-policy.js",
+  "web/site/compiler/guest/worker.js",
+  "web/site/compiler/browser-wasi-shim/dist/debug.js",
+  "web/site/compiler/browser-wasi-shim/dist/fd.js",
+  "web/site/compiler/browser-wasi-shim/dist/fs_mem.js",
+  "web/site/compiler/browser-wasi-shim/dist/fs_opfs.js",
+  "web/site/compiler/browser-wasi-shim/dist/index.js",
+  "web/site/compiler/browser-wasi-shim/dist/strace.js",
+  "web/site/compiler/browser-wasi-shim/dist/wasi.js",
+  "web/site/compiler/browser-wasi-shim/dist/wasi_defs.js",
 ];
 const harnessPaths = [
   "web/site/compiler/cache-manifest.json",
@@ -79,10 +97,22 @@ async function fixture(t) {
   Object.assign(lockedDecoder, { size: decoderBytes.byteLength, sha256: sha256(decoderBytes) });
   await writeFile(assetLockPath, `${JSON.stringify(assetLock, null, 2)}\n`);
 
-  const inputs = await Promise.all(sourcePaths.map((relativePath) => fileIdentity(root, relativePath)));
+  const sourceInputs = await Promise.all(sourcePaths.map((relativePath) => fileIdentity(root, relativePath)));
   const harnessFiles = await Promise.all(harnessFilesToCopy.map((relativePath) => fileIdentity(root, relativePath)));
   const playwrightLock = JSON.parse(await readFile(path.join(root, playwrightLockPath), "utf8"));
-  const pins = new Map(manifest.assets.map((asset) => [asset.file, asset.sha256]));
+  const compilerAssets = manifest.assets;
+  const pins = new Map(compilerAssets.map((asset) => [asset.file, asset.sha256]));
+  const cachePaths = [
+    ["assets/rustc_opt.wasm.br", "compiler/assets/rustc_opt.wasm.br"],
+    ["assets/wasm32-wasip1.tar.br", "compiler/assets/wasm32-wasip1.tar.br"],
+    ["brotli-dec-wasm/pkg/brotli_dec_wasm_bg.wasm", "compiler/brotli-dec-wasm/pkg/brotli_dec_wasm_bg.wasm"],
+  ];
+  const cacheInputs = cachePaths.map(([cachePath, manifestPath]) => {
+    const asset = compilerAssets.find((entry) => entry.file === manifestPath);
+    assert.ok(asset, `missing pinned compiler asset ${manifestPath}`);
+    return { path: `compiler-cache/${cachePath}`, size: asset.bytes, sha256: asset.sha256 };
+  });
+  const inputs = [...sourceInputs, ...cacheInputs];
   const canonical = inputs.map(({ path: name, size, sha256: digest }) => `${name}\0${size}\0${digest}\n`).join("");
   const library = Buffer.from("!<arch>\nreceipt fixture\n");
   const guest = path.join(root, "web/guest");
@@ -142,4 +172,64 @@ test("receipt check rejects a receipt without the harness identity", async (t) =
   const unbound = check(root, cacheDir);
   assert.equal(unbound.status, 1, unbound.stdout + unbound.stderr);
   assert.match(unbound.stderr, /receipt does not match current inputs and pinned compiler identity/);
+});
+
+test("committed receipt covers its source and compiler inputs without self inputs", async () => {
+  const receipt = JSON.parse(await readFile(path.join(repoRoot, "web/guest/libblr.build.json"), "utf8"));
+  const assetLock = JSON.parse(await readFile(path.join(repoRoot, "web/assets.lock.json"), "utf8"));
+  const compilerManifest = JSON.parse(await readFile(path.join(repoRoot, "web/site/compiler/cache-manifest.json"), "utf8"));
+  const cachePaths = [
+    "assets/rustc_opt.wasm.br",
+    "assets/wasm32-wasip1.tar.br",
+    "brotli-dec-wasm/pkg/brotli_dec_wasm_bg.wasm",
+  ];
+  const expectedInputs = [];
+  for (const relativePath of sourcePaths) expectedInputs.push(await fileIdentity(repoRoot, relativePath));
+  for (const relativePath of cachePaths) {
+    const manifestPath = `compiler/${relativePath}`;
+    const manifestPin = compilerManifest.assets.find((asset) => asset.file === manifestPath);
+    const lockPin = assetLock.cache.compilerAssets.find((asset) => asset.path === manifestPath);
+    assert.ok(manifestPin, `missing compiler manifest pin ${manifestPath}`);
+    assert.ok(lockPin, `missing asset-lock compiler pin ${manifestPath}`);
+    assert.deepEqual({ size: manifestPin.bytes, sha256: manifestPin.sha256 }, { size: lockPin.size, sha256: lockPin.sha256 });
+    expectedInputs.push({ path: `compiler-cache/${relativePath}`, size: lockPin.size, sha256: lockPin.sha256 });
+  }
+  assert.deepEqual(receipt.inputs, expectedInputs);
+  assert.deepEqual(receipt.inputs.map((input) => input.path), [...sourcePaths, ...cachePaths.map((name) => `compiler-cache/${name}`)]);
+  assert.ok(receipt.inputs.every((input) => !["web/guest/libblr.rlib", "web/guest/libblr.build.json"].includes(input.path)));
+
+  const expectedHarnessPaths = [...new Set([
+    ...harnessPaths.filter((name) => !name.endsWith(".js")),
+    ...sourcePaths.filter((name) => name.startsWith("web/site/") && name.endsWith(".js")),
+  ])].sort();
+  assert.deepEqual(receipt.harness.files.map((file) => file.path), expectedHarnessPaths);
+  for (const file of receipt.harness.files) assert.deepEqual(file, await fileIdentity(repoRoot, file.path));
+  assert.ok(receipt.harness.files.every((file) => !["web/guest/libblr.rlib", "web/guest/libblr.build.json"].includes(file.path)));
+
+  for (const relativePath of cachePaths) {
+    const manifestPath = `compiler/${relativePath}`;
+    const pin = compilerManifest.assets.find((asset) => asset.file === manifestPath);
+    if (relativePath === "assets/rustc_opt.wasm.br") assert.equal(receipt.compiler.rustcAssetSha256, pin.sha256);
+    if (relativePath === "assets/wasm32-wasip1.tar.br") assert.equal(receipt.compiler.sysrootAssetSha256, pin.sha256);
+  }
+  const decoder = compilerManifest.assets.find((asset) => asset.file === "compiler/brotli-dec-wasm/pkg/brotli_dec_wasm_bg.wasm");
+  assert.deepEqual(receipt.harness.decoderAsset, { path: decoder.file, size: decoder.bytes, sha256: decoder.sha256 });
+  const playwrightLock = JSON.parse(await readFile(path.join(repoRoot, playwrightLockPath), "utf8"));
+  assert.equal(receipt.harness.playwrightVersion, playwrightLock.packages["node_modules/playwright"].version);
+  const canonical = receipt.inputs.map(({ path: name, size, sha256: digest }) => `${name}\0${size}\0${digest}\n`).join("");
+  assert.equal(receipt.sourceDigest, sha256(Buffer.from(canonical, "utf8")));
+});
+
+test("receipt check rejects a changed effective compiler asset pin", async (t) => {
+  const { root, cacheDir } = await fixture(t);
+  const lockPath = path.join(root, "web/assets.lock.json");
+  const lock = JSON.parse(await readFile(lockPath, "utf8"));
+  const asset = lock.cache.compilerAssets.find((entry) => entry.path === "compiler/brotli-dec-wasm/pkg/brotli_dec_wasm_bg.wasm");
+  assert.ok(asset);
+  asset.sha256 = "0".repeat(64);
+  await writeFile(lockPath, `${JSON.stringify(lock, null, 2)}\n`);
+  const result = check(root, cacheDir);
+  assert.equal(result.error, undefined, result.error?.message);
+  assert.equal(result.status, 1, result.stdout + result.stderr);
+  assert.match(result.stderr, /compiler pin disagrees between cache manifest and asset lock: compiler\/brotli-dec-wasm\/pkg\/brotli_dec_wasm_bg\.wasm/);
 });

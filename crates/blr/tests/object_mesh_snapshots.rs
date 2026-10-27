@@ -4,11 +4,22 @@
 
 #[cfg(test)]
 mod tests {
-    use blr::prelude::*;
-    use blr::{MeshCoordinateSpace, MeshSnapshotNormals, MeshSnapshotOptions, MeshSnapshotSource};
-    use pyo3::{intern, prelude::*, types::PyDict};
+    use blr::prelude::PyObjectBase;
+    use blr::prelude::{
+        BlendProject, BlenderSession, Modifier_type, Object, ObjectExt, SessionAccess, bpy,
+    };
+    use blr::{
+        BlError, BlResult, MeshCoordinateSpace, MeshSnapshotNormals, MeshSnapshotOptions,
+        MeshSnapshotSource,
+    };
+    use pyo3::Python;
+    use pyo3::intern;
+    use pyo3::prelude::PyAnyMethods;
+    use pyo3::types::PyDict;
 
     fn cube(access: SessionAccess<'_, '_>) -> Object {
+        use blr::prelude::ObjectPrimitivesExt;
+
         Object::new_mesh_primitive_cube(access, 2.0, true, [0.0; 3], [0.0; 3], [1.0; 3])
             .expect("cube")
     }
@@ -18,6 +29,8 @@ mod tests {
     fn snapshots_select_original_or_evaluated_and_transform_world_geometry() {
         Python::initialize();
         Python::attach(|py| {
+            use blr::prelude::{ModifierExt, SubsurfModifierMethods};
+
             let session = BlenderSession::from_attached(py).expect("session");
             let _blend = BlendProject::empty(&session).expect("factory reset");
             let access = session.access(py).expect("access");
@@ -96,15 +109,17 @@ mod tests {
                 .bind(py)
                 .setattr(intern!(py, "scale"), [0.0_f32, 1.0, 1.0])
                 .expect("singular scale");
+            let error = object
+                .mesh_snapshot(
+                    access,
+                    MeshSnapshotSource::Original,
+                    MeshCoordinateSpace::World,
+                    &MeshSnapshotOptions::default(),
+                )
+                .expect_err("singular world transform must be rejected");
             assert!(
-                object
-                    .mesh_snapshot(
-                        access,
-                        MeshSnapshotSource::Original,
-                        MeshCoordinateSpace::World,
-                        &MeshSnapshotOptions::default(),
-                    )
-                    .is_err()
+                matches!(&error, BlError::ValueError(message) if message.contains("singular")),
+                "singular world transform should report ValueError: {error:?}"
             );
         });
     }
@@ -114,6 +129,8 @@ mod tests {
     fn original_world_snapshot_refreshes_constraints_and_rejects_edit_mode() -> BlResult<()> {
         Python::initialize();
         Python::try_attach(|py| -> BlResult<()> {
+            use pyo3::prelude::PyDictMethods;
+
             let session = BlenderSession::from_attached(py)?;
             let _blend = BlendProject::empty(&session)?;
             let access = session.access(py)?;
@@ -143,11 +160,14 @@ mod tests {
                 &MeshSnapshotOptions::default(),
             )?;
             assert_eq!(snapshot.positions.len(), 8);
-            assert!(snapshot.positions.iter().any(|position| {
-                (position[0] - 7.0).abs() < 1e-5
-                    && (position[1] - 9.0).abs() < 1e-5
-                    && (position[2] - 11.0).abs() < 1e-5
-            }));
+            assert!(
+                snapshot.positions.iter().any(|position| {
+                    (position[0] - 7.0).abs() < 1e-5
+                        && (position[1] - 9.0).abs() < 1e-5
+                        && (position[2] - 11.0).abs() < 1e-5
+                }),
+                "original world snapshot should use the refreshed constraint target at [7, 9, 11]",
+            );
 
             let bpy = py.import(intern!(py, "bpy"))?;
             view_layer
@@ -243,6 +263,8 @@ mod tests {
     fn invalid_options_do_not_synchronize_or_invalidate_an_existing_temporary() -> BlResult<()> {
         Python::initialize();
         Python::try_attach(|py| -> BlResult<()> {
+            use blr::prelude::MeshGeometryExt;
+
             let session = BlenderSession::from_attached(py)?;
             let _blend = BlendProject::empty(&session)?;
             let access = session.access(py)?;
@@ -270,6 +292,8 @@ mod tests {
     fn invalid_original_world_source_preserves_evaluated_mesh_reservation() -> BlResult<()> {
         Python::initialize();
         Python::try_attach(|py| -> BlResult<()> {
+            use blr::prelude::MeshGeometryExt;
+
             let session = BlenderSession::from_attached(py)?;
             let _blend = BlendProject::empty(&session)?;
             let access = session.access(py)?;

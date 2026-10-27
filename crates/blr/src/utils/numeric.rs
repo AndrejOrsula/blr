@@ -4,6 +4,7 @@
 ///
 /// This policy rejects values just outside `[-f32::MAX, f32::MAX]`, even when conversion would
 /// round them to a finite `f32` value.
+#[must_use]
 pub(crate) fn is_finite_blender_float(value: f64) -> bool {
     value.is_finite() && value.abs() <= f64::from(f32::MAX)
 }

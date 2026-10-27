@@ -19,30 +19,40 @@ pub(crate) fn run_exact_child(test_name: &str, variable: &str, value: &str) {
 
 /// Asserts that a child test process ran exactly `test_name` and that it passed.
 pub(crate) fn assert_child_test_passed(output: &Output, test_name: &str) {
+    if let Err(details) = validate_child_test_passed(output, test_name) {
+        panic!("{details}");
+    }
+}
+
+/// Validates that a child test process ran exactly `test_name` and that it passed.
+pub(crate) fn validate_child_test_passed(output: &Output, test_name: &str) -> Result<(), String> {
     let stdout = String::from_utf8_lossy(&output.stdout);
     let stderr = String::from_utf8_lossy(&output.stderr);
     let details = format!("stdout:\n{stdout}\nstderr:\n{stderr}");
-    assert!(
-        output.status.success(),
-        "child test process failed: {details}"
-    );
-    assert!(
-        stdout
-            .lines()
-            .any(|line| line.trim() == format!("test {test_name} ... ok")),
-        "child did not report the exact intended test as passed: {details}"
-    );
+    if !output.status.success() {
+        return Err(format!("child test process failed: {details}"));
+    }
+    if !stdout
+        .lines()
+        .any(|line| line.trim() == format!("test {test_name} ... ok"))
+    {
+        return Err(format!(
+            "child did not report the exact intended test as passed: {details}"
+        ));
+    }
     let summaries = stdout
         .lines()
         .filter(|line| line.starts_with("test result:"))
         .collect::<Vec<_>>();
-    assert_eq!(
-        summaries.len(),
-        1,
-        "child test summary missing or ambiguous: {details}"
-    );
-    assert!(
-        summaries[0].starts_with("test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured;"),
-        "child did not execute exactly one passing test: {details}"
-    );
+    if summaries.len() != 1 {
+        return Err(format!(
+            "child test summary missing or ambiguous: {details}"
+        ));
+    }
+    if !summaries[0].starts_with("test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured;") {
+        return Err(format!(
+            "child did not execute exactly one passing test: {details}"
+        ));
+    }
+    Ok(())
 }

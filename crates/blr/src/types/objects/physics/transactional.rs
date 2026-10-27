@@ -1,6 +1,8 @@
 //! Shared transaction shapes for newly-created and pre-existing physics resources.
 
-use crate::{error::BlError, result::Result, utils::transaction::RollbackRunner};
+use crate::error::BlError;
+use crate::result::Result;
+use crate::utils::transaction::RollbackRunner;
 
 /// Runs an already-dispatched allocation whose outcome may leave Blender's shared `Object.pd`
 /// behind.
@@ -11,8 +13,8 @@ use crate::{error::BlError, result::Result, utils::transaction::RollbackRunner};
 /// Blender may have changed state even when no pointer is observable. The supplied cleanup is
 /// registered before the uncertain allocator, so callers can clear any retained role or perform
 /// an exact before/after state-delta cleanup on every failure.
-pub(super) fn run_first_shared_pd_allocation<'a, T, Allocate, Probe, Clear>(
-    runner: &mut RollbackRunner<'a>,
+pub(super) fn run_first_shared_pd_allocation<'rollback, T, Allocate, Probe, Clear>(
+    runner: &mut RollbackRunner<'rollback>,
     allocate: Allocate,
     probe: Probe,
     clear_role: Clear,
@@ -20,7 +22,7 @@ pub(super) fn run_first_shared_pd_allocation<'a, T, Allocate, Probe, Clear>(
 where
     Allocate: FnOnce() -> Result<T>,
     Probe: FnOnce() -> Result<bool>,
-    Clear: FnOnce() -> Result<()> + 'a,
+    Clear: FnOnce() -> Result<()> + 'rollback,
 {
     runner.register_rollback(clear_role);
     match allocate() {
@@ -46,7 +48,7 @@ where
     }
 }
 
-pub(super) fn configure_created<'a, T, R, Create, CloneResource, Remove, Configure>(
+pub(super) fn configure_created<'rollback, T, R, Create, CloneResource, Remove, Configure>(
     operation: &'static str,
     create: Create,
     clone_resource: CloneResource,
@@ -54,11 +56,11 @@ pub(super) fn configure_created<'a, T, R, Create, CloneResource, Remove, Configu
     configure: Configure,
 ) -> Result<(T, R)>
 where
-    T: 'a,
-    Create: FnOnce(&mut RollbackRunner<'a>) -> Result<T>,
+    T: 'rollback,
+    Create: FnOnce(&mut RollbackRunner<'rollback>) -> Result<T>,
     CloneResource: FnOnce(&T) -> T,
-    Remove: FnOnce(T) -> Result<()> + 'a,
-    Configure: FnOnce(&mut RollbackRunner<'a>, &T) -> Result<R>,
+    Remove: FnOnce(T) -> Result<()> + 'rollback,
+    Configure: FnOnce(&mut RollbackRunner<'rollback>, &T) -> Result<R>,
 {
     crate::utils::transaction::run(operation, |runner| {
         let resource = create(runner)?;
@@ -69,14 +71,14 @@ where
     })
 }
 
-pub(super) fn configure_existing<'a, T, Restore, Configure>(
+pub(super) fn configure_existing<'rollback, T, Restore, Configure>(
     operation: &'static str,
     restore: Restore,
     configure: Configure,
 ) -> Result<T>
 where
-    Restore: FnOnce() -> Result<()> + 'a,
-    Configure: FnOnce(&mut RollbackRunner<'a>) -> Result<T>,
+    Restore: FnOnce() -> Result<()> + 'rollback,
+    Configure: FnOnce(&mut RollbackRunner<'rollback>) -> Result<T>,
 {
     crate::utils::transaction::run(operation, |runner| {
         // Descriptor errors can occur after mutation, so the exact snapshot restore is safe to
@@ -88,7 +90,8 @@ where
 
 #[cfg(test)]
 mod tests {
-    use std::{cell::RefCell, rc::Rc};
+    use std::cell::RefCell;
+    use std::rc::Rc;
 
     use super::*;
 
@@ -100,8 +103,8 @@ mod tests {
     }
 
     fn mutation(
-        state: &Rc<RefCell<State>>,
-        attempt: &Rc<RefCell<usize>>,
+        state: &RefCell<State>,
+        attempt: &RefCell<usize>,
         fail_at: usize,
         value: usize,
     ) -> Result<()> {
@@ -150,13 +153,14 @@ mod tests {
                     Ok(())
                 },
             );
-            assert!(result.is_err());
+            assert!(result.is_err(), "configuration step {fail_at} should fail");
             assert_eq!(
                 *state.borrow(),
                 State {
                     rollback_order: vec!["resource"],
                     ..State::default()
-                }
+                },
+                "created resource rollback after configuration step {fail_at}",
             );
         }
     }
@@ -192,10 +196,14 @@ mod tests {
                     Ok(())
                 },
             );
-            assert!(result.is_err());
+            assert!(result.is_err(), "configuration step {fail_at} should fail");
             let mut expected = before.clone();
             expected.rollback_order.push("restore");
-            assert_eq!(*state.borrow(), expected);
+            assert_eq!(
+                *state.borrow(),
+                expected,
+                "existing resource restore after configuration step {fail_at}",
+            );
         }
     }
 
@@ -215,15 +223,21 @@ mod tests {
             )
         });
 
-        assert!(matches!(
-            result,
-            Err(BlError::PartialMutation {
-                operation: "record shared pd",
-                completed_steps: 0,
-                source,
-            }) if matches!(&*source, BlError::ValueError(message)
-                if message == "shared Object.pd allocation was not observable after a successful dispatch")
-        ));
-        assert!(*cleaned.borrow());
+        assert!(
+            matches!(
+                result,
+                Err(BlError::PartialMutation {
+                    operation: "record shared pd",
+                    completed_steps: 0,
+                    source,
+                }) if matches!(&*source, BlError::ValueError(message)
+                    if message == "shared Object.pd allocation was not observable after a successful dispatch")
+            ),
+            "successful shared Object.pd allocation without a post-probe must report partial mutation",
+        );
+        assert!(
+            *cleaned.borrow(),
+            "partial shared Object.pd allocation must run rollback cleanup",
+        );
     }
 }

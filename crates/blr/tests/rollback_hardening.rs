@@ -12,10 +12,14 @@ mod common;
 
 #[cfg(test)]
 mod tests {
-    use crate::common::rna_pointer;
-    use blr::prelude::*;
-    use blr::types::NodeCombineBundle;
-    use blr::{GeometryNodeTree, Node, ViewLayer};
+    use crate::common;
+    use blr::bpy::NodeTreeMethods;
+    use blr::prelude::PyObjectBase;
+    use blr::prelude::{
+        BlError, BlResult, BlendProject, BlenderSession, NodeTreeExt, NodeTreeNewExt,
+        SocketItemType, bpy,
+    };
+    use blr::types::{GeometryNodeTree, Node, NodeCombineBundle, ViewLayer};
     use pyo3::prelude::*;
 
     /// Restores injected Blender state when dropped, so a failed `?` or assertion still removes
@@ -42,18 +46,19 @@ mod tests {
     }
 
     fn view_layer_pointers(py: Python<'_>) -> BlResult<Vec<usize>> {
+        use blr::prelude::SceneMethods;
         let scene = bpy::context::scene(py)?.expect("factory scene");
         scene
             .view_layers(py)?
             .iter(py)?
             .into_iter()
-            .map(|layer| rna_pointer(layer.bind(py).as_any()))
+            .map(|layer| common::rna_pointer(layer.bind(py).as_any()))
             .collect()
     }
 
     fn active_view_layer_pointer(py: Python<'_>) -> BlResult<usize> {
         let active = bpy::context::view_layer(py)?.expect("active view layer");
-        rna_pointer(active.bind(py).as_any())
+        common::rna_pointer(active.bind(py).as_any())
     }
 
     fn node_count(py: Python<'_>, tree: &GeometryNodeTree) -> BlResult<usize> {
@@ -63,6 +68,7 @@ mod tests {
     #[test]
     #[ignore = "requires a live bpy runtime; run alone in an isolated Blender process"]
     fn view_layer_multi_create_removes_every_new_layer() -> BlResult<()> {
+        use blr::prelude::ViewLayerExt;
         Python::initialize();
         Python::attach(|py| -> BlResult<()> {
             let session = BlenderSession::from_attached(py)?;
@@ -130,7 +136,7 @@ def view_layer_add(**kwargs):
             assert_eq!(view_layer_pointers(py)?.len(), layers_before.len() + 1);
             assert_eq!(
                 active_view_layer_pointer(py)?,
-                rna_pointer(created.bind(py).as_any())?
+                common::rna_pointer(created.bind(py).as_any())?
             );
             Ok(())
         })
@@ -139,6 +145,7 @@ def view_layer_add(**kwargs):
     #[test]
     #[ignore = "requires a live bpy runtime; run alone in an isolated Blender process"]
     fn removed_node_item_handles_reject_an_address_reusing_replacement() -> BlResult<()> {
+        use blr::prelude::NodeCombineBundleExt;
         Python::initialize();
         Python::attach(|py| -> BlResult<()> {
             let session = BlenderSession::from_attached(py)?;
@@ -151,7 +158,7 @@ def view_layer_add(**kwargs):
             let retained = original.bundle_items(access)?;
             let retained_key = retained.get(access, 0)?.expect("original item");
             assert_eq!(retained_key.name(access)?, "original");
-            let original_pointer = rna_pointer(original.bind(py))?;
+            let original_pointer = common::rna_pointer(original.bind(py))?;
 
             tree.remove_node(access, &Node::from(original))?;
             assert!(
@@ -163,7 +170,7 @@ def view_layer_add(**kwargs):
             // the same tree; that address is the only locator a node-item handle has.
             let replacement = tree.add_node::<NodeCombineBundle>(access)?;
             assert_eq!(
-                rna_pointer(replacement.bind(py))?,
+                common::rna_pointer(replacement.bind(py))?,
                 original_pointer,
                 "precondition: Blender reuses the removed node's address"
             );
@@ -201,6 +208,7 @@ def view_layer_add(**kwargs):
     #[test]
     #[ignore = "requires a live bpy runtime; run alone in an isolated Blender process"]
     fn node_factory_errors_precede_insertion() -> BlResult<()> {
+        use blr::bpy::NodeMethods;
         Python::initialize();
         Python::attach(|py| -> BlResult<()> {
             let session = BlenderSession::from_attached(py)?;

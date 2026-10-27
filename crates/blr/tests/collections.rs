@@ -8,10 +8,16 @@
 #[cfg(test)]
 mod tests {
     use blr::Collection;
-    use blr::prelude::*;
-    use pyo3::{intern, prelude::*};
+    use blr::blr_sys::PyObjectBase;
+    use blr::blr_sys::bpy::types::{IDMethods, LayerCollectionMethods, ViewLayerMethods};
+    use blr::prelude::{
+        BlError, BlResult, BlendProject, BlenderSession, CollectionExt, MeshGeometryExt, Object,
+        Object_mode, ObjectExt, ObjectPrimitivesExt, bpy,
+    };
+    use pyo3::intern;
+    use pyo3::prelude::Python;
+    use pyo3::types::{PyAnyMethods, PyDict, PyDictMethods};
     use std::collections::HashSet;
-    use tempfile::tempdir;
 
     #[test]
     #[ignore = "requires a live bpy runtime; run with `--ignored` inside the bpy container"]
@@ -25,15 +31,12 @@ mod tests {
             // Create + link into the scene.
             let props = Collection::new(access, "Props")?;
             props.link_to_scene(access)?;
+            let props_lookup = Collection::try_from_name(access, "Props")?;
+            assert!(props_lookup.is_some(), "Props should be found by name");
+            let missing_lookup = Collection::try_from_name(access, "Nope")?;
             assert!(
-                Collection::try_from_name(access, "Props")
-                    .expect("lookup")
-                    .is_some()
-            );
-            assert!(
-                Collection::try_from_name(access, "Nope")
-                    .expect("lookup miss")
-                    .is_none()
+                missing_lookup.is_none(),
+                "missing collection lookup should return None"
             );
 
             // Link an object; assert it appears in the collection's objects.
@@ -65,12 +68,14 @@ mod tests {
 
             // Per-view-layer exclusion toggles — assert the LayerCollection.exclude flag actually
             // changes (not just "no panic").
-            let view_layer = bpy::context::view_layer(py)?.expect("context view layer");
+            let view_layer = bpy::context::view_layer(py)?.ok_or_else(|| {
+                BlError::ValueError("test requires an active view layer".to_owned())
+            })?;
             // Walk to the Props LayerCollection so we can read back its `exclude` flag.
-            let vl_root = view_layer
+            let view_layer_root = view_layer
                 .bind(py)
                 .getattr(intern!(py, "layer_collection"))?;
-            let props_layer = vl_root
+            let props_layer = view_layer_root
                 .getattr(intern!(py, "children"))?
                 .get_item("Props")?;
 
@@ -106,14 +111,15 @@ mod tests {
             let object_count = objects.len()?;
             let instance = Object::new_collection_instance(access, &props, [3.0, 0.0, 0.0])?;
             assert_eq!(objects.len()?, object_count + 1);
-            let itype: String = instance.bind(py).getattr(intern!(py, "type"))?.extract()?;
-            assert_eq!(itype, "EMPTY", "collection instance is an Empty");
-            let inst_coll: Collection = instance
+            let instance_type: String =
+                instance.bind(py).getattr(intern!(py, "type"))?.extract()?;
+            assert_eq!(instance_type, "EMPTY", "collection instance is an Empty");
+            let instance_collection: Collection = instance
                 .bind(py)
                 .getattr(intern!(py, "instance_collection"))?
                 .extract()?;
             assert!(
-                inst_coll.bind(py).eq(props.bind(py))?,
+                instance_collection.bind(py).eq(props.bind(py))?,
                 "instance_collection should be Props"
             );
 
@@ -139,11 +145,17 @@ mod tests {
             let mut held = cube.evaluated_mesh(access, &depsgraph)?;
 
             let instance = Object::new_collection_instance(access, &collection, [2.0, 0.0, 0.0])?;
-            assert!(matches!(
-                held.positions(access),
-                Err(BlError::ValueError(message)) if message.contains("invalidated")
-            ));
-            assert!(held.close(access).is_err());
+            assert!(
+                matches!(
+                    held.positions(access),
+                    Err(BlError::ValueError(message)) if message.contains("invalidated")
+                ),
+                "collection instance creation must invalidate a held evaluated mesh"
+            );
+            assert!(
+                held.close(access).is_err(),
+                "closing an invalidated evaluated mesh must fail"
+            );
             // The constructor must synchronize the active view layer before returning. These
             // calls therefore resolve the newly linked object immediately.
             instance.set_active(access)?;
@@ -178,7 +190,7 @@ mod tests {
                 BlError::ValueError("test requires an active view layer".to_owned())
             })?;
             let select = |object: &Object, state: bool| -> BlResult<()> {
-                let kwargs = pyo3::types::PyDict::new(py);
+                let kwargs = PyDict::new(py);
                 kwargs.set_item(intern!(py, "state"), state)?;
                 kwargs.set_item(intern!(py, "view_layer"), view_layer.bind(py))?;
                 object
@@ -378,7 +390,7 @@ mod tests {
             let access = session.access(py)?;
             let receiver =
                 Object::new_mesh_primitive_cube(access, 1.0, true, [0.0; 3], [0.0; 3], [1.0; 3])?;
-            let directory = tempdir()?;
+            let directory = tempfile::tempdir()?;
             let source = directory.path().join("deferred-context-source.blend");
             first.save(&source)?;
 
@@ -420,7 +432,9 @@ mod tests {
             a.link_child(access, &shared)?;
             b.link_child(access, &shared)?;
 
-            let view_layer = bpy::context::view_layer(py)?.expect("context view layer");
+            let view_layer = bpy::context::view_layer(py)?.ok_or_else(|| {
+                BlError::ValueError("test requires an active view layer".to_owned())
+            })?;
             // Re-walk from the view layer on every read: setting `.exclude` resyncs the tree, so a
             // freshly fetched wrapper is the robust way to read a specific instance's flag back.
             let read_exclude = |parent: &str| -> BlResult<bool> {
@@ -514,7 +528,7 @@ mod tests {
                     BlError::ValueError("test requires an active view layer".to_owned())
                 })?;
                 for selected in bpy::context_manifest::selected_objects(py)? {
-                    let kwargs = pyo3::types::PyDict::new(py);
+                    let kwargs = PyDict::new(py);
                     kwargs.set_item(intern!(py, "state"), false)?;
                     kwargs.set_item(intern!(py, "view_layer"), view_layer.bind(py))?;
                     selected
@@ -522,7 +536,7 @@ mod tests {
                         .call_method(intern!(py, "select_set"), (), Some(&kwargs))?;
                 }
                 for object in [&receiver, &other] {
-                    let kwargs = pyo3::types::PyDict::new(py);
+                    let kwargs = PyDict::new(py);
                     kwargs.set_item(intern!(py, "state"), true)?;
                     kwargs.set_item(intern!(py, "view_layer"), view_layer.bind(py))?;
                     object
@@ -575,12 +589,16 @@ mod tests {
                         .iter()
                         .map(|object| object.session_uid(py).map_err(BlError::from))
                         .collect::<BlResult<HashSet<_>>>()?;
-                    assert_eq!(selected_after, expected_selected);
+                    assert_eq!(
+                        selected_after, expected_selected,
+                        "normal mode exit must restore the saved selection"
+                    );
                     assert_eq!(
                         bpy::context_manifest::active_object(py)?
                             .ok_or_else(|| BlError::ValueError("no active object".to_owned()))?
                             .session_uid(py)?,
-                        expected_active
+                        expected_active,
+                        "normal mode exit must restore the saved active object"
                     );
                 }
 
@@ -605,7 +623,9 @@ mod tests {
             let props = Collection::new(access, "TypedProps")?;
             props.link_to_scene(access)?;
 
-            let view_layer = bpy::context::view_layer(py)?.expect("context view layer");
+            let view_layer = bpy::context::view_layer(py)?.ok_or_else(|| {
+                BlError::ValueError("test requires an active view layer".to_owned())
+            })?;
             let root = view_layer.layer_collection(py)?;
             let children = root.children(py)?;
             let n = children.len(py)?;

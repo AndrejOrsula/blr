@@ -1,3 +1,6 @@
+use std::iter::FusedIterator;
+use std::path::Path;
+
 use blr::types::objects::mesh_geometry::MeshCoordinateSpace;
 use blr::{BlError, MeshPolygonRange, MeshSnapshot};
 
@@ -21,7 +24,7 @@ fn snapshot(loop_vertices: Vec<u32>, polygon_loop_ranges: Vec<MeshPolygonRange>)
 
 fn assert_standard_iterator<'a, I>(iter: &I)
 where
-    I: ExactSizeIterator<Item = &'a [u32]> + DoubleEndedIterator + std::iter::FusedIterator,
+    I: ExactSizeIterator<Item = &'a [u32]> + DoubleEndedIterator + FusedIterator,
 {
     let _ = iter.len();
 }
@@ -43,10 +46,10 @@ fn polygon_indices_borrows_slices_in_order_and_exposes_standard_iterator_bounds(
 
     let first = polygons.next().expect("first polygon");
     assert_eq!(first, [4, 7]);
-    assert!(std::ptr::eq(
-        first.as_ptr(),
-        snapshot.loop_vertices[0..2].as_ptr()
-    ));
+    assert!(
+        std::ptr::eq(first.as_ptr(), snapshot.loop_vertices[0..2].as_ptr()),
+        "first polygon should borrow loop_vertices[0..2]"
+    );
     assert_eq!(polygons.next_back(), Some(&snapshot.loop_vertices[2..4]));
     assert_eq!(polygons.next(), Some(&snapshot.loop_vertices[2..2]));
     assert_eq!(polygons.len(), 0);
@@ -56,7 +59,7 @@ fn polygon_indices_borrows_slices_in_order_and_exposes_standard_iterator_bounds(
 
 #[test]
 fn polygon_indices_rejects_malformed_ranges_before_returning_iterator() {
-    for (loop_vertices, ranges) in [
+    for (case, (loop_vertices, ranges)) in [
         (vec![0, 1], vec![MeshPolygonRange { start: 1, len: 2 }]),
         (
             vec![0],
@@ -79,12 +82,20 @@ fn polygon_indices_rejects_malformed_ranges_before_returning_iterator() {
                 MeshPolygonRange { start: 1, len: 1 },
             ],
         ),
-    ] {
+    ]
+    .into_iter()
+    .enumerate()
+    {
         let snapshot = snapshot(loop_vertices, ranges);
-        assert!(matches!(
-            snapshot.polygon_indices(),
-            Err(BlError::ValueError(message)) if message.contains("polygon") && message.contains("range")
-        ));
+        let result = snapshot.polygon_indices();
+        assert!(
+            matches!(
+                &result,
+                Err(BlError::ValueError(message)) if message.contains("polygon") && message.contains("range")
+            ),
+            "malformed range case {case} should return a polygon range error: {:?}",
+            result.as_ref().err()
+        );
     }
 }
 
@@ -93,8 +104,7 @@ fn polygon_indices_rejects_malformed_ranges_before_returning_iterator() {
 /// read, which has no typed `Mesh` receiver.
 #[test]
 fn typed_mesh_vertex_reads_use_the_generated_accessor() {
-    let path =
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/types/objects/mesh_geometry.rs");
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/types/objects/mesh_geometry.rs");
     let source = std::fs::read_to_string(&path)
         .unwrap_or_else(|error| panic!("failed to read {}: {error}", path.display()));
     let dynamic: Vec<&str> = source

@@ -2,25 +2,23 @@
 
 mod common;
 
+use blr::BlError;
 use blr::domain::{OperatorOutcome, OperatorOutcomeError, OperatorStatus};
-use blr::{
-    BlError,
-    error::BlErrorKind,
-    export::{BlendExport, ObjExporter},
-    import::{BlendImport, ObjImporter},
-    runtime::OperatorExecutionError,
-};
+use blr::error::BlErrorKind;
+use blr::export::{BlendExport, ObjExporter};
+use blr::import::{BlendImport, ObjImporter};
+use blr::runtime::OperatorExecutionError;
 use common::RecordingOperatorExecutor;
-use pyo3::types::{PyAnyMethods, PyStringMethods};
-use std::{error::Error, fmt};
+use std::error::Error;
+use std::fmt::{Display, Formatter, Result as FmtResult};
 
 #[derive(Debug)]
 struct AdapterError {
     detail: &'static str,
 }
 
-impl fmt::Display for AdapterError {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+impl Display for AdapterError {
+    fn fmt(&self, formatter: &mut Formatter<'_>) -> FmtResult {
         formatter.write_str(self.detail)
     }
 }
@@ -29,9 +27,11 @@ impl Error for AdapterError {}
 
 /// An unclassified custom adapter failure carrying a private path in its diagnostic text.
 fn failing_executor() -> RecordingOperatorExecutor {
-    RecordingOperatorExecutor::failing(OperatorExecutionError::Adapter(Box::new(AdapterError {
-        detail: "custom adapter failed for /private/assets/secret.obj",
-    })))
+    RecordingOperatorExecutor::new_with_error(OperatorExecutionError::Adapter(Box::new(
+        AdapterError {
+            detail: "custom adapter failed for /private/assets/secret.obj",
+        },
+    )))
 }
 
 /// Asserts that the facade dispatched exactly one request to the adapter, so the error under
@@ -82,7 +82,7 @@ fn import_and_export_preserve_typed_rejected_returned_outcomes() {
     let import_path = dir.path().join("asset.obj");
     std::fs::write(&import_path, b"obj").expect("import fixture must be written");
 
-    let mut cancelled = RecordingOperatorExecutor::returning(
+    let mut cancelled = RecordingOperatorExecutor::new_with_outcome(
         OperatorOutcome::from_statuses(["CANCELLED"]).expect("cancelled is a known status"),
     );
     let error = ObjImporter::default()
@@ -98,7 +98,7 @@ fn import_and_export_preserve_typed_rejected_returned_outcomes() {
         "CANCELLED",
     );
 
-    let mut pending = RecordingOperatorExecutor::returning(
+    let mut pending = RecordingOperatorExecutor::new_with_outcome(
         OperatorOutcome::from_statuses(["RUNNING_MODAL"]).expect("running is a known status"),
     );
     let error = ObjExporter::default()
@@ -114,12 +114,12 @@ fn import_and_export_preserve_typed_rejected_returned_outcomes() {
         "RunningModal",
     );
 
-    let mut finished = RecordingOperatorExecutor::returning(OperatorOutcome::finished());
+    let mut finished = RecordingOperatorExecutor::new_with_outcome(OperatorOutcome::finished());
     ObjImporter::default()
         .import_with(&mut finished, &import_path)
         .expect("finished returned outcome must still succeed");
     assert_dispatched_once(&finished, "wm.obj_import");
-    let mut finished = RecordingOperatorExecutor::returning(OperatorOutcome::finished());
+    let mut finished = RecordingOperatorExecutor::new_with_outcome(OperatorOutcome::finished());
     ObjExporter::default()
         .export_with(&mut finished, dir.path().join("finished.obj"))
         .expect("finished returned outcome must still succeed");
@@ -140,15 +140,27 @@ fn facade_preserves_custom_adapter_diagnostic_text_but_flattens_its_type() {
     let BlError::DependencyError(message) = source.as_ref() else {
         panic!("custom adapter error currently maps to DependencyError: {source:?}");
     };
-    assert!(message.contains("custom adapter failed"));
-    assert!(message.contains("/private/assets/secret.obj"));
-    assert!(Error::source(source.as_ref()).is_none());
-    assert!(error.to_string().contains("/private/assets/secret.obj"));
+    assert!(
+        message.contains("custom adapter failed"),
+        "adapter Display text must survive dependency error mapping"
+    );
+    assert!(
+        message.contains("/private/assets/secret.obj"),
+        "adapter diagnostic path must remain verbatim"
+    );
+    assert!(
+        Error::source(source.as_ref()).is_none(),
+        "flattened adapter diagnostic must not retain a typed source"
+    );
+    assert!(
+        error.to_string().contains("/private/assets/secret.obj"),
+        "partial error must preserve the adapter diagnostic path"
+    );
 }
 
 #[test]
 fn facade_preserves_typed_operator_outcome() {
-    let mut executor = RecordingOperatorExecutor::failing(OperatorExecutionError::Outcome(
+    let mut executor = RecordingOperatorExecutor::new_with_error(OperatorExecutionError::Outcome(
         OperatorOutcomeError::Cancelled {
             statuses: vec![OperatorStatus::Cancelled],
         },
@@ -180,13 +192,14 @@ fn facade_preserves_typed_operator_outcome() {
     assert!(
         outcome_source
             .downcast_ref::<OperatorOutcomeError>()
-            .is_some()
+            .is_some(),
+        "typed operator outcome must remain in the standard source chain"
     );
 }
 
 #[test]
 fn custom_adapter_phase_is_explicit_and_unknown_stays_conservative() {
-    let mut executor = RecordingOperatorExecutor::failing(
+    let mut executor = RecordingOperatorExecutor::new_with_error(
         OperatorExecutionError::preflight_adapter(AdapterError {
             detail: "preflight rejected request",
         }),
@@ -200,7 +213,7 @@ fn custom_adapter_phase_is_explicit_and_unknown_stays_conservative() {
         "a preflight adapter failure must stay an unwrapped dependency error: {preflight:?}"
     );
 
-    let mut executor = RecordingOperatorExecutor::failing(
+    let mut executor = RecordingOperatorExecutor::new_with_error(
         OperatorExecutionError::dispatched_adapter(AdapterError {
             detail: "operator failed after dispatch",
         }),
@@ -235,7 +248,7 @@ fn custom_adapter_phase_is_explicit_and_unknown_stays_conservative() {
 
 #[test]
 fn typed_blerror_adapter_source_survives_partial_mutation_wrapper() {
-    let mut executor = RecordingOperatorExecutor::failing(OperatorExecutionError::Adapter(
+    let mut executor = RecordingOperatorExecutor::new_with_error(OperatorExecutionError::Adapter(
         Box::new(BlError::TypeError("typed adapter error".to_owned())),
     ));
     let error = ObjExporter::default()
@@ -387,6 +400,8 @@ fn bl_error_kind_covers_every_variant_and_blerror_remains_send_sync() {
 
 #[test]
 fn pyerr_conversion_keeps_operator_display_and_python_cause_behavior() {
+    use pyo3::types::{PyAnyMethods, PyStringMethods};
+
     pyo3::Python::initialize();
     let outcome = BlError::OperatorOutcome(OperatorOutcomeError::EmptyStatusSet);
     assert_eq!(
@@ -397,10 +412,19 @@ fn pyerr_conversion_keeps_operator_display_and_python_cause_behavior() {
     pyo3::Python::attach(|py| {
         let python_error_owner =
             BlError::PyError(pyo3::exceptions::PyValueError::new_err("python cause"));
-        assert!(python_error_owner.to_string().contains("python cause"));
-        assert!(Error::source(&python_error_owner).is_none());
+        assert!(
+            python_error_owner.to_string().contains("python cause"),
+            "wrapped Python error must preserve its display text"
+        );
+        assert!(
+            Error::source(&python_error_owner).is_none(),
+            "wrapped Python error intentionally has no Rust source"
+        );
 
-        assert!(converted.is_instance_of::<pyo3::exceptions::PyValueError>(py));
+        assert!(
+            converted.is_instance_of::<pyo3::exceptions::PyValueError>(py),
+            "empty operator outcome converts to Python ValueError"
+        );
         let converted_text = converted
             .value(py)
             .str()
@@ -413,7 +437,10 @@ fn pyerr_conversion_keeps_operator_display_and_python_cause_behavior() {
             "Blender operator returned an empty status set"
         );
     });
-    assert!(Error::source(&converted).is_none());
+    assert!(
+        Error::source(&converted).is_none(),
+        "converted Python exception intentionally has no Rust source"
+    );
 
     let paired = BlError::PrimaryAndValidation {
         primary: Box::new(BlError::ValueError("setter failed".to_owned())),
@@ -424,7 +451,10 @@ fn pyerr_conversion_keeps_operator_display_and_python_cause_behavior() {
     };
     let paired_python: pyo3::PyErr = paired.into();
     pyo3::Python::attach(|py| {
-        assert!(paired_python.is_instance_of::<pyo3::exceptions::PyRuntimeError>(py));
+        assert!(
+            paired_python.is_instance_of::<pyo3::exceptions::PyRuntimeError>(py),
+            "paired primary and validation errors convert to RuntimeError"
+        );
         let text = paired_python
             .value(py)
             .str()
@@ -432,7 +462,13 @@ fn pyerr_conversion_keeps_operator_display_and_python_cause_behavior() {
             .to_str()
             .expect("paired exception should be UTF-8")
             .to_owned();
-        assert!(text.contains("setter failed"));
-        assert!(text.contains("expected epoch 4, current epoch Some(5)"));
+        assert!(
+            text.contains("setter failed"),
+            "paired Python error must retain its primary failure"
+        );
+        assert!(
+            text.contains("expected epoch 4, current epoch Some(5)"),
+            "paired Python error must retain its validation failure"
+        );
     });
 }

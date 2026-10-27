@@ -74,6 +74,78 @@ def check_direct_activation_sites(root: Path) -> None:
             )
 
 
+def check_node_cache_contract(root: Path) -> None:
+    gui = Path(__file__).resolve().parent
+    configure = (gui / "configure-gui.sh").read_text(encoding="utf-8")
+    build = (gui / "build-gui.sh").read_text(encoding="utf-8")
+    if '-DCMAKE_CROSSCOMPILING_EMULATOR:FILEPATH="$node"' not in configure or (
+        '-DNODE_JS_EXECUTABLE:FILEPATH="$node"' not in configure
+    ):
+        raise AssertionError("GUI configure does not replace cached Node executables")
+    if 'PATH="$(dirname -- "$node"):$PATH" cmake --build' not in build:
+        raise AssertionError(
+            "GUI build does not pin Node for generated shebang recipes"
+        )
+    if "verify_node_executables(cache, emsdk)" not in (
+        gui / "verify-toolchain.py"
+    ).read_text(encoding="utf-8"):
+        raise AssertionError("GUI build does not validate both cached Node executables")
+    node_version = PINS["emscripten"]["node_version"]
+    sdk = root / "node sdk"
+    sdk.mkdir()
+    node = sdk / "node" / f"{node_version[1:]}_64bit/bin/node"
+    node.parent.mkdir(parents=True)
+    node.write_text("#!/bin/sh\nprintf '%s\\n' pinned-node\n", encoding="utf-8")
+    node.chmod(0o755)
+    expected = node.resolve()
+    cache = {
+        "CMAKE_CROSSCOMPILING_EMULATOR": str(expected),
+        "NODE_JS_EXECUTABLE": str(expected),
+    }
+    VERIFY["verify_node_executables"](cache, sdk)
+    for key in cache:
+        stale = dict(cache)
+        stale[key] = "/usr/bin/nodejs"
+        try:
+            VERIFY["verify_node_executables"](stale, sdk)
+        except SystemExit:
+            continue
+        raise AssertionError(f"GUI cache accepted stale {key}")
+    shebang_recipe = sdk / "datatoc.js"
+    shebang_recipe.write_text(
+        "#!/usr/bin/env node\nprocess.stdout.write('datatoc-pinned\\n');\n",
+        encoding="utf-8",
+    )
+    shebang_recipe.chmod(0o755)
+    cmake_bin = root / "cmake-bin"
+    cmake_bin.mkdir()
+    fake_cmake = cmake_bin / "cmake"
+    fake_cmake.write_text(
+        '#!/bin/sh\nexec "$BLR_FIXTURE_SHEBANG_RECIPE"\n', encoding="utf-8"
+    )
+    fake_cmake.chmod(0o755)
+    result = subprocess.run(
+        [
+            "bash",
+            "-c",
+            'PATH="$(dirname -- "$node"):$PATH" cmake --build "$build_dir" --target blender --parallel "$jobs"',
+        ],
+        env={
+            **os.environ,
+            "PATH": f"{cmake_bin}:{os.environ.get('PATH', '')}",
+            "BLR_FIXTURE_SHEBANG_RECIPE": str(shebang_recipe),
+            "node": str(node),
+            "build_dir": str(root / "build"),
+            "jobs": "1",
+        },
+        text=True,
+        capture_output=True,
+        check=True,
+    )
+    if result.stdout.strip() != "pinned-node":
+        raise AssertionError("generated shebang did not resolve the pinned PATH Node")
+
+
 def check_bridge_receipt_identity(root: Path) -> None:
     """The receipt's pinned toolchain subset and its observed SDK identity are both checked."""
     rust_root = root / "bridge-rust"
@@ -146,6 +218,7 @@ def main() -> None:
     with tempfile.TemporaryDirectory(prefix="blr-gui-toolchain-cache-") as temporary:
         root = Path(temporary)
         check_direct_activation_sites(root)
+        check_node_cache_contract(root)
         check_bridge_receipt_identity(root)
         sdk = root / "selected-sdk"
         sdk.mkdir()

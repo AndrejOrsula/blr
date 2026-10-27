@@ -38,6 +38,21 @@ The public facade has three deliberate tiers:
 
 Documentation map: this README owns application-facing runtime and API contracts. Consult the [`blr_sys` generation guide](crates/blr_sys/generated/README.md) and [schema tools guide](crates/blr_sys/tools/README.md) for generated bindings, [asset tooling](scripts/asset_tools/README.md) for GLB validation, and [quarantine procedures](scripts/quarantine/README.md) for unsupported live reproductions. The private [`web/`](web) consumer maintains the browser frontend, bounded scene protocol, standalone Blender bridge, pinned runtime recipes and artifact-only assembly. Its wire format is demo-local; it does not add a browser backend or wire contract to the native crates.
 
+Hand-layer module facades declare children and explicitly re-export their public items. Substantial
+implementation belongs in leaf modules named for the type or responsibility they own: BMesh scopes
+and ownership, operator execution, project lifecycle, render observation, object and node modifier
+extension traits, node-item collections, diagnostic path redaction and math conversions. These
+private boundaries preserve existing public paths; sibling implementation access uses the narrowest
+visibility needed. Node-item collection identity and its generation cache stay together so their
+invalidation rules remain one responsibility. The authored Blender version constant lives separately
+from generated bindings and remains available through the `blr_sys` root.
+Shared low-level Python operations belong to the crate-private `utils::python_helpers` module;
+the public `utils::python` module remains the script-execution facade.
+
+Substantial tests and optional probes live in separate, conditionally compiled modules. Probe
+facades preserve their existing paths and gates. Source-based session, tracing and probe contracts
+follow implementation files when code moves and inspect the leaves behind those facades.
+
 Crate-root reexports also include public dependency types used in signatures. For example,
 `blr::bpy_version` returns `blr::BlResult<blr::semver::Version>`.
 `blr::derive_builder::UninitializedFieldError` names the payload exposed by
@@ -280,7 +295,7 @@ Project import/export and observed GLB calls borrow reusable configurations:
 ```rust,no_run
 use blr::export::GltfExporter;
 use blr::import::{BlendImport, PlyImporter};
-use blr::{BlendProject, BlResult};
+use blr::{BlResult, BlendProject};
 use std::path::Path;
 
 fn transfer(project: &BlendProject, input: &Path, output: &Path) -> BlResult<()> {
@@ -344,9 +359,9 @@ Library append/link methods borrow string-like names directly. This accepts eith
 owned `String`s or string literals without building a second vector:
 
 ```rust,no_run
-use blr::BlendProject;
+use blr::{BlResult, BlendProject};
 
-fn append_assets(project: &BlendProject, names: &[&str]) -> blr::BlResult<()> {
+fn append_assets(project: &BlendProject, names: &[&str]) -> BlResult<()> {
     let objects = project.append_objects("assets.blend", names)?;
     let _materials = project.append_materials("assets.blend", &[String::from("Paint")])?;
     assert_eq!(objects.len(), names.len());
@@ -392,10 +407,13 @@ ordinary Rust, then instantiate it with an owner-checked session capability:
 
 ```rust,no_run
 use blr::domain::{MeshPrimitive, MeshRecipe, RecipeError, SceneRecipe};
-use blr::{BlenderSession, BlendProject};
+use blr::{BlendProject, BlenderSession};
 
 fn scene() -> Result<SceneRecipe, RecipeError> {
-    let cube = MeshPrimitive::Cube { size: 1.0, calc_uvs: true };
+    let cube = MeshPrimitive::Cube {
+        size: 1.0,
+        calc_uvs: true,
+    };
     let mut scene = SceneRecipe::new();
     scene
         .add(MeshRecipe::new("Base", cube).with_scale([2.0, 2.0, 0.2]))?
@@ -438,21 +456,33 @@ is not exposed because changing names or values could bypass the recipe's valida
 NURBS construction uses named options shared by the weighted and unweighted methods:
 
 ```rust,no_run
-use blr::{Curve, CurveExt, NurbsOptions, SessionAccess};
+use blr::{Curve, NurbsOptions, SessionAccess};
 
-fn add_path(curve: &Curve, access: SessionAccess<'_, '_>, points: &[[f64; 3]]) -> blr::BlResult<()> {
-    curve.add_nurbs_spline(access, points, NurbsOptions {
-        order: 3,
-        cyclic: false,
-        endpoint: true,
-    })?;
+fn add_path(
+    curve: &Curve,
+    access: SessionAccess<'_, '_>,
+    points: &[[f64; 3]],
+) -> blr::BlResult<()> {
+    use blr::CurveExt;
+
+    curve.add_nurbs_spline(
+        access,
+        points,
+        NurbsOptions {
+            order: 3,
+            cyclic: false,
+            endpoint: true,
+        },
+    )?;
     Ok(())
 }
 ```
 
 Migration: replace the final `order, cyclic, endpoint` arguments of `add_nurbs_spline` and
-`add_nurbs_spline_with_weights` with `NurbsOptions { order, cyclic, endpoint }`. The options have no
-`Default`; choose all three settings explicitly. Point slices remain borrowed, and weighted points
+`add_nurbs_spline_with_weights` with `NurbsOptions { order, cyclic, endpoint }`.
+`NurbsOptions::default()` matches a new Blender NURBS spline: order 4, non-cyclic, without endpoint
+clamping. Override selected settings with struct update syntax; Blender still clamps the order to
+the supplied point count. Point slices remain borrowed, and weighted points
 retain their fourth coordinate. Curve points, Bezier handles, NURBS weights and bone head/tail/roll
 values must be finite and within `[-f32::MAX, f32::MAX]` before spline allocation or Edit Mode.
 
@@ -487,6 +517,11 @@ BMesh topology invalidation releases its obsolete
 vertex-wrapper cache while generation checks continue to reject old tokens before Python access.
 `BMesh::add_vert` rejects nonfinite and Blender-float-overflow coordinates before insertion,
 preserving existing tokens and snapshots on rejection.
+Fluid setup checks session access first, then validates numeric spec values before inspecting or
+mutating modifiers. Float values must remain finite when narrowed to Blender's `f32` representation;
+integer values must fit `i32`. Representation failures return `BlError::ValueError` without a
+mutation or cleanup attempt. Blender still owns property-specific semantic limits. These checks
+do not change the fluid live-test quarantine or the existing rollback and partial-mutation rules.
 `BMesh::to_mesh` resolves the method before write dispatch: lookup failures preserve evaluated-mesh
 reservations, while attempted writes invalidate them on success or failure. A failed call returns
 `PartialMutation` with zero confirmed steps and the original error; it does not promise rollback.
@@ -514,9 +549,11 @@ contract and does not provide this material-specific readback or restoration gua
 Materials can also borrow an image that the application already created or loaded:
 
 ```rust,no_run
-use blr::{BlResult, Image, ImageExt, Material, MaterialExt, SessionAccess};
+use blr::{BlResult, Image, Material, SessionAccess};
 
 fn textured_material(access: SessionAccess<'_, '_>, image: &Image) -> BlResult<Material> {
+    use blr::{ImageExt, MaterialExt};
+
     let material = Material::new(access, "Textured")?;
     material.set_base_color_image(access, image)?;
     image.pack_into_blend(access)?;
@@ -783,6 +820,10 @@ claims it exactly once after validating the current `bpy.data`. Path, encoding, 
 failures proved before operator dispatch preserve the ready document. A dispatched load failure or
 ambiguous callback boundary leaves the document invalidated, which the same explicit attachment
 path can recover.
+Fallible project completion and explicit load-failure handling preserve both the primary failure
+and a cache-cleanup failure as `BlError::PrimaryAndCleanup`. Cleanup failure also invalidates the
+runtime. Callbacks and destructors have no error return channel; their cleanup still invalidates
+uncertain runtime state.
 During a safe facade load, exactly one matching `load_pre`/`load_post` callback pair may certify
 the new project document. Nested callback sequences or extra callbacks make that operation
 ambiguous; if the outer operator returns, the facade returns an error rather than claiming the
@@ -812,6 +853,11 @@ user closures, and cleanup. A retained `SessionAccess` therefore cannot continue
 after uncertain cleanup terminally invalidates the runtime. `SessionAccess` is a runtime capability,
 not a document handle; epoch-bound operations must also check their expected document epoch. Calling
 `raw_python()` explicitly selects the raw tier and bypasses these safe operation checks.
+
+When safe code encounters a poisoned runtime or ownership-cache lock, it terminally invalidates
+safe access. The terminal marker is published without taking another lock or calling Python, before
+releasing the poisoned guard.
+Poisoned contents are never used to authorize a new operation or cleanup; a new process is required.
 
 Activation cannot certify a load already started by an embedding application: the handlers cannot
 retroactively observe its `load_pre`. Blender 5.2 exposes no reliable preflight query for that
@@ -884,8 +930,8 @@ Callers may write `use blr::pyo3;` (or `blr::pyo3::prelude::*`) instead of decla
 ```rust,no_run
 use blr::export::GltfExporter;
 use blr::prelude::*;
-use blr::types::Object;
 use blr::raw::blr_sys::bpy::types::Light_type;
+use blr::types::Object;
 
 fn main() -> BlResult<()> {
     let session = BlenderSession::initialize()?;
@@ -896,7 +942,10 @@ fn main() -> BlResult<()> {
         // Safe hand-layer operations require the owner-checked session capability.
         let cube = Object::new_mesh_primitive(
             access,
-            MeshPrimitive::Cube { size: 1.0, calc_uvs: true },
+            MeshPrimitive::Cube {
+                size: 1.0,
+                calc_uvs: true,
+            },
             PrimitivePlacement::default(),
         )?;
         let _light = Object::new_light(access, Light_type::Point, [0.0, 0.0, 5.0], [0.0; 3])?;
@@ -1075,7 +1124,7 @@ inputs and output. Normal host tests alone do not prove generated freshness.
 
 ## Status
 
-This project is in early development: the API is not yet stable. The reduced generated surface and hand layer are validated against live Blender 5.2.2 `bpy`: source-built Blender 5.2.2 with its bundled CPython 3.13.13, and the official 5.2.2 wheel on CPython 3.13.17 and Debian 12, each pass 247 isolated live cases on Linux/amd64, with `physics_fluid` quarantined.
+This project is in early development: the API is not yet stable. At the previously qualified revision, the reduced generated surface and hand layer passed 253 isolated live cases on Linux/amd64 against source-built Blender 5.2.2 with bundled CPython 3.13.13 and the official Blender 5.2.2 wheel on CPython 3.13.17 and Debian 12; `physics_fluid` was quarantined. The current integration candidate has not passed its full gates.
 
 The hand layer currently covers project lifecycle; import/export; `.blend` library linking and appending; dynamic context/app/utils access; BMesh editing; objects, meshes, curves/text, materials, images, scenes and collections; mesh-attribute discovery, typed reads and bulk writes; owned original/evaluated geometry snapshots; camera calibration and Cycles CPU observations; rotation-aware keyframing and observed GLB conversion; armatures, pose bones, shape keys and vertex groups; modifiers, constraints and physics settings; and typed geometry/shader/compositor/texture node graphs including bake, closure, simulation and repeat-zone helpers.
 

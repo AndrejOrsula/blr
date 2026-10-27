@@ -2,8 +2,9 @@
 //!
 //! A modifier obtained from [`ObjectExt::add_modifier`](super::object::ObjectExt::add_modifier)
 //! wraps the concrete subtype instance at runtime, so a checked downcast to the matching subtype
-//! succeeds and unlocks its generated setters (e.g. `m.as_subsurf(py)?.set_levels(py, 3)?`; the
-//! subtype method traits are in the prelude). Downcasting to the WRONG subtype fails with an
+//! succeeds and unlocks its generated setters (e.g. `m.as_subsurf(access)?.set_levels(py, 3)?`;
+//! the downcast uses checked [`SessionAccess`], while generated setters take `PyO3`'s Python token;
+//! the subtype method traits are in the prelude). Downcasting to the WRONG subtype fails with an
 //! error (checked isinstance), never a panic.
 use crate::result::Result;
 use crate::runtime::SessionAccess;

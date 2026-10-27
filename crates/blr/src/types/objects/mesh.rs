@@ -4,20 +4,20 @@
 //! workflow ergonomics survive here. `from_pydata` is a non-RNA Python convenience method (absent
 //! from `MeshMethods`), so it is reached via `getattr` + call. `from_data` explicitly clears the
 //! receiver's old geometry first because Blender's `from_pydata` appends to existing collections.
+use crate::bpy;
+use crate::error::BlError;
+use crate::result::Result;
 use crate::runtime::SessionAccess;
-use crate::{
-    bpy,
-    error::BlError,
-    result::Result,
-    types::objects::object::ObjectExt,
-    utils::{pyx::rna_pointer, transaction},
-};
+use crate::types::objects::object::ObjectExt;
+use crate::utils::{python_helpers, transaction};
 use blr_sys::bpy::types::{
     BlendDataMethods, IDMethods, Mesh, Object, Object_mode, Object_type, ObjectMethods,
     ViewLayerMethods,
 };
 use blr_sys::{PyObjectBase, PyTypeMarker};
-use pyo3::{intern, prelude::*, types::PyDict};
+use pyo3::intern;
+use pyo3::prelude::{Bound, PyAny, Python};
+use pyo3::types::{PyAnyMethods, PyDict, PyDictMethods};
 use std::collections::HashSet;
 
 /// Rejects mesh input facts that are completely knowable before entering Blender.
@@ -429,12 +429,12 @@ impl MeshExt for Mesh {
     fn parent_objects(&self, access: SessionAccess<'_, '_>) -> Result<Vec<Object>> {
         let py = access.checked_python()?;
         let self_bound = self.bind(py);
-        let requested_pointer = rna_pointer(self_bound)?;
+        let requested_pointer = python_helpers::rna_pointer(self_bound)?;
         let mut parents = Vec::new();
         for object in bpy::data(py)?.objects(py)?.iter(py)? {
             if matches!(object.r#type(py)?, Object_type::Mesh) {
                 let data = object.bind(py).getattr(intern!(py, "data"))?;
-                if rna_pointer(&data)? == requested_pointer {
+                if python_helpers::rna_pointer(&data)? == requested_pointer {
                     parents.push(object);
                 }
             }
@@ -448,17 +448,16 @@ impl MeshExt for Mesh {
         let Some(view_layer) = bpy::context::view_layer(py)? else {
             return Ok(None);
         };
-        // Index visibility once, then preserve bpy.data.objects ordering when selecting among
-        // shared-mesh users. This is linear in the two collections instead of their product.
+        // Index visibility once, then preserve bpy.data.objects order among shared-mesh users.
         let visible_pointers: HashSet<usize> = view_layer
             .objects(py)?
             .iter(py)?
             .into_iter()
-            .map(|visible| rna_pointer(visible.bind(py).as_any()))
+            .map(|visible| python_helpers::rna_pointer(visible.bind(py).as_any()))
             .collect::<Result<_>>()?;
         let parent_pointers = parents
             .iter()
-            .map(|parent| rna_pointer(parent.bind(py).as_any()))
+            .map(|parent| python_helpers::rna_pointer(parent.bind(py).as_any()))
             .collect::<Result<Vec<_>>>()?;
         Ok(
             first_visible_parent_index(&parent_pointers, &visible_pointers)
@@ -503,20 +502,13 @@ mod tests {
 
     #[test]
     fn first_visible_parent_keeps_parent_order_and_stops_at_the_first_hit() {
-        // Pure helper test: `find_parent_object` builds the visibility set once and then probes
-        // it once per parent, in `bpy.data.objects` order, until the first visible parent.
         let size = 4096_usize;
         let visible: HashSet<_> = (size..size * 2).collect();
         let mut parents: Vec<_> = (0..size).collect();
         parents.push(size + 17);
         parents.push(size + 3);
-
         let (found, parent_probes) = first_visible_parent_index(&parents, &visible);
-        assert_eq!(
-            found,
-            Some(size),
-            "the first visible parent in order, not the lowest pointer"
-        );
+        assert_eq!(found, Some(size));
         assert_eq!(parent_probes, size + 1);
         assert_eq!(
             first_visible_parent_index(&parents[..size], &visible),

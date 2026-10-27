@@ -5,6 +5,7 @@ mod iteration_tests {
     use blr::domain::{MeshRecipe, SceneRecipe};
     use std::iter::FusedIterator;
 
+    #[must_use]
     fn cube(name: impl Into<String>) -> MeshRecipe {
         MeshRecipe::new(
             name,
@@ -18,6 +19,7 @@ mod iteration_tests {
     fn assert_standard_iterator<I: DoubleEndedIterator + ExactSizeIterator + FusedIterator>(_: &I) {
     }
 
+    #[must_use]
     fn names<'a>(recipes: impl IntoIterator<Item = &'a MeshRecipe>) -> Vec<&'a str> {
         recipes
             .into_iter()
@@ -32,9 +34,9 @@ mod iteration_tests {
     #[test]
     fn borrowed_iteration_preserves_order_and_slice_identity() {
         let mut scene = SceneRecipe::new();
-        scene.add(cube("first")).unwrap();
-        scene.add(cube("middle")).unwrap();
-        scene.add(cube("last")).unwrap();
+        scene.add(cube("first")).expect("first recipe is valid");
+        scene.add(cube("middle")).expect("middle recipe is valid");
+        scene.add(cube("last")).expect("last recipe is valid");
 
         assert_eq!(names(&scene), ["first", "middle", "last"]);
 
@@ -42,15 +44,15 @@ mod iteration_tests {
         let mut iter = scene.iter();
         assert_standard_iterator(&iter);
         assert!(std::ptr::eq(
-            iter.next().unwrap(),
+            iter.next().expect("first and middle recipes remain"),
             std::ptr::from_ref(&recipes[0])
         ));
         assert!(std::ptr::eq(
-            iter.next_back().unwrap(),
+            iter.next_back().expect("last recipe remains"),
             std::ptr::from_ref(&recipes[2])
         ));
         assert!(std::ptr::eq(
-            iter.next().unwrap(),
+            iter.next().expect("middle recipe remains"),
             std::ptr::from_ref(&recipes[1])
         ));
         assert_eq!(iter.len(), 0);
@@ -63,15 +65,22 @@ mod iteration_tests {
         let first_name = String::from("owned-first");
         let first_buffer = first_name.as_ptr();
         let mut scene = SceneRecipe::new();
-        scene.add(cube(first_name)).unwrap();
-        scene.add(cube("owned-last")).unwrap();
+        scene
+            .add(cube(first_name))
+            .expect("first owned recipe is valid");
+        scene
+            .add(cube("owned-last"))
+            .expect("last owned recipe is valid");
 
         let mut iter = into_owned_iter(scene);
         assert_standard_iterator(&iter);
-        let first = iter.next().unwrap();
+        let first = iter.next().expect("first owned recipe remains");
         assert_eq!(first.name, "owned-first");
         assert_eq!(first.name.as_ptr(), first_buffer);
-        assert_eq!(iter.next_back().unwrap().name, "owned-last");
+        assert_eq!(
+            iter.next_back().expect("last owned recipe remains").name,
+            "owned-last"
+        );
         assert_eq!(iter.len(), 0);
         assert!(iter.next().is_none());
     }
@@ -81,6 +90,7 @@ mod iteration_tests {
 mod authoring_tests {
     use blr::domain::{MeshPrimitive, MeshRecipe, PrimitivePlacement, RecipeError, SceneRecipe};
 
+    #[must_use]
     fn cube(name: impl Into<String>) -> MeshRecipe {
         MeshRecipe::new(
             name,
@@ -91,6 +101,7 @@ mod authoring_tests {
         )
     }
 
+    #[must_use]
     fn names(scene: &SceneRecipe) -> Vec<&str> {
         scene.iter().map(|recipe| recipe.name.as_str()).collect()
     }
@@ -123,13 +134,13 @@ mod authoring_tests {
         let mut scene = SceneRecipe::new();
         scene
             .add(cube("base"))
-            .unwrap()
+            .expect("base recipe is valid")
             .try_extend((0..3).map(|level| {
                 cube(format!("level {level}")).with_location([0.0, 0.0, f64::from(level)])
             }))
-            .unwrap()
+            .expect("level recipes are valid")
             .add(cube("top"))
-            .unwrap();
+            .expect("top recipe is valid");
         assert_eq!(
             names(&scene),
             ["base", "level 0", "level 1", "level 2", "top"]
@@ -139,14 +150,18 @@ mod authoring_tests {
             cube("level 1").with_location([0.0, 0.0, 1.0])
         );
 
-        scene.try_extend(std::iter::empty()).unwrap();
+        scene
+            .try_extend(std::iter::empty())
+            .expect("empty batch is valid");
         assert_eq!(scene.len(), 5);
     }
 
     #[test]
     fn try_extend_is_all_or_nothing() {
         let mut scene = SceneRecipe::new();
-        scene.add(cube("existing")).unwrap();
+        scene
+            .add(cube("existing"))
+            .expect("existing recipe is valid");
         let before = scene.clone();
 
         let duplicate_within_batch = [cube("a"), cube("b"), cube("a")];
@@ -173,7 +188,9 @@ mod authoring_tests {
         assert_eq!(scene, before);
 
         // A rejected batch leaves its names free for a later valid insertion.
-        scene.try_extend([cube("a"), cube("d")]).unwrap();
+        scene
+            .try_extend([cube("a"), cube("d")])
+            .expect("rejected names remain available");
         assert_eq!(names(&scene), ["existing", "a", "d"]);
     }
 
@@ -195,12 +212,15 @@ mod authoring_tests {
 
 #[cfg(test)]
 mod tests {
-    use blr::{
-        domain::{MeshRecipe, SceneRecipe},
-        prelude::*,
+    use blr::domain::{MeshRecipe, SceneRecipe};
+    use blr::prelude::{
+        BlError, BlResult, BlendProject, BlenderSession, MeshPrimitive, PrimitivePlacement,
+        PyObjectBase, TorusRadii,
     };
-    use pyo3::{intern, prelude::*};
+    use pyo3::intern;
+    use pyo3::prelude::*;
 
+    #[must_use]
     fn scene_recipe() -> SceneRecipe {
         let mut recipe = SceneRecipe::new();
         recipe
@@ -411,7 +431,10 @@ mod tests {
                         .extract::<i64>()
                 })
                 .collect::<PyResult<Vec<_>>>()?;
-            assert!(first_uids.iter().all(|uid| !second_uids.contains(uid)));
+            assert!(
+                first_uids.iter().all(|uid| !second_uids.contains(uid)),
+                "fresh instantiation reused session UIDs: first={first_uids:?}, second={second_uids:?}"
+            );
             assert_eq!(second.len(), 4);
             Ok(())
         })

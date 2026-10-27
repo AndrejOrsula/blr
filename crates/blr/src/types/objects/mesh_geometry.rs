@@ -17,54 +17,56 @@
 //! use blr::prelude::*;
 //! use blr::Object;
 //!
-//! let session = BlenderSession::initialize().unwrap();
-//! let _blend = BlendProject::empty(&session).unwrap();
-//! session
-//!     .with_python(|access| {
-//!         let py = access.raw_python();
-//!         let cube = Object::new_mesh_primitive_cube(
-//!             access,
-//!             1.0,
-//!             true,
-//!             [0.0; 3],
-//!             [0.0; 3],
-//!             [1.0; 3],
-//!         )?;
-//!         // This is an explicit dynamic `bpy` operation, so it uses the raw Python token.
-//!         let depsgraph = blr::bpy::evaluated_depsgraph_get(py)?;
-//!         let mut evaluated = cube.evaluated_mesh(access, &depsgraph)?;
-//!         let positions = evaluated.positions(access)?;
-//!         let _normals = evaluated.normals(access)?;
-//!         let _tris = evaluated.triangles(access)?;
-//!         let _faces = evaluated.polygon_indices(access)?;
-//!         evaluated.close(access)?;
-//!         println!("{} vertices", positions.len());
-//!         Ok(())
-//!     })
-//!     .unwrap();
+//! fn main() -> blr::BlResult<()> {
+//!     let session = BlenderSession::initialize()?;
+//!     let _blend = BlendProject::empty(&session)?;
+//!     session
+//!         .with_python(|access| {
+//!             let py = access.raw_python();
+//!             let cube = Object::new_mesh_primitive_cube(
+//!                 access,
+//!                 1.0,
+//!                 true,
+//!                 [0.0; 3],
+//!                 [0.0; 3],
+//!                 [1.0; 3],
+//!             )?;
+//!             // This is an explicit dynamic `bpy` operation, so it uses the raw Python token.
+//!             let depsgraph = blr::bpy::evaluated_depsgraph_get(py)?;
+//!             let mut evaluated = cube.evaluated_mesh(access, &depsgraph)?;
+//!             let positions = evaluated.positions(access)?;
+//!             let _normals = evaluated.normals(access)?;
+//!             let _tris = evaluated.triangles(access)?;
+//!             let _faces = evaluated.polygon_indices(access)?;
+//!             evaluated.close(access)?;
+//!             println!("{} vertices", positions.len());
+//!             Ok(())
+//!         })?;
+//!     Ok(())
+//! }
 //! ```
 use blr_sys::PyObjectBase;
 use blr_sys::bpy::types::{Mesh, MeshMethods, Object, ObjectMethods};
 use pyo3::intern;
-use pyo3::prelude::*;
-use std::{
-    collections::HashMap,
-    marker::PhantomData,
-    panic::{AssertUnwindSafe, catch_unwind},
-    rc::Rc,
-    sync::{
-        Mutex, OnceLock,
-        atomic::{AtomicU64, Ordering},
-    },
-    thread::{self, ThreadId},
-};
+use pyo3::prelude::{Bound, PyAny, PyErr, Python};
+use pyo3::types::PyAnyMethods;
+use std::collections::HashMap;
+use std::collections::HashSet;
+use std::marker::PhantomData;
+use std::panic::AssertUnwindSafe;
+use std::rc::Rc;
+use std::sync::Mutex;
+use std::sync::OnceLock;
+use std::sync::atomic::AtomicU64;
+use std::sync::atomic::Ordering;
+use std::thread;
+use std::thread::ThreadId;
 
+use super::mesh_attributes::{MeshAttributeExt, MeshAttributeSnapshot};
 use crate::error::BlError;
 use crate::result::Result;
 use crate::runtime::SessionAccess;
-use crate::utils::pyx::foreach_get_f32;
-
-use super::mesh_attributes::{MeshAttributeExt, MeshAttributeSnapshot};
+use crate::utils::transaction::DispatchOutcome;
 
 fn log_evaluated_mesh_drop_cleanup_failure(_error: &PyErr) {
     tracing::warn!(
@@ -113,7 +115,7 @@ pub struct MeshSnapshotOptions {
 
 impl MeshSnapshotOptions {
     pub(crate) fn validate(&self) -> Result<()> {
-        let mut seen = std::collections::HashSet::new();
+        let mut seen = HashSet::new();
         seen.try_reserve(self.attributes.len()).map_err(|_| {
             BlError::ValueError(format!(
                 "unable to allocate validation set for {} requested attribute(s)",
@@ -230,10 +232,26 @@ fn evaluated_mesh_slots() -> &'static Mutex<HashMap<EvaluatedMeshSlotKey, Evalua
 }
 
 fn lock_evaluated_mesh_slots()
--> std::sync::MutexGuard<'static, HashMap<EvaluatedMeshSlotKey, EvaluatedMeshSlotState>> {
-    evaluated_mesh_slots()
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
+-> Result<std::sync::MutexGuard<'static, HashMap<EvaluatedMeshSlotKey, EvaluatedMeshSlotState>>> {
+    match evaluated_mesh_slots().lock() {
+        Ok(slots) => Ok(slots),
+        Err(poisoned) => {
+            crate::runtime::mark_runtime_poisoned();
+            drop(poisoned);
+            Err(BlError::DependencyError(
+                "evaluated mesh reservation state is poisoned; runtime is terminal".to_owned(),
+            ))
+        }
+    }
+}
+
+/// Checks registry liveness without changing any evaluated-mesh reservation.
+pub(crate) fn ensure_evaluated_mesh_registry_healthy() -> Result<()> {
+    if EVALUATED_MESH_SLOTS.get().is_none() {
+        return Ok(());
+    }
+    drop(lock_evaluated_mesh_slots()?);
+    Ok(())
 }
 
 /// Reservation for one evaluated object's Blender temporary slot.
@@ -258,7 +276,7 @@ impl EvaluatedMeshReservation {
             owner_session_uid,
             evaluated_object,
         };
-        let mut slots = lock_evaluated_mesh_slots();
+        let mut slots = lock_evaluated_mesh_slots()?;
         if let Some(state) = slots.get(&key) {
             let message = match state {
                 EvaluatedMeshSlotState::Reserved(_) => {
@@ -294,25 +312,31 @@ impl EvaluatedMeshReservation {
         })
     }
 
-    pub(crate) fn is_active(&self) -> bool {
-        let slots = lock_evaluated_mesh_slots();
-        matches!(
+    pub(crate) fn is_active(&self) -> Result<bool> {
+        let slots = lock_evaluated_mesh_slots()?;
+        Ok(matches!(
             slots.get(&self.key),
             Some(EvaluatedMeshSlotState::Reserved(token)) if *token == self.token
-        )
+        ))
     }
 
-    fn finish(&mut self, cleanup_uncertain: bool) {
+    fn finish(&mut self, poison: bool) -> Result<()> {
         if self.completed {
-            return;
+            return Ok(());
         }
-        let mut slots = lock_evaluated_mesh_slots();
+        let mut slots = match lock_evaluated_mesh_slots() {
+            Ok(slots) => slots,
+            Err(error) => {
+                self.completed = true;
+                return Err(error);
+            }
+        };
         let owned = matches!(
             slots.get(&self.key),
             Some(EvaluatedMeshSlotState::Reserved(token)) if *token == self.token
         );
         if owned {
-            if cleanup_uncertain {
+            if poison {
                 slots.insert(
                     self.key,
                     EvaluatedMeshSlotState::PoisonedAfterCleanupFailure,
@@ -322,14 +346,15 @@ impl EvaluatedMeshReservation {
             }
         }
         self.completed = true;
+        Ok(())
     }
 
-    fn release(mut self) {
-        self.finish(false);
+    fn release(mut self) -> Result<()> {
+        self.finish(false)
     }
 
-    fn poison_after_cleanup_failure(mut self) {
-        self.finish(true);
+    fn poison(mut self) -> Result<()> {
+        self.finish(true)
     }
 }
 
@@ -337,18 +362,26 @@ impl Drop for EvaluatedMeshReservation {
     fn drop(&mut self) {
         // An interrupted clear is unsafe to retry: Blender may have released the temporary before
         // reporting its error. Keep the key unavailable until document lifecycle invalidation.
-        self.finish(true);
+        let _ = self.finish(true);
     }
 }
 
 /// Clears all evaluated-mesh slot reservations before Blender replaces its current document.
-pub(crate) fn clear_document_cache() {
+pub(crate) fn clear_document_cache() -> Result<()> {
     if let Some(slots) = EVALUATED_MESH_SLOTS.get() {
-        slots
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .clear();
+        let mut slots = match slots.lock() {
+            Ok(slots) => slots,
+            Err(poisoned) => {
+                crate::runtime::mark_runtime_poisoned();
+                drop(poisoned);
+                return Err(BlError::DependencyError(
+                    "evaluated mesh reservation state is poisoned; runtime is terminal".to_owned(),
+                ));
+            }
+        };
+        slots.clear();
     }
+    Ok(())
 }
 
 /// Seeds live and uncertain slots and returns their post-transition assertions.
@@ -357,22 +390,23 @@ pub(crate) fn clear_document_cache() {
 pub(crate) fn document_cache_probe_for_test() -> impl FnOnce() {
     let old = EvaluatedMeshReservation::reserve(1, 34, 34).expect("live slot");
     drop(EvaluatedMeshReservation::reserve(1, 35, 35).expect("uncertain slot"));
-    assert!(old.is_active());
+    assert!(old.is_active().expect("reservation registry healthy"));
     assert!(matches!(EvaluatedMeshReservation::reserve(1, 35, 35),
         Err(BlError::ValueError(message)) if message.contains("uncertain")));
     move || {
-        assert!(!old.is_active());
+        assert!(!old.is_active().expect("reservation registry healthy"));
         // Reuse the exact old key to distinguish clearing from mere epoch separation.
         let fresh = EvaluatedMeshReservation::reserve(1, 34, 34).expect("cleared live slot");
         drop(old);
         assert!(
-            fresh.is_active(),
+            fresh.is_active().expect("reservation registry healthy"),
             "old token must not poison its replacement"
         );
-        fresh.release();
+        fresh.release().expect("reservation remains healthy");
         EvaluatedMeshReservation::reserve(1, 35, 35)
             .expect("cleared uncertain slot")
-            .release();
+            .release()
+            .expect("reservation remains healthy");
     }
 }
 
@@ -387,43 +421,68 @@ pub(crate) fn document_cache_probe_for_test() -> impl FnOnce() {
 /// unrelated cache state; once `from_data` starts its `clear/from_pydata` replacement dispatch,
 /// success and every later failure poison every outstanding reservation before post-dispatch
 /// readback.
-fn invalidate_all_evaluated_mesh_slots() {
+pub(crate) fn invalidate_all_evaluated_mesh_slots() -> Result<()> {
     if let Some(slots) = EVALUATED_MESH_SLOTS.get() {
-        let mut slots = slots
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut slots = match slots.lock() {
+            Ok(slots) => slots,
+            Err(poisoned) => {
+                crate::runtime::mark_runtime_poisoned();
+                drop(poisoned);
+                return Err(BlError::DependencyError(
+                    "evaluated mesh reservation state is poisoned; runtime is terminal".to_owned(),
+                ));
+            }
+        };
         for state in slots.values_mut() {
             if matches!(state, EvaluatedMeshSlotState::Reserved(_)) {
                 *state = EvaluatedMeshSlotState::PoisonedByGraphChange;
             }
         }
     }
+    Ok(())
 }
 
-/// Runs one call that can run Python or change Blender's dependency graph, fenced by evaluated-mesh
-/// invalidation on both sides.
-///
-/// Every outstanding reservation is poisoned before the call, so a handler or callback it runs
-/// synchronously (a custom node's `init`/`free`, a property `update=` callback, a frame-change or
-/// depsgraph handler) never observes a reservation the call is about to make stale, and again after
-/// it, so a reservation such a callback created is poisoned too. The second poisoning happens on
-/// success and on error alike, because Blender may apply a change and still report a failure; the
-/// result is returned unchanged for the caller to handle, including any readback, only after
-/// stale evaluated temporaries can no longer be used. No cache lock is held across the call.
-///
-/// This is the only invalidation entry point outside this module: the
-/// `mutation_fencing_contract` test rejects direct after-only or before-only invalidation.
-pub(crate) fn fenced<T>(dispatch: impl FnOnce() -> T) -> T {
-    /// Poisons again when `dispatch` unwinds, so a panic cannot skip the trailing fence.
-    struct TrailingFence;
-    impl Drop for TrailingFence {
-        fn drop(&mut self) {
-            invalidate_all_evaluated_mesh_slots();
+/// Invalidates reservations after a dispatch and pairs that failure with the dispatch error.
+pub(crate) fn invalidate_after_dispatch<T>(result: Result<T>) -> Result<T> {
+    crate::utils::python_helpers::finish_with_cleanup(result, invalidate_all_evaluated_mesh_slots())
+}
+
+struct TrailingFence(bool);
+
+impl Drop for TrailingFence {
+    fn drop(&mut self) {
+        if self.0 {
+            let _ = invalidate_all_evaluated_mesh_slots();
         }
     }
-    invalidate_all_evaluated_mesh_slots();
-    let _trailing = TrailingFence;
-    dispatch()
+}
+
+/// Runs a Python dispatch with evaluated-mesh invalidation before and after it.
+///
+/// The leading fence prevents handlers from observing reservations made stale by the dispatch;
+/// the trailing fence poisons reservations created by handlers during it. The trailing fence also
+/// runs during unwinding. Invalidation failures are returned, paired with a dispatch error when
+/// both fail, before callers perform post-dispatch readback.
+pub(crate) fn fenced_outcome<T, E>(
+    dispatch: impl FnOnce() -> std::result::Result<T, E>,
+) -> DispatchOutcome<T>
+where
+    BlError: From<E>,
+{
+    if let Err(error) = invalidate_all_evaluated_mesh_slots() {
+        return DispatchOutcome::Blocked(error);
+    }
+    let mut trailing_fence = TrailingFence(true);
+    let result = dispatch().map_err(BlError::from);
+    trailing_fence.0 = false;
+    DispatchOutcome::Attempted(invalidate_after_dispatch(result))
+}
+
+pub(crate) fn fenced<T, E>(dispatch: impl FnOnce() -> std::result::Result<T, E>) -> Result<T>
+where
+    BlError: From<E>,
+{
+    fenced_outcome(dispatch).into_result()
 }
 
 /// An owned evaluated mesh temporary.
@@ -536,7 +595,10 @@ impl EvaluatedMesh {
     /// Returns [`BlError::WrongOwner`] for a live handle used from another thread or with another
     /// owner's access, and [`BlError::StaleDocument`] when the document changed; the stale
     /// temporary is then abandoned. A Python error from `to_mesh_clear` is propagated and is
-    /// terminal.
+    /// terminal. A poisoned reservation registry returns [`BlError::DependencyError`] and
+    /// terminally invalidates safe runtime access. If poison is detected before Python cleanup
+    /// begins, cleanup is skipped; if detected while finalizing an attempted clear, the clear
+    /// remains terminal and is never retried.
     pub fn close(&mut self, access: SessionAccess<'_, '_>) -> Result<()> {
         if self.cleanup_attempted {
             return Ok(());
@@ -554,7 +616,7 @@ impl EvaluatedMesh {
             evaluated_object,
             mesh,
             reservation,
-        }) = self.take_cleanup_parts()
+        }) = self.take_cleanup_parts()?
         else {
             return Ok(());
         };
@@ -564,28 +626,23 @@ impl EvaluatedMesh {
             .to_mesh_clear(py)
             .map(|_| ())
             .map_err(Into::into);
-        match result {
-            Ok(()) => {
-                if let Some(reservation) = reservation {
-                    reservation.release();
-                }
+        let reservation_result = reservation.map_or(Ok(()), |reservation| {
+            if result.is_ok() {
+                reservation.release()
+            } else {
+                reservation.poison()
             }
-            Err(_) => {
-                if let Some(reservation) = reservation {
-                    reservation.poison_after_cleanup_failure();
-                }
-            }
-        }
+        });
         drop(mesh);
-        result
+        crate::utils::python_helpers::finish_with_cleanup(result, reservation_result)
     }
 
     /// Consumes cleanup handles and reservation exactly once, preserving the returned mesh until
     /// the clear call finishes. An absent evaluated object still consumes and drops any cached
     /// mesh handle and releases its reservation.
-    fn take_cleanup_parts(&mut self) -> Option<CleanupParts> {
+    fn take_cleanup_parts(&mut self) -> Result<Option<CleanupParts>> {
         if self.cleanup_attempted {
-            return None;
+            return Ok(None);
         }
         self.cleanup_attempted = true;
         let mesh = self.mesh.take();
@@ -593,15 +650,15 @@ impl EvaluatedMesh {
         let Some(evaluated_object) = self.evaluated_object.take() else {
             drop(mesh);
             if let Some(reservation) = reservation {
-                reservation.release();
+                reservation.release()?;
             }
-            return None;
+            return Ok(None);
         };
-        Some(CleanupParts {
+        Ok(Some(CleanupParts {
             evaluated_object,
             mesh,
             reservation,
-        })
+        }))
     }
 
     /// Abandons cleanup without entering Python, poisoning the slot for the current document.
@@ -611,7 +668,7 @@ impl EvaluatedMesh {
         }
         self.cleanup_attempted = true;
         if let Some(reservation) = self.reservation.take() {
-            reservation.poison_after_cleanup_failure();
+            let _ = reservation.poison();
         }
     }
 
@@ -636,7 +693,7 @@ impl EvaluatedMesh {
                 actual_epoch: Some(actual_epoch),
             });
         }
-        if !reservation.is_active() {
+        if !reservation.is_active()? {
             return Err(BlError::ValueError(
                 "evaluated mesh owner was invalidated; cleanup is unavailable".to_owned(),
             ));
@@ -691,7 +748,7 @@ impl Drop for EvaluatedMesh {
     fn drop(&mut self) {
         // Include owner checks, cleanup, and diagnostics in one unwind boundary: even a panicking
         // tracing subscriber must not turn resource teardown into a destructor panic.
-        let _ = catch_unwind(AssertUnwindSafe(|| {
+        let _ = std::panic::catch_unwind(AssertUnwindSafe(|| {
             let current = thread::current().id();
             if current != self.owner_thread {
                 self.abandon_cleanup();
@@ -732,7 +789,7 @@ impl Drop for EvaluatedMesh {
                 evaluated_object,
                 mesh,
                 reservation,
-            }) = self.take_cleanup_parts()
+            }) = self.take_cleanup_parts().ok().flatten()
             else {
                 return;
             };
@@ -740,7 +797,7 @@ impl Drop for EvaluatedMesh {
             match Python::try_attach(|py| evaluated_object.to_mesh_clear(py).map(|_| ())) {
                 Some(Ok(())) => {
                     if let Some(reservation) = reservation {
-                        reservation.release();
+                        let _ = reservation.release();
                     }
                     tracing::debug!(
                         resource = "evaluated_mesh",
@@ -750,13 +807,13 @@ impl Drop for EvaluatedMesh {
                 }
                 Some(Err(error)) => {
                     if let Some(reservation) = reservation {
-                        reservation.poison_after_cleanup_failure();
+                        let _ = reservation.poison();
                     }
                     log_evaluated_mesh_drop_cleanup_failure(&error);
                 }
                 None => {
                     if let Some(reservation) = reservation {
-                        reservation.poison_after_cleanup_failure();
+                        let _ = reservation.poison();
                     }
                     tracing::warn!(
                         resource = "evaluated_mesh",
@@ -779,9 +836,9 @@ fn foreach_get_i32<'py>(
 ) -> Result<Vec<i32>> {
     // Byte-buffer plumbing, for the reason documented on `new_zeroed_i32_array`: a Python list of
     // `len` integers costs one object per element on the way in and one on the way out.
-    let buf = crate::utils::pyx::new_zeroed_i32_array(py, len)?;
+    let buf = crate::utils::python_helpers::new_zeroed_i32_array(py, len)?;
     collection.call_method1(intern!(py, "foreach_get"), (attr, &buf))?;
-    crate::utils::pyx::array_to_i32_vec(&buf)
+    crate::utils::python_helpers::array_to_i32_vec(&buf)
 }
 
 fn checked_flat_len(rows: usize, components: usize, what: &str) -> Result<usize> {
@@ -844,7 +901,7 @@ fn read_vec3(
     what: &str,
 ) -> Result<Vec<[f32; 3]>> {
     let expected = checked_flat_len(rows, 3, what)?;
-    let flat = foreach_get_f32(collection, py, Some(attr), expected)?;
+    let flat = crate::utils::python_helpers::foreach_get_f32(collection, py, Some(attr), expected)?;
     ensure_exact_buffer_len(flat.len(), expected, what)?;
     let mut values = reserve_snapshot(rows, what)?;
     values.extend_from_slice(flat.as_chunks::<3>().0);
@@ -928,12 +985,13 @@ fn read_polygon_indices(
 #[doc(hidden)]
 pub mod perf_probe {
     use super::{
-        BlError, Mesh, Result, SessionAccess, checked_polygon_index, ensure_exact_buffer_len,
-        foreach_get_i32, mesh_polygon_indices,
+        BlError, Mesh, MeshMethods, Result, SessionAccess, checked_polygon_index,
+        ensure_exact_buffer_len, foreach_get_i32, mesh_polygon_indices,
     };
     use blr_sys::PyObjectBase;
     use pyo3::intern;
-    use pyo3::prelude::*;
+    use pyo3::prelude::{Bound, PyAny, Python};
+    use pyo3::types::PyAnyMethods;
 
     /// The production per-polygon reader, reached through its real entry point.
     pub fn production_polygon_indices(
@@ -1975,7 +2033,41 @@ impl MeshGeometryExt for EvaluatedMesh {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use pyo3::types::PyDictMethods;
     use std::ffi::CString;
+    use std::panic::catch_unwind;
+
+    fn install_fake_bpy(py: Python<'_>) {
+        let code = CString::new(concat!(
+            "import sys, types\n",
+            "fake_bpy = types.ModuleType('bpy')\n",
+            "fake_bpy.__path__ = []\n",
+            "fake_bpy.app = types.SimpleNamespace()\n",
+            "fake_bpy.app.version = (5, 2, 2)\n",
+            "fake_bpy.app.handlers = types.SimpleNamespace()\n",
+            "fake_bpy.app.handlers.load_pre = []\n",
+            "fake_bpy.app.handlers.load_post = []\n",
+            "fake_bpy.app.handlers.load_post_fail = []\n",
+            "def persistent(callback):\n",
+            "    callback._bpy_persistent = None\n",
+            "    return callback\n",
+            "fake_bpy.app.handlers.persistent = persistent\n",
+            "class FakeObject:\n",
+            "    def __init__(self): self.clear_calls = 0\n",
+            "    def as_pointer(self): return id(self)\n",
+            "    def to_mesh_clear(self): self.clear_calls += 1\n",
+            "fake_types = types.ModuleType('bpy.types')\n",
+            "fake_types.Object = FakeObject\n",
+            "fake_types.Mesh = type('FakeMesh', (), {})\n",
+            "fake_bpy.types = fake_types\n",
+            "fake_bpy.data = types.SimpleNamespace()\n",
+            "sys.modules['bpy'] = fake_bpy\n",
+            "sys.modules['bpy.types'] = fake_types\n",
+        ))
+        .expect("fake bpy source has no interior NUL");
+        py.run(code.as_c_str(), None, None)
+            .expect("fake bpy module must install");
+    }
 
     #[test]
     fn evaluated_mesh_cleanup_trace_omits_python_error_path() {
@@ -2050,14 +2142,22 @@ mod tests {
 
     #[test]
     fn geometry_lengths_are_checked_before_bulk_reads() {
-        assert_eq!(checked_flat_len(4, 3, "position").unwrap(), 12);
+        assert_eq!(
+            checked_flat_len(4, 3, "position")
+                .expect("small position buffer length must fit usize"),
+            12
+        );
         assert!(checked_flat_len(usize::MAX, 3, "position").is_err());
     }
 
     #[test]
     fn triangle_indices_reject_negative_values() {
         assert!(checked_triangle_index(-1, 0, 0, 8).is_err());
-        assert_eq!(checked_triangle_index(7, 0, 0, 8).unwrap(), 7);
+        assert_eq!(
+            checked_triangle_index(7, 0, 0, 8)
+                .expect("in-range triangle vertex index must be accepted"),
+            7
+        );
     }
 
     #[test]
@@ -2126,12 +2226,15 @@ mod tests {
         let second = EvaluatedMeshReservation::reserve(epoch, 0x5e0a, usize::MAX - 0x5e09_0003 - 1)
             .expect("second reservation");
 
-        invalidate_all_evaluated_mesh_slots();
+        invalidate_all_evaluated_mesh_slots().expect("slot registry is healthy");
         assert!(
-            !first.is_active(),
+            !first.is_active().expect("reservation registry healthy"),
             "graph mutation must poison the first slot"
         );
-        assert!(!second.is_active(), "graph mutation must poison every slot");
+        assert!(
+            !second.is_active().expect("reservation registry healthy"),
+            "graph mutation must poison every slot"
+        );
         drop(first);
         drop(second);
     }
@@ -2147,7 +2250,9 @@ mod tests {
             .expect_err("failed dispatch must remain an error");
         assert!(matches!(error, BlError::ValueError(message) if message == "dispatch failed"));
         assert!(
-            !reservation.is_active(),
+            !reservation
+                .is_active()
+                .expect("reservation registry healthy"),
             "a failed dispatch can still have resynchronized Blender's graph"
         );
         drop(reservation);
@@ -2160,17 +2265,14 @@ mod tests {
         let held = EvaluatedMeshReservation::reserve(epoch, 0x5e0c, usize::MAX - 0x5e09_0005)
             .expect("held reservation");
         let created = fenced(|| {
-            assert!(
-                !held.is_active(),
-                "a callback inside the call must see the held reservation already stale"
-            );
-            EvaluatedMeshReservation::reserve(epoch, 0x5e0d, usize::MAX - 0x5e09_0006)
-                .expect("reservation created by a callback")
-        });
-        assert!(
-            !created.is_active(),
-            "a reservation created during the call must be poisoned after it"
-        );
+            assert!(!held.is_active().expect("registry is healthy"));
+            Ok::<_, BlError>(
+                EvaluatedMeshReservation::reserve(epoch, 0x5e0d, usize::MAX - 0x5e09_0006)
+                    .expect("reservation created by callback"),
+            )
+        })
+        .expect("dispatch and both fences succeed");
+        assert!(!created.is_active().expect("registry is healthy"));
         drop((held, created));
     }
 
@@ -2180,22 +2282,17 @@ mod tests {
         let epoch = 0x5e09_0000_0000_0007;
         let created = std::cell::RefCell::new(None);
         let unwound = catch_unwind(AssertUnwindSafe(|| {
-            fenced(|| {
+            let _: Result<()> = fenced(|| -> Result<()> {
                 *created.borrow_mut() = Some(
                     EvaluatedMeshReservation::reserve(epoch, 0x5e0e, usize::MAX - 0x5e09_0007)
-                        .expect("reservation created before the panic"),
+                        .expect("reservation created before panic"),
                 );
                 panic!("dispatch unwound");
-            })
+            });
         }));
         assert!(unwound.is_err());
-        let created = created
-            .into_inner()
-            .expect("the call created a reservation");
-        assert!(
-            !created.is_active(),
-            "an unwinding call must not skip the trailing fence"
-        );
+        let created = created.into_inner().expect("call created a reservation");
+        assert!(!created.is_active().expect("registry is healthy"));
     }
 
     #[test]
@@ -2204,41 +2301,367 @@ mod tests {
         let epoch = 0x5e09_0000_0000_0008;
         let graph_change = EvaluatedMeshReservation::reserve(epoch, 0x5e0f, usize::MAX - 8)
             .expect("graph-change reservation");
-        invalidate_all_evaluated_mesh_slots();
+        invalidate_all_evaluated_mesh_slots().expect("registry is healthy");
         let cleanup_failure = EvaluatedMeshReservation::reserve(epoch, 0x5e10, usize::MAX - 9)
             .expect("cleanup-failure reservation");
         drop(cleanup_failure);
-
         assert!(matches!(
             EvaluatedMeshReservation::reserve(epoch, 0x5e0f, usize::MAX - 8),
-            Err(BlError::ValueError(message))
-                if message == "evaluated mesh reservation was invalidated by a dependency-graph change"
+            Err(BlError::ValueError(message)) if message == "evaluated mesh reservation was invalidated by a dependency-graph change"
         ));
         assert!(matches!(
             EvaluatedMeshReservation::reserve(epoch, 0x5e10, usize::MAX - 9),
-            Err(BlError::ValueError(message))
-                if message == "evaluated mesh temporary slot is uncertain after cleanup failure"
+            Err(BlError::ValueError(message)) if message == "evaluated mesh temporary slot is uncertain after cleanup failure"
         ));
         drop(graph_change);
     }
 
     #[test]
-    fn poisoned_reservation_lock_is_recovered() {
-        let poisoned = catch_unwind(|| {
-            let _guard = evaluated_mesh_slots()
-                .lock()
-                .expect("reservation lock is healthy");
-            panic!("poison the reservation lock");
-        });
-        assert!(poisoned.is_err());
+    fn registry_health_probe_preserves_existing_reservations() {
+        let _python = crate::utils::test_tracing::python_test_lock();
+        let key = (0x5e09_0000_0000_0009, 0x5e0c, usize::MAX - 0x5e09_0009);
+        let reservation =
+            EvaluatedMeshReservation::reserve(key.0, key.1, key.2).expect("reservation");
+        ensure_evaluated_mesh_registry_healthy().expect("registry is healthy");
+        assert!(reservation.is_active().expect("registry is healthy"));
+        assert!(matches!(
+            EvaluatedMeshReservation::reserve(key.0, key.1, key.2),
+            Err(BlError::ValueError(message)) if message.contains("outstanding")
+        ));
+        reservation.release().expect("reservation remains healthy");
+    }
 
-        let reservation = EvaluatedMeshReservation::reserve(
-            0x5e09_0000_0000_0002,
-            0x5e09,
-            usize::MAX - 0x5e09_0002,
-        )
-        .expect("poisoned reservation lock must recover");
-        reservation.release();
+    #[test]
+    fn poisoned_reservation_lock_fails_closed_before_dispatch() {
+        const CHILD: &str = "BLR_POISONED_MESH_BEFORE_CHILD";
+        if std::env::var_os(CHILD).is_none() {
+            crate::utils::test_child::run_exact_child(
+                "types::objects::mesh_geometry::tests::poisoned_reservation_lock_fails_closed_before_dispatch",
+                CHILD,
+                "1",
+            );
+            return;
+        }
+
+        Python::initialize();
+        Python::attach(|py| -> Result<()> {
+            install_fake_bpy(py);
+            let session = crate::runtime::BlenderSession::from_attached(py)?;
+            let access = session.access(py)?;
+            assert!(access.checked_python().is_ok());
+            let reservation = EvaluatedMeshReservation::reserve(7, 8, 9)?;
+
+            thread::scope(|scope| {
+                let worker = scope.spawn(|| {
+                    let _guard = evaluated_mesh_slots()
+                        .lock()
+                        .expect("reservation lock is healthy");
+                    panic!("poison the reservation lock");
+                });
+                assert!(worker.join().is_err());
+            });
+            assert!(matches!(
+                ensure_evaluated_mesh_registry_healthy(),
+                Err(BlError::DependencyError(_))
+            ));
+            assert!(matches!(
+                reservation.release(),
+                Err(BlError::DependencyError(_))
+            ));
+
+            let mut dispatched = false;
+            let outcome = fenced_outcome(|| {
+                dispatched = true;
+                Ok::<_, BlError>(())
+            });
+            let DispatchOutcome::Blocked(error) = outcome else {
+                panic!("poisoned slot registry must reject before dispatch");
+            };
+            assert!(!dispatched, "poisoned state must prevent dispatch");
+            assert!(matches!(error, BlError::DependencyError(_)));
+
+            let mut transaction_dispatched = false;
+            let transaction_error = crate::utils::transaction::run(
+                "blocked fenced transaction",
+                |runner| {
+                    runner.non_restorable_dispatch(|| {
+                        fenced_outcome(|| {
+                            transaction_dispatched = true;
+                            Ok::<_, BlError>(())
+                        })
+                    })
+                },
+            )
+            .expect_err("a poisoned leading fence must stop the transaction");
+            assert!(!transaction_dispatched, "transaction must not dispatch");
+            assert!(
+                matches!(transaction_error, BlError::DependencyError(_)),
+                "a blocked first mutation must remain an ordinary terminal error: {transaction_error:?}"
+            );
+            assert!(matches!(
+                access.checked_python(),
+                Err(BlError::DependencyError(_))
+            ));
+            assert!(matches!(
+                EvaluatedMeshReservation::reserve(7, 8, 9),
+                Err(BlError::DependencyError(_))
+            ));
+            Ok(())
+        })
+        .expect("poisoned mesh lock must terminalize the runtime");
+    }
+
+    #[test]
+    fn trailing_fence_failure_after_dispatch_remains_attempted_and_partial() {
+        const CHILD: &str = "BLR_POISONED_MESH_AFTER_CHILD";
+        if std::env::var_os(CHILD).is_none() {
+            crate::utils::test_child::run_exact_child(
+                "types::objects::mesh_geometry::tests::trailing_fence_failure_after_dispatch_remains_attempted_and_partial",
+                CHILD,
+                "1",
+            );
+            return;
+        }
+
+        let mut dispatched = false;
+        let error = crate::utils::transaction::run("trailing fence", |runner| {
+            runner.non_restorable_dispatch(|| {
+                fenced_outcome(|| {
+                    dispatched = true;
+                    let worker = thread::spawn(|| {
+                        let _guard = evaluated_mesh_slots()
+                            .lock()
+                            .expect("reservation lock is healthy before the callback");
+                        panic!("poison reservation lock before the trailing fence");
+                    });
+                    assert!(worker.join().is_err());
+                    Ok::<_, BlError>(())
+                })
+            })
+        })
+        .expect_err("a failed trailing fence after dispatch must be partial");
+        assert!(
+            dispatched,
+            "the callback ran before the trailing fence failed"
+        );
+        assert!(matches!(
+            error,
+            BlError::PartialMutation {
+                operation: "trailing fence",
+                source,
+                ..
+            } if matches!(*source, BlError::DependencyError(_))
+        ));
+    }
+
+    #[test]
+    fn close_preserves_first_poison_error_and_skips_python_cleanup() {
+        const CHILD: &str = "BLR_POISONED_MESH_CLOSE_CHILD";
+        if std::env::var_os(CHILD).is_none() {
+            crate::utils::test_child::run_exact_child(
+                "types::objects::mesh_geometry::tests::close_preserves_first_poison_error_and_skips_python_cleanup",
+                CHILD,
+                "1",
+            );
+            return;
+        }
+
+        Python::initialize();
+        Python::attach(|py| -> Result<()> {
+            install_fake_bpy(py);
+            let session = crate::runtime::BlenderSession::from_attached(py)?;
+            let access = session.access(py)?;
+            let fake_types = py.import("bpy")?.getattr("types")?;
+            let fake_object = fake_types.getattr("Object")?.call0()?;
+            let evaluated_object = Object::from_py_any(fake_object.clone())?;
+            let pointer = fake_object.call_method0("as_pointer")?.extract::<usize>()?;
+            let mesh = Mesh::from_py_any(fake_types.getattr("Mesh")?.call0()?)?;
+            let reservation = EvaluatedMeshReservation::reserve(
+                crate::runtime::current_document_epoch()?,
+                0x5e0d,
+                pointer,
+            )?;
+            let mut evaluated =
+                EvaluatedMesh::from_parts(access, evaluated_object, mesh, reservation);
+
+            thread::scope(|scope| {
+                let worker = scope.spawn(|| {
+                    let _guard = evaluated_mesh_slots()
+                        .lock()
+                        .expect("reservation lock is healthy before poisoning");
+                    panic!("poison the reservation lock before first close");
+                });
+                assert!(worker.join().is_err());
+            });
+
+            assert!(matches!(
+                evaluated.close(access),
+                Err(BlError::DependencyError(message))
+                    if message.contains("evaluated mesh reservation state is poisoned")
+            ));
+            assert!(evaluated.cleanup_attempted);
+            assert!(matches!(
+                access.checked_python(),
+                Err(BlError::DependencyError(_))
+            ));
+            assert_eq!(
+                fake_object.getattr("clear_calls")?.extract::<usize>()?,
+                0,
+                "poison detected before cleanup must skip Python"
+            );
+
+            evaluated.close(access)?;
+            drop(evaluated);
+            assert_eq!(
+                fake_object.getattr("clear_calls")?.extract::<usize>()?,
+                0,
+                "repeated close and Drop must not retry cleanup"
+            );
+            Ok(())
+        })
+        .expect("poisoned close child must retain DependencyError and skip cleanup");
+    }
+
+    #[test]
+    fn poisoned_reservation_lock_pairs_dispatch_error_after_dispatch() {
+        const CHILD: &str = "BLR_POISONED_MESH_AFTER_CHILD";
+        if std::env::var_os(CHILD).is_none() {
+            crate::utils::test_child::run_exact_child(
+                "types::objects::mesh_geometry::tests::poisoned_reservation_lock_pairs_dispatch_error_after_dispatch",
+                CHILD,
+                "1",
+            );
+            return;
+        }
+
+        Python::initialize();
+        Python::attach(|py| -> Result<()> {
+            install_fake_bpy(py);
+            let session = crate::runtime::BlenderSession::from_attached(py)?;
+            let access = session.access(py)?;
+
+            thread::scope(|scope| {
+                let worker = scope.spawn(|| {
+                    let _guard = evaluated_mesh_slots()
+                        .lock()
+                        .expect("reservation lock is healthy before poisoning");
+                    panic!("poison the reservation lock");
+                });
+                assert!(worker.join().is_err());
+            });
+
+            let success = invalidate_after_dispatch::<()>(Ok::<(), BlError>(()))
+                .expect_err("successful mutation with poisoned invalidation is uncertain");
+            assert!(matches!(success, BlError::DependencyError(_)));
+            assert!(matches!(
+                access.checked_python(),
+                Err(BlError::DependencyError(_))
+            ));
+
+            let error = invalidate_after_dispatch::<()>(Err(BlError::ValueError(
+                "dispatch failed".to_owned(),
+            )))
+            .expect_err("dispatch error and poisoned invalidation must both be reported");
+            assert!(matches!(
+                error,
+                BlError::PrimaryAndCleanup { primary, cleanup }
+                    if matches!(primary.as_ref(), BlError::ValueError(message) if message == "dispatch failed")
+                        && matches!(cleanup.as_ref(), BlError::DependencyError(_))
+            ));
+            Ok(())
+        })
+        .expect("poisoned mesh lock must terminalize the runtime");
+    }
+
+    #[test]
+    fn poisoned_mesh_slot_stops_transaction_rollback_and_preserves_errors() {
+        const CHILD: &str = "BLR_POISONED_MESH_ROLLBACK_CHILD";
+        if std::env::var_os(CHILD).is_none() {
+            crate::utils::test_child::run_exact_child(
+                "types::objects::mesh_geometry::tests::poisoned_mesh_slot_stops_transaction_rollback_and_preserves_errors",
+                CHILD,
+                "1",
+            );
+            return;
+        }
+
+        Python::initialize();
+        Python::attach(|py| -> Result<()> {
+            install_fake_bpy(py);
+            let session = crate::runtime::BlenderSession::from_attached(py)?;
+            let access = session.access(py)?;
+            assert!(access.checked_python().is_ok());
+
+            let inverse_calls = std::cell::Cell::new(0);
+            let mut dispatched = false;
+            let result = crate::utils::transaction::run("poisoned mesh rollback", |runner| {
+                runner.step(|| Ok(()))?;
+                let inverse_calls = &inverse_calls;
+                runner.register_rollback(move || {
+                    inverse_calls.set(inverse_calls.get() + 1);
+                    Ok(())
+                });
+
+                thread::scope(|scope| {
+                    let worker = scope.spawn(|| {
+                        let _guard = evaluated_mesh_slots()
+                            .lock()
+                            .expect("reservation lock is healthy before poisoning");
+                        panic!("poison the reservation lock");
+                    });
+                    assert!(worker.join().is_err());
+                });
+                assert!(matches!(
+                    ensure_evaluated_mesh_registry_healthy(),
+                    Err(BlError::DependencyError(_))
+                ));
+                assert!(matches!(
+                    access.checked_python(),
+                    Err(BlError::DependencyError(_))
+                ));
+
+                let before_dispatch = fenced_outcome(|| {
+                    dispatched = true;
+                    Ok::<_, BlError>(())
+                });
+                assert!(matches!(
+                    before_dispatch,
+                    DispatchOutcome::Blocked(BlError::DependencyError(_))
+                ));
+                invalidate_after_dispatch::<()>(Err(BlError::ValueError(
+                    "dispatch failed".to_owned(),
+                )))
+            });
+
+            assert_eq!(inverse_calls.get(), 0);
+            assert!(!dispatched, "poison must block later dispatch");
+            assert!(matches!(
+                access.checked_python(),
+                Err(BlError::DependencyError(_))
+            ));
+            let Err(BlError::PrimaryAndCleanup { primary, cleanup }) = result else {
+                panic!("rollback skip must retain primary and cleanup: {result:?}");
+            };
+            let BlError::PartialMutation {
+                operation,
+                completed_steps,
+                source,
+            } = *primary
+            else {
+                panic!("skipped inverse must report partial mutation");
+            };
+            assert_eq!(operation, "poisoned mesh rollback");
+            assert_eq!(completed_steps, 1);
+            assert!(matches!(
+                *source,
+                BlError::PrimaryAndCleanup { primary, cleanup }
+                    if matches!(primary.as_ref(), BlError::ValueError(message) if message == "dispatch failed")
+                        && matches!(cleanup.as_ref(), BlError::DependencyError(_))
+            ));
+            assert!(cleanup.to_string().contains("rollback skipped 1 remaining action"));
+            Ok(())
+        })
+        .expect("poisoned mesh rollback must retain terminal and partial state");
     }
 }
 
@@ -2329,7 +2752,10 @@ mod snapshot_tests {
             .expect("finite nonsingular affine transform");
         assert_eq!(snapshot.positions[0], [10.0, -4.0, 7.0]);
         assert_eq!(snapshot.positions[1], [12.0, -4.0, 7.0]);
-        let normal = snapshot.vertex_normals.as_ref().unwrap()[0];
+        let normal = snapshot
+            .vertex_normals
+            .as_ref()
+            .expect("triangle snapshot includes vertex normals")[0];
         let norm = 13.0_f32.sqrt();
         assert!((normal[0] - 3.0 / norm).abs() < 1.0e-6);
         assert!((normal[1] - 2.0 / norm).abs() < 1.0e-6);
@@ -2356,7 +2782,10 @@ mod snapshot_tests {
         assert!(snapshot.mirrored);
         assert_eq!(snapshot.positions[1], [-2.0, 0.0, 0.0]);
         assert_eq!(
-            snapshot.vertex_normals.as_ref().unwrap()[0],
+            snapshot
+                .vertex_normals
+                .as_ref()
+                .expect("triangle snapshot includes vertex normals")[0],
             [-1.0, 0.0, 0.0]
         );
         assert_eq!(snapshot.triangles, [[0, 1, 2]]);
@@ -2435,7 +2864,7 @@ mod snapshot_tests {
             extreme
                 .vertex_normals
                 .as_ref()
-                .unwrap()
+                .expect("extreme transform preserves vertex normals")
                 .iter()
                 .flatten()
                 .all(|value| value.is_finite())
@@ -2446,10 +2875,12 @@ mod snapshot_tests {
 #[cfg(test)]
 #[cfg(blr_perf_probe)]
 mod perf_byte_tests {
-    use super::{BlError, Mesh, perf_probe::bulk_polygon_indices_bytes};
+    use super::perf_probe::bulk_polygon_indices_bytes;
+    use super::{BlError, Mesh};
     use crate::runtime::BlenderSession;
     use blr_sys::PyObjectBase;
-    use pyo3::{prelude::*, types::PyDict};
+    use pyo3::prelude::{PyResult, Python};
+    use pyo3::types::{PyAnyMethods, PyDict};
     use std::ffi::CString;
 
     fn install_fake_bpy(py: Python<'_>) {

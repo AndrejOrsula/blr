@@ -1,15 +1,11 @@
 //! Bounded, project-owned object inspection and checked local-transform edits.
 
-use blr_sys::bpy::types::{
-    BlendDataMethods, IDMethods, Object, Object_rotation_mode, Object_type, ObjectMethods,
-    SceneMethods,
-};
-use pyo3::prelude::*;
+use blr_sys::bpy::types::{Object, Object_rotation_mode, Object_type, ObjectMethods};
+use pyo3::{PyResult, Python};
 
-use crate::{
-    bpy, error::BlError, result::Result, runtime::SessionAccess,
-    types::objects::mesh_geometry::fenced,
-};
+use crate::types::objects::mesh_geometry;
+use crate::{bpy, error::BlError, result::Result, runtime::SessionAccess};
+use std::collections::HashSet;
 
 use super::BlendProject;
 
@@ -93,6 +89,7 @@ pub struct ObjectInventory {
 }
 
 /// Result of checking a name against an owned inventory.
+#[must_use]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum ObjectNameSelection<'inventory> {
     /// No matching name exists and the inventory is complete.
@@ -136,7 +133,6 @@ impl ObjectInventory {
     ///
     /// Two observed matches prove ambiguity even in a truncated inventory. Zero or one observed
     /// matches in a truncated inventory remain [`ObjectNameSelection::Incomplete`].
-    #[must_use]
     pub fn select_unique_name(&self, name: &str) -> ObjectNameSelection<'_> {
         let mut matches = self.objects.iter().filter(|object| object.name == name);
         let Some(first) = matches.next() else {
@@ -417,6 +413,9 @@ fn inventory(
     scope: ObjectInventoryScope,
     limit: usize,
 ) -> Result<ObjectInventory> {
+    use blr_sys::bpy::types::{BlendDataMethods, IDMethods, SceneMethods};
+    use pyo3::types::PyAnyMethods;
+
     let py = access.checked_python()?;
     let (objects, scene_session_uid) = match scope {
         ObjectInventoryScope::CurrentScene => {
@@ -430,7 +429,7 @@ fn inventory(
     };
 
     let mut snapshots = Vec::with_capacity(limit);
-    let mut identities = std::collections::HashSet::with_capacity(limit.saturating_add(1));
+    let mut identities = HashSet::with_capacity(limit.saturating_add(1));
     let mut complete = true;
     for item in objects.bind(py).try_iter()? {
         let object: Object = item?.extract()?;
@@ -469,6 +468,8 @@ fn snapshot_with_uid(
     selector: ObjectSelector,
     uid: i64,
 ) -> Result<ObjectSnapshot> {
+    use blr_sys::bpy::types::IDMethods;
+
     let current_uid = object.session_uid(py)?;
     if current_uid != uid {
         return Err(BlError::ValueError(
@@ -488,6 +489,9 @@ fn reacquire_object(
     epoch: u64,
     selector: ObjectSelector,
 ) -> Result<Option<Object>> {
+    use blr_sys::bpy::types::{BlendDataMethods, IDMethods, SceneMethods};
+    use pyo3::types::PyAnyMethods;
+
     if selector.epoch != epoch {
         return Err(BlError::StaleDocument {
             expected_epoch: selector.epoch,
@@ -718,8 +722,28 @@ fn dispatch_setter(
     completed: usize,
     setter: impl FnOnce() -> PyResult<()>,
 ) -> Result<usize> {
-    let dispatched = fenced(setter).map_err(BlError::from);
-    classify_setter_result(completed, dispatched, project.ensure_current())
+    let dispatched = mesh_geometry::fenced_outcome(setter);
+    let epoch_check = project.ensure_current();
+    match dispatched {
+        crate::utils::transaction::DispatchOutcome::Attempted(dispatched) => {
+            classify_setter_result(completed, dispatched, epoch_check)
+        }
+        crate::utils::transaction::DispatchOutcome::Blocked(error) => match epoch_check {
+            Ok(()) if completed == 0 => Err(error),
+            Ok(()) => Err(partial_mutation(completed, error)),
+            Err(validation) if completed == 0 => Err(BlError::PrimaryAndValidation {
+                primary: Box::new(error),
+                validation: Box::new(validation),
+            }),
+            Err(validation) => Err(partial_mutation(
+                completed,
+                BlError::PrimaryAndValidation {
+                    primary: Box::new(error),
+                    validation: Box::new(validation),
+                },
+            )),
+        },
+    }
 }
 
 fn classify_setter_result(

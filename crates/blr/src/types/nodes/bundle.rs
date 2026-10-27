@@ -18,26 +18,28 @@
 //! # Example
 //!
 //! ```no_run
-//! use blr::prelude::*;
-//! use blr::{GeometryNodeTree, NodeCombineBundle, SocketItemType, StructureType};
+//! use blr::{
+//!     BlendProject, BlenderSession, GeometryNodeTree, NodeCombineBundle, NodeCombineBundleExt,
+//!     NodeTreeExt, NodeTreeNewExt, SocketItemType, StructureType,
+//! };
 //!
-//! let session = BlenderSession::initialize().unwrap();
-//! let _blend = BlendProject::empty(&session).unwrap();
-//! session
-//!     .with_python(|access| {
+//! fn main() -> blr::BlResult<()> {
+//!     let session = BlenderSession::initialize()?;
+//!     let _blend = BlendProject::empty(&session)?;
+//!     session.with_python(|access| {
 //!         let tree = GeometryNodeTree::new(access, "Bundles")?;
 //!         let combine = tree.add_node::<NodeCombineBundle>(access)?;
 //!         let geo = combine.add_bundle_item(access, SocketItemType::Geometry, "geo")?;
 //!         geo.set_structure_type(access, StructureType::Single)?;
 //!         Ok(())
-//!     })
-//!     .unwrap();
+//!     })?;
+//!     Ok(())
+//! }
 //! ```
-use super::items::{
-    ItemKind, NodeItemCollection, NodeItemKey, SocketItemType, items_clear, items_collection,
-    items_move, items_new, items_remove, items_remove_at,
-};
-use crate::{result::Result, runtime::SessionAccess};
+use super::items;
+use super::items::{ItemKind, NodeItemCollection, NodeItemKey, SocketItemType};
+use crate::result::Result;
+use crate::runtime::SessionAccess;
 use blr_sys::bpy::types::{NodeCombineBundleMethods, NodeSeparateBundleMethods};
 
 // Re-exported (publicly) so callers can name the node/item types via `blr::types::...`.
@@ -132,7 +134,7 @@ pub trait NodeCombineBundleExt {
 impl<T: NodeCombineBundleMethods> NodeCombineBundleExt for T {
     fn bundle_items(&self, access: SessionAccess<'_, '_>) -> Result<NodeItemCollection> {
         let py = access.checked_python()?;
-        items_collection(
+        items::items_collection(
             self.__pyo3_obj().bind(py),
             "bundle_items",
             ItemKind::NodeCombineBundle,
@@ -146,7 +148,7 @@ impl<T: NodeCombineBundleMethods> NodeCombineBundleExt for T {
         name: &str,
     ) -> Result<NodeItemKey> {
         let py = access.checked_python()?;
-        items_new(
+        items::items_new(
             access,
             self.__pyo3_obj().bind(py),
             py,
@@ -159,7 +161,7 @@ impl<T: NodeCombineBundleMethods> NodeCombineBundleExt for T {
 
     fn remove_bundle_item(&self, access: SessionAccess<'_, '_>, item: &NodeItemKey) -> Result<()> {
         let py = access.checked_python()?;
-        items_remove(
+        items::items_remove(
             access,
             self.__pyo3_obj().bind(py),
             py,
@@ -171,7 +173,7 @@ impl<T: NodeCombineBundleMethods> NodeCombineBundleExt for T {
 
     fn remove_bundle_item_at(&self, access: SessionAccess<'_, '_>, index: usize) -> Result<()> {
         let py = access.checked_python()?;
-        items_remove_at(
+        items::items_remove_at(
             access,
             self.__pyo3_obj().bind(py),
             py,
@@ -183,7 +185,7 @@ impl<T: NodeCombineBundleMethods> NodeCombineBundleExt for T {
 
     fn clear_bundle_items(&self, access: SessionAccess<'_, '_>) -> Result<()> {
         let py = access.checked_python()?;
-        items_clear(
+        items::items_clear(
             access,
             self.__pyo3_obj().bind(py),
             py,
@@ -199,7 +201,7 @@ impl<T: NodeCombineBundleMethods> NodeCombineBundleExt for T {
         to_index: usize,
     ) -> Result<()> {
         let py = access.checked_python()?;
-        items_move(
+        items::items_move(
             access,
             self.__pyo3_obj().bind(py),
             py,
@@ -296,7 +298,7 @@ pub trait NodeSeparateBundleExt {
 impl<T: NodeSeparateBundleMethods> NodeSeparateBundleExt for T {
     fn bundle_items(&self, access: SessionAccess<'_, '_>) -> Result<NodeItemCollection> {
         let py = access.checked_python()?;
-        items_collection(
+        items::items_collection(
             self.__pyo3_obj().bind(py),
             "bundle_items",
             ItemKind::NodeSeparateBundle,
@@ -310,7 +312,7 @@ impl<T: NodeSeparateBundleMethods> NodeSeparateBundleExt for T {
         name: &str,
     ) -> Result<NodeItemKey> {
         let py = access.checked_python()?;
-        items_new(
+        items::items_new(
             access,
             self.__pyo3_obj().bind(py),
             py,
@@ -323,7 +325,7 @@ impl<T: NodeSeparateBundleMethods> NodeSeparateBundleExt for T {
 
     fn remove_bundle_item(&self, access: SessionAccess<'_, '_>, item: &NodeItemKey) -> Result<()> {
         let py = access.checked_python()?;
-        items_remove(
+        items::items_remove(
             access,
             self.__pyo3_obj().bind(py),
             py,
@@ -335,7 +337,7 @@ impl<T: NodeSeparateBundleMethods> NodeSeparateBundleExt for T {
 
     fn remove_bundle_item_at(&self, access: SessionAccess<'_, '_>, index: usize) -> Result<()> {
         let py = access.checked_python()?;
-        items_remove_at(
+        items::items_remove_at(
             access,
             self.__pyo3_obj().bind(py),
             py,
@@ -347,7 +349,7 @@ impl<T: NodeSeparateBundleMethods> NodeSeparateBundleExt for T {
 
     fn clear_bundle_items(&self, access: SessionAccess<'_, '_>) -> Result<()> {
         let py = access.checked_python()?;
-        items_clear(
+        items::items_clear(
             access,
             self.__pyo3_obj().bind(py),
             py,
@@ -363,7 +365,7 @@ impl<T: NodeSeparateBundleMethods> NodeSeparateBundleExt for T {
         to_index: usize,
     ) -> Result<()> {
         let py = access.checked_python()?;
-        items_move(
+        items::items_move(
             access,
             self.__pyo3_obj().bind(py),
             py,

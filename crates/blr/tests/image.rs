@@ -2,8 +2,18 @@
 
 #[cfg(test)]
 mod tests {
-    use blr::prelude::*;
-    use pyo3::{prelude::*, types::PyDict};
+    use blr::blr_sys::PyObjectBase;
+    use blr::error::BlError;
+    use blr::project::BlendProject;
+    use blr::pyo3::Py;
+    use blr::pyo3::PyAny;
+    use blr::pyo3::Python;
+    use blr::pyo3::types::PyDict;
+    use blr::result::BlResult;
+    use blr::runtime::BlenderSession;
+    use blr::runtime::SessionAccess;
+    use blr::types::Image;
+    use blr::types::ImageExt;
     use std::path::Path;
 
     struct FailingPack(Py<PyAny>);
@@ -65,6 +75,8 @@ mod tests {
     #[test]
     #[ignore = "requires a live bpy interpreter; run in the bpy container"]
     fn generated_image_packs_into_blend_and_keeps_pixels() {
+        use blr::pyo3::types::{PyAnyMethods, PyDictMethods};
+
         Python::initialize();
         Python::attach(|py| {
             let session = BlenderSession::from_attached(py).expect("session");
@@ -107,14 +119,17 @@ mod tests {
             let error = failing_image
                 .pack_into_blend(access)
                 .expect_err("an attempted pack failure must be partial mutation");
-            assert!(matches!(
-                error,
-                BlError::PartialMutation {
-                    operation: "ImageExt::pack_into_blend",
-                    completed_steps: 0,
-                    source,
-                } if matches!(*source, BlError::PyError(_))
-            ));
+            assert!(
+                matches!(
+                    &error,
+                    BlError::PartialMutation {
+                        operation: "ImageExt::pack_into_blend",
+                        completed_steps: 0,
+                        source,
+                } if matches!(source.as_ref(), BlError::PyError(_))
+                ),
+                "failed packing preserves partial-mutation and Python error details: {error:?}"
+            );
         });
     }
 }

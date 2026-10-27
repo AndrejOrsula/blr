@@ -1,6 +1,9 @@
 //! Wire-neutral descriptions of Blender operator calls.
 
-use std::{borrow::Cow, collections::HashSet, fmt, path::PathBuf};
+use std::borrow::Cow;
+use std::collections::HashSet;
+use std::fmt;
+use std::path::PathBuf;
 
 /// Stable identity of a Blender operator (`bpy.ops.<module>.<name>`).
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -11,6 +14,7 @@ pub struct OperatorId {
 
 impl OperatorId {
     /// Creates an operator identity from its `bpy.ops` module and operator name.
+    #[must_use]
     pub fn new(module: impl Into<Cow<'static, str>>, name: impl Into<Cow<'static, str>>) -> Self {
         Self {
             module: module.into(),
@@ -180,6 +184,7 @@ impl OperatorStatus {
 }
 
 /// A precise failure produced while parsing or validating a Blender operator outcome.
+#[must_use]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum OperatorOutcomeError {
     /// The Python return value was not a set of string status tokens.
@@ -438,8 +443,8 @@ pub struct OperatorArguments {
 
 /// Borrowed iterator over operator argument names and values in insertion order.
 #[derive(Clone, Debug)]
-pub struct OperatorArgumentsIter<'a> {
-    inner: std::slice::Iter<'a, (Cow<'static, str>, OperatorValue)>,
+pub struct OperatorArgumentsIter<'arguments> {
+    inner: std::slice::Iter<'arguments, (Cow<'static, str>, OperatorValue)>,
 }
 
 impl OperatorArguments {
@@ -508,8 +513,8 @@ impl OperatorArguments {
     }
 }
 
-impl<'a> Iterator for OperatorArgumentsIter<'a> {
-    type Item = (&'a str, &'a OperatorValue);
+impl<'arguments> Iterator for OperatorArgumentsIter<'arguments> {
+    type Item = (&'arguments str, &'arguments OperatorValue);
 
     fn next(&mut self) -> Option<Self::Item> {
         self.inner
@@ -538,9 +543,9 @@ impl ExactSizeIterator for OperatorArgumentsIter<'_> {
 
 impl std::iter::FusedIterator for OperatorArgumentsIter<'_> {}
 
-impl<'a> IntoIterator for &'a OperatorArguments {
-    type Item = (&'a str, &'a OperatorValue);
-    type IntoIter = OperatorArgumentsIter<'a>;
+impl<'arguments> IntoIterator for &'arguments OperatorArguments {
+    type Item = (&'arguments str, &'arguments OperatorValue);
+    type IntoIter = OperatorArgumentsIter<'arguments>;
 
     fn into_iter(self) -> Self::IntoIter {
         self.iter()
@@ -672,7 +677,12 @@ mod tests {
         assert_eq!(iter.len(), 3);
         let (name, value) = iter.next().expect("first argument");
         assert_eq!(name, "first");
-        assert!(std::ptr::eq(value, arguments.get("first").unwrap()));
+        assert!(std::ptr::eq(
+            value,
+            arguments
+                .get("first")
+                .expect("first argument remains in collection")
+        ));
         assert_eq!(iter.len(), 2);
         assert_eq!(iter.next_back(), Some(("third", &OperatorValue::Signed(3))));
         assert_eq!(iter.len(), 1);
@@ -708,7 +718,7 @@ mod tests {
 
     #[test]
     fn operator_outcome_parser_accepts_finished_and_sorts_set_tokens() {
-        let outcome = OperatorOutcome::from_statuses(["FINISHED"]).unwrap();
+        let outcome = OperatorOutcome::from_statuses(["FINISHED"]).expect("valid FINISHED status");
 
         assert!(outcome.is_finished());
         assert_eq!(outcome.statuses(), &[OperatorStatus::Finished]);
@@ -728,25 +738,29 @@ mod tests {
 
     #[test]
     fn operator_outcome_policy_reports_cancelled_unknown_mixed_and_unexpected_statuses() {
-        let cancelled = OperatorOutcome::from_statuses(["CANCELLED"]).unwrap();
+        let cancelled =
+            OperatorOutcome::from_statuses(["CANCELLED"]).expect("valid CANCELLED status");
         assert!(matches!(
             cancelled.require_finished(),
             Err(OperatorOutcomeError::Cancelled { .. })
         ));
 
-        let unknown = OperatorOutcome::from_statuses(["FUTURE_STATUS"]).unwrap();
+        let unknown =
+            OperatorOutcome::from_statuses(["FUTURE_STATUS"]).expect("valid unknown status");
         assert!(matches!(
             unknown.require_finished(),
             Err(OperatorOutcomeError::UnknownStatus { .. })
         ));
 
-        let mixed = OperatorOutcome::from_statuses(["FINISHED", "INTERFACE"]).unwrap();
+        let mixed = OperatorOutcome::from_statuses(["FINISHED", "INTERFACE"])
+            .expect("valid mixed terminal statuses");
         assert!(matches!(
             mixed.require_finished(),
             Err(OperatorOutcomeError::MixedTerminal { .. })
         ));
 
-        let interface = OperatorOutcome::from_statuses(["INTERFACE"]).unwrap();
+        let interface =
+            OperatorOutcome::from_statuses(["INTERFACE"]).expect("valid INTERFACE status");
         assert!(matches!(
             interface.require_finished(),
             Err(OperatorOutcomeError::UnexpectedTerminal { .. })
@@ -755,7 +769,8 @@ mod tests {
 
     #[test]
     fn operator_outcome_nonterminal_requires_explicit_internal_policy() {
-        let running = OperatorOutcome::from_statuses(["RUNNING_MODAL"]).unwrap();
+        let running =
+            OperatorOutcome::from_statuses(["RUNNING_MODAL"]).expect("valid RUNNING_MODAL status");
 
         assert!(matches!(
             running.require_finished(),
