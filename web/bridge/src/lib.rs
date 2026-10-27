@@ -1,29 +1,25 @@
-use blr::{
-    BlError, BlResult,
-    prelude::{
-        BlenderSession, MeshPrimitive, Object, ObjectExt, ObjectPrimitivesExt, PrimitiveFill,
-        PrimitivePlacement, PyTypeMarker, TorusRadii,
-    },
-    raw::blr_sys::PyObjectBase,
-    raw::pyo3::{
-        create_exception,
-        exceptions::PyRuntimeError,
-        ffi,
-        prelude::*,
-        types::{PyDict, PyList},
-        wrap_pyfunction,
-    },
-    types::{MeshCoordinateSpace, MeshSnapshot, MeshSnapshotOptions, MeshSnapshotSource},
+use blr::prelude::{
+    BlenderSession, MeshPrimitive, Object, ObjectExt, ObjectPrimitivesExt, PrimitiveFill,
+    PrimitivePlacement, PyTypeMarker, TorusRadii,
 };
+use blr::raw::blr_sys::PyObjectBase;
+use blr::raw::pyo3::create_exception;
+use blr::raw::pyo3::exceptions::PyRuntimeError;
+use blr::raw::pyo3::ffi;
+use blr::raw::pyo3::prelude::{Bound, Py, PyAny, PyErr, PyModule, PyResult, Python};
+use blr::raw::pyo3::pyclass;
+use blr::raw::pyo3::pyfunction;
+use blr::raw::pyo3::pymethods;
+use blr::raw::pyo3::pymodule;
+use blr::raw::pyo3::types::{PyAnyMethods, PyDict, PyDictMethods, PyList};
+use blr::raw::pyo3::wrap_pyfunction;
+use blr::types::{MeshCoordinateSpace, MeshSnapshot, MeshSnapshotOptions, MeshSnapshotSource};
+use blr::{BlError, BlResult};
 use serde::{Deserialize, Serialize};
-use std::{
-    collections::{HashMap, HashSet},
-    panic::{AssertUnwindSafe, catch_unwind},
-    sync::{
-        Mutex,
-        atomic::{AtomicBool, AtomicU64, Ordering},
-    },
-};
+use std::collections::{HashMap, HashSet};
+use std::panic::AssertUnwindSafe;
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 const MODULE_NAME: &std::ffi::CStr = c"_blr_browser_probe";
 const MIN_CUBE_SIZE: f64 = 0.1;
@@ -53,12 +49,21 @@ static MODULE_OWNER_THREAD: Mutex<Option<std::thread::ThreadId>> = Mutex::new(No
 /// Call exactly once, serially, before Python initialization. `CPython` inittab registration is a
 /// process-startup operation and is not safe to race with another registration or interpreter
 /// initialization.
+// SAFETY: The C startup shim calls this exact unmangled symbol; the final link must contain no
+// conflicting definition of `blr_browser_probe_register`.
 #[unsafe(no_mangle)]
+// SAFETY: The C ABI body accepts no foreign pointers, dereferences none, and catches Rust unwinds
+// before returning. The caller must uphold the documented process-wide startup ordering; the
+// initialized-state and duplicate-registration checks cannot synchronize with an external
+// concurrent `Py_Initialize` call.
 pub unsafe extern "C" fn blr_browser_probe_register() -> i32 {
-    catch_unwind(AssertUnwindSafe(register_module)).unwrap_or(-1)
+    std::panic::catch_unwind(AssertUnwindSafe(register_module)).unwrap_or(-1)
 }
 
 fn register_module() -> i32 {
+    // SAFETY: The pinned PyO3 FFI declaration has no pointer arguments; the host supplies the
+    // matching CPython ABI, and the exported hook's caller serializes this startup query against
+    // interpreter initialization.
     if unsafe { ffi::Py_IsInitialized() } != 0 {
         return -1;
     }
@@ -69,6 +74,9 @@ fn register_module() -> i32 {
         return -1;
     }
 
+    // SAFETY: `MODULE_NAME` is a static, NUL-terminated `CStr`; the callback's ABI and return type
+    // match PyO3's generated initializer for `_blr_browser_probe`. The initialized-state check above
+    // and the caller's serialized pre-initialization contract satisfy CPython's inittab timing rule.
     let result =
         unsafe { ffi::PyImport_AppendInittab(MODULE_NAME.as_ptr(), Some(init_probe_module)) };
     if result != 0 {
@@ -79,6 +87,9 @@ fn register_module() -> i32 {
     result
 }
 
+// SAFETY: PyO3 0.29.3's `#[pymodule]` expansion for `_blr_browser_probe` exports this exact
+// `extern "C" fn() -> *mut PyObject` initializer. The final binary must link that definition and
+// the compatible CPython ABI required by this bridge.
 unsafe extern "C" {
     #[link_name = "PyInit__blr_browser_probe"]
     fn init_probe_module() -> *mut ffi::PyObject;
@@ -93,7 +104,7 @@ unsafe extern "C" {
 /// both cleanup postconditions succeed.
 #[pyfunction]
 fn run_cube_probe(py: Python<'_>, size: f64) -> PyResult<(f64, usize, usize, usize)> {
-    match catch_unwind(AssertUnwindSafe(|| run_cube_probe_inner(py, size))) {
+    match std::panic::catch_unwind(AssertUnwindSafe(|| run_cube_probe_inner(py, size))) {
         Ok(result) => result.map_err(Into::into),
         Err(payload) => Err(PyRuntimeError::new_err(format!(
             "cube probe panicked: {}",
@@ -147,7 +158,7 @@ pub fn run_cube_recipe(
         let meshes = bpy_data.getattr("meshes")?;
         let objects_before = id_session_uids(&objects)?;
         let meshes_before = id_session_uids(&meshes)?;
-        let cube = match catch_unwind(AssertUnwindSafe(|| {
+        let cube = match std::panic::catch_unwind(AssertUnwindSafe(|| {
             Object::new_mesh_primitive_cube(access, size, true, [0.0; 3], [0.0; 3], [1.0; 3])
         })) {
             Ok(Ok(cube)) => cube,
@@ -166,7 +177,7 @@ pub fn run_cube_recipe(
             }
         };
 
-        let identities = catch_unwind(AssertUnwindSafe(|| {
+        let identities = std::panic::catch_unwind(AssertUnwindSafe(|| {
             let object_uid = cube.bind(py).getattr("session_uid")?.extract::<i64>()?;
             let mesh = cube.bind(py).getattr("data")?;
             if mesh.is_none() {
@@ -188,7 +199,7 @@ pub fn run_cube_recipe(
             Err(error) => Err(BlError::DependencyError(format!(
                 "cube identity capture failed: {error}"
             ))),
-            Ok((object_uid, mesh_uid)) => catch_unwind(AssertUnwindSafe(|| {
+            Ok((object_uid, mesh_uid)) => std::panic::catch_unwind(AssertUnwindSafe(|| {
                 if objects_before.contains(object_uid) {
                     return Err(BlError::ValueError(
                         "created cube object identity existed before the recipe".to_owned(),
@@ -220,7 +231,7 @@ pub fn run_cube_recipe(
             }),
         };
 
-        let cleanup = catch_unwind(AssertUnwindSafe(|| {
+        let cleanup = std::panic::catch_unwind(AssertUnwindSafe(|| {
             cleanup_cube(
                 cube,
                 access,
@@ -363,6 +374,8 @@ fn remove_unused_ids(
     owned: &[GuiOwnedId],
     expected_epoch: Option<u64>,
 ) -> BlResult<Vec<GuiOwnedId>> {
+    use blr::raw::pyo3::types::PyListMethods;
+
     let objects = data.getattr("objects")?;
     let mut ordered = owned.to_vec();
     ordered.sort_by_key(|id| usize::from(id.collection != "objects"));
@@ -1097,7 +1110,7 @@ fn run_scene(py: Python<'_>, json_text: &str) -> PyResult<String> {
         .map_err(|error| PyRuntimeError::new_err(format!("invalid scene command: {error}")))?;
     let scene =
         normalize_scene(&command).map_err(|error| PyRuntimeError::new_err(error.to_string()))?;
-    match catch_unwind(AssertUnwindSafe(|| run_scene_inner(py, &scene))) {
+    match std::panic::catch_unwind(AssertUnwindSafe(|| run_scene_inner(py, &scene))) {
         Ok(result) => result.map_err(Into::into),
         Err(payload) => {
             RUNTIME_CLEANUP_UNCERTAIN.store(true, Ordering::Release);
@@ -1141,7 +1154,7 @@ fn create_gui_scene(py: Python<'_>, json_text: &str) -> PyResult<String> {
     }
     let token = next_gui_lease_token()
         .ok_or_else(|| PyRuntimeError::new_err("GUI scene lease token space is exhausted"))?;
-    match catch_unwind(AssertUnwindSafe(|| {
+    match std::panic::catch_unwind(AssertUnwindSafe(|| {
         create_gui_scene_inner(py, &scene, token, epoch)
     })) {
         Ok(Ok((json, lease))) => {
@@ -1287,7 +1300,7 @@ fn run_python_gui_scene_replacing(
     let previous_token = previous
         .as_ref()
         .map(|lease| format!("gui-{}", lease.token));
-    match catch_unwind(AssertUnwindSafe(|| {
+    match std::panic::catch_unwind(AssertUnwindSafe(|| {
         run_python_gui_scene_inner(py, source, token, previous_token, epoch)
     })) {
         Ok(Ok((json, _lease))) if GUI_LEASE_EPOCH.load(Ordering::Acquire) != epoch => {
@@ -1395,7 +1408,7 @@ fn run_python_scene(py: Python<'_>, source: &str) -> PyResult<String> {
         )
         .map_err(|error| PyRuntimeError::new_err(error.to_string()));
     }
-    match catch_unwind(AssertUnwindSafe(|| run_python_scene_inner(py, source))) {
+    match std::panic::catch_unwind(AssertUnwindSafe(|| run_python_scene_inner(py, source))) {
         Ok(result) => result.map_err(Into::into),
         Err(payload) => {
             RUNTIME_CLEANUP_UNCERTAIN.store(true, Ordering::Release);
@@ -1429,7 +1442,7 @@ fn snapshot_gui_scene(py: Python<'_>, lease_token: &str) -> PyResult<String> {
             .cloned()
             .ok_or_else(|| PyRuntimeError::new_err("GUI scene lease token is stale or inactive"))?
     };
-    match catch_unwind(AssertUnwindSafe(|| {
+    match std::panic::catch_unwind(AssertUnwindSafe(|| {
         snapshot_gui_scene_inner(py, &lease, epoch)
     })) {
         Ok(Ok(result)) if GUI_LEASE_EPOCH.load(Ordering::Acquire) == epoch => Ok(result),
@@ -1482,17 +1495,14 @@ fn reset_gui_scene(py: Python<'_>, lease_token: &str) -> PyResult<String> {
         let mut active = GUI_LEASE
             .lock()
             .map_err(|_| gui_runtime_uncertain("GUI scene lease state is poisoned"))?;
-        if active
-            .as_ref()
-            .is_none_or(|current| current.token != requested)
-        {
+        let Some(lease) = active.take_if(|current| current.token == requested) else {
             return Err(PyRuntimeError::new_err(
                 "GUI scene lease token is stale or inactive",
             ));
-        }
-        active.take().expect("validated active GUI lease")
+        };
+        lease
     };
-    match catch_unwind(AssertUnwindSafe(|| {
+    match std::panic::catch_unwind(AssertUnwindSafe(|| {
         reset_gui_scene_inner(py, &lease, epoch).and_then(|output| {
             serde_json::to_string(&output).map_err(|error| {
                 BlError::ValueError(format!("GUI reset output encoding failed: {error}"))
@@ -2670,8 +2680,9 @@ fn create_gui_scene_recipe(
         ensure_gui_epoch(epoch)?;
         if primary.is_none() {
             for item in &scene.objects {
-                let object = match catch_unwind(AssertUnwindSafe(|| create_primitive(access, item)))
-                {
+                let object = match std::panic::catch_unwind(AssertUnwindSafe(|| {
+                    create_primitive(access, item)
+                })) {
                     Ok(Ok(object)) => object,
                     Ok(Err(error)) => {
                         primary = Some(error);
@@ -2769,7 +2780,7 @@ fn create_gui_scene_recipe(
                         break;
                     }
                 };
-                let resized = catch_unwind(AssertUnwindSafe(|| {
+                let resized = std::panic::catch_unwind(AssertUnwindSafe(|| {
                     object.resize(access, item.placement.scale)
                 }));
                 ensure_gui_epoch(epoch)?;
@@ -2787,21 +2798,22 @@ fn create_gui_scene_recipe(
                         break;
                     }
                 }
-                let snapshot =
-                    match catch_unwind(AssertUnwindSafe(|| snapshot_object(object, access))) {
-                        Ok(Ok(snapshot)) => snapshot,
-                        Ok(Err(error)) => {
-                            primary = Some(error);
-                            break;
-                        }
-                        Err(payload) => {
-                            primary = Some(BlError::DependencyError(format!(
-                                "GUI primitive snapshot panicked: {}",
-                                panic_message(payload.as_ref())
-                            )));
-                            break;
-                        }
-                    };
+                let snapshot = match std::panic::catch_unwind(AssertUnwindSafe(|| {
+                    snapshot_object(object, access)
+                })) {
+                    Ok(Ok(snapshot)) => snapshot,
+                    Ok(Err(error)) => {
+                        primary = Some(error);
+                        break;
+                    }
+                    Err(payload) => {
+                        primary = Some(BlError::DependencyError(format!(
+                            "GUI primitive snapshot panicked: {}",
+                            panic_message(payload.as_ref())
+                        )));
+                        break;
+                    }
+                };
                 ensure_gui_epoch(epoch)?;
                 match scene_output_object(
                     actual_name.clone(),
@@ -2830,7 +2842,7 @@ fn create_gui_scene_recipe(
         }
         ensure_gui_epoch(epoch)?;
         if let Some(primary) = primary {
-            let cleanup = catch_unwind(AssertUnwindSafe(|| {
+            let cleanup = std::panic::catch_unwind(AssertUnwindSafe(|| {
                 cleanup_scene(
                     owned,
                     access,
@@ -2850,13 +2862,14 @@ fn create_gui_scene_recipe(
                 )))
             });
             ensure_gui_epoch(epoch)?;
-            let restore = catch_unwind(AssertUnwindSafe(|| context_before.restore(py, epoch)))
-                .unwrap_or_else(|payload| {
-                    Err(BlError::DependencyError(format!(
-                        "GUI creation context restore panicked: {}",
-                        panic_message(payload.as_ref())
-                    )))
-                });
+            let restore =
+                std::panic::catch_unwind(AssertUnwindSafe(|| context_before.restore(py, epoch)))
+                    .unwrap_or_else(|payload| {
+                        Err(BlError::DependencyError(format!(
+                            "GUI creation context restore panicked: {}",
+                            panic_message(payload.as_ref())
+                        )))
+                    });
             ensure_gui_epoch(epoch)?;
             if cleanup.is_err() || restore.is_err() {
                 RUNTIME_CLEANUP_UNCERTAIN.store(true, Ordering::Release);
@@ -2967,13 +2980,14 @@ fn snapshot_gui_scene_inner(py: Python<'_>, lease: &GuiLease, epoch: u64) -> BlR
             }
         }
         ensure_gui_epoch(epoch)?;
-        let restore = catch_unwind(AssertUnwindSafe(|| context_before.restore(py, epoch)))
-            .unwrap_or_else(|payload| {
-                Err(BlError::DependencyError(format!(
-                    "GUI snapshot context restore panicked: {}",
-                    panic_message(payload.as_ref())
-                )))
-            });
+        let restore =
+            std::panic::catch_unwind(AssertUnwindSafe(|| context_before.restore(py, epoch)))
+                .unwrap_or_else(|payload| {
+                    Err(BlError::DependencyError(format!(
+                        "GUI snapshot context restore panicked: {}",
+                        panic_message(payload.as_ref())
+                    )))
+                });
         if restore.is_err() && GUI_LEASE_EPOCH.load(Ordering::Acquire) == epoch {
             RUNTIME_CLEANUP_UNCERTAIN.store(true, Ordering::Release);
         }
@@ -3208,7 +3222,8 @@ fn run_scene_recipe(session: &BlenderSession, scene: &ValidatedScene) -> BlResul
         let (mut actual_vertices, mut actual_triangles) = (0usize, 0usize);
         let mut primary = None;
         for item in &scene.objects {
-            let created = catch_unwind(AssertUnwindSafe(|| create_primitive(access, item)));
+            let created =
+                std::panic::catch_unwind(AssertUnwindSafe(|| create_primitive(access, item)));
             if let Err(error) = ensure_gui_epoch(epoch) {
                 RUNTIME_CLEANUP_UNCERTAIN.store(true, Ordering::Release);
                 return Err(error);
@@ -3236,7 +3251,7 @@ fn run_scene_recipe(session: &BlenderSession, scene: &ValidatedScene) -> BlResul
                 .getattr("session_uid")
                 .and_then(|value| value.extract::<i64>())
             {
-                Ok(uid) => Some(uid),
+                Ok(uid) => uid,
                 Err(error) => {
                     primary = Some(error.into());
                     owned.push(OwnedSceneObject {
@@ -3247,13 +3262,13 @@ fn run_scene_recipe(session: &BlenderSession, scene: &ValidatedScene) -> BlResul
                     break;
                 }
             };
-            if object_uid.is_some_and(|uid| objects_before.contains(&uid)) {
+            if objects_before.contains(&object_uid) {
                 primary = Some(BlError::ValueError(
                     "new primitive reused a baseline object ID".into(),
                 ));
                 owned.push(OwnedSceneObject {
                     object,
-                    object_uid,
+                    object_uid: Some(object_uid),
                     mesh_uid: None,
                 });
                 break;
@@ -3264,30 +3279,29 @@ fn run_scene_recipe(session: &BlenderSession, scene: &ValidatedScene) -> BlResul
                 .and_then(|mesh| mesh.getattr("session_uid"))
                 .and_then(|uid| uid.extract::<i64>())
             {
-                Ok(uid) => Some(uid),
+                Ok(uid) => uid,
                 Err(error) => {
                     primary = Some(error.into());
                     owned.push(OwnedSceneObject {
                         object,
-                        object_uid,
+                        object_uid: Some(object_uid),
                         mesh_uid: None,
                     });
                     break;
                 }
             };
-            if mesh_uid.is_some_and(|uid| meshes_before.contains(&uid)) {
+            if meshes_before.contains(&mesh_uid) {
                 primary = Some(BlError::ValueError(
                     "new primitive reused baseline mesh data".into(),
                 ));
                 owned.push(OwnedSceneObject {
                     object,
-                    object_uid,
-                    mesh_uid,
+                    object_uid: Some(object_uid),
+                    mesh_uid: Some(mesh_uid),
                 });
                 break;
             }
-            let (object_uid, mesh_uid) = (object_uid.unwrap(), mesh_uid.unwrap());
-            let resized = catch_unwind(AssertUnwindSafe(|| {
+            let resized = std::panic::catch_unwind(AssertUnwindSafe(|| {
                 object.resize(access, item.placement.scale)
             }));
             match resized {
@@ -3314,7 +3328,7 @@ fn run_scene_recipe(session: &BlenderSession, scene: &ValidatedScene) -> BlResul
                     break;
                 }
             }
-            let snapshot = match catch_unwind(AssertUnwindSafe(|| {
+            let snapshot = match std::panic::catch_unwind(AssertUnwindSafe(|| {
                 object.mesh_snapshot(
                     access,
                     MeshSnapshotSource::Original,
@@ -3442,7 +3456,7 @@ fn run_scene_recipe(session: &BlenderSession, scene: &ValidatedScene) -> BlResul
                 mesh_uid: Some(mesh_uid),
             });
         }
-        let cleanup = catch_unwind(AssertUnwindSafe(|| {
+        let cleanup = std::panic::catch_unwind(AssertUnwindSafe(|| {
             cleanup_scene(
                 owned,
                 access,
@@ -3465,13 +3479,14 @@ fn run_scene_recipe(session: &BlenderSession, scene: &ValidatedScene) -> BlResul
             RUNTIME_CLEANUP_UNCERTAIN.store(true, Ordering::Release);
             return Err(error);
         }
-        let context_restore = catch_unwind(AssertUnwindSafe(|| context_before.restore(py)))
-            .unwrap_or_else(|payload| {
-                Err(BlError::DependencyError(format!(
-                    "scene context restoration panicked; Blender context may be uncertain: {}",
-                    panic_message(payload.as_ref())
-                )))
-            });
+        let context_restore =
+            std::panic::catch_unwind(AssertUnwindSafe(|| context_before.restore(py)))
+                .unwrap_or_else(|payload| {
+                    Err(BlError::DependencyError(format!(
+                        "scene context restoration panicked; Blender context may be uncertain: {}",
+                        panic_message(payload.as_ref())
+                    )))
+                });
         if let Err(error) = ensure_gui_epoch(epoch) {
             RUNTIME_CLEANUP_UNCERTAIN.store(true, Ordering::Release);
             return Err(error);
@@ -3661,6 +3676,8 @@ fn panic_message(payload: &(dyn std::any::Any + Send)) -> &str {
 
 #[pymodule]
 fn _blr_browser_probe(module: &Bound<'_, PyModule>) -> PyResult<()> {
+    use blr::raw::pyo3::types::PyModuleMethods;
+
     module.add(
         "GuiRuntimeUncertainError",
         module.py().get_type::<GuiRuntimeUncertainError>(),
@@ -3684,9 +3701,12 @@ mod tests {
         normalize_scene, remove_created_ids, remove_leased_ids, with_relinquished,
     };
     use blr::BlError;
-    use pyo3::{exceptions::PyTypeError, prelude::*, types::PyDict};
+    use pyo3::exceptions::PyTypeError;
+    use pyo3::prelude::*;
+    use pyo3::types::PyDict;
     use serde::Deserialize;
-    use std::{collections::HashMap, ffi::CString};
+    use std::collections::HashMap;
+    use std::ffi::CString;
 
     #[derive(Deserialize)]
     struct Fixtures {
@@ -4020,7 +4040,8 @@ class Data:
 data = Data()
 ",
             ] {
-                let data = fake_data(py, source).unwrap();
+                let data = fake_data(py, source)
+                    .expect("fake Python source should execute into a bpy.data fixture");
                 let error = id_inventories(&data).unwrap_err();
                 let expected = if source.contains("not an integer") {
                     py.get_type::<PyTypeError>().into_any()
@@ -4054,8 +4075,9 @@ class Data:
 data = Data()
 ",
             )
-            .unwrap();
-            let inventory = id_inventories(&data).unwrap();
+            .expect("valid bpy.data fixture should be created");
+            let inventory =
+                id_inventories(&data).expect("fixture should produce a valid ID inventory");
             assert_eq!(inventory["objects"], [17].into_iter().collect());
 
             let duplicate_data = fake_data(
@@ -4076,7 +4098,7 @@ class Data:
 data = Data()
 ",
             )
-            .unwrap();
+            .expect("duplicate-ID fixture should be created");
             let error = id_inventories(&duplicate_data).unwrap_err();
             assert_eq!(
                 error.to_string(),
@@ -4112,18 +4134,18 @@ class Data:
 data = Data()
 ",
             )
-            .unwrap();
+            .expect("cleanup fixture should be created");
             let epoch = GUI_LEASE_EPOCH.load(std::sync::atomic::Ordering::Acquire);
             let error = remove_created_ids(&data, &HashMap::default(), epoch).unwrap_err();
             let expected = py.get_type::<pyo3::exceptions::PyLookupError>().into_any();
             assert_python_error(error, py, &expected);
             let removals = data
                 .getattr("objects")
-                .unwrap()
+                .expect("fake bpy.data should expose objects")
                 .getattr("removals")
-                .unwrap()
+                .expect("fake objects should expose the removal count")
                 .extract::<usize>()
-                .unwrap();
+                .expect("fake removal count should be an integer");
             assert_eq!(removals, 0, "incomplete inventory must block deletion");
         });
     }
@@ -4148,13 +4170,14 @@ class Data:
 data = Data()
 ",
             )
-            .unwrap();
+            .expect("lease cleanup fixture should be created");
             let owned = [7, 8].map(|session_uid| GuiOwnedId {
                 collection: "meshes".to_owned(),
                 session_uid,
             });
             let epoch = GUI_LEASE_EPOCH.load(std::sync::atomic::Ordering::Acquire);
-            let retained = remove_leased_ids(&data, &owned, epoch).unwrap();
+            let retained =
+                remove_leased_ids(&data, &owned, epoch).expect("owned lease IDs should be removed");
             assert_eq!(
                 retained
                     .iter()
@@ -4165,15 +4188,15 @@ data = Data()
             );
             let remaining = data
                 .getattr("meshes")
-                .unwrap()
+                .expect("fake bpy.data should expose meshes")
                 .try_iter()
-                .unwrap()
+                .expect("fake meshes should be iterable")
                 .map(|item| {
-                    item.unwrap()
+                    item.expect("fake mesh iteration should succeed")
                         .getattr("session_uid")
-                        .unwrap()
+                        .expect("fake mesh should expose session_uid")
                         .extract::<i64>()
-                        .unwrap()
+                        .expect("fake session_uid should be an integer")
                 })
                 .collect::<Vec<_>>();
             assert_eq!(remaining, [7], "only the unused leased ID is removed");
@@ -4204,8 +4227,8 @@ class Data:
 data = Data()
 ",
             )
-            .unwrap();
-            let after = id_inventories(&data).unwrap();
+            .expect("all_ids fixture should be created");
+            let after = id_inventories(&data).expect("fixture should produce a valid ID inventory");
             assert_eq!(
                 after
                     .keys()
@@ -4235,14 +4258,15 @@ data = Data()
             "blr-gui-scene-v2",
             3,
         )
-        .unwrap();
-        let value: serde_json::Value = serde_json::from_str(&upgraded).unwrap();
+        .expect("valid GUI envelope should be upgraded");
+        let value: serde_json::Value =
+            serde_json::from_str(&upgraded).expect("upgraded GUI envelope should be valid JSON");
         assert_eq!(value["schema"], "blr-gui-scene-v2");
         assert_eq!(value["relinquished"], 3);
         assert_eq!(value["scene"]["schema"], "blr-scene-v1");
         let mut keys = value
             .as_object()
-            .unwrap()
+            .expect("upgraded GUI envelope should be a JSON object")
             .keys()
             .cloned()
             .collect::<Vec<_>>();

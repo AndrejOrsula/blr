@@ -1,7 +1,8 @@
-use blr::Mesh;
-use blr::prelude::*;
 use blr::types::objects::mesh_attributes::MeshAttributeData;
-use pyo3::prelude::*;
+use blr::{
+    Attribute_data_type, Attribute_domain, BlendProject, BlenderSession, Mesh, Object, Object_mode,
+};
+use pyo3::Python;
 
 fn fixture_index(index: usize) -> f32 {
     f32::from(u16::try_from(index).expect("fixture index fits u16"))
@@ -18,6 +19,10 @@ fn fixture_signed_index(index: usize) -> i32 {
     reason = "one live-Blender fixture is read through every supported storage type in sequence"
 )]
 fn owned_mesh_attribute_reads_cover_supported_storage_and_uv_membership() {
+    use blr::prelude::PyObjectBase;
+    use blr::{MeshAttributeExt, MeshExt, ObjectExt, ObjectPrimitivesExt};
+    use pyo3::prelude::PyAnyMethods;
+
     Python::initialize();
     Python::attach(|py| {
         let session = BlenderSession::from_attached(py).expect("session");
@@ -191,10 +196,13 @@ fn owned_mesh_attribute_reads_cover_supported_storage_and_uv_membership() {
                         panic!("byte color uses owned RGBA values");
                     };
                     let mut quantized = false;
-                    for (actual, expected) in actual.iter().flatten().zip(expected.iter().flatten())
-                    {
+                    let components = actual.iter().flatten().zip(expected.iter().flatten());
+                    for (actual, expected) in components {
                         let difference = (actual - expected).abs();
-                        assert!(difference <= 1.0 / 255.0 + 1.0e-6);
+                        assert!(
+                            difference <= 1.0 / 255.0 + 1.0e-6,
+                            "byte color component got {actual}, expected {expected}"
+                        );
                         quantized |= difference > 1.0e-5;
                     }
                     assert!(quantized, "byte storage must retain its quantization");

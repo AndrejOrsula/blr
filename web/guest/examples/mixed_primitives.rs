@@ -1,4 +1,9 @@
-use blr::domain::{MeshPrimitive, MeshRecipe, PrimitiveFill, RecipeError, SceneRecipe, TorusRadii};
+use blr::domain::MeshPrimitive;
+use blr::domain::MeshRecipe;
+use blr::domain::PrimitiveFill;
+use blr::domain::RecipeError;
+use blr::domain::SceneRecipe;
+use blr::domain::TorusRadii;
 
 pub fn scene() -> Result<SceneRecipe, RecipeError> {
     let mut scene = SceneRecipe::new();

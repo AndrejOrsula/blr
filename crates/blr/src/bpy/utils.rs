@@ -1,8 +1,12 @@
 //! Bindings for [`bpy.utils`](https://docs.blender.org/api/latest/bpy.utils.html).
 use crate::result::Result;
-use pyo3::types::{PyDict, PySet};
-use pyo3::{intern, prelude::*};
-use std::path::{Path, PathBuf};
+use pyo3::intern;
+use pyo3::prelude::{Bound, PyAny, Python};
+use pyo3::types::PyAnyMethods;
+use pyo3::types::PyDict;
+use pyo3::types::PySet;
+use std::path::Path;
+use std::path::PathBuf;
 
 /// Borrows the `bpy.utils` module.
 fn utils(py: Python<'_>) -> Result<Bound<'_, PyAny>> {
@@ -112,6 +116,8 @@ pub fn register_tool(
     separator: bool,
     group: bool,
 ) -> Result<()> {
+    use pyo3::types::PyDictMethods;
+
     let kwargs = PyDict::new(py);
     kwargs.set_item(intern!(py, "separator"), separator)?;
     kwargs.set_item(intern!(py, "group"), group)?;
@@ -222,6 +228,8 @@ pub fn modules_from_path<'py>(py: Python<'py>, path: &Path) -> Result<Vec<Bound<
 /// Returns `BlError::PyError` if the keyword arguments cannot be built, `bpy.utils` cannot be
 /// imported, or loading the scripts raises a Python exception.
 pub fn load_scripts(py: Python<'_>, reload_scripts: bool, refresh_scripts: bool) -> Result<()> {
+    use pyo3::types::PyDictMethods;
+
     let kwargs = PyDict::new(py);
     kwargs.set_item(intern!(py, "reload_scripts"), reload_scripts)?;
     kwargs.set_item(intern!(py, "refresh_scripts"), refresh_scripts)?;
@@ -291,6 +299,8 @@ pub fn execfile<'py>(
     filepath: &Path,
     r#mod: &Bound<'py, PyAny>,
 ) -> Result<Bound<'py, PyAny>> {
+    use pyo3::types::PyDictMethods;
+
     let filepath = crate::bpy::filepath_arg(filepath)?;
     let kwargs = PyDict::new(py);
     kwargs.set_item(intern!(py, "mod"), r#mod)?;

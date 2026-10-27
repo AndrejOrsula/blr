@@ -7,9 +7,16 @@
 
 #[cfg(test)]
 mod tests {
+    use blr::bpy::ObjectMethods;
     use blr::nalgebra::{Quaternion, UnitQuaternion};
-    use blr::prelude::*;
-    use pyo3::{intern, prelude::*};
+    use blr::prelude::PyObjectBase;
+    use blr::prelude::{
+        BlendProject, BlenderSession, Light_type, Object, Object_mode, ObjectExt, bpy,
+    };
+    use blr::{BlError, BlResult};
+    use pyo3::Python;
+    use pyo3::intern;
+    use pyo3::types::PyAnyMethods;
     use std::collections::BTreeSet;
 
     #[derive(Debug, Eq, PartialEq)]
@@ -164,6 +171,8 @@ mod tests {
         reason = "unchanged floats after rejection and exact ±f32::MAX results are the contract"
     )]
     fn transform_preflight_checks_computed_blender_float_range() -> BlResult<()> {
+        use blr::MeshGeometryExt;
+
         Python::initialize();
         Python::try_attach(|py| -> BlResult<()> {
             let session = BlenderSession::from_attached(py)?;
@@ -252,45 +261,44 @@ mod tests {
             let object_count = data.getattr("objects")?.len()?;
             let mesh_count = data.getattr("meshes")?.len()?;
             let before = context_oracle(py)?;
-            macro_rules! reject_without_mode_change {
-                ($label:literal, $call:expr_2021) => {{
-                    assert!(matches!($call, Err(blr::BlError::ValueError(_))), $label);
+            let reject_without_mode_change =
+                |label: &str, result: BlResult<Object>| -> BlResult<()> {
+                    assert!(matches!(result, Err(BlError::ValueError(_))), "{label}");
                     let mode: String = object.bind(py).getattr(intern!(py, "mode"))?.extract()?;
-                    assert_eq!(mode, "EDIT", concat!($label, " must preserve Edit mode"));
-                    assert_eq!(data.getattr("objects")?.len()?, object_count, $label);
-                    assert_eq!(data.getattr("meshes")?.len()?, mesh_count, $label);
-                    assert_eq!(context_oracle(py)?, before, $label);
-                }};
-            }
-
-            reject_without_mode_change!(
+                    assert_eq!(mode, "EDIT", "{label} must preserve Edit mode");
+                    assert_eq!(data.getattr("objects")?.len()?, object_count, "{label}");
+                    assert_eq!(data.getattr("meshes")?.len()?, mesh_count, "{label}");
+                    assert_eq!(context_oracle(py)?, before, "{label}");
+                    Ok(())
+                };
+            reject_without_mode_change(
                 "empty NaN location",
-                Object::new_empty(access, [f64::NAN, 0.0, 0.0], [0.0; 3])
-            );
-            reject_without_mode_change!(
+                Object::new_empty(access, [f64::NAN, 0.0, 0.0], [0.0; 3]),
+            )?;
+            reject_without_mode_change(
                 "camera infinite rotation",
-                Object::new_camera(access, [0.0; 3], [0.0, f64::INFINITY, 0.0])
-            );
-            reject_without_mode_change!(
+                Object::new_camera(access, [0.0; 3], [0.0, f64::INFINITY, 0.0]),
+            )?;
+            reject_without_mode_change(
                 "light out-of-range location",
-                Object::new_light(access, Light_type::Point, [f64::MAX, 0.0, 0.0], [0.0; 3])
-            );
-            reject_without_mode_change!(
+                Object::new_light(access, Light_type::Point, [f64::MAX, 0.0, 0.0], [0.0; 3]),
+            )?;
+            reject_without_mode_change(
                 "mesh negative-infinite rotation",
-                Object::new_mesh(access, [0.0; 3], [0.0, f64::NEG_INFINITY, 0.0])
-            );
-            reject_without_mode_change!(
+                Object::new_mesh(access, [0.0; 3], [0.0, f64::NEG_INFINITY, 0.0]),
+            )?;
+            reject_without_mode_change(
                 "pointcloud out-of-range location",
-                Object::new_pointcloud(access, [-f64::MAX, 0.0, 0.0], [0.0; 3])
-            );
-            reject_without_mode_change!(
+                Object::new_pointcloud(access, [-f64::MAX, 0.0, 0.0], [0.0; 3]),
+            )?;
+            reject_without_mode_change(
                 "text NaN rotation",
-                Object::new_text(access, [0.0; 3], [0.0, f64::NAN, 0.0])
-            );
-            reject_without_mode_change!(
+                Object::new_text(access, [0.0; 3], [0.0, f64::NAN, 0.0]),
+            )?;
+            reject_without_mode_change(
                 "volume out-of-range location",
-                Object::new_volume(access, [f64::MAX, 0.0, 0.0], [0.0; 3])
-            );
+                Object::new_volume(access, [f64::MAX, 0.0, 0.0], [0.0; 3]),
+            )?;
             object.set_mode(access, Object_mode::Object)?;
             Ok(())
         })

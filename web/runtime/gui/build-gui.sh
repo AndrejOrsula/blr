@@ -3,6 +3,7 @@ set -euo pipefail
 umask 077
 TOOLS_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$TOOLS_DIR/../../.." && pwd)"
+# shellcheck source=web/runtime/path_guard.sh
 source "$TOOLS_DIR/../path_guard.sh"
 
 build_dir="" output_dir="" emsdk="" em_cache="" jobs="" log_file=""
@@ -224,8 +225,8 @@ export EM_CACHE="$em_cache"
 expected_node="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["emscripten"]["node_version"])' "$TOOLS_DIR/../pins.json")"
 node_dir="${expected_node#v}_64bit"
 node="$emsdk/node/$node_dir/bin/node"
-[[ -x "$node" && "$($node --version)" = "$expected_node" ]] || { echo 'pinned Emscripten Node is unavailable or has the wrong version' >&2; exit 1; }
-if cmake --build "$build_dir" --target blender --parallel "$jobs" > "$log" 2>&1; then
+[[ -x "$node" && "$("$node" --version)" = "$expected_node" ]] || { echo 'pinned Emscripten Node is unavailable or has the wrong version' >&2; exit 1; }
+if PATH="$(dirname -- "$node"):$PATH" cmake --build "$build_dir" --target blender --parallel "$jobs" > "$log" 2>&1; then
   :
 else
   rc=$?

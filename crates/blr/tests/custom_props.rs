@@ -8,12 +8,14 @@
 
 #[cfg(test)]
 mod tests {
-    use blr::prelude::*;
-    use pyo3::prelude::*;
+    use blr::prelude::{BlResult, BlendProject, BlenderSession, IdExt, Object, bpy};
+    use pyo3::prelude::Python;
 
     #[test]
     #[ignore = "requires a live bpy runtime; run with `--ignored` inside the bpy container"]
     fn custom_properties_round_trip() -> BlResult<()> {
+        use blr::ObjectExt;
+
         Python::initialize();
         Python::attach(|py| -> BlResult<()> {
             let session = BlenderSession::from_attached(py)?;
@@ -32,7 +34,13 @@ mod tests {
             )?;
 
             assert_eq!(obj.custom_property::<i64>(access, "class_id")?, Some(3));
-            assert!((obj.custom_property::<f64>(access, "mass")?.unwrap() - 1.5).abs() < 1e-9);
+            let mass = obj
+                .custom_property::<f64>(access, "mass")?
+                .expect("mass custom property should exist after setting it");
+            assert!(
+                (mass - 1.5).abs() < 1e-9,
+                "mass custom property should round-trip within 1e-9; got {mass}"
+            );
             assert_eq!(
                 obj.custom_property::<String>(access, "label")?.as_deref(),
                 Some("cube")

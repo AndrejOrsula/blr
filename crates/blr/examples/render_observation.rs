@@ -1,21 +1,16 @@
 //! Capture a fixed Cycles CPU scene and write a small owned-buffer/calibration report.
 
-use blr::{
-    observation::{ObservationPasses, RenderObservationOptions},
-    prelude::*,
-    pyo3::{
-        prelude::*,
-        types::{PyDict, PyList},
-    },
-    types::CameraProjection,
-};
-use std::{
-    env,
-    fs::{self, File, OpenOptions},
-    io::Write,
-    path::{Path, PathBuf},
-    process::ExitCode,
-};
+use blr::Scene;
+use blr::observation::{ObservationPasses, RenderObservation, RenderObservationOptions};
+use blr::prelude::{BlError, BlResult, BlendProject, BlenderSession, Light_type, Object};
+use blr::pyo3::prelude::Python;
+use blr::pyo3::types::{PyDict, PyList};
+use blr::types::CameraProjection;
+use std::env;
+use std::fs::{self, File, OpenOptions};
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
 
 const HELP: &str = "Usage: render_observation --output NEW_FILE\n\
 Writes one JSON artifact from a fixed 64x48 Cycles CPU render.\n\
@@ -52,10 +47,10 @@ fn parse_output(mut args: impl Iterator<Item = String>) -> Result<Option<PathBuf
     clippy::too_many_lines,
     reason = "the JSON artifact schema reads clearest as one field-by-field sequence"
 )]
-fn json_artifact(
-    py: Python<'_>,
-    observation: &blr::observation::RenderObservation,
-) -> BlResult<String> {
+fn json_artifact(py: Python<'_>, observation: &RenderObservation) -> BlResult<String> {
+    use blr::pyo3::prelude::PyAnyMethods;
+    use blr::pyo3::types::{PyDictMethods, PyListMethods};
+
     let document = PyDict::new(py);
     document.set_item("schema", "blr.render_observation.v1")?;
     document.set_item("width", observation.camera.width)?;
@@ -207,13 +202,18 @@ fn reserve_output(path: &Path) -> BlResult<File> {
 }
 
 fn run(path: &Path) -> BlResult<()> {
+    use blr::LightExt;
+    use blr::blr_sys::PyObjectBase;
+    use blr::pyo3::prelude::PyAnyMethods;
+    use blr::types::{ObjectExt, ObjectPrimitivesExt, SceneExt};
+
     let mut output = reserve_output(path)?;
     let operation = (|| {
         let session = BlenderSession::initialize()?;
         let _project = BlendProject::empty(&session)?;
         let observation = session.with_python(|access| {
             let py = access.raw_python();
-            let scene = blr::Scene::current(access)?
+            let scene = Scene::current(access)?
                 .ok_or_else(|| BlError::ValueError("missing current scene".into()))?;
             scene.set_render_engine(access, "CYCLES")?;
             scene.set_render_resolution(access, 64, 48)?;

@@ -13,8 +13,8 @@
 #[must_use]
 pub fn rss_hwm_kb() -> Option<(u64, u64)> {
     let status = std::fs::read_to_string("/proc/self/status").ok()?;
-    let mut rss = None;
-    let mut hwm = None;
+    let mut rss: Option<u64> = None;
+    let mut hwm: Option<u64> = None;
     for line in status.lines() {
         let (key, rest) = line.split_once(':')?;
         match key {
@@ -63,6 +63,7 @@ pub mod perf07 {
 
 /// `BLR-PERF-01` — bulk vertex-buffer read-back plumbing and the bulk write path.
 pub mod perf01 {
+    use crate::runtime::SessionAccess;
     use pyo3::prelude::*;
 
     pub use crate::types::image::perf_probe::{prior_list_write_pixels, production_write_pixels};
@@ -74,11 +75,11 @@ pub mod perf01 {
     /// implementation. The probe owns only the prior Python-list comparison path.
     pub fn production_f32_read(
         collection: &Bound<'_, PyAny>,
-        access: crate::runtime::SessionAccess<'_, '_>,
+        access: SessionAccess<'_, '_>,
         attr: Option<&str>,
         len: usize,
     ) -> crate::result::Result<Vec<f32>> {
-        crate::utils::pyx::foreach_get_f32(collection, access.raw_python(), attr, len)
+        crate::utils::python_helpers::foreach_get_f32(collection, access.raw_python(), attr, len)
     }
 }
 
@@ -103,6 +104,8 @@ pub mod perf05 {
 
 /// `BLR-PERF-06` — node-item generation map, its mutex, and its dead-entry sweep.
 pub mod perf06 {
+    use crate::types::nodes::items::perf_probe;
+
     pub use crate::types::nodes::items::runtime_probe::raw_stale_before_python_runtime_oracle;
 
     pub use crate::types::nodes::items::perf_probe::{
@@ -111,15 +114,33 @@ pub mod perf06 {
 
     /// Acquires a cell and retains it, so the map entry stays live for the rest of the cell.
     #[must_use]
-    pub fn acquire_held(epoch: u64, uid: i64, pointer: u64, attribute: usize) -> ProbeHandle {
-        acquire(epoch, uid, pointer, attribute)
+    #[expect(
+        unused_qualifications,
+        reason = "Public perf06 reexports preserve the API; module-qualified calls follow the Rust guide."
+    )]
+    pub fn acquire_held(
+        epoch: u64,
+        uid: i64,
+        pointer: u64,
+        attribute: usize,
+    ) -> crate::result::Result<ProbeHandle> {
+        perf_probe::acquire(epoch, uid, pointer, attribute)
     }
 
     /// Acquires a cell, reads its generation, and drops it immediately, leaving a dead entry
     /// behind. This is the shape a short-lived key has in production.
     #[must_use]
-    pub fn acquire_transient(epoch: u64, uid: i64, pointer: u64, attribute: usize) -> u64 {
-        let handle = acquire(epoch, uid, pointer, attribute);
-        generation_of(&handle)
+    #[expect(
+        unused_qualifications,
+        reason = "Public perf06 reexports preserve the API; module-qualified calls follow the Rust guide."
+    )]
+    pub fn acquire_transient(
+        epoch: u64,
+        uid: i64,
+        pointer: u64,
+        attribute: usize,
+    ) -> crate::result::Result<u64> {
+        let handle = perf_probe::acquire(epoch, uid, pointer, attribute)?;
+        Ok(perf_probe::generation_of(&handle))
     }
 }

@@ -15,38 +15,40 @@
 //! use blr::prelude::*;
 //! use blr::{Collection, Object};
 //!
-//! let session = BlenderSession::initialize().unwrap();
-//! let _blend = BlendProject::empty(&session).unwrap();
-//! session
-//!     .with_python(|access| {
-//!         let props = Collection::new(access, "Props")?;
-//!         props.link_to_scene(access)?;
-//!         let cube = Object::new_mesh_primitive_cube(
-//!             access,
-//!             1.0,
-//!             true,
-//!             [0.0; 3],
-//!             [0.0; 3],
-//!             [1.0; 3],
-//!         )?;
-//!         props.link_object(access, &cube)?;
-//!         let _instance = Object::new_collection_instance(access, &props, [3.0, 0.0, 0.0])?;
-//!         Ok(())
-//!     })
-//!     .unwrap();
+//! fn main() -> blr::BlResult<()> {
+//!     let session = BlenderSession::initialize()?;
+//!     let _blend = BlendProject::empty(&session)?;
+//!     session
+//!         .with_python(|access| {
+//!             let props = Collection::new(access, "Props")?;
+//!             props.link_to_scene(access)?;
+//!             let cube = Object::new_mesh_primitive_cube(
+//!                 access,
+//!                 1.0,
+//!                 true,
+//!                 [0.0; 3],
+//!                 [0.0; 3],
+//!                 [1.0; 3],
+//!             )?;
+//!             props.link_object(access, &cube)?;
+//!             let _instance = Object::new_collection_instance(access, &props, [3.0, 0.0, 0.0])?;
+//!             Ok(())
+//!         })?;
+//!     Ok(())
+//! }
 //! ```
-use blr_sys::bpy::types::{
-    Collection, IDMethods, LayerCollection, LayerCollectionMethods, Object, ViewLayer,
-    ViewLayerMethods,
-};
+use blr_sys::bpy::types::{Collection, IDMethods, LayerCollection, Object, ViewLayer};
 use blr_sys::{PyObjectBase, PyTypeMarker};
-use pyo3::{intern, prelude::*};
+use pyo3::intern;
+use pyo3::prelude::{Bound, PyAny, Python};
+use pyo3::types::PyAnyMethods;
 
-use crate::utils::{
-    pyx::{get_opt, rna_pointer, scene_master_collection},
-    transaction,
-};
-use crate::{error::BlError, result::Result, runtime::SessionAccess};
+use crate::error::BlError;
+use crate::result::Result;
+use crate::runtime::SessionAccess;
+use crate::utils::python_helpers;
+use crate::utils::transaction;
+use std::vec::IntoIter;
 
 /// Tests membership by Blender RNA identity. Python wrappers are recreated during collection
 /// iteration, and names are not unique enough to prove that the requested ID is present.
@@ -54,7 +56,7 @@ use crate::{error::BlError, result::Result, runtime::SessionAccess};
 fn contains_rna_identity(collection: &Bound<'_, PyAny>, requested_pointer: usize) -> Result<bool> {
     for candidate in collection.try_iter()? {
         let candidate = candidate?;
-        if rna_pointer(&candidate)? == requested_pointer {
+        if python_helpers::rna_pointer(&candidate)? == requested_pointer {
             return Ok(true);
         }
     }
@@ -72,7 +74,7 @@ fn contains_rna_identity_and_uid(
     let py = collection.py();
     for candidate in collection.try_iter()? {
         let candidate = candidate?;
-        if rna_pointer(&candidate)? == requested_pointer
+        if python_helpers::rna_pointer(&candidate)? == requested_pointer
             && candidate
                 .getattr(intern!(py, "session_uid"))?
                 .extract::<i64>()?
@@ -96,6 +98,15 @@ fn duplicate_membership_error(kind: &str) -> BlError {
     ))
 }
 
+fn dispatch_and_invalidate<T, E>(
+    dispatch: impl FnOnce() -> std::result::Result<T, E>,
+) -> transaction::DispatchOutcome<T>
+where
+    BlError: From<E>,
+{
+    crate::types::objects::mesh_geometry::fenced_outcome(dispatch)
+}
+
 /// Collects **every** `LayerCollection` node whose `.collection` is `target` into `out` using
 /// explicit depth-first state. Read-only: it does not mutate the tree, so the collection is a
 /// clean pass before any `.exclude` write.
@@ -110,10 +121,12 @@ fn collect_layer_nodes(
     target: &Collection,
     out: &mut Vec<LayerCollection>,
 ) -> Result<()> {
+    use blr_sys::bpy::types::LayerCollectionMethods;
+
     struct Frame {
         // Keep each ancestor alive while its descendants are visited.
         _node: LayerCollection,
-        children: std::vec::IntoIter<LayerCollection>,
+        children: IntoIter<LayerCollection>,
     }
 
     fn enter_node(
@@ -265,13 +278,15 @@ impl CollectionExt for Collection {
             .import(intern!(py, "bpy"))?
             .getattr(intern!(py, "data"))?
             .getattr(intern!(py, "collections"))?;
-        get_opt(&collections, py, name)
+        python_helpers::get_opt(&collections, py, name)
     }
 
     fn link_object(&self, access: SessionAccess<'_, '_>, obj: &Object) -> Result<()> {
+        use blr_sys::bpy::types::ViewLayerMethods;
+
         let py = access.checked_python()?;
         let objects = self.bind(py).getattr(intern!(py, "objects"))?;
-        let requested_pointer = rna_pointer(obj.bind(py).as_any())?;
+        let requested_pointer = python_helpers::rna_pointer(obj.bind(py).as_any())?;
         let requested_uid = obj.session_uid(py)?;
         if contains_rna_identity_and_uid(&objects, requested_pointer, requested_uid)? {
             return Err(duplicate_membership_error("object"));
@@ -282,11 +297,10 @@ impl CollectionExt for Collection {
         // attempted-link boundary, including when Blender reports an error after mutating.
 
         transaction::run("collection.objects.link", |runner| {
-            let link_result = runner.irreversible_step(|| {
-                let result = crate::types::objects::mesh_geometry::fenced(|| {
+            let link_result = runner.irreversible_dispatch(|| {
+                dispatch_and_invalidate(|| {
                     objects.call_method1(intern!(py, "link"), (obj.bind(py),))
-                });
-                result.map(|_| ()).map_err(Into::into)
+                })
             });
             link_result?;
             if !contains_rna_identity_and_uid(&objects, requested_pointer, requested_uid)? {
@@ -299,11 +313,8 @@ impl CollectionExt for Collection {
             // this explicit sync. Only the active layer is relevant to the safe context/mode
             // APIs, and a background context may legitimately have no layer to update.
             if let Some(view_layer) = crate::bpy::context::view_layer(py)? {
-                runner.irreversible_step(|| {
-                    crate::types::objects::mesh_geometry::fenced(|| {
-                        view_layer.update(py).map(|_| ()).map_err(Into::into)
-                    })
-                })?;
+                runner
+                    .irreversible_dispatch(|| dispatch_and_invalidate(|| view_layer.update(py)))?;
             }
             Ok(())
         })
@@ -312,7 +323,7 @@ impl CollectionExt for Collection {
     fn unlink_object(&self, access: SessionAccess<'_, '_>, obj: &Object) -> Result<()> {
         let py = access.checked_python()?;
         let objects = self.bind(py).getattr(intern!(py, "objects"))?;
-        let requested_pointer = rna_pointer(obj.bind(py).as_any())?;
+        let requested_pointer = python_helpers::rna_pointer(obj.bind(py).as_any())?;
         let document_epoch = crate::runtime::current_document_epoch()?;
         let session_uid = obj.session_uid(py)?;
         // Prove membership before invalidating any deferred state. A wrong collection or a
@@ -325,20 +336,23 @@ impl CollectionExt for Collection {
         // before reporting a Python error. The exact postcondition keeps a successful return
         // truthful and turns a readback failure into structural PartialMutation.
         transaction::run("collection.objects.unlink", |runner| {
-            let unlink_result = runner.irreversible_step(|| {
-                let result = crate::types::objects::mesh_geometry::fenced(|| {
+            let unlink_result = runner.irreversible_dispatch(|| {
+                dispatch_and_invalidate(|| {
                     objects.call_method1(intern!(py, "unlink"), (obj.bind(py),))
-                });
-                result.map(|_| ()).map_err(Into::into)
+                })
+                .map_attempted(|result| {
+                    python_helpers::finish_with_cleanup(
+                        result.map(|_| ()),
+                        crate::types::objects::object::invalidate_mode_context_identity(
+                            document_epoch,
+                            session_uid,
+                        ),
+                    )
+                })
             });
-            // Dispatch was attempted after the membership preflight, regardless of whether
-            // Blender returned success. Use the captured identity; do not query a possibly
-            // invalidated wrapper while consuming stale mode state. The dispatch above also
-            // invalidates evaluated reservations because descendant pointers may change.
-            crate::types::objects::object::invalidate_mode_context_identity(
-                document_epoch,
-                session_uid,
-            );
+            // If dispatch was attempted, use the captured identity; do not query a possibly
+            // invalidated wrapper while consuming stale mode state. The dispatch also invalidates
+            // evaluated reservations because descendant pointers may change.
             unlink_result?;
             if contains_rna_identity_and_uid(&objects, requested_pointer, session_uid)? {
                 return Err(BlError::ValueError(
@@ -352,18 +366,17 @@ impl CollectionExt for Collection {
     fn link_child(&self, access: SessionAccess<'_, '_>, child: &Collection) -> Result<()> {
         let py = access.checked_python()?;
         let children = self.bind(py).getattr(intern!(py, "children"))?;
-        let requested_pointer = rna_pointer(child.bind(py).as_any())?;
+        let requested_pointer = python_helpers::rna_pointer(child.bind(py).as_any())?;
         let requested_uid = child.session_uid(py)?;
         if contains_rna_identity_and_uid(&children, requested_pointer, requested_uid)? {
             return Err(duplicate_membership_error("child collection"));
         }
 
         transaction::run("collection.children.link", |runner| {
-            let link_result = runner.irreversible_step(|| {
-                let result = crate::types::objects::mesh_geometry::fenced(|| {
+            let link_result = runner.irreversible_dispatch(|| {
+                dispatch_and_invalidate(|| {
                     children.call_method1(intern!(py, "link"), (child.bind(py),))
-                });
-                result.map(|_| ()).map_err(Into::into)
+                })
             });
             link_result?;
             if !contains_rna_identity_and_uid(&children, requested_pointer, requested_uid)? {
@@ -378,7 +391,7 @@ impl CollectionExt for Collection {
     fn unlink_child(&self, access: SessionAccess<'_, '_>, child: &Collection) -> Result<()> {
         let py = access.checked_python()?;
         let children = self.bind(py).getattr(intern!(py, "children"))?;
-        let requested_pointer = rna_pointer(child.bind(py).as_any())?;
+        let requested_pointer = python_helpers::rna_pointer(child.bind(py).as_any())?;
         let requested_uid = child.session_uid(py)?;
         // The preflight is intentionally before every cache mutation. A wrong parent collection
         // must be an ordinary no-op error.
@@ -387,13 +400,17 @@ impl CollectionExt for Collection {
         }
 
         transaction::run("collection.children.unlink", |runner| {
-            let unlink_result = runner.irreversible_step(|| {
-                let result = crate::types::objects::mesh_geometry::fenced(|| {
+            let unlink_result = runner.irreversible_dispatch(|| {
+                dispatch_and_invalidate(|| {
                     children.call_method1(intern!(py, "unlink"), (child.bind(py),))
-                });
-                result.map(|_| ()).map_err(Into::into)
+                })
+                .map_attempted(|result| {
+                    python_helpers::finish_with_cleanup(
+                        result.map(|_| ()),
+                        crate::types::objects::object::clear_mode_contexts_only(),
+                    )
+                })
             });
-            crate::types::objects::object::clear_mode_contexts_only();
             unlink_result?;
             if contains_rna_identity_and_uid(&children, requested_pointer, requested_uid)? {
                 return Err(BlError::ValueError(
@@ -406,19 +423,19 @@ impl CollectionExt for Collection {
 
     fn link_to_scene(&self, access: SessionAccess<'_, '_>) -> Result<()> {
         let py = access.checked_python()?;
-        let children = scene_master_collection(py)?.getattr(intern!(py, "children"))?;
-        let requested_pointer = rna_pointer(self.bind(py).as_any())?;
+        let children =
+            python_helpers::scene_master_collection(py)?.getattr(intern!(py, "children"))?;
+        let requested_pointer = python_helpers::rna_pointer(self.bind(py).as_any())?;
         let requested_uid = self.session_uid(py)?;
         if contains_rna_identity_and_uid(&children, requested_pointer, requested_uid)? {
             return Err(duplicate_membership_error("collection"));
         }
 
         transaction::run("collection.scene.link", |runner| {
-            let link_result = runner.irreversible_step(|| {
-                let result = crate::types::objects::mesh_geometry::fenced(|| {
+            let link_result = runner.irreversible_dispatch(|| {
+                dispatch_and_invalidate(|| {
                     children.call_method1(intern!(py, "link"), (self.bind(py),))
-                });
-                result.map(|_| ()).map_err(Into::into)
+                })
             });
             link_result?;
             if !contains_rna_identity_and_uid(&children, requested_pointer, requested_uid)? {
@@ -437,6 +454,8 @@ impl CollectionExt for Collection {
         view_layer: &ViewLayer,
         excluded: bool,
     ) -> Result<()> {
+        use blr_sys::bpy::types::ViewLayerMethods;
+
         let py = access.checked_python()?;
         let root = view_layer.layer_collection(py)?;
         // Two-phase: collect every matching node read-only first, then write. Writing `.exclude`
@@ -459,14 +478,17 @@ impl CollectionExt for Collection {
         // completed-node count structurally.
         transaction::run("collection.set_excluded", |runner| {
             for node in &nodes {
-                let setter_result = runner.irreversible_step(|| {
-                    crate::types::objects::mesh_geometry::fenced(|| {
-                        node.bind(py)
-                            .setattr(intern!(py, "exclude"), excluded)
-                            .map_err(Into::into)
+                let setter_result = runner.irreversible_dispatch(|| {
+                    let result = dispatch_and_invalidate(|| {
+                        node.bind(py).setattr(intern!(py, "exclude"), excluded)
+                    });
+                    result.map_attempted(|result| {
+                        python_helpers::finish_with_cleanup(
+                            result,
+                            crate::types::objects::object::clear_mode_contexts_only(),
+                        )
                     })
                 });
-                crate::types::objects::object::clear_mode_contexts_only();
                 setter_result?;
             }
             Ok(())
@@ -477,10 +499,11 @@ impl CollectionExt for Collection {
 #[cfg(test)]
 mod tests {
     use super::{
-        Collection, LayerCollection, LayerCollectionMethods, collect_layer_nodes,
-        contains_rna_identity, contains_rna_identity_and_uid,
+        Collection, LayerCollection, collect_layer_nodes, contains_rna_identity,
+        contains_rna_identity_and_uid,
     };
-    use pyo3::{prelude::*, types::PyDict};
+    use pyo3::prelude::{Bound, PyResult, Python};
+    use pyo3::types::{PyAnyMethods, PyDict, PyDictMethods};
     use std::ffi::CString;
 
     fn fake_layer_collections(py: Python<'_>) -> PyResult<Bound<'_, PyDict>> {
@@ -544,6 +567,8 @@ bad_tree = FakeLayerCollection('bad-root', target, [
         reason = "three fake trees drive ordered, deep and eager-walk checks in one child process"
     )]
     fn layer_collection_walk_is_iterative_ordered_and_eager() -> crate::result::Result<()> {
+        use blr_sys::bpy::types::LayerCollectionMethods;
+
         const CHILD: &str = "BLR_COLLECTION_LAYER_WALK_CHILD";
         if std::env::var_os(CHILD).is_none() {
             let test_name =

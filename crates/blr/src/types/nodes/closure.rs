@@ -17,29 +17,33 @@
 //! use blr::prelude::*;
 //! use blr::{GeometryNodeTree, NodeEvaluateClosure, SocketItemType};
 //!
-//! let session = BlenderSession::initialize().unwrap();
-//! let _blend = BlendProject::empty(&session).unwrap();
-//! session
-//!     .with_python(|access| {
+//! fn main() -> blr::BlResult<()> {
+//!     let session = BlenderSession::initialize()?;
+//!     let _blend = BlendProject::empty(&session)?;
+//!     session.with_python(|access| {
 //!         let tree = GeometryNodeTree::new(access, "Closures")?;
 //!
 //!         // Zone pairing: the input/output node pair defines the closure.
-//!         let (cin, cout) = tree.add_closure_zone(access)?;
+//!         let (closure_input, closure_output) = tree.add_closure_zone(access)?;
 //!         // `name` is an explicit generated-layer accessor.
 //!         let py = access.raw_python();
-//!         assert_eq!(cin.paired_output_node(access)?.name(py)?, cout.name(py)?);
+//!         assert_eq!(
+//!             closure_input.paired_output_node(access)?.name(py)?,
+//!             closure_output.name(py)?
+//!         );
 //!
 //!         // Signature editing lives on the OUTPUT node.
-//!         cout.add_input_item(access, SocketItemType::Geometry, "geo")?;
-//!         cout.add_output_item(access, SocketItemType::Geometry, "out")?;
+//!         closure_output.add_input_item(access, SocketItemType::Geometry, "geo")?;
+//!         closure_output.add_output_item(access, SocketItemType::Geometry, "out")?;
 //!
 //!         // Call-site items on NodeEvaluateClosure mirror the same grammar.
 //!         let eval = tree.add_node::<NodeEvaluateClosure>(access)?;
 //!         eval.add_input_item(access, SocketItemType::Geometry, "geo")?;
 //!         eval.add_output_item(access, SocketItemType::Geometry, "out")?;
 //!         Ok(())
-//!     })
-//!     .unwrap();
+//!     })?;
+//!     Ok(())
+//! }
 //! ```
 use super::items::{
     ItemKind, NodeItemCollection, NodeItemKey, SocketItemType, items_clear, items_collection,
@@ -55,10 +59,11 @@ use blr_sys::bpy::types::{
 use blr_sys::bpy::types::{GeometryNodeTree, NodeTree, ShaderNodeTree};
 
 // Re-exported (publicly) so callers can name the node/item types via `blr::types::...`.
-pub use blr_sys::bpy::types::{
-    GeometryNodeClosureToList, NodeClosureInput, NodeClosureOutput, NodeEvaluateClosure,
-    NodeSocketClosure,
-};
+pub use blr_sys::bpy::types::GeometryNodeClosureToList;
+pub use blr_sys::bpy::types::NodeClosureInput;
+pub use blr_sys::bpy::types::NodeClosureOutput;
+pub use blr_sys::bpy::types::NodeEvaluateClosure;
+pub use blr_sys::bpy::types::NodeSocketClosure;
 
 /// Closure-zone creation on geometry, shader, or dynamically typed node trees.
 pub trait NodeTreeClosureExt {

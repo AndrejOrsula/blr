@@ -1,6 +1,6 @@
 //! Force-field ergonomics over the generated `FieldSettings`.
 use std::collections::{BTreeSet, HashMap};
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Mutex, MutexGuard, OnceLock};
 
 use blr_sys::bpy::types::{
     FieldSettings, FieldSettings_shape, FieldSettings_type, FieldSettingsMethods, IDMethods,
@@ -8,18 +8,19 @@ use blr_sys::bpy::types::{
     Texture,
 };
 use blr_sys::{PyObjectBase, PyTypeMarker};
+use pyo3::Python;
 use pyo3::types::PyDict;
 
+use crate::bpy;
+use crate::error::BlError;
+use crate::result::Result;
+use crate::runtime::SessionAccess;
 use crate::types::objects::object::ObjectExt;
 use crate::types::temp_override::TempOverride;
-use crate::utils::{
-    pyx::{finish_with_cleanup, rna_pointer, single_object_override},
-    transaction::{self, RollbackRunner},
-};
-use crate::{bpy, error::BlError, result::Result, runtime::SessionAccess};
+use crate::utils::python_helpers;
+use crate::utils::transaction::{self, RollbackRunner};
 
-use super::numeric::{validate_f32, validate_i32};
-use super::transactional::{configure_existing, run_first_shared_pd_allocation};
+use super::{numeric, transactional};
 
 /// Common force-field settings, applied by [`crate::ObjectPhysicsExt::set_force_field`].
 #[derive(Clone, Debug)]
@@ -85,9 +86,9 @@ impl ForceFieldSpec {
             ("distance_max", self.distance_max),
             ("falloff_power", self.falloff_power),
         ] {
-            validate_f32(name, value)?;
+            numeric::validate_f32(name, value)?;
         }
-        validate_i32("seed", self.seed)
+        numeric::validate_i32("seed", self.seed)
     }
 
     /// Field type (Force, Wind, Vortex, …).
@@ -196,49 +197,68 @@ fn surface_modifier_owners() -> &'static Mutex<SurfaceModifierOwners> {
     SURFACE_MODIFIER_OWNERS.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
-fn lock_surface_modifier_owners() -> std::sync::MutexGuard<'static, SurfaceModifierOwners> {
-    surface_modifier_owners()
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
+fn lock_surface_modifier_owners() -> Result<MutexGuard<'static, SurfaceModifierOwners>> {
+    match surface_modifier_owners().lock() {
+        Ok(owners) => Ok(owners),
+        Err(poisoned) => {
+            // Publish terminal state before dropping a possibly half-mutated ownership map.
+            crate::runtime::mark_runtime_poisoned();
+            drop(poisoned);
+            Err(BlError::DependencyError(
+                "Surface modifier ownership state is poisoned; runtime invalidated".to_owned(),
+            ))
+        }
+    }
 }
 
-fn surface_modifier_owner_key(
-    object: &Object,
-    py: pyo3::Python<'_>,
-) -> Result<SurfaceModifierOwnerKey> {
+fn surface_modifier_owner_key(object: &Object, py: Python<'_>) -> Result<SurfaceModifierOwnerKey> {
     Ok(SurfaceModifierOwnerKey {
         document_epoch: crate::runtime::current_document_epoch()?,
         object_session_uid: object.session_uid(py)?,
     })
 }
 
-fn clear_surface_modifier_owner(key: SurfaceModifierOwnerKey, modifier_pointer: Option<usize>) {
-    let mut owners = lock_surface_modifier_owners();
+fn clear_surface_modifier_owner(
+    key: SurfaceModifierOwnerKey,
+    modifier_pointer: Option<usize>,
+) -> Result<()> {
+    let mut owners = lock_surface_modifier_owners()?;
     if modifier_pointer
         .is_some_and(|pointer| owners.get(&key).map(|owner| owner.pointer) != Some(pointer))
     {
-        return;
+        return Ok(());
     }
     owners.remove(&key);
+    Ok(())
 }
 
-fn clear_surface_modifier_owner_for_object(document_epoch: u64, object_session_uid: i64) {
+fn clear_surface_modifier_owner_for_object(
+    document_epoch: u64,
+    object_session_uid: i64,
+) -> Result<()> {
     clear_surface_modifier_owner(
         SurfaceModifierOwnerKey {
             document_epoch,
             object_session_uid,
         },
         None,
-    );
+    )
 }
 
-pub(crate) fn clear_document_cache() {
+pub(crate) fn clear_document_cache() -> Result<()> {
     if let Some(owners) = SURFACE_MODIFIER_OWNERS.get() {
-        owners
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .clear();
+        match owners.lock() {
+            Ok(mut owners) => owners.clear(),
+            Err(poisoned) => {
+                crate::runtime::mark_runtime_poisoned();
+                drop(poisoned);
+                return Err(BlError::DependencyError(
+                    "Surface modifier ownership state is poisoned; runtime invalidated".to_owned(),
+                ));
+            }
+        }
     }
+    Ok(())
 }
 
 /// Seeds a real lookup and returns its post-transition behavioral assertion.
@@ -250,15 +270,18 @@ pub(crate) fn document_cache_probe_for_test() -> impl FnOnce() {
         object_session_uid: 34,
     };
     let surface = BTreeSet::from([34_usize]);
-    lock_surface_modifier_owners().insert(
-        key,
-        SurfaceModifierOwner {
-            pointer: 34,
-            name: "Surface".to_owned(),
-        },
-    );
+    lock_surface_modifier_owners()
+        .expect("test ownership map should not be poisoned")
+        .insert(
+            key,
+            SurfaceModifierOwner {
+                pointer: 34,
+                name: "Surface".to_owned(),
+            },
+        );
     let permits_removal = move || {
         let owner = lock_surface_modifier_owners()
+            .expect("test ownership map should not be poisoned")
             .get(&key)
             .map(|owner| owner.pointer);
         surface_transition_is_safe(
@@ -283,21 +306,21 @@ pub(crate) fn invalidate_surface_modifier_owner(
     document_epoch: u64,
     object_session_uid: i64,
     modifier_pointer: usize,
-) {
+) -> Result<()> {
     clear_surface_modifier_owner(
         SurfaceModifierOwnerKey {
             document_epoch,
             object_session_uid,
         },
         Some(modifier_pointer),
-    );
+    )
 }
 
 pub(crate) fn invalidate_surface_modifier_owner_for_object(
     document_epoch: u64,
     object_session_uid: i64,
-) {
-    clear_surface_modifier_owner_for_object(document_epoch, object_session_uid);
+) -> Result<()> {
+    clear_surface_modifier_owner_for_object(document_epoch, object_session_uid)
 }
 
 fn apply_field(
@@ -370,15 +393,14 @@ struct FieldSnapshot {
     empty_display_type: Object_empty_display_type,
 }
 
-fn texture_identity(texture: &Texture, py: pyo3::Python<'_>) -> Result<(usize, i64)> {
-    Ok((rna_pointer(texture.bind(py).as_any())?, texture.users(py)?))
+fn texture_identity(texture: &Texture, py: Python<'_>) -> Result<(usize, i64)> {
+    Ok((
+        python_helpers::rna_pointer(texture.bind(py).as_any())?,
+        texture.users(py)?,
+    ))
 }
 
-fn snapshot_field(
-    object: &Object,
-    field: &FieldSettings,
-    py: pyo3::Python<'_>,
-) -> Result<FieldSnapshot> {
+fn snapshot_field(object: &Object, field: &FieldSettings, py: Python<'_>) -> Result<FieldSnapshot> {
     let texture = field.texture(py)?;
     let (texture_pointer, texture_users) = match texture.as_ref() {
         Some(texture) => {
@@ -406,7 +428,7 @@ fn snapshot_field(
 
 fn verify_restored_texture(
     field: &FieldSettings,
-    py: pyo3::Python<'_>,
+    py: Python<'_>,
     expected_kind: FieldSettings_type,
     expected_texture_pointer: Option<usize>,
     expected_texture_users: Option<i64>,
@@ -473,7 +495,7 @@ fn restore_field(
             .set_type(py, &FieldSettings_type::Texture)
             .map_err(Into::into)
     });
-    result = finish_with_cleanup(
+    result = python_helpers::finish_with_cleanup(
         result,
         access
             .checked_python()
@@ -509,9 +531,9 @@ fn restore_field(
             .checked_python()
             .and_then(|py| field.set_shape(py, &shape).map_err(Into::into)),
     ] {
-        result = finish_with_cleanup(result, step);
+        result = python_helpers::finish_with_cleanup(result, step);
     }
-    result = finish_with_cleanup(
+    result = python_helpers::finish_with_cleanup(
         result,
         access.checked_python().and_then(|py| {
             object
@@ -519,13 +541,13 @@ fn restore_field(
                 .map_err(Into::into)
         }),
     );
-    result = finish_with_cleanup(
+    result = python_helpers::finish_with_cleanup(
         result,
         access
             .checked_python()
             .and_then(|py| field.set_type(py, &kind).map_err(Into::into)),
     );
-    result = finish_with_cleanup(
+    result = python_helpers::finish_with_cleanup(
         result,
         access.checked_python().and_then(|py| {
             verify_restored_texture(field, py, kind, texture_pointer, texture_users)
@@ -534,15 +556,16 @@ fn restore_field(
     result
 }
 
-fn surface_modifier_state(object: &Object, py: pyo3::Python<'_>) -> Result<Vec<(usize, Modifier)>> {
+fn surface_modifier_state(object: &Object, py: Python<'_>) -> Result<Vec<(usize, Modifier)>> {
     object
         .modifiers(py)?
         .iter(py)?
         .into_iter()
         .filter_map(|modifier| match modifier.r#type(py) {
-            Ok(Modifier_type::Surface) => {
-                Some(rna_pointer(modifier.bind(py).as_any()).map(|pointer| (pointer, modifier)))
-            }
+            Ok(Modifier_type::Surface) => Some(
+                python_helpers::rna_pointer(modifier.bind(py).as_any())
+                    .map(|pointer| (pointer, modifier)),
+            ),
             Ok(_) => None,
             Err(error) => Some(Err(error.into())),
         })
@@ -553,7 +576,7 @@ fn surface_modifier_state(object: &Object, py: pyo3::Python<'_>) -> Result<Vec<(
 fn surface_modifier_owner(
     state: &[(usize, Modifier)],
     pointer: usize,
-    py: pyo3::Python<'_>,
+    py: Python<'_>,
 ) -> Result<Option<SurfaceModifierOwner>> {
     state
         .iter()
@@ -573,7 +596,7 @@ fn surface_modifier_owner(
 fn claim_surface_modifier(
     state: &[(usize, Modifier)],
     pointer: usize,
-    py: pyo3::Python<'_>,
+    py: Python<'_>,
 ) -> Result<Option<SurfaceModifierOwner>> {
     let Some((_, modifier)) = state.iter().find(|(candidate, _)| *candidate == pointer) else {
         return Ok(None);
@@ -587,16 +610,16 @@ fn claim_surface_modifier(
 /// Returns the recorded owner's address only while a Surface modifier with the same address and
 /// name is present; otherwise the record is retired, so a later destructive transition must
 /// treat every remaining Surface modifier as foreign.
-fn tracked_surface_modifier(object: &Object, py: pyo3::Python<'_>) -> Result<Option<usize>> {
+fn tracked_surface_modifier(object: &Object, py: Python<'_>) -> Result<Option<usize>> {
     let key = surface_modifier_owner_key(object, py)?;
-    let Some(recorded) = lock_surface_modifier_owners().get(&key).cloned() else {
+    let Some(recorded) = lock_surface_modifier_owners()?.get(&key).cloned() else {
         return Ok(None);
     };
     let state = surface_modifier_state(object, py)?;
     if surface_modifier_owner(&state, recorded.pointer, py)?.as_ref() == Some(&recorded) {
         return Ok(Some(recorded.pointer));
     }
-    clear_surface_modifier_owner(key, Some(recorded.pointer));
+    clear_surface_modifier_owner(key, Some(recorded.pointer))?;
     Ok(None)
 }
 
@@ -613,7 +636,7 @@ fn creates_surface_modifier(kind: FieldSettings_type, shape: FieldSettings_shape
 /// never claimed as facade-owned.
 fn record_surface_modifier_owner(
     object: &Object,
-    py: pyo3::Python<'_>,
+    py: Python<'_>,
     before: &BTreeSet<usize>,
     kind: FieldSettings_type,
     shape: FieldSettings_shape,
@@ -621,10 +644,10 @@ fn record_surface_modifier_owner(
     let key = surface_modifier_owner_key(object, py)?;
     let after = surface_modifier_state(object, py)?;
     let after_pointers: BTreeSet<_> = after.iter().map(|(pointer, _)| *pointer).collect();
-    let tracked = lock_surface_modifier_owners().get(&key).cloned();
+    let tracked = lock_surface_modifier_owners()?.get(&key).cloned();
 
     if !creates_surface_modifier(kind, shape) {
-        clear_surface_modifier_owner(key, None);
+        clear_surface_modifier_owner(key, None)?;
         return Ok(());
     }
 
@@ -640,13 +663,13 @@ fn record_surface_modifier_owner(
             let owner = claim_surface_modifier(&after, *pointer, py)?.ok_or_else(|| {
                 BlError::ValueError("created Surface modifier vanished while recording".to_owned())
             })?;
-            lock_surface_modifier_owners().insert(key, owner);
+            lock_surface_modifier_owners()?.insert(key, owner);
             Ok(())
         }
         [] => {
             // A non-mesh object may accept the enum value without materializing a modifier. Keep
             // the unowned state explicit; a later destructive transition must still preflight it.
-            clear_surface_modifier_owner(key, None);
+            clear_surface_modifier_owner(key, None)?;
             Ok(())
         }
         _ => Err(BlError::ValueError(
@@ -705,7 +728,7 @@ fn restore_surface_modifier_owner(
         .into_iter()
         .filter(|(pointer, _)| !before.contains(pointer) && Some(*pointer) != replacement)
     {
-        cleanup = finish_with_cleanup(
+        cleanup = python_helpers::finish_with_cleanup(
             cleanup,
             access
                 .ensure_live()
@@ -715,7 +738,7 @@ fn restore_surface_modifier_owner(
 
     match cleanup {
         Ok(()) => {
-            let mut owners = lock_surface_modifier_owners();
+            let mut owners = lock_surface_modifier_owners()?;
             match replacement_owner {
                 Some(owner) => {
                     owners.insert(key, owner);
@@ -737,7 +760,7 @@ fn restore_surface_modifier_owner(
 
 fn surface_modifier_delta(
     object: &Object,
-    py: pyo3::Python<'_>,
+    py: Python<'_>,
     before: &BTreeSet<usize>,
 ) -> Result<Vec<Modifier>> {
     Ok(surface_modifier_state(object, py)?
@@ -754,7 +777,8 @@ fn remove_surface_modifier_delta(
     let modifiers = surface_modifier_delta(object, access.checked_python()?, before)?;
     let mut result = Ok(());
     for modifier in modifiers {
-        result = finish_with_cleanup(result, object.remove_modifier(access, &modifier));
+        result =
+            python_helpers::finish_with_cleanup(result, object.remove_modifier(access, &modifier));
     }
     result
 }
@@ -816,7 +840,7 @@ fn reject_surface_transition(
     ))
 }
 
-fn clear_field_type(field: &FieldSettings, py: pyo3::Python<'_>) -> Result<()> {
+fn clear_field_type(field: &FieldSettings, py: Python<'_>) -> Result<()> {
     field
         .set_type(py, &FieldSettings_type::None)
         .map_err(Into::into)
@@ -848,6 +872,9 @@ pub(crate) fn set_force_field(
     spec: &ForceFieldSpec,
 ) -> Result<FieldSettings> {
     spec.validate()?;
+    // Poisoned ownership cannot be interpreted as an unowned modifier, including on the first
+    // allocation path where no existing field would otherwise consult the map.
+    drop(lock_surface_modifier_owners()?);
     let py = access.checked_python()?;
     // `Object.field` is backed by the shared `Object.pd`. Reuse an existing allocation even when
     // its field role is currently inactive; only the no-pointer path allocates a new `pd`.
@@ -868,12 +895,12 @@ pub(crate) fn set_force_field(
         )?;
         let rollback_field = field.clone_ref(py);
         let surface_before_for_rollback = &surface_before;
-        return configure_existing(
+        return transactional::configure_existing(
             "configure existing force field",
             move || {
                 let expected_surface = creates_surface_modifier(snapshot.kind, snapshot.shape);
                 let restored = restore_field(object, &rollback_field, access, snapshot);
-                finish_with_cleanup(
+                python_helpers::finish_with_cleanup(
                     restored,
                     restore_surface_modifier_owner(
                         object,
@@ -915,15 +942,15 @@ pub(crate) fn set_force_field(
     let surface_before_for_rollback = &surface_before;
     transaction::run("enable force field", |runner| {
         let bound = object.bind(py);
-        let overrides = single_object_override(py, bound.as_any())?;
+        let overrides = python_helpers::single_object_override(py, bound.as_any())?;
         let mut guard = runner.non_restorable_step(|| TempOverride::new(access, &overrides))?;
-        run_first_shared_pd_allocation(
+        transactional::run_first_shared_pd_allocation(
             runner,
             || {
                 let primary = access.checked_python().and_then(|py| {
                     bpy::ops_call(py, "object", "forcefield_toggle", &PyDict::new(py)).map(|_| ())
                 });
-                finish_with_cleanup(primary, guard.close(access))
+                python_helpers::finish_with_cleanup(primary, guard.close(access))
             },
             || {
                 access.checked_python().and_then(|py| {
@@ -947,8 +974,8 @@ pub(crate) fn set_force_field(
                         .set_empty_display_type(py, &previous_display_type)
                         .map_err(Into::into)
                 });
-                let cleanup = finish_with_cleanup(primary, cleanup);
-                finish_with_cleanup(
+                let cleanup = python_helpers::finish_with_cleanup(primary, cleanup);
+                python_helpers::finish_with_cleanup(
                     cleanup,
                     remove_surface_modifier_delta(object, access, surface_before_for_rollback),
                 )
@@ -968,6 +995,9 @@ pub(crate) fn set_force_field(
 }
 
 pub(crate) fn clear_force_field(object: &Object, access: SessionAccess<'_, '_>) -> Result<()> {
+    // Validate the ownership state before inspecting Blender state or deciding that there is
+    // nothing to clear.
+    drop(lock_surface_modifier_owners()?);
     let py = access.checked_python()?;
     let Some(field) = object.field(py)? else {
         return Ok(());
@@ -992,12 +1022,12 @@ pub(crate) fn clear_force_field(object: &Object, access: SessionAccess<'_, '_>) 
     let rollback_field = &field;
     let rollback_surface_before = &surface_before;
     let owner_key = surface_modifier_owner_key(object, py)?;
-    configure_existing(
+    transactional::configure_existing(
         "clear force field",
         move || {
             let expected_surface = creates_surface_modifier(snapshot.kind, snapshot.shape);
             let restored = restore_field(object, rollback_field, access, snapshot);
-            finish_with_cleanup(
+            python_helpers::finish_with_cleanup(
                 restored,
                 restore_surface_modifier_owner(
                     object,
@@ -1016,7 +1046,7 @@ pub(crate) fn clear_force_field(object: &Object, access: SessionAccess<'_, '_>) 
             runner.non_restorable_step(|| {
                 let py = access.checked_python()?;
                 if matches!(field.r#type(py)?, FieldSettings_type::None) {
-                    clear_surface_modifier_owner(owner_key, None);
+                    clear_surface_modifier_owner(owner_key, None)?;
                     Ok(())
                 } else {
                     Err(BlError::ValueError(
@@ -1030,7 +1060,9 @@ pub(crate) fn clear_force_field(object: &Object, access: SessionAccess<'_, '_>) 
 
 #[cfg(test)]
 mod tests {
-    use std::{cell::RefCell, rc::Rc};
+    use std::cell::RefCell;
+    use std::ffi::CString;
+    use std::rc::Rc;
 
     use super::*;
 
@@ -1041,6 +1073,83 @@ mod tests {
     }
 
     #[test]
+    fn poisoned_surface_modifier_ownership_is_never_recovered() {
+        const CHILD: &str = "BLR_SURFACE_OWNER_POISON_CHILD";
+        let test_name = "types::objects::physics::force_field::tests::poisoned_surface_modifier_ownership_is_never_recovered";
+        if std::env::var_os(CHILD).is_none() {
+            crate::utils::test_child::run_exact_child(test_name, CHILD, "1");
+            return;
+        }
+
+        Python::initialize();
+        Python::attach(|py| {
+            let (major, minor, patch) = blr_sys::BLENDER_VERSION;
+            let fake_bpy = CString::new(format!(
+                concat!(
+                    "import sys, types\n",
+                    "fake_bpy = types.SimpleNamespace()\n",
+                    "fake_bpy.app = types.SimpleNamespace()\n",
+                    "fake_bpy.app.version = ({major}, {minor}, {patch})\n",
+                    "fake_bpy.app.handlers = types.SimpleNamespace()\n",
+                    "fake_bpy.app.handlers.load_pre = []\n",
+                    "fake_bpy.app.handlers.load_post = []\n",
+                    "fake_bpy.app.handlers.load_post_fail = []\n",
+                    "def persistent(callback):\n",
+                    "    callback._bpy_persistent = None\n",
+                    "    return callback\n",
+                    "fake_bpy.app.handlers.persistent = persistent\n",
+                    "fake_bpy.data = types.SimpleNamespace()\n",
+                    "sys.modules['bpy'] = fake_bpy\n",
+                ),
+                major = major,
+                minor = minor,
+                patch = patch
+            ))
+            .expect("fake bpy source has no interior NUL");
+            py.run(fake_bpy.as_c_str(), None, None)
+                .expect("fake bpy runtime fixture must install");
+            let session = crate::runtime::BlenderSession::from_attached(py)
+                .expect("fake bpy must activate a runtime session");
+
+            let invalidated_access = session.with_python(|access| {
+                let _ = std::thread::spawn(|| {
+                    let _owners = surface_modifier_owners()
+                        .lock()
+                        .expect("ownership map starts unpoisoned");
+                    panic!("inject Surface ownership poison");
+                })
+                .join();
+
+                assert!(matches!(
+                    lock_surface_modifier_owners(),
+                    Err(BlError::DependencyError(_))
+                ));
+                assert!(matches!(
+                    clear_document_cache(),
+                    Err(BlError::DependencyError(_))
+                ));
+                assert!(matches!(
+                    access.checked_python(),
+                    Err(BlError::DependencyError(_))
+                ));
+                Ok(())
+            });
+            assert!(matches!(
+                invalidated_access,
+                Err(BlError::DependencyError(_))
+            ));
+            assert!(matches!(
+                session.with_python(|_| Ok(())),
+                Err(BlError::DependencyError(_))
+            ));
+            assert!(matches!(
+                crate::runtime::BlenderSession::from_attached(py),
+                Err(BlError::DependencyError(_))
+            ));
+        });
+    }
+
+    #[test]
     fn first_pd_allocation_failure_reports_partial_and_retains_pd() {
         let state = Rc::new(RefCell::new(FakeSharedPd::default()));
         let allocation_state = Rc::clone(&state);
@@ -1048,7 +1157,7 @@ mod tests {
         let probe_state = Rc::clone(&state);
         let configuration_state = Rc::clone(&state);
         let result = transaction::run("enable force field", |runner| {
-            run_first_shared_pd_allocation(
+            transactional::run_first_shared_pd_allocation(
                 runner,
                 move || {
                     let mut state = allocation_state.borrow_mut();
@@ -1099,7 +1208,7 @@ mod tests {
         let probe_state = Rc::clone(&state);
         let cleanup_state = Rc::clone(&state);
         let result = transaction::run("enable force field", |runner| {
-            run_first_shared_pd_allocation(
+            transactional::run_first_shared_pd_allocation(
                 runner,
                 || {
                     Err::<(), _>(BlError::ValueError(
@@ -1133,7 +1242,7 @@ mod tests {
         let probe_state = Rc::clone(&state);
         let cleanup_state = Rc::clone(&state);
         let result = transaction::run("enable force field", |runner| {
-            run_first_shared_pd_allocation(
+            transactional::run_first_shared_pd_allocation(
                 runner,
                 move || {
                     let mut state = allocation_state.borrow_mut();
@@ -1171,7 +1280,7 @@ mod tests {
     #[test]
     fn first_pd_probe_failure_preserves_allocator_and_probe_diagnostics() {
         let result = transaction::run("enable force field", |runner| {
-            run_first_shared_pd_allocation(
+            transactional::run_first_shared_pd_allocation(
                 runner,
                 || {
                     Err::<(), _>(BlError::ValueError(

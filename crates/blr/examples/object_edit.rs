@@ -6,26 +6,32 @@
 //! local channels do not promise a world-space or evaluated transform, and the edit is not an
 //! atomic transaction.
 
-use blr::{
-    prelude::*,
-    project::{
-        ObjectEditReport, ObjectEditState, ObjectInventoryScope, ObjectNameSelection,
-        ObjectTransform, ObjectTransformEdit,
-    },
+use blr::error::BlError;
+use blr::project::{
+    BlendProject, ObjectEditReport, ObjectEditState, ObjectInventoryScope, ObjectNameSelection,
+    ObjectSelector, ObjectTransform, ObjectTransformEdit,
 };
-use std::{error::Error, fmt, process::ExitCode};
+use blr::result::BlResult;
+use blr::runtime::BlenderSession;
+use blr::types::Object;
+#[cfg(test)]
+use blr::types::Object_rotation_mode;
+use std::error::Error;
+use std::fmt;
+use std::process::ExitCode;
 
 const OBJECT_NAME: &str = "EditCube";
 const INVENTORY_LIMIT: usize = 128;
 
-fn example_error(message: impl Into<String>) -> BlError {
-    BlError::ValueError(message.into())
+fn example_error(message: &str) -> BlError {
+    BlError::ValueError(message.to_owned())
 }
 
-fn edit_error(message: impl Into<String>) -> ObjectEditError {
+fn edit_error(message: &str) -> ObjectEditError {
     ObjectEditError::Blender(example_error(message))
 }
 
+#[must_use]
 #[derive(Debug)]
 pub(crate) enum ObjectEditError {
     Blender(BlError),
@@ -35,6 +41,7 @@ pub(crate) enum ObjectEditError {
     },
 }
 
+#[must_use]
 #[derive(Debug)]
 pub(crate) enum RecoveryFailure {
     Error(BlError),
@@ -134,7 +141,7 @@ fn require_target(report: &ObjectEditReport, target: ObjectTransform) -> BlResul
 
 fn recover_partial_mutation(
     project: &BlendProject,
-    selector: blr::project::ObjectSelector,
+    selector: ObjectSelector,
     edit: ObjectTransformEdit,
 ) -> Result<(), RecoveryFailure> {
     let Some(observed) = project.inspect_object(selector)? else {
@@ -204,7 +211,7 @@ fn recover_partial_mutation(
 
 fn apply_with_recovery(
     project: &BlendProject,
-    selector: blr::project::ObjectSelector,
+    selector: ObjectSelector,
     edit: ObjectTransformEdit,
 ) -> Result<(), ObjectEditError> {
     match project.set_object_transform(selector, edit) {
@@ -229,9 +236,13 @@ pub(crate) fn run() -> Result<(), ObjectEditError> {
     let session = BlenderSession::initialize()?;
     let project = BlendProject::empty(&session)?;
     session.with_python(|access| {
+        use blr::blr_sys::bpy::types::IDMethods;
+        use blr::types::ObjectPrimitivesExt;
+
         let py = access.raw_python();
-        let cube =
-            Object::new_mesh_primitive_cube(access, 1.0, true, [0.0; 3], [0.0; 3], [1.0; 3])?;
+        let cube = Object::new_mesh_primitive_cube(
+            access, 1.0, /* calc_uvs */ true, [0.0; 3], [0.0; 3], [1.0; 3],
+        )?;
         // Select by this explicit name after creation; never depend on Blender's default name.
         cube.set_name(py, OBJECT_NAME)?;
         Ok(())
@@ -340,7 +351,9 @@ mod tests {
     fn recovery_retries_only_expected_state_and_accepts_the_target() {
         let edit = ObjectTransformEdit {
             expected: transform([0.0; 3]),
-            target: transform([0.1, 0.0, 0.0]).validated().unwrap(),
+            target: transform([0.1, 0.0, 0.0])
+                .validated()
+                .expect("finite bounded fixture target is valid"),
         };
         assert_eq!(
             recovery_decision(Some(edit.expected), edit),

@@ -7,7 +7,8 @@
 //! This is a deliberately limited command builder, not the native `blr` crate. The host
 //! validates the same limits again before passing these recipes to Blender.
 
-use std::fmt::{self, Write as _};
+use std::fmt;
+use std::fmt::Write as _;
 
 // BEGIN GENERATED: protocol limits from web/protocol/spec.json (web/build/protocol-limits.mjs)
 const MAX_TEXT_BYTES: usize = 262_144;
@@ -40,6 +41,7 @@ impl Kind {
 }
 
 #[derive(Clone, Debug)]
+#[must_use]
 pub struct Object {
     kind: Kind,
     name: String,
@@ -384,7 +386,7 @@ impl fmt::Display for Error {
 
 impl std::error::Error for Error {}
 
-#[derive(Default)]
+#[derive(Debug, Default)]
 pub struct Scene {
     objects: Vec<Object>,
 }
@@ -394,6 +396,7 @@ impl Scene {
         Self::default()
     }
 
+    /// Adds an object after validating scene limits and unique names.
     pub fn add(&mut self, object: Object) -> Result<&mut Self, Error> {
         if self.objects.len() == MAX_OBJECTS {
             return Err(Error::Invalid("scene exceeds 64 objects"));
@@ -415,19 +418,23 @@ impl Scene {
         Ok(self)
     }
 
+    #[must_use]
     pub fn len(&self) -> usize {
         self.objects.len()
     }
 
+    #[must_use]
     pub fn is_empty(&self) -> bool {
         self.objects.is_empty()
     }
 
     /// Returns the bridge-matched `(vertices, triangles)` estimate for this scene.
+    #[must_use]
     pub fn estimated_geometry(&self) -> (usize, usize) {
         self.measure_geometry()
     }
 
+    /// Encodes the scene as the deterministic `blr-scene-commands-v1` JSON document.
     pub fn to_json(&self) -> Result<String, Error> {
         let mut out = String::from("{\"schema\":\"blr-scene-commands-v1\",\"objects\":[");
         for (index, object) in self.objects.iter().enumerate() {

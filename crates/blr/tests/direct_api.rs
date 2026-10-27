@@ -9,10 +9,14 @@ mod common;
 #[cfg(test)]
 mod tests {
     use crate::common::rna_pointer;
-    use blr::ViewLayer;
-    use blr::bpy::RenderSettingsMethods;
-    use blr::prelude::*;
-    use pyo3::{intern, prelude::*};
+    use blr::bpy::{ObjectMethods, RenderSettingsMethods, SceneMethods};
+    use blr::prelude::{
+        BlError, BlResult, BlendProject, BlenderSession, ImageFormatSettings_file_format, Object,
+        ObjectExt, PyObjectBase, PyTypeMarker, SceneExt, ViewLayerExt, ViewLayerMethods, bpy,
+    };
+    use blr::{Object_type, ViewLayer};
+    use pyo3::intern;
+    use pyo3::prelude::{PyAnyMethods, Python};
     use tempfile::tempdir;
 
     fn assert_transform(
@@ -181,7 +185,8 @@ mod tests {
             let pointcloud = Object::new_pointcloud(access, location, rotation)?;
             assert_eq!(
                 pointcloud.object_type(access)?,
-                blr::Object_type::Pointcloud
+                Object_type::Pointcloud,
+                "point-cloud constructor should create a point-cloud object"
             );
             assert_eq!(data_identifier(py, &pointcloud)?, "PointCloud");
             let point_count = pointcloud
@@ -196,12 +201,20 @@ mod tests {
             assert_transform(py, &pointcloud, location, rotation)?;
 
             let text = Object::new_text(access, location, rotation)?;
-            assert_eq!(text.object_type(access)?, blr::Object_type::Font);
+            assert_eq!(
+                text.object_type(access)?,
+                Object_type::Font,
+                "text constructor should create a font object"
+            );
             assert_eq!(data_identifier(py, &text)?, "TextCurve");
             assert_transform(py, &text, location, rotation)?;
 
             let volume = Object::new_volume(access, location, rotation)?;
-            assert_eq!(volume.object_type(access)?, blr::Object_type::Volume);
+            assert_eq!(
+                volume.object_type(access)?,
+                Object_type::Volume,
+                "volume constructor should create a volume object"
+            );
             assert_eq!(data_identifier(py, &volume)?, "Volume");
             assert_transform(py, &volume, location, rotation)?;
 

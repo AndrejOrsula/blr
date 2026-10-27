@@ -1,5 +1,8 @@
 //! Error type for `blr` operations.
+use crate::domain::OperatorOutcomeError;
 use crate::runtime::{OperatorExecutionError, OperatorExecutionPhase};
+use derive_builder::UninitializedFieldError;
+use pyo3::PyErr;
 use std::thread::ThreadId;
 use thiserror::Error;
 
@@ -9,6 +12,7 @@ use thiserror::Error;
 /// or that retrying it is safe.
 #[non_exhaustive]
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+#[must_use]
 pub enum BlErrorKind {
     /// A required builder field was missing.
     BuilderUninitializedFieldError,
@@ -42,12 +46,13 @@ pub enum BlErrorKind {
 ///
 /// The enum is `#[non_exhaustive]`, like [`BlErrorKind`]: new failure shapes can be added without
 /// a breaking release, so a `match` outside `blr` needs a wildcard arm.
+#[must_use]
 #[non_exhaustive]
 #[derive(Error, Debug)]
 pub enum BlError {
     /// A required `derive_builder`-generated builder field was not set before building.
     #[error(transparent)]
-    BuilderUninitializedFieldError(#[from] derive_builder::UninitializedFieldError),
+    BuilderUninitializedFieldError(#[from] UninitializedFieldError),
 
     /// A required external dependency (e.g. `bpy` module or the Blender binary) was not found
     /// or does not meet the version requirement.
@@ -60,7 +65,7 @@ pub enum BlError {
 
     /// A Python-level error propagated via `pyo3`.
     #[error(transparent)]
-    PyError(#[from] pyo3::PyErr),
+    PyError(#[from] PyErr),
 
     /// A type mismatch or invalid downcast.
     #[error("Type error: {0}")]
@@ -138,7 +143,7 @@ pub enum BlError {
     /// The display text matches the former `ValueError` representation so existing diagnostics
     /// remain stable while callers can inspect the precise outcome.
     #[error("Value error: {0}")]
-    OperatorOutcome(#[source] crate::domain::OperatorOutcomeError),
+    OperatorOutcome(#[source] OperatorOutcomeError),
 
     /// An invalid value was provided or returned by `bpy`.
     #[error("Value error: {0}")]
@@ -255,7 +260,7 @@ pub(crate) fn operator_execution_error(
 fn adapter_error(error: Box<dyn std::error::Error + 'static>) -> BlError {
     match error.downcast::<BlError>() {
         Ok(error) => *error,
-        Err(error) => match error.downcast::<pyo3::PyErr>() {
+        Err(error) => match error.downcast::<PyErr>() {
             Ok(error) => BlError::PyError(*error),
             Err(error) => BlError::DependencyError(format!("Operator adapter failed: {error}")),
         },
@@ -288,7 +293,7 @@ impl BlError {
     /// original type, value and traceback. A composite error whose primary failure is a Python
     /// exception chains that exception as `__cause__`; a cleanup failure is reported in the
     /// message only, because it is not what caused the primary failure.
-    pub(crate) fn to_py_err(&self) -> pyo3::PyErr {
+    pub(crate) fn to_py_err(&self) -> PyErr {
         match self {
             Self::BuilderUninitializedFieldError(e) => {
                 pyo3::exceptions::PyValueError::new_err(e.to_string())
@@ -341,7 +346,7 @@ impl BlError {
     }
 }
 
-impl From<BlError> for pyo3::PyErr {
+impl From<BlError> for PyErr {
     fn from(e: BlError) -> Self {
         match e {
             BlError::PyError(e) => e,
@@ -350,7 +355,7 @@ impl From<BlError> for pyo3::PyErr {
     }
 }
 
-fn nested_python_error(error: &BlError) -> Option<&pyo3::PyErr> {
+fn nested_python_error(error: &BlError) -> Option<&PyErr> {
     match error {
         BlError::PyError(error) => Some(error),
         BlError::PrimaryAndCleanup { primary, .. } => nested_python_error(primary),
@@ -359,7 +364,7 @@ fn nested_python_error(error: &BlError) -> Option<&pyo3::PyErr> {
     }
 }
 
-fn with_python_cause(error: pyo3::PyErr, cause: Option<&pyo3::PyErr>) -> pyo3::PyErr {
+fn with_python_cause(error: PyErr, cause: Option<&PyErr>) -> PyErr {
     if let Some(cause) = cause {
         pyo3::Python::attach(|py| error.set_cause(py, Some(cause.clone_ref(py))));
     }

@@ -346,6 +346,160 @@ def run_native_example(source: Path, work: Path, name: str):
     return result
 
 
+def run_adapter_tests(work: Path):
+    expected_tests = {
+        "supported_primitives_keep_the_existing_v1_wire_shape",
+        "adapter_rejects_settings_that_v1_cannot_represent",
+        "default_counts_and_zero_cone_tip_keep_legacy_omission",
+        "adapter_enforces_legacy_name_dimension_and_resource_bounds",
+        "prior_legacy_helper_api_remains_available",
+    }
+    library = work / "libblr.rlib"
+    helper = subprocess.run(
+        [
+            *RUSTC,
+            "--edition=2021",
+            "--crate-name",
+            "blr",
+            "--crate-type=rlib",
+            str(ROOT / "adapter.rs"),
+            "-o",
+            str(library),
+        ],
+        cwd=work,
+        text=True,
+        encoding="utf-8",
+        capture_output=True,
+        check=False,
+    )
+    assert (
+        helper.returncode == 0
+    ), f"adapter test helper compile failed:\n{helper.stderr}"
+    assert "warning:" not in helper.stderr, "adapter test helper emitted warnings"
+
+    test_source = ROOT / "tests" / "adapter_test.rs"
+    test_binary = work / "adapter_test"
+    compile_result = subprocess.run(
+        [
+            *RUSTC,
+            "--edition=2021",
+            "--test",
+            "--crate-name",
+            "adapter_test",
+            str(test_source),
+            "--extern",
+            f"blr={library}",
+            "-o",
+            str(test_binary),
+        ],
+        cwd=work,
+        text=True,
+        encoding="utf-8",
+        capture_output=True,
+        check=False,
+    )
+    assert compile_result.returncode == 0, (
+        f"adapter test compile failed (exit {compile_result.returncode}):\n"
+        f"{compile_result.stderr}"
+    )
+    assert "warning:" not in compile_result.stderr, "adapter tests emitted warnings"
+
+    listing = subprocess.run(
+        [str(test_binary), "--list"],
+        cwd=work,
+        text=True,
+        encoding="utf-8",
+        capture_output=True,
+        check=False,
+    )
+    assert listing.returncode == 0, f"adapter test listing failed:\n{listing.stderr}"
+    listed_tests = {
+        line.removesuffix(": test")
+        for line in listing.stdout.splitlines()
+        if line.endswith(": test")
+    }
+    assert listed_tests == expected_tests, (
+        f"adapter test inventory changed: expected {sorted(expected_tests)}, "
+        f"got {sorted(listed_tests)}"
+    )
+    assert re.search(
+        r"\b5 tests, 0 benchmarks\b", listing.stdout
+    ), f"adapter test listing count changed:\n{listing.stdout}"
+
+    result = subprocess.run(
+        [str(test_binary)],
+        cwd=work,
+        text=True,
+        encoding="utf-8",
+        capture_output=True,
+        check=False,
+    )
+    assert result.returncode == 0, (
+        f"adapter tests failed (exit {result.returncode}):\n"
+        f"{result.stdout}\n{result.stderr}"
+    )
+    for name in expected_tests:
+        assert re.search(
+            rf"^test {re.escape(name)} \.\.\. ok$", result.stdout, re.M
+        ), f"adapter test did not execute and pass: {name}\n{result.stdout}"
+    assert re.search(
+        r"test result: ok\. 5 passed; 0 failed; 0 ignored;", result.stdout
+    ), f"adapter test result count changed:\n{result.stdout}"
+    print("PASS adapter tests: 5 named tests passed; 0 failed; 0 ignored")
+    print(result.stdout, end="")
+
+    failing_source = work / "adapter_test_with_failure.rs"
+    failing_source.write_text(
+        test_source.read_text(encoding="utf-8")
+        + "\n#[test]\nfn deliberate_failure_reaches_runner() {\n"
+        + '    panic!("BLR_ADAPTER_TEST_FAILURE_SENTINEL");\n}\n',
+        encoding="utf-8",
+    )
+    failing_binary = work / "adapter_test_with_failure"
+    failing_compile = subprocess.run(
+        [
+            *RUSTC,
+            "--edition=2021",
+            "--test",
+            "--crate-name",
+            "adapter_test_with_failure",
+            str(failing_source),
+            "--extern",
+            f"blr={library}",
+            "-o",
+            str(failing_binary),
+        ],
+        cwd=work,
+        text=True,
+        encoding="utf-8",
+        capture_output=True,
+        check=False,
+    )
+    assert failing_compile.returncode == 0, (
+        "deliberate failure fixture did not compile:\n" f"{failing_compile.stderr}"
+    )
+    failing_result = subprocess.run(
+        [str(failing_binary), "--nocapture"],
+        cwd=work,
+        text=True,
+        encoding="utf-8",
+        capture_output=True,
+        check=False,
+    )
+    failure_output = f"{failing_result.stdout}\n{failing_result.stderr}"
+    assert failing_result.returncode != 0, "deliberate failing test unexpectedly passed"
+    assert (
+        "BLR_ADAPTER_TEST_FAILURE_SENTINEL" in failure_output
+    ), f"deliberate test did not execute its unique failure marker:\n{failure_output}"
+    assert re.search(
+        r"test result: FAILED\. 5 passed; 1 failed; 0 ignored;", failure_output
+    ), f"deliberate failing test count changed:\n{failure_output}"
+    print(
+        "PASS adapter failure propagation: 5 passed; 1 failed; 0 ignored; marker observed"
+    )
+    print(failure_output, end="")
+
+
 def check_source_diagnostic(work: Path):
     shutil.copy2(ROOT / "blr_demo.rs", work / "blr_demo.rs")
     library = work / "libblr.rlib"
@@ -699,6 +853,10 @@ def main():
             print(
                 f"PASS {item['id']}: {len(command['objects'])} objects, {len(result.stdout)} output bytes, {fixture_status}"
             )
+
+        adapter_test_dir = temp_root / "adapter-tests"
+        adapter_test_dir.mkdir()
+        run_adapter_tests(adapter_test_dir)
 
         diagnostic_dir = temp_root / "diagnostic"
         diagnostic_dir.mkdir()

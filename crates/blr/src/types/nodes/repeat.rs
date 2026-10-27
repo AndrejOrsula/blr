@@ -19,10 +19,10 @@
 //! use blr::prelude::*;
 //! use blr::{GeometryNodeTree, SocketItemType};
 //!
-//! let session = BlenderSession::initialize().unwrap();
-//! let _blend = BlendProject::empty(&session).unwrap();
-//! session
-//!     .with_python(|access| {
+//! fn main() -> BlResult<()> {
+//!     let session = BlenderSession::initialize()?;
+//!     let _blend = BlendProject::empty(&session)?;
+//!     session.with_python(|access| {
 //!         let tree = GeometryNodeTree::new(access, "Repeat")?;
 //!
 //!         // Zone pairing: the input/output node pair defines the repeat zone. The output node is
@@ -39,8 +39,9 @@
 //!         let fac = repeat_out.add_repeat_item(access, SocketItemType::Float, "Fac")?;
 //!         assert_eq!(SocketItemType::from(fac.socket_type(access)?), SocketItemType::Float);
 //!         Ok(())
-//!     })
-//!     .unwrap();
+//!     })?;
+//!     Ok(())
+//! }
 //! ```
 use super::items::{
     ItemKind, NodeItemCollection, NodeItemKey, SocketItemType, items_clear, items_collection,

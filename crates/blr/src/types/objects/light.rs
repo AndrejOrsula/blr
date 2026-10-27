@@ -8,7 +8,7 @@
 use crate::result::Result;
 use crate::runtime::SessionAccess;
 use blr_sys::PyObjectBase;
-use pyo3::{intern, prelude::*};
+use pyo3::intern;
 
 // Re-exported (publicly) so callers can name the base + subtype types and reach the generated
 // `color`/`specular_factor` (base) and subtype setters via `blr::types::*` without importing from
@@ -24,41 +24,57 @@ pub trait LightExt: Sized {
     ///
     /// # Errors
     ///
-    /// Propagates the Python exception if assigning `energy` on the underlying light subtype
-    /// raises.
+    /// Returns [`BlError::ValueError`](crate::BlError::ValueError) off the owner thread and
+    /// [`BlError::DependencyError`](crate::BlError::DependencyError) after terminal runtime
+    /// invalidation. Propagates the Python exception if assigning `energy` on the underlying light
+    /// subtype raises.
     fn set_energy(&self, access: SessionAccess<'_, '_>, energy: f64) -> Result<()>;
     /// Downcasts to the concrete [`SunLight`], erroring if this light is not a sun.
     ///
     /// # Errors
     ///
     /// Returns a Python `TypeError`, wrapped as [`BlError::PyError`](crate::BlError::PyError), if
-    /// this light is not a sun, and propagates exceptions from the type check.
+    /// this light is not a sun, and propagates exceptions from the type check. Also returns
+    /// [`BlError::ValueError`](crate::BlError::ValueError) off the owner thread and
+    /// [`BlError::DependencyError`](crate::BlError::DependencyError) after terminal runtime
+    /// invalidation.
     fn as_sun_light(&self, access: SessionAccess<'_, '_>) -> Result<SunLight>;
     /// Downcasts to the concrete [`SpotLight`], erroring if this light is not a spot.
     ///
     /// # Errors
     ///
     /// Returns a Python `TypeError`, wrapped as [`BlError::PyError`](crate::BlError::PyError), if
-    /// this light is not a spot, and propagates exceptions from the type check.
+    /// this light is not a spot, and propagates exceptions from the type check. Also returns
+    /// [`BlError::ValueError`](crate::BlError::ValueError) off the owner thread and
+    /// [`BlError::DependencyError`](crate::BlError::DependencyError) after terminal runtime
+    /// invalidation.
     fn as_spot_light(&self, access: SessionAccess<'_, '_>) -> Result<SpotLight>;
     /// Downcasts to the concrete [`AreaLight`], erroring if this light is not an area light.
     ///
     /// # Errors
     ///
     /// Returns a Python `TypeError`, wrapped as [`BlError::PyError`](crate::BlError::PyError), if
-    /// this light is not an area light, and propagates exceptions from the type check.
+    /// this light is not an area light, and propagates exceptions from the type check. Also returns
+    /// [`BlError::ValueError`](crate::BlError::ValueError) off the owner thread and
+    /// [`BlError::DependencyError`](crate::BlError::DependencyError) after terminal runtime
+    /// invalidation.
     fn as_area_light(&self, access: SessionAccess<'_, '_>) -> Result<AreaLight>;
     /// Downcasts to the concrete [`PointLight`], erroring if this light is not a point light.
     ///
     /// # Errors
     ///
     /// Returns a Python `TypeError`, wrapped as [`BlError::PyError`](crate::BlError::PyError), if
-    /// this light is not a point light, and propagates exceptions from the type check.
+    /// this light is not a point light, and propagates exceptions from the type check. Also returns
+    /// [`BlError::ValueError`](crate::BlError::ValueError) off the owner thread and
+    /// [`BlError::DependencyError`](crate::BlError::DependencyError) after terminal runtime
+    /// invalidation.
     fn as_point_light(&self, access: SessionAccess<'_, '_>) -> Result<PointLight>;
 }
 
 impl LightExt for Light {
     fn set_energy(&self, access: SessionAccess<'_, '_>, energy: f64) -> Result<()> {
+        use pyo3::types::PyAnyMethods;
+
         let py = access.checked_python()?;
         // `energy` is defined on each light subtype's RNA (PointLight/SunLight/...), not the shared
         // `Light` base, so it is absent from the generated base trait. The wrapped data-block is a

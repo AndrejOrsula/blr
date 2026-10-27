@@ -1,40 +1,65 @@
-use blr::blr_sys::bpy::types::{GeometryNodeTree, Mesh, ShaderNodeMath};
+use blr::BMesh;
+use blr::BlError;
+use blr::blr_sys::bpy::types::GeometryNodeTree;
+use blr::blr_sys::bpy::types::Mesh;
+use blr::blr_sys::bpy::types::ShaderNodeMath;
 use blr::derive_builder::UninitializedFieldError;
-use blr::domain::{
-    MeshPrimitive, MeshRecipe, OperatorArguments, PrimitiveFill, PrimitivePlacement, SceneRecipe,
-    TorusRadii,
-};
-use blr::types::nodes::NodeTreeExt;
-use blr::types::objects::primitives::{MeshPrimitivesExt, ObjectPrimitivesExt};
-use blr::{
-    BMesh, BlError,
-    domain::{OperatorOutcome, OperatorRequest, OperatorValue},
-    enums::{
-        DirectionXYZ, FbxApplyScaleMode, FbxObjectType, GltfAnimationMode, GltfFormat,
-        GltfImageFormat, GltfMaterialMode, PlyImportColors, UsdTextureImportMode, VertexColorMode,
-    },
-    export::{
-        BlendExport, BlendExporter, FbxExporter, GltfExporter, ObjExporter, PlyExporter,
-        StlExporter,
-    },
-    gltf::GlbObjectDescription,
-    import::{BlendImport, BlendImporter, FbxImporter, PlyImporter, StlImporter, UsdImporter},
-    project::BlendProject,
-    runtime::{OperatorExecutor, OperatorResult, SessionAccess},
-    types::{
-        BoneSpec, Camera, CameraExt, Image, ImageExt, Material, MaterialExt, MeshCoordinateSpace,
-        MeshPolygonRange, MeshSnapshot, Object, ObjectExt, Scene, SceneExt,
-    },
-};
-use std::{
-    error::Error,
-    fs,
-    io::{self, Write},
-    iter::FusedIterator,
-    path::{Path, PathBuf},
-    str::FromStr,
-    sync::atomic::{AtomicU64, Ordering},
-};
+use blr::domain::MeshPrimitive;
+use blr::domain::MeshRecipe;
+use blr::domain::OperatorArguments;
+use blr::domain::OperatorOutcome;
+use blr::domain::OperatorRequest;
+use blr::domain::OperatorValue;
+use blr::domain::PrimitiveFill;
+use blr::domain::PrimitivePlacement;
+use blr::domain::SceneRecipe;
+use blr::domain::TorusRadii;
+use blr::enums::DirectionXYZ;
+use blr::enums::FbxApplyScaleMode;
+use blr::enums::FbxObjectType;
+use blr::enums::GltfAnimationMode;
+use blr::enums::GltfFormat;
+use blr::enums::GltfImageFormat;
+use blr::enums::GltfMaterialMode;
+use blr::enums::PlyImportColors;
+use blr::enums::UsdTextureImportMode;
+use blr::enums::VertexColorMode;
+use blr::export::BlendExport;
+use blr::export::BlendExporter;
+use blr::export::FbxExporter;
+use blr::export::GltfExporter;
+use blr::export::ObjExporter;
+use blr::export::PlyExporter;
+use blr::export::StlExporter;
+use blr::gltf::GlbObjectDescription;
+use blr::import::BlendImport;
+use blr::import::BlendImporter;
+use blr::import::FbxImporter;
+use blr::import::PlyImporter;
+use blr::import::StlImporter;
+use blr::import::UsdImporter;
+use blr::project::BlendProject;
+use blr::runtime::OperatorExecutor;
+use blr::runtime::OperatorResult;
+use blr::runtime::SessionAccess;
+use blr::types::BoneSpec;
+use blr::types::Camera;
+use blr::types::Image;
+use blr::types::Material;
+use blr::types::MeshCoordinateSpace;
+use blr::types::MeshPolygonRange;
+use blr::types::MeshSnapshot;
+use blr::types::Object;
+use blr::types::Scene;
+use std::error::Error;
+use std::fs;
+use std::io;
+use std::iter::FusedIterator;
+use std::path::Path;
+use std::path::PathBuf;
+use std::str::FromStr;
+use std::sync::atomic::AtomicU64;
+use std::sync::atomic::Ordering;
 
 type Result<T> = std::result::Result<T, BlError>;
 
@@ -78,6 +103,8 @@ impl FixtureDirectory {
     }
 
     fn create_file(&self, name: &str, contents: &[u8]) -> io::Result<PathBuf> {
+        use std::io::Write;
+
         let path = self.path().join(name);
         let mut file = fs::OpenOptions::new()
             .write(true)
@@ -97,6 +124,8 @@ impl FixtureDirectory {
 
 impl Drop for FixtureDirectory {
     fn drop(&mut self) {
+        use std::io::Write;
+
         let Some(path) = self.path.as_deref() else {
             return;
         };
@@ -215,7 +244,10 @@ fn exercise_ecosystem_values() {
         .expect("valid polygon spans should be iterable")
         .collect::<Vec<_>>();
     assert_eq!(polygons, [&[11, 12, 13][..], &[14][..]]);
-    assert!(std::ptr::eq(polygons[0], &snapshot.loop_vertices[1..4]));
+    assert!(
+        std::ptr::eq(polygons[0], &snapshot.loop_vertices[1..4]),
+        "polygon_indices result should borrow the original loop_vertices storage"
+    );
     snapshot.polygon_loop_ranges[1] = MeshPolygonRange {
         start: u32::MAX,
         len: 2,
@@ -281,6 +313,12 @@ fn compile_borrowed_hand_api(
     scene: &Scene,
     access: SessionAccess<'_, '_>,
 ) -> Result<()> {
+    use blr::types::CameraExt;
+    use blr::types::ImageExt;
+    use blr::types::MaterialExt;
+    use blr::types::ObjectExt;
+    use blr::types::SceneExt;
+
     camera.set_clip(access, 0.1, 250.0)?;
     material.set_base_color_image(access, image)?;
     image.pack_into_blend(access)?;
@@ -328,6 +366,8 @@ fn compile_node_lookup_and_create(
     tree: &GeometryNodeTree,
     access: SessionAccess<'_, '_>,
 ) -> Result<()> {
+    use blr::types::nodes::NodeTreeExt;
+
     // Required names remain ordinary `&str`; optional lookup enables idempotent edits.
     let _required = tree.find_node(access, "Output")?;
     if tree.try_find_node(access, "Math")?.is_none() {
@@ -352,6 +392,9 @@ fn compile_scoped_bmesh(access: SessionAccess<'_, '_>) -> Result<()> {
 
 #[allow(dead_code)]
 fn compile_typed_primitives(access: SessionAccess<'_, '_>, mesh: &Mesh) -> Result<()> {
+    use blr::types::objects::primitives::MeshPrimitivesExt;
+    use blr::types::objects::primitives::ObjectPrimitivesExt;
+
     let placement = PrimitivePlacement::default();
     let _ = Object::new_mesh_primitive(
         access,
@@ -411,8 +454,8 @@ fn check_operator_argument_collections() {
         ("third", OperatorValue::from(true)),
     ]);
 
-    let borrowed: Vec<_> = (&arguments)
-        .into_iter()
+    let borrowed: Vec<_> = arguments
+        .iter()
         .map(|(name, value)| (name.to_owned(), value.clone()))
         .collect();
     assert_eq!(
@@ -615,10 +658,8 @@ fn main() -> std::result::Result<(), Box<dyn Error>> {
 #[cfg(test)]
 mod tests {
     use super::FixtureDirectory;
-    use std::{
-        fs, io,
-        panic::{AssertUnwindSafe, catch_unwind},
-    };
+    use std::fs;
+    use std::io;
 
     #[test]
     fn partial_fixture_creation_error_cleans_owned_directory() {
@@ -639,21 +680,28 @@ mod tests {
 
     #[test]
     fn unwinding_cleans_owned_directory() {
-        let mut path = None;
-        let panic = catch_unwind(AssertUnwindSafe(|| {
+        let (path_sender, path_receiver) = std::sync::mpsc::channel();
+        let worker = std::thread::spawn(move || {
             let fixtures = FixtureDirectory::new().expect("fixture directory should be created");
-            path = Some(fixtures.path().to_path_buf());
+            let path = fixtures.path().to_path_buf();
             fixtures
                 .create_file("input.fbx", b"unwinding fixture")
                 .expect("fixture file should be created");
+            path_sender
+                .send(path)
+                .expect("test thread should receive fixture path before injected panic");
             panic!("exercise fixture Drop during unwind");
-        }));
+        });
 
-        assert!(panic.is_err());
+        let path = path_receiver
+            .recv()
+            .expect("worker should send fixture path before injected panic");
         assert!(
-            !path
-                .expect("panic should occur after directory creation")
-                .exists(),
+            worker.join().is_err(),
+            "worker should report injected panic"
+        );
+        assert!(
+            !path.exists(),
             "owned fixture directory must be removed during unwind"
         );
     }
@@ -672,7 +720,10 @@ mod tests {
         let error = FixtureDirectory::create(path.clone())
             .expect_err("exclusive directory creation must reject an existing directory");
         assert_eq!(error.kind(), io::ErrorKind::AlreadyExists);
-        assert_eq!(fs::read(&sentinel).unwrap(), b"preexisting data");
+        assert_eq!(
+            fs::read(&sentinel).expect("preexisting sentinel should remain readable"),
+            b"preexisting data"
+        );
 
         fs::remove_dir_all(path).expect("test-owned collision directory should be removed");
     }
@@ -688,7 +739,10 @@ mod tests {
             .create_file("input.fbx", b"replacement")
             .expect_err("exclusive file creation must reject an existing file");
         assert_eq!(error.kind(), io::ErrorKind::AlreadyExists);
-        assert_eq!(fs::read(path).unwrap(), b"preexisting data");
+        assert_eq!(
+            fs::read(path).expect("preexisting fixture file should remain readable"),
+            b"preexisting data"
+        );
     }
 
     #[cfg(unix)]

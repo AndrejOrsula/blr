@@ -1,15 +1,12 @@
+use blr::raw::pyo3::exceptions::{PyAssertionError, PyImportError};
+use blr::raw::pyo3::prelude::{Bound, PyAny, PyResult, Python};
+use blr::raw::pyo3::types::{PyAnyMethods, PyDict, PyDictMethods};
+use blr::{BlError, BlResult};
+use serde_json::Value;
+use std::ffi::CString;
+
 const POSITION_TOLERANCE: f64 = 1.0e-5;
 const COLOR_TOLERANCE: f64 = 1.0e-7;
-
-use blr::{
-    BlError, BlResult,
-    raw::pyo3::{
-        exceptions::{PyAssertionError, PyImportError},
-        prelude::*,
-        types::PyDict,
-    },
-};
-use std::ffi::CString;
 
 fn main() -> BlResult<()> {
     let argument = std::env::args().nth(1);
@@ -148,15 +145,23 @@ fn run_registered_probe(
         .getattr("run_scene")?
         .call1((scene,))?
         .extract::<String>()?;
-    let parsed: serde_json::Value = serde_json::from_str(&scene_output).map_err(|error| {
+    let parsed: Value = serde_json::from_str(&scene_output).map_err(|error| {
         PyAssertionError::new_err(format!("run_scene returned invalid JSON: {error}"))
     })?;
-    if parsed["schema"] != "blr-scene-v1" || parsed["objects"].as_array().map(Vec::len) != Some(7) {
+    if parsed["schema"] != "blr-scene-v1" {
         return Err(PyAssertionError::new_err(
             "run_scene returned wrong schema or object count",
         ));
     }
-    for object in parsed["objects"].as_array().unwrap() {
+    let Some(objects) = parsed["objects"]
+        .as_array()
+        .filter(|objects| objects.len() == 7)
+    else {
+        return Err(PyAssertionError::new_err(
+            "run_scene returned wrong schema or object count",
+        ));
+    };
+    for object in objects {
         let positions = object["positions"]
             .as_array()
             .ok_or_else(|| PyAssertionError::new_err("missing positions"))?;
@@ -249,7 +254,7 @@ fn run_registered_probe(
     ensure_inventory_unchanged(py, &before_oversized)?;
     ensure_context_unchanged(py, &context_before_scene)?;
     let empty = r#"{"schema":"blr-scene-commands-v1","objects":[]}"#;
-    let empty_result: serde_json::Value = serde_json::from_str(
+    let empty_result: Value = serde_json::from_str(
         &module
             .getattr("run_scene")?
             .call1((empty,))?
@@ -271,10 +276,9 @@ fn run_registered_probe(
         .getattr("run_scene")?
         .call1((scene,))?
         .extract::<String>()?;
-    let repeated_scene: serde_json::Value =
-        serde_json::from_str(&repeated_scene).map_err(|error| {
-            PyAssertionError::new_err(format!("repeat returned invalid JSON: {error}"))
-        })?;
+    let repeated_scene: Value = serde_json::from_str(&repeated_scene).map_err(|error| {
+        PyAssertionError::new_err(format!("repeat returned invalid JSON: {error}"))
+    })?;
     ensure_scene_equivalent(&parsed, &repeated_scene)?;
     ensure_inventory_unchanged(py, &before_repeated_scene)?;
     ensure_context_unchanged(py, &context_before_scene)?;
@@ -335,7 +339,7 @@ fn exercise_rust_operator_document_load(py: Python<'_>, module: &Bound<'_, PyAny
     ))
     .expect("Rust document-load test source has no interior NUL");
     py.run(source.as_c_str(), Some(&setup), None)?;
-    let lease: serde_json::Value = serde_json::from_str(
+    let lease: Value = serde_json::from_str(
         &module
             .getattr("create_gui_scene")?
             .call1((r#"{"schema":"blr-scene-commands-v1","objects":[]}"#,))?
@@ -471,7 +475,7 @@ fn exercise_reentrant_document_load(py: Python<'_>, module: &Bound<'_, PyAny>) -
     .expect("test setup source has no interior NUL");
     py.run(setup_source.as_c_str(), Some(&setup), None)?;
 
-    let first: serde_json::Value = serde_json::from_str(
+    let first: Value = serde_json::from_str(
         &module
             .getattr("create_gui_scene")?
             .call1((r#"{"schema":"blr-scene-commands-v1","objects":[{"kind":"cube","name":"reentrant-old"}]}"#,))?
@@ -489,7 +493,7 @@ fn exercise_reentrant_document_load(py: Python<'_>, module: &Bound<'_, PyAny>) -
             .ok_or_else(|| PyAssertionError::new_err("document test path missing"))?
             .extract::<String>()?,
     );
-    let result: serde_json::Value = serde_json::from_str(
+    let result: Value = serde_json::from_str(
         &module
             .getattr("run_python_gui_scene")?
             .call1((source,))
@@ -539,12 +543,15 @@ fn exercise_reentrant_document_load(py: Python<'_>, module: &Bound<'_, PyAny>) -
             PyAssertionError::new_err(format!("post-load bridge recovery create failed: {error}"))
         })?
         .extract::<String>()?;
-    let recovered: serde_json::Value = serde_json::from_str(&recovered_json).map_err(|error| {
+    let recovered: Value = serde_json::from_str(&recovered_json).map_err(|error| {
         PyAssertionError::new_err(format!("post-load scene was invalid: {error}"))
+    })?;
+    let recovered_token = recovered["lease_token"].as_str().ok_or_else(|| {
+        PyAssertionError::new_err("post-load bridge recovery omitted lease token")
     })?;
     module
         .getattr("reset_gui_scene")?
-        .call1((recovered["lease_token"].as_str().unwrap(),))
+        .call1((recovered_token,))
         .map_err(|error| {
             PyAssertionError::new_err(format!("post-load bridge recovery reset failed: {error}"))
         })?;
@@ -763,7 +770,7 @@ fn exercise_gui_normalized_primitives(
       {"kind":"cone","name":"normalized-cone","segments":8,"radius1":0.75,"radius2":0.25,"depth":1.5},
       {"kind":"torus","name":"normalized-torus","major_segments":8,"minor_segments":6,"major_radius":1,"minor_radius":0.2,"location":[0,2,0],"scale":[1.5,1,1]}
     ]}"#;
-    let headless: serde_json::Value = serde_json::from_str(
+    let headless: Value = serde_json::from_str(
         &module
             .getattr("run_scene")?
             .call1((command,))?
@@ -775,7 +782,7 @@ fn exercise_gui_normalized_primitives(
         ))
     })?;
     let before = inventory(py)?;
-    let created: serde_json::Value = serde_json::from_str(
+    let created: Value = serde_json::from_str(
         &module
             .getattr("create_gui_scene")?
             .call1((command,))?
@@ -821,7 +828,7 @@ fn exercise_gui_normalized_primitives(
     let token = created["lease_token"]
         .as_str()
         .ok_or_else(|| PyAssertionError::new_err("normalized GUI scene omitted lease token"))?;
-    let snapshot: serde_json::Value = serde_json::from_str(
+    let snapshot: Value = serde_json::from_str(
         &module
             .getattr("snapshot_gui_scene")?
             .call1((token,))?
@@ -838,7 +845,7 @@ fn exercise_gui_normalized_primitives(
         ));
     }
     ensure_scene_equivalent(&headless, &snapshot["scene"])?;
-    let reset: serde_json::Value = serde_json::from_str(
+    let reset: Value = serde_json::from_str(
         &module
             .getattr("reset_gui_scene")?
             .call1((token,))?
@@ -881,7 +888,7 @@ fn exercise_gui_scene_lease(
     let bmesh = py.import("bmesh")?;
     let command = r#"{"schema":"blr-scene-commands-v1","objects":[{"kind":"cube","name":"blr-gui-lease-edit"}]}"#;
     let before = inventory(py)?;
-    let created: serde_json::Value = serde_json::from_str(
+    let created: Value = serde_json::from_str(
         &module
             .getattr("create_gui_scene")?
             .call1((command,))?
@@ -952,7 +959,7 @@ fn exercise_gui_scene_lease(
     bmesh.call_method1("update_edit_mesh", (&mesh,))?;
 
     let before_snapshot_context = context_identity(py)?;
-    let edited: serde_json::Value = serde_json::from_str(
+    let edited: Value = serde_json::from_str(
         &module
             .getattr("snapshot_gui_scene")?
             .call1((token,))?
@@ -1007,7 +1014,7 @@ fn exercise_gui_scene_lease(
       {"kind":"cube","name":"stage-injected-failure"}]}
     "#;
     ensure_injected_second_cube_failure(py, module, "create_gui_scene", failing_replacement)?;
-    let preserved: serde_json::Value = serde_json::from_str(
+    let preserved: Value = serde_json::from_str(
         &module
             .getattr("snapshot_gui_scene")?
             .call1((token,))?
@@ -1031,7 +1038,7 @@ fn exercise_gui_scene_lease(
             "failed Rust replacement changed the old lease object, mesh, edit, name, or color",
         ));
     }
-    let reset: serde_json::Value = serde_json::from_str(
+    let reset: Value = serde_json::from_str(
         &module
             .getattr("reset_gui_scene")?
             .call1((token,))?
@@ -1052,7 +1059,7 @@ fn exercise_gui_scene_lease(
     ensure_inventory_unchanged(py, &before)?;
 
     let replace_command = r#"{"schema":"blr-scene-commands-v1","objects":[{"kind":"cube","name":"blr-gui-lease-replace"}]}"#;
-    let replacement_lease: serde_json::Value = serde_json::from_str(
+    let replacement_lease: Value = serde_json::from_str(
         &module
             .getattr("create_gui_scene")?
             .call1((replace_command,))?
@@ -1086,7 +1093,7 @@ fn exercise_gui_scene_lease(
         .getattr("objects")?
         .call_method1("link", (&user_object,))?;
     let user_uid = user_object.getattr("session_uid")?.extract::<i64>()?;
-    let missing: serde_json::Value = serde_json::from_str(
+    let missing: Value = serde_json::from_str(
         &module
             .getattr("snapshot_gui_scene")?
             .call1((replacement_token,))?
@@ -1122,7 +1129,7 @@ fn exercise_gui_scene_lease(
         .call_method1("remove", (&user_mesh,))?;
     ensure_inventory_unchanged(py, &before)?;
 
-    let invalidated_lease: serde_json::Value = serde_json::from_str(
+    let invalidated_lease: Value = serde_json::from_str(
         &module
             .getattr("create_gui_scene")?
             .call1((command,))?
@@ -1227,7 +1234,7 @@ fn exercise_python_scene_authoring(
     let after_sentinel = inventory(py)?;
 
     let source = "import bpy\nprint('python-out')\nimport sys\nprint('python-err', file=sys.stderr)\nbpy.ops.mesh.primitive_cube_add(size=1, enter_editmode=False, align='WORLD', location=(0,0,0))\nobj=bpy.context.object\nobj.name='python-simple'\nobj.color=(0.2,0.4,0.6,1.0)\nmaterial=bpy.data.materials.new('python-owned-material')\nobj.data.materials.append(material)\n";
-    let initial: serde_json::Value = serde_json::from_str(
+    let initial: Value = serde_json::from_str(
         &module
             .getattr("run_python_gui_scene")?
             .call1((source,))?
@@ -1271,7 +1278,7 @@ fn exercise_python_scene_authoring(
         .getattr("data")?
         .getattr("session_uid")?
         .extract::<i64>()?;
-    let edited_snapshot: serde_json::Value = serde_json::from_str(
+    let edited_snapshot: Value = serde_json::from_str(
         &module
             .getattr("snapshot_gui_scene")?
             .call1((&token,))?
@@ -1295,7 +1302,7 @@ fn exercise_python_scene_authoring(
       {"kind":"cube","name":"python-stage-injected-failure"}]}
     "#;
     ensure_injected_second_cube_failure(py, module, "create_gui_scene", failing_rust_replacement)?;
-    let preserved_python: serde_json::Value = serde_json::from_str(
+    let preserved_python: Value = serde_json::from_str(
         &module
             .getattr("snapshot_gui_scene")?
             .call1((&token,))?
@@ -1338,7 +1345,7 @@ fn exercise_python_scene_authoring(
         ));
     }
     let stable_scene = edited_snapshot["scene"].clone();
-    let compile_failure: serde_json::Value = serde_json::from_str(
+    let compile_failure: Value = serde_json::from_str(
         &module
             .getattr("run_python_gui_scene")?
             .call1(("if True print('bad')",))?
@@ -1357,7 +1364,7 @@ fn exercise_python_scene_authoring(
             "Python syntax error did not preserve the active GUI lease and source filename",
         ));
     }
-    let system_exit: serde_json::Value = serde_json::from_str(
+    let system_exit: Value = serde_json::from_str(
         &module
             .getattr("run_python_gui_scene")?
             .call1(("print('before-exit')\nraise SystemExit('stop')",))?
@@ -1387,7 +1394,7 @@ fn exercise_python_scene_authoring(
     }
     let original_stdout = sys.getattr("stdout")?;
     let original_stderr = sys.getattr("stderr")?;
-    let poisoned_traceback: serde_json::Value = serde_json::from_str(
+    let poisoned_traceback: Value = serde_json::from_str(
         &module
             .getattr("run_python_gui_scene")?
             .call1((
@@ -1416,7 +1423,7 @@ fn exercise_python_scene_authoring(
         ));
     }
     let oversized_python = " ".repeat(256 * 1024 + 1);
-    let oversized_gui: serde_json::Value = serde_json::from_str(
+    let oversized_gui: Value = serde_json::from_str(
         &module
             .getattr("run_python_gui_scene")?
             .call1((&oversized_python,))?
@@ -1432,7 +1439,7 @@ fn exercise_python_scene_authoring(
     }
     let partial_failure_source = "import bpy\nprint('partial-before-error')\nbpy.ops.mesh.primitive_cube_add(enter_editmode=False, align='WORLD')\nraise RuntimeError('partial failure')\n";
     let before_partial = inventory(py)?;
-    let partial_failure: serde_json::Value = serde_json::from_str(
+    let partial_failure: Value = serde_json::from_str(
         &module
             .getattr("run_python_gui_scene")?
             .call1((partial_failure_source,))?
@@ -1468,7 +1475,7 @@ fn exercise_python_scene_authoring(
         "bpy.context.collection.objects.link(light)\n",
         "bpy.data.collections.new('bridge-unused-collection')\n",
     );
-    let nonmesh_failure: serde_json::Value = serde_json::from_str(
+    let nonmesh_failure: Value = serde_json::from_str(
         &module
             .getattr("run_python_gui_scene")?
             .call1((nonmesh_source,))?
@@ -1491,7 +1498,7 @@ fn exercise_python_scene_authoring(
             "failed Python scene leaked created camera, light, or collection IDs",
         ));
     }
-    let after_failure_snapshot: serde_json::Value = serde_json::from_str(
+    let after_failure_snapshot: Value = serde_json::from_str(
         &module
             .getattr("snapshot_gui_scene")?
             .call1((&token,))?
@@ -1539,7 +1546,7 @@ fn exercise_python_scene_authoring(
     let mut total_parity_triangles = 0usize;
     let mut parity_rows = Vec::new();
     for (name, example, commands, expected_objects) in examples {
-        let rust_scene: serde_json::Value = serde_json::from_str(
+        let rust_scene: Value = serde_json::from_str(
             &module
                 .getattr("run_scene")?
                 .call1((commands,))?
@@ -1550,7 +1557,7 @@ fn exercise_python_scene_authoring(
         })?;
         let headless_before = inventory(py)?;
         let headless_context = context_identity(py)?;
-        let headless: serde_json::Value = serde_json::from_str(
+        let headless: Value = serde_json::from_str(
             &module
                 .getattr("run_python_scene")?
                 .call1((example,))?
@@ -1560,7 +1567,7 @@ fn exercise_python_scene_authoring(
             PyAssertionError::new_err(format!("{name} headless result was invalid JSON: {error}"))
         })?;
         if headless["ok"] != true
-            || headless["lease_token"] != serde_json::Value::Null
+            || headless["lease_token"] != Value::Null
             || headless["scene"]["objects"].as_array().map(Vec::len) != Some(expected_objects)
         {
             return Err(PyAssertionError::new_err(format!(
@@ -1568,11 +1575,11 @@ fn exercise_python_scene_authoring(
             )));
         }
         let stats = ensure_python_scene_parity(name, &rust_scene, &headless["scene"])?;
-        max_position_delta = max_position_delta.max(stats.0);
-        max_color_delta = max_color_delta.max(stats.1);
-        max_bounds_delta = max_bounds_delta.max(stats.2);
-        total_parity_vertices += stats.3;
-        total_parity_triangles += stats.4;
+        max_position_delta = max_position_delta.max(stats.max_position_delta);
+        max_color_delta = max_color_delta.max(stats.max_color_delta);
+        max_bounds_delta = max_bounds_delta.max(stats.max_bounds_delta);
+        total_parity_vertices += stats.total_vertices;
+        total_parity_triangles += stats.total_triangles;
         ensure_inventory_unchanged(py, &headless_before)?;
         if context_identity(py)? != headless_context {
             return Err(PyAssertionError::new_err(format!(
@@ -1580,7 +1587,7 @@ fn exercise_python_scene_authoring(
             )));
         }
 
-        let gui: serde_json::Value = serde_json::from_str(
+        let gui: Value = serde_json::from_str(
             &module
                 .getattr("run_python_gui_scene")?
                 .call1((example,))?
@@ -1597,16 +1604,16 @@ fn exercise_python_scene_authoring(
             )));
         }
         let stats = ensure_python_scene_parity(name, &rust_scene, &gui["scene"])?;
-        max_position_delta = max_position_delta.max(stats.0);
-        max_color_delta = max_color_delta.max(stats.1);
-        max_bounds_delta = max_bounds_delta.max(stats.2);
+        max_position_delta = max_position_delta.max(stats.max_position_delta);
+        max_color_delta = max_color_delta.max(stats.max_color_delta);
+        max_bounds_delta = max_bounds_delta.max(stats.max_bounds_delta);
         let example_token = gui["lease_token"]
             .as_str()
             .ok_or_else(|| {
                 PyAssertionError::new_err("Python GUI result omitted replacement token")
             })?
             .to_owned();
-        let example_snapshot: serde_json::Value = serde_json::from_str(
+        let example_snapshot: Value = serde_json::from_str(
             &module
                 .getattr("snapshot_gui_scene")?
                 .call1((&example_token,))?
@@ -1616,12 +1623,12 @@ fn exercise_python_scene_authoring(
             PyAssertionError::new_err(format!("{name} GUI snapshot was invalid JSON: {error}"))
         })?;
         let stats = ensure_python_scene_parity(name, &rust_scene, &example_snapshot["scene"])?;
-        max_position_delta = max_position_delta.max(stats.0);
-        max_color_delta = max_color_delta.max(stats.1);
-        max_bounds_delta = max_bounds_delta.max(stats.2);
+        max_position_delta = max_position_delta.max(stats.max_position_delta);
+        max_color_delta = max_color_delta.max(stats.max_color_delta);
+        max_bounds_delta = max_bounds_delta.max(stats.max_bounds_delta);
         parity_rows.push(format!(
             "{name}:objects={expected_objects}:vertices={}:triangles={}",
-            stats.3, stats.4
+            stats.total_vertices, stats.total_triangles
         ));
         let current_sentinel = data_object_by_name(py, "python-authoring-user-object")?
             .ok_or_else(|| PyAssertionError::new_err("Python run removed the user object"))?;
@@ -1648,7 +1655,7 @@ fn exercise_python_scene_authoring(
         }
     }
 
-    let empty_gui: serde_json::Value = serde_json::from_str(
+    let empty_gui: Value = serde_json::from_str(
         &module
             .getattr("run_python_gui_scene")?
             .call1(("print('empty-gui')",))?
@@ -1657,20 +1664,20 @@ fn exercise_python_scene_authoring(
     .map_err(|error| {
         PyAssertionError::new_err(format!("empty GUI Python result was invalid JSON: {error}"))
     })?;
-    if empty_gui["ok"] != true
-        || empty_gui["scene"]["objects"].as_array().map(Vec::len) != Some(0)
-        || empty_gui["lease_token"].as_str().is_none()
+    if empty_gui["ok"] != true || empty_gui["scene"]["objects"].as_array().map(Vec::len) != Some(0)
     {
         return Err(PyAssertionError::new_err(
             "empty GUI Python scene did not create a valid empty lease",
         ));
     }
-    empty_gui["lease_token"]
-        .as_str()
-        .unwrap()
-        .clone_into(&mut token);
+    let Some(lease_token) = empty_gui["lease_token"].as_str() else {
+        return Err(PyAssertionError::new_err(
+            "empty GUI Python scene did not create a valid empty lease",
+        ));
+    };
+    lease_token.clone_into(&mut token);
 
-    let empty: serde_json::Value = serde_json::from_str(
+    let empty: Value = serde_json::from_str(
         &module
             .getattr("run_python_scene")?
             .call1(("print('empty-scene')",))?
@@ -1687,7 +1694,7 @@ fn exercise_python_scene_authoring(
             "empty Python scene was not a valid result",
         ));
     }
-    let oversized_headless: serde_json::Value = serde_json::from_str(
+    let oversized_headless: Value = serde_json::from_str(
         &module
             .getattr("run_python_scene")?
             .call1((&oversized_python,))?
@@ -1696,14 +1703,12 @@ fn exercise_python_scene_authoring(
     .map_err(|error| {
         PyAssertionError::new_err(format!("Python size result was invalid JSON: {error}"))
     })?;
-    if oversized_headless["ok"] != false
-        || oversized_headless["lease_token"] != serde_json::Value::Null
-    {
+    if oversized_headless["ok"] != false || oversized_headless["lease_token"] != Value::Null {
         return Err(PyAssertionError::new_err(
             "oversized headless Python source did not return a recoverable error envelope",
         ));
     }
-    let bounded: serde_json::Value = serde_json::from_str(
+    let bounded: Value = serde_json::from_str(
         &module
             .getattr("run_python_scene")?
             .call1(("print('é' * 100000)",))?
@@ -1721,7 +1726,7 @@ fn exercise_python_scene_authoring(
         ));
     }
 
-    let replacement: serde_json::Value = serde_json::from_str(
+    let replacement: Value = serde_json::from_str(
         &module
             .getattr("create_gui_scene")?
             .call1((r#"{"schema":"blr-scene-commands-v1","objects":[{"kind":"cube","name":"python-authoring-user-object"}]}"#,))?
@@ -1760,7 +1765,7 @@ fn exercise_python_scene_authoring(
             "Rust replacement did not report its actual name or changed the user identity",
         ));
     }
-    let second_rust: serde_json::Value = serde_json::from_str(
+    let second_rust: Value = serde_json::from_str(
         &module
             .getattr("create_gui_scene")?
             .call1((r#"{"schema":"blr-scene-commands-v1","objects":[{"kind":"cube","name":"rust-second"}]}"#,))?
@@ -1780,7 +1785,7 @@ fn exercise_python_scene_authoring(
         .as_str()
         .ok_or_else(|| PyAssertionError::new_err("second Rust replacement omitted lease token"))?
         .to_owned();
-    let python_replacement: serde_json::Value = serde_json::from_str(
+    let python_replacement: Value = serde_json::from_str(
         &module
             .getattr("run_python_gui_scene")?
             .call1((source,))?
@@ -1805,7 +1810,7 @@ fn exercise_python_scene_authoring(
         .ok_or_else(|| PyAssertionError::new_err("Python replacement omitted lease token"))?;
     module.getattr("reset_gui_scene")?.call1((final_token,))?;
 
-    let shared_python: serde_json::Value = serde_json::from_str(
+    let shared_python: Value = serde_json::from_str(
         &module
             .getattr("run_python_gui_scene")?
             .call1((source,))?
@@ -1839,7 +1844,7 @@ fn exercise_python_scene_authoring(
         .getattr("materials")?
         .call_method1("get", ("python-owned-material",))?;
     let shared_material_uid = shared_material.getattr("session_uid")?.extract::<i64>()?;
-    let mixed_replacement: serde_json::Value = serde_json::from_str(
+    let mixed_replacement: Value = serde_json::from_str(
         &module
             .getattr("create_gui_scene")?
             .call1((r#"{"schema":"blr-scene-commands-v1","objects":[{"kind":"cube","name":"shared-mixed-replacement"}]}"#,))?
@@ -1859,10 +1864,13 @@ fn exercise_python_scene_authoring(
         shared_mesh_uid,
         shared_material_uid,
     )?;
-    let mixed_reset: serde_json::Value = serde_json::from_str(
+    let mixed_reset_token = mixed_replacement["lease_token"]
+        .as_str()
+        .ok_or_else(|| PyAssertionError::new_err("shared mixed replacement omitted lease token"))?;
+    let mixed_reset: Value = serde_json::from_str(
         &module
             .getattr("reset_gui_scene")?
-            .call1((mixed_replacement["lease_token"].as_str().unwrap(),))?
+            .call1((mixed_reset_token,))?
             .extract::<String>()?,
     )
     .map_err(|error| {
@@ -1889,7 +1897,7 @@ fn exercise_python_scene_authoring(
         shared_material_uid,
     )?;
 
-    let clear_python: serde_json::Value = serde_json::from_str(
+    let clear_python: Value = serde_json::from_str(
         &module
             .getattr("run_python_gui_scene")?
             .call1((source,))?
@@ -1920,10 +1928,13 @@ fn exercise_python_scene_authoring(
             "Python run without an active lease reported relinquished data",
         ));
     }
-    let clear_reset: serde_json::Value = serde_json::from_str(
+    let clear_reset_token = clear_python["lease_token"]
+        .as_str()
+        .ok_or_else(|| PyAssertionError::new_err("shared Clear result omitted lease token"))?;
+    let clear_reset: Value = serde_json::from_str(
         &module
             .getattr("reset_gui_scene")?
-            .call1((clear_python["lease_token"].as_str().unwrap(),))?
+            .call1((clear_reset_token,))?
             .extract::<String>()?,
     )
     .map_err(|error| {
@@ -1987,7 +1998,7 @@ fn exercise_python_scene_authoring(
 
 /// Relinquishing shared data is a certain outcome, so the bridge stays usable afterwards.
 fn ensure_gui_round_trip_after_relinquish(module: &Bound<'_, PyAny>) -> PyResult<()> {
-    let created: serde_json::Value = serde_json::from_str(
+    let created: Value = serde_json::from_str(
         &module
             .getattr("create_gui_scene")?
             .call1((r#"{"schema":"blr-scene-commands-v1","objects":[{"kind":"cube","name":"after-relinquish"}]}"#,))?
@@ -1997,7 +2008,7 @@ fn ensure_gui_round_trip_after_relinquish(module: &Bound<'_, PyAny>) -> PyResult
     let token = created["lease_token"].as_str().ok_or_else(|| {
         PyAssertionError::new_err("post-relinquish create omitted its lease token")
     })?;
-    let reset: serde_json::Value = serde_json::from_str(
+    let reset: Value = serde_json::from_str(
         &module
             .getattr("reset_gui_scene")?
             .call1((token,))?
@@ -2189,30 +2200,60 @@ fn ensure_inventory_unchanged(
     Ok(())
 }
 
-fn ensure_scene_equivalent(
-    expected: &serde_json::Value,
-    actual: &serde_json::Value,
-) -> PyResult<()> {
-    if expected["schema"] != actual["schema"]
-        || expected["objects"].as_array().map(Vec::len)
-            != actual["objects"].as_array().map(Vec::len)
+#[expect(
+    clippy::float_cmp,
+    reason = "Repeated scene snapshots must preserve exact color-channel values."
+)]
+fn ensure_scene_equivalent(expected: &Value, actual: &Value) -> PyResult<()> {
+    let expected_objects = scene_objects(expected, "expected repeated scene")?;
+    let actual_objects = scene_objects(actual, "actual repeated scene")?;
+    if scene_schema(expected, "expected repeated scene")?
+        != scene_schema(actual, "actual repeated scene")?
+        || expected_objects.len() != actual_objects.len()
     {
         return Err(PyAssertionError::new_err(
             "repeated scene changed schema or object count",
         ));
     }
-    for (object_index, (expected_object, actual_object)) in expected["objects"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .zip(actual["objects"].as_array().unwrap())
-        .enumerate()
+    for (object_index, (expected_object, actual_object)) in
+        expected_objects.iter().zip(actual_objects).enumerate()
     {
-        for field in ["name", "color"] {
-            if expected_object[field] != actual_object[field] {
+        let expected_name = scene_name(expected_object, "expected", object_index)?;
+        let actual_name = scene_name(actual_object, "actual", object_index)?;
+        if expected_name != actual_name {
+            return Err(PyAssertionError::new_err(format!(
+                "repeated scene changed object {object_index} field name: expected {expected_name:?}, actual {actual_name:?}"
+            )));
+        }
+        let expected_color = scene_array(
+            expected_object,
+            "color",
+            &format!("expected repeated scene object {object_index}"),
+        )?;
+        let actual_color = scene_array(
+            actual_object,
+            "color",
+            &format!("actual repeated scene object {object_index}"),
+        )?;
+        if expected_color.len() != 4 || actual_color.len() != 4 {
+            return Err(PyAssertionError::new_err(format!(
+                "repeated scene object {object_index} color must have four channels"
+            )));
+        }
+        for (channel, (expected_value, actual_value)) in
+            expected_color.iter().zip(actual_color).enumerate()
+        {
+            let expected_value = scene_number(
+                expected_value,
+                &format!("expected repeated scene object {object_index} color channel {channel}"),
+            )?;
+            let actual_value = scene_number(
+                actual_value,
+                &format!("actual repeated scene object {object_index} color channel {channel}"),
+            )?;
+            if expected_value != actual_value {
                 return Err(PyAssertionError::new_err(format!(
-                    "repeated scene changed object {object_index} field {field}: expected {}, actual {}",
-                    expected_object[field], actual_object[field]
+                    "repeated scene changed object {object_index} color channel {channel}: {expected_value} vs {actual_value}"
                 )));
             }
         }
@@ -2223,8 +2264,16 @@ fn ensure_scene_equivalent(
                 "repeated scene changed object {object_index} triangle connectivity: expected {expected_triangles:?}, actual {actual_triangles:?}"
             )));
         }
-        let expected_positions = expected_object["positions"].as_array().unwrap();
-        let actual_positions = actual_object["positions"].as_array().unwrap();
+        let expected_positions = scene_array(
+            expected_object,
+            "positions",
+            &format!("expected repeated scene object {object_index}"),
+        )?;
+        let actual_positions = scene_array(
+            actual_object,
+            "positions",
+            &format!("actual repeated scene object {object_index}"),
+        )?;
         if expected_positions.len() != actual_positions.len() {
             return Err(PyAssertionError::new_err(format!(
                 "repeated scene changed object {object_index} vertex count"
@@ -2233,9 +2282,17 @@ fn ensure_scene_equivalent(
         for (vertex_index, (expected_point, actual_point)) in
             expected_positions.iter().zip(actual_positions).enumerate()
         {
+            let expected_point = scene_point3(
+                expected_point,
+                &format!("expected repeated scene object {object_index} vertex {vertex_index}"),
+            )?;
+            let actual_point = scene_point3(
+                actual_point,
+                &format!("actual repeated scene object {object_index} vertex {vertex_index}"),
+            )?;
             for axis in 0..3 {
-                let expected_value = expected_point[axis].as_f64().unwrap();
-                let actual_value = actual_point[axis].as_f64().unwrap();
+                let expected_value = expected_point[axis];
+                let actual_value = actual_point[axis];
                 if (expected_value - actual_value).abs() > POSITION_TOLERANCE {
                     return Err(PyAssertionError::new_err(format!(
                         "repeated scene changed object {object_index} vertex {vertex_index} axis {axis}: {expected_value} vs {actual_value}"
@@ -2247,26 +2304,34 @@ fn ensure_scene_equivalent(
     Ok(())
 }
 
+#[derive(Debug, PartialEq)]
+struct SceneParity {
+    max_position_delta: f64,
+    max_color_delta: f64,
+    max_bounds_delta: f64,
+    total_vertices: usize,
+    total_triangles: usize,
+}
+
 #[expect(
     clippy::too_many_lines,
     reason = "one check compares every Python and Rust scene measurement in sequence"
 )]
 fn ensure_python_scene_parity(
     name: &str,
-    expected: &serde_json::Value,
-    actual: &serde_json::Value,
-) -> PyResult<(f64, f64, f64, usize, usize)> {
-    if expected["schema"] != "blr-scene-v1"
-        || actual["schema"] != "blr-scene-v1"
-        || expected["objects"].as_array().map(Vec::len)
-            != actual["objects"].as_array().map(Vec::len)
+    expected: &Value,
+    actual: &Value,
+) -> PyResult<SceneParity> {
+    let expected_objects = scene_objects(expected, &format!("{name} Rust scene"))?;
+    let actual_objects = scene_objects(actual, &format!("{name} Python scene"))?;
+    if scene_schema(expected, &format!("{name} Rust scene"))? != "blr-scene-v1"
+        || scene_schema(actual, &format!("{name} Python scene"))? != "blr-scene-v1"
+        || expected_objects.len() != actual_objects.len()
     {
         return Err(PyAssertionError::new_err(format!(
             "{name} Rust/Python scene schema or object count differs"
         )));
     }
-    let expected_objects = expected["objects"].as_array().unwrap();
-    let actual_objects = actual["objects"].as_array().unwrap();
     let mut max_position_delta = 0.0f64;
     let mut max_color_delta = 0.0f64;
     let mut max_bounds_delta = 0.0f64;
@@ -2275,18 +2340,23 @@ fn ensure_python_scene_parity(
     for (object_index, (reference, candidate)) in
         expected_objects.iter().zip(actual_objects).enumerate()
     {
-        if reference["name"] != candidate["name"] {
+        let reference_name = scene_name(reference, "Rust", object_index)?;
+        let candidate_name = scene_name(candidate, "Python", object_index)?;
+        if reference_name != candidate_name {
             return Err(PyAssertionError::new_err(format!(
-                "{name} object order/name differs at {object_index}: {} vs {}",
-                reference["name"], candidate["name"]
+                "{name} object order/name differs at {object_index}: {reference_name:?} vs {candidate_name:?}"
             )));
         }
-        let reference_color = reference["color"]
-            .as_array()
-            .ok_or_else(|| PyAssertionError::new_err("reference scene color missing"))?;
-        let candidate_color = candidate["color"]
-            .as_array()
-            .ok_or_else(|| PyAssertionError::new_err("Python scene color missing"))?;
+        let reference_color = scene_array(
+            reference,
+            "color",
+            &format!("{name} Rust object {object_index}"),
+        )?;
+        let candidate_color = scene_array(
+            candidate,
+            "color",
+            &format!("{name} Python object {object_index}"),
+        )?;
         if reference_color.len() != 4 || candidate_color.len() != 4 {
             return Err(PyAssertionError::new_err(format!(
                 "{name} object {object_index} color does not have four channels"
@@ -2295,8 +2365,15 @@ fn ensure_python_scene_parity(
         for (channel, (reference_value, candidate_value)) in
             reference_color.iter().zip(candidate_color).enumerate()
         {
-            let delta =
-                (reference_value.as_f64().unwrap() - candidate_value.as_f64().unwrap()).abs();
+            let reference_value = scene_number(
+                reference_value,
+                &format!("{name} Rust object {object_index} color channel {channel}"),
+            )?;
+            let candidate_value = scene_number(
+                candidate_value,
+                &format!("{name} Python object {object_index} color channel {channel}"),
+            )?;
+            let delta = (reference_value - candidate_value).abs();
             max_color_delta = max_color_delta.max(delta);
             if delta > COLOR_TOLERANCE {
                 return Err(PyAssertionError::new_err(format!(
@@ -2311,12 +2388,16 @@ fn ensure_python_scene_parity(
                 "{name} object {object_index} triangle connectivity differs"
             )));
         }
-        let reference_positions = reference["positions"]
-            .as_array()
-            .ok_or_else(|| PyAssertionError::new_err("reference positions missing"))?;
-        let candidate_positions = candidate["positions"]
-            .as_array()
-            .ok_or_else(|| PyAssertionError::new_err("Python positions missing"))?;
+        let reference_positions = scene_array(
+            reference,
+            "positions",
+            &format!("{name} Rust object {object_index}"),
+        )?;
+        let candidate_positions = scene_array(
+            candidate,
+            "positions",
+            &format!("{name} Python object {object_index}"),
+        )?;
         if reference_positions.len() != candidate_positions.len() {
             return Err(PyAssertionError::new_err(format!(
                 "{name} object {object_index} vertex count differs"
@@ -2333,20 +2414,17 @@ fn ensure_python_scene_parity(
             .zip(candidate_positions)
             .enumerate()
         {
-            let reference_point = reference_point
-                .as_array()
-                .ok_or_else(|| PyAssertionError::new_err("reference vertex malformed"))?;
-            let candidate_point = candidate_point
-                .as_array()
-                .ok_or_else(|| PyAssertionError::new_err("Python vertex malformed"))?;
-            if reference_point.len() != 3 || candidate_point.len() != 3 {
-                return Err(PyAssertionError::new_err(format!(
-                    "{name} object {object_index} vertex {vertex_index} is not 3D"
-                )));
-            }
+            let reference_point = scene_point3(
+                reference_point,
+                &format!("{name} Rust object {object_index} vertex {vertex_index}"),
+            )?;
+            let candidate_point = scene_point3(
+                candidate_point,
+                &format!("{name} Python object {object_index} vertex {vertex_index}"),
+            )?;
             for axis in 0..3 {
-                let reference_value = reference_point[axis].as_f64().unwrap();
-                let candidate_value = candidate_point[axis].as_f64().unwrap();
+                let reference_value = reference_point[axis];
+                let candidate_value = candidate_point[axis];
                 let delta = (reference_value - candidate_value).abs();
                 max_position_delta = max_position_delta.max(delta);
                 if delta > POSITION_TOLERANCE {
@@ -2374,16 +2452,68 @@ fn ensure_python_scene_parity(
             }
         }
     }
-    Ok((
+    Ok(SceneParity {
         max_position_delta,
         max_color_delta,
         max_bounds_delta,
         total_vertices,
         total_triangles,
-    ))
+    })
 }
 
-fn canonical_triangles(value: &serde_json::Value) -> PyResult<Vec<[u64; 3]>> {
+fn scene_objects<'a>(scene: &'a Value, label: &str) -> PyResult<&'a [Value]> {
+    scene["objects"]
+        .as_array()
+        .map(Vec::as_slice)
+        .ok_or_else(|| PyAssertionError::new_err(format!("{label} is missing its objects array")))
+}
+
+fn scene_schema<'a>(scene: &'a Value, label: &str) -> PyResult<&'a str> {
+    scene["schema"]
+        .as_str()
+        .ok_or_else(|| PyAssertionError::new_err(format!("{label} is missing its schema string")))
+}
+
+fn scene_name<'a>(object: &'a Value, side: &str, object_index: usize) -> PyResult<&'a str> {
+    object["name"].as_str().ok_or_else(|| {
+        PyAssertionError::new_err(format!(
+            "{side} scene object {object_index} is missing its name string"
+        ))
+    })
+}
+
+fn scene_array<'a>(object: &'a Value, field: &str, label: &str) -> PyResult<&'a [Value]> {
+    object[field]
+        .as_array()
+        .map(Vec::as_slice)
+        .ok_or_else(|| PyAssertionError::new_err(format!("{label} is missing its {field} array")))
+}
+
+fn scene_number(value: &Value, label: &str) -> PyResult<f64> {
+    value
+        .as_f64()
+        .filter(|number| number.is_finite())
+        .ok_or_else(|| PyAssertionError::new_err(format!("{label} is not a finite number")))
+}
+
+fn scene_point3(value: &Value, label: &str) -> PyResult<[f64; 3]> {
+    let coordinates = value
+        .as_array()
+        .ok_or_else(|| PyAssertionError::new_err(format!("{label} is not a coordinate array")))?;
+    if coordinates.len() != 3 {
+        return Err(PyAssertionError::new_err(format!(
+            "{label} has {} coordinates; expected 3",
+            coordinates.len()
+        )));
+    }
+    Ok([
+        scene_number(&coordinates[0], &format!("{label} x coordinate"))?,
+        scene_number(&coordinates[1], &format!("{label} y coordinate"))?,
+        scene_number(&coordinates[2], &format!("{label} z coordinate"))?,
+    ])
+}
+
+fn canonical_triangles(value: &Value) -> PyResult<Vec<[u64; 3]>> {
     let mut triangles = value
         .as_array()
         .ok_or_else(|| PyAssertionError::new_err("missing triangle array"))?
@@ -2414,29 +2544,57 @@ fn canonical_triangles(value: &serde_json::Value) -> PyResult<Vec<[u64; 3]>> {
     Ok(triangles)
 }
 
-fn ensure_outward_winding(object: &serde_json::Value) -> PyResult<()> {
+fn ensure_outward_winding(object: &Value) -> PyResult<()> {
     let positions = object["positions"]
         .as_array()
-        .ok_or_else(|| PyAssertionError::new_err("missing positions"))?;
+        .ok_or_else(|| PyAssertionError::new_err("missing positions"))?
+        .iter()
+        .enumerate()
+        .map(|(index, point)| scene_point3(point, &format!("cube vertex {index}")))
+        .collect::<PyResult<Vec<_>>>()?;
+    if positions.is_empty() {
+        return Err(PyAssertionError::new_err("cube has no positions"));
+    }
     let triangles = object["triangles"]
         .as_array()
         .ok_or_else(|| PyAssertionError::new_err("missing triangles"))?;
-    let count = f64::from(u32::try_from(positions.len()).unwrap());
+    let count = f64::from(u32::try_from(positions.len()).map_err(|_| {
+        PyAssertionError::new_err("cube vertex count exceeds the winding-check limit")
+    })?);
     let center = std::array::from_fn::<_, 3, _>(|axis| {
-        positions
-            .iter()
-            .map(|point| point[axis].as_f64().unwrap())
-            .sum::<f64>()
-            / count
+        positions.iter().map(|point| point[axis]).sum::<f64>() / count
     });
-    for triangle in triangles {
+    for (triangle_index, triangle) in triangles.iter().enumerate() {
         let indices = triangle
             .as_array()
-            .ok_or_else(|| PyAssertionError::new_err("malformed triangle"))?;
-        let points = std::array::from_fn::<_, 3, _>(|corner| {
-            let point = &positions[usize::try_from(indices[corner].as_u64().unwrap()).unwrap()];
-            std::array::from_fn::<_, 3, _>(|axis| point[axis].as_f64().unwrap())
-        });
+            .filter(|indices| indices.len() == 3)
+            .ok_or_else(|| {
+                PyAssertionError::new_err(format!("cube triangle {triangle_index} is malformed"))
+            })?;
+        let points = indices
+            .iter()
+            .enumerate()
+            .map(|(corner, index)| {
+                let index = index.as_u64().ok_or_else(|| {
+                    PyAssertionError::new_err(format!(
+                        "cube triangle {triangle_index} corner {corner} is not an unsigned index"
+                    ))
+                })?;
+                let index = usize::try_from(index).map_err(|_| {
+                    PyAssertionError::new_err(format!(
+                        "cube triangle {triangle_index} corner {corner} index is too large"
+                    ))
+                })?;
+                positions.get(index).copied().ok_or_else(|| {
+                    PyAssertionError::new_err(format!(
+                        "cube triangle {triangle_index} corner {corner} index {index} is out of range"
+                    ))
+                })
+            })
+            .collect::<PyResult<Vec<_>>>()?;
+        let points: [[f64; 3]; 3] = points.try_into().map_err(|_| {
+            PyAssertionError::new_err(format!("cube triangle {triangle_index} is malformed"))
+        })?;
         let ab = std::array::from_fn::<_, 3, _>(|axis| points[1][axis] - points[0][axis]);
         let ac = std::array::from_fn::<_, 3, _>(|axis| points[2][axis] - points[0][axis]);
         let normal = [
@@ -2460,7 +2618,7 @@ fn ensure_outward_winding(object: &serde_json::Value) -> PyResult<()> {
     Ok(())
 }
 
-fn ensure_translated_cube(object: &serde_json::Value) -> PyResult<()> {
+fn ensure_translated_cube(object: &Value) -> PyResult<()> {
     let positions = object["positions"]
         .as_array()
         .ok_or_else(|| PyAssertionError::new_err("missing positions"))?;
@@ -2491,4 +2649,112 @@ fn ensure_translated_cube(object: &serde_json::Value) -> PyResult<()> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod scene_qualification_tests {
+    use super::{
+        PyResult, Python, SceneParity, Value, ensure_python_scene_parity, ensure_scene_equivalent,
+    };
+    use serde_json::json;
+    use std::fmt::Debug;
+
+    fn with_python<T>(test: impl FnOnce(Python<'_>) -> T) -> T {
+        Python::initialize();
+        Python::attach(test)
+    }
+
+    fn sample_scene() -> Value {
+        json!({
+            "schema": "blr-scene-v1",
+            "objects": [{
+                "name": "sample",
+                "color": [0.2, 0.4, 0.8, 1.0],
+                "positions": [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]],
+                "triangles": [[0, 1, 2]]
+            }]
+        })
+    }
+
+    fn assert_assertion_error(result: PyResult<impl Debug>, expected: &str) {
+        let error = result.expect_err("malformed scene should fail qualification");
+        let message = error.to_string();
+        assert!(
+            message.contains(expected),
+            "expected error containing {expected:?}, got {message:?}"
+        );
+    }
+
+    #[test]
+    fn scene_parity_accepts_valid_matching_scene() {
+        with_python(|_| {
+            let scene = sample_scene();
+            assert_eq!(
+                ensure_python_scene_parity("fixture", &scene, &scene)
+                    .expect("valid matching scene passes parity"),
+                SceneParity {
+                    max_position_delta: 0.0,
+                    max_color_delta: 0.0,
+                    max_bounds_delta: 0.0,
+                    total_vertices: 3,
+                    total_triangles: 1,
+                }
+            );
+            ensure_scene_equivalent(&scene, &scene)
+                .expect("valid repeated scene remains equivalent");
+        });
+    }
+
+    #[test]
+    fn scene_parity_rejects_two_missing_object_arrays() {
+        with_python(|_| {
+            let expected = json!({"schema":"blr-scene-v1"});
+            let actual = expected.clone();
+            assert_assertion_error(
+                ensure_python_scene_parity("fixture", &expected, &actual),
+                "Rust scene is missing its objects array",
+            );
+            assert_assertion_error(
+                ensure_scene_equivalent(&expected, &actual),
+                "expected repeated scene is missing its objects array",
+            );
+        });
+    }
+
+    #[test]
+    fn scene_parity_rejects_nonnumeric_color_and_coordinate() {
+        with_python(|_| {
+            let expected = sample_scene();
+            let mut actual = expected.clone();
+            actual["objects"][0]["color"][2] = json!("blue");
+            assert_assertion_error(
+                ensure_python_scene_parity("fixture", &expected, &actual),
+                "Python object 0 color channel 2 is not a finite number",
+            );
+
+            let mut actual = expected.clone();
+            actual["objects"][0]["positions"][1][0] = json!("x");
+            assert_assertion_error(
+                ensure_python_scene_parity("fixture", &expected, &actual),
+                "fixture Python object 0 vertex 1 x coordinate is not a finite number",
+            );
+        });
+    }
+
+    #[test]
+    fn scene_parity_rejects_wrong_coordinate_dimensions() {
+        with_python(|_| {
+            let expected = sample_scene();
+            let mut actual = expected.clone();
+            actual["objects"][0]["positions"][1] = json!([1.0, 0.0]);
+            assert_assertion_error(
+                ensure_python_scene_parity("fixture", &expected, &actual),
+                "fixture Python object 0 vertex 1 has 2 coordinates; expected 3",
+            );
+            assert_assertion_error(
+                ensure_scene_equivalent(&expected, &actual),
+                "actual repeated scene object 0 vertex 1 has 2 coordinates; expected 3",
+            );
+        });
+    }
 }

@@ -3,9 +3,13 @@
 
 #[cfg(test)]
 mod tests {
+    use blr::BlError;
     use blr::ModeAwareKeyframeTransformOutcome;
-    use blr::prelude::*;
-    use pyo3::prelude::*;
+    use blr::ObjectExt;
+    use blr::bpy::ObjectMethods;
+    use blr::prelude::PyObjectBase;
+    use blr::prelude::{BlResult, BlendProject, BlenderSession, Object, Object_rotation_mode, bpy};
+    use pyo3::prelude::{PyAnyMethods, PyModule, Python};
 
     type CurveKey = (f64, f64);
     type ActionCurve = (String, usize, Vec<CurveKey>);
@@ -52,6 +56,8 @@ mod tests {
     }
 
     fn direct_keyframe(py: Python<'_>, object: &Object, path: &str, frame: i32) -> BlResult<()> {
+        use pyo3::prelude::PyDictMethods;
+
         let kwargs = pyo3::types::PyDict::new(py);
         kwargs.set_item("data_path", path)?;
         kwargs.set_item("frame", frame)?;
@@ -85,7 +91,14 @@ mod tests {
         clippy::float_cmp,
         reason = "keyed values and integral frames must round-trip unchanged through Blender"
     )]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one live fixture checks transform, frame, and curve invariants across all eight modes without duplicating Blender setup"
+    )]
     fn keys_the_active_rotation_path_at_the_explicit_frame_for_every_mode() -> BlResult<()> {
+        use blr::SceneExt;
+        use blr::bpy::SceneMethods;
+
         Python::initialize();
         Python::attach(|py| -> BlResult<()> {
             let session = BlenderSession::from_attached(py)?;
@@ -176,8 +189,8 @@ mod tests {
                             .unwrap_or_else(|| {
                                 panic!("missing {path}[{array_index}] curve: {curves:?}")
                             });
-                        let actual = curve
-                            .2
+                        let (_, _, keys) = curve;
+                        let actual = keys
                             .iter()
                             .find(|(key_frame, _)| *key_frame == 12.0)
                             .unwrap_or_else(|| panic!("missing frame 12 in {curve:?}"))
@@ -239,6 +252,8 @@ mod tests {
         reason = "both objects evaluate identical keys, so Blender must yield identical floats"
     )]
     fn evaluated_midpoints_match_blenders_direct_keyframe_oracle() -> BlResult<()> {
+        use blr::SceneExt;
+
         Python::initialize();
         Python::attach(|py| -> BlResult<()> {
             let session = BlenderSession::from_attached(py)?;

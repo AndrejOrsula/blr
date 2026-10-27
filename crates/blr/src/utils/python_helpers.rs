@@ -1,8 +1,10 @@
 //! Shared raw-pyo3 idioms used across the hand type layer, kept in one place so the
 //! `Ext` modules don't each re-implement them.
-use pyo3::{intern, prelude::*, types::PyDict};
+use pyo3::intern;
+use pyo3::prelude::{Bound, FromPyObject, PyAny, PyErr, Python};
+use pyo3::types::{PyAnyMethods, PyBytes, PyDict, PyDictMethods};
 
-use crate::result::Result;
+use crate::{error::BlError, result::Result};
 
 /// Runs a guarded operation whose cleanup must always execute.
 ///
@@ -17,7 +19,7 @@ pub(crate) fn finish_with_cleanup<T>(primary: Result<T>, cleanup: Result<()>) ->
                 cleanup_category = cleanup.tracing_category(),
                 "cleanup failed after primary operation failed; preserving both errors",
             );
-            Err(crate::error::BlError::PrimaryAndCleanup {
+            Err(BlError::PrimaryAndCleanup {
                 primary: Box::new(primary),
                 cleanup: Box::new(cleanup),
             })
@@ -56,7 +58,7 @@ pub(crate) fn foreach_get_f32<'py>(
     }
     let raw: Vec<u8> = buf.call_method0(intern!(py, "tobytes"))?.extract()?;
     let expected_bytes = len.checked_mul(size_of::<f32>()).ok_or_else(|| {
-        crate::error::BlError::ValueError("foreach buffer byte length overflows usize".to_owned())
+        BlError::ValueError("foreach buffer byte length overflows usize".to_owned())
     })?;
     ensure_exact_byte_len(raw.len(), expected_bytes, "f32 foreach")?;
     let mut values = try_result_vec(len, "f32 foreach")?;
@@ -83,19 +85,19 @@ fn new_zeroed_array<'py>(
     width: usize,
 ) -> Result<Bound<'py, PyAny>> {
     let bytes = len.checked_mul(width).ok_or_else(|| {
-        crate::error::BlError::ValueError("foreach buffer byte length overflows usize".to_owned())
+        BlError::ValueError("foreach buffer byte length overflows usize".to_owned())
     })?;
     if bytes > isize::MAX as usize {
-        return Err(crate::error::BlError::ValueError(
+        return Err(BlError::ValueError(
             "foreach buffer byte length exceeds Python's maximum size".to_owned(),
         ));
     }
     let mut storage = Vec::new();
-    storage.try_reserve_exact(bytes).map_err(|_| {
-        crate::error::BlError::ValueError("unable to allocate foreach buffer".to_owned())
-    })?;
+    storage
+        .try_reserve_exact(bytes)
+        .map_err(|_| BlError::ValueError("unable to allocate foreach buffer".to_owned()))?;
     storage.resize(bytes, 0_u8);
-    let zeroed = pyo3::types::PyBytes::new(py, &storage);
+    let zeroed = PyBytes::new(py, &storage);
     let array = py
         .import(intern!(py, "array"))?
         .call_method1(intern!(py, "array"), (typecode, zeroed))?;
@@ -106,7 +108,7 @@ fn new_zeroed_array<'py>(
 fn ensure_array_itemsize(buf: &Bound<'_, PyAny>, expected: usize) -> Result<()> {
     let actual: usize = buf.getattr(intern!(buf.py(), "itemsize"))?.extract()?;
     if actual != expected {
-        return Err(crate::error::BlError::ValueError(format!(
+        return Err(BlError::ValueError(format!(
             "foreach buffer itemsize is {actual} byte(s); expected {expected}"
         )));
     }
@@ -115,7 +117,7 @@ fn ensure_array_itemsize(buf: &Bound<'_, PyAny>, expected: usize) -> Result<()> 
 
 fn ensure_exact_byte_len(actual: usize, expected: usize, what: &str) -> Result<()> {
     if actual != expected {
-        return Err(crate::error::BlError::ValueError(format!(
+        return Err(BlError::ValueError(format!(
             "{what} buffer has {actual} byte(s); expected exactly {expected}"
         )));
     }
@@ -138,10 +140,9 @@ pub(crate) fn native_f32_array<'py>(py: Python<'py>, values: &[f32]) -> Result<B
     for value in values {
         bytes.extend_from_slice(&value.to_ne_bytes());
     }
-    Ok(py.import(intern!(py, "array"))?.call_method1(
-        intern!(py, "array"),
-        ("f", pyo3::types::PyBytes::new(py, &bytes)),
-    )?)
+    Ok(py
+        .import(intern!(py, "array"))?
+        .call_method1(intern!(py, "array"), ("f", PyBytes::new(py, &bytes)))?)
 }
 
 /// Allocates a zeroed native `array.array` of signed bytes for boolean readback.
@@ -155,7 +156,7 @@ pub(crate) fn array_to_i32_vec(buf: &Bound<'_, PyAny>) -> Result<Vec<i32>> {
     ensure_array_itemsize(buf, width)?;
     let raw: Vec<u8> = buf.call_method0(intern!(buf.py(), "tobytes"))?.extract()?;
     if !raw.len().is_multiple_of(width) {
-        return Err(crate::error::BlError::ValueError(format!(
+        return Err(BlError::ValueError(format!(
             "i32 foreach buffer has {} byte(s), not a multiple of itemsize {width}",
             raw.len()
         )));
@@ -170,9 +171,9 @@ pub(crate) fn array_to_i32_vec(buf: &Bound<'_, PyAny>) -> Result<Vec<i32>> {
 
 fn try_result_vec<T>(len: usize, what: &str) -> Result<Vec<T>> {
     let mut values = Vec::new();
-    values.try_reserve_exact(len).map_err(|_| {
-        crate::error::BlError::ValueError(format!("unable to allocate {what} result"))
-    })?;
+    values
+        .try_reserve_exact(len)
+        .map_err(|_| BlError::ValueError(format!("unable to allocate {what} result")))?;
     Ok(values)
 }
 
@@ -241,7 +242,9 @@ mod tests {
         new_zeroed_array, new_zeroed_i8_array, new_zeroed_i32_array, try_result_vec,
     };
     use crate::BlError;
-    use pyo3::{intern, prelude::*, types::PyDict};
+    use pyo3::intern;
+    use pyo3::prelude::{Bound, PyAny, Python};
+    use pyo3::types::{PyAnyMethods, PyDict, PyDictMethods};
     use std::ffi::CString;
 
     #[test]
@@ -281,7 +284,7 @@ mod tests {
             );
             Ok(())
         })
-        .unwrap();
+        .expect("Python buffer round trips must succeed");
     }
 
     #[test]
@@ -302,7 +305,7 @@ mod tests {
             );
             Ok(())
         })
-        .unwrap();
+        .expect("native array staging checks must succeed");
 
         assert!(matches!(
             try_result_vec::<u8>(usize::MAX, "pixel staging"),
@@ -352,7 +355,7 @@ mod tests {
             ));
             Ok(())
         })
-        .unwrap();
+        .expect("mutated buffer checks must succeed");
     }
 
     #[test]
@@ -383,7 +386,7 @@ mod tests {
             ));
             Ok(())
         })
-        .unwrap();
+        .expect("i32 readback checks must succeed");
     }
 
     #[test]
@@ -414,7 +417,11 @@ mod tests {
             result,
             Err(BlError::ValueError(message)) if message == "cleanup"
         ));
-        assert_eq!(finish_with_cleanup(Ok(42), Ok(())).unwrap(), 42);
+        assert_eq!(
+            finish_with_cleanup(Ok(42), Ok(()))
+                .expect("successful cleanup must preserve the value"),
+            42
+        );
     }
 
     #[test]
@@ -461,7 +468,7 @@ mod tests {
         let (result, log) = with_capture(|| {
             finish_with_cleanup(Ok(7), Err(BlError::ValueError("cleanup boom".to_owned())))
         });
-        result.expect_err("cleanup failure must fail");
+        drop(result.expect_err("cleanup failure must fail"));
         assert_eq!(
             log.event_messages(),
             ["cleanup failed; cleanup error returned"]
@@ -478,7 +485,7 @@ mod tests {
                 Err(BlError::ValueError("primary boom".to_owned())),
                 Ok(()),
             );
-            primary_only.expect_err("primary failure must fail");
+            drop(primary_only.expect_err("primary failure must fail"));
             finish_with_cleanup(Ok(1), Ok(())).expect("success must succeed")
         });
         assert!(

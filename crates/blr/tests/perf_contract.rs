@@ -7,54 +7,53 @@
 
 mod common;
 
-use common::{assert_fixture_passed, bash, read, repo_root};
-use std::{
-    fs,
-    path::{Path, PathBuf},
-    process::Output,
-};
+use std::fs;
+use std::path::Path;
+use std::path::PathBuf;
+use std::process::{Command, Output};
 
 /// The Python fixtures are `unittest` suites. Success requires the runner's own summary for
 /// every top-level `test_` method in the fixture, so an interpreter or launcher that exits 0
 /// without loading the suite, or a suite that silently stopped collecting tests, fails here.
-fn assert_unittest_fixture_passed(output: &Output, fixture: &Path) {
+fn check_unittest_fixture(output: &Output, fixture: &Path) -> Result<(), String> {
     let source = fs::read_to_string(fixture)
-        .unwrap_or_else(|error| panic!("failed to read {}: {error}", fixture.display()));
+        .map_err(|error| format!("failed to read {}: {error}", fixture.display()))?;
     let expected = source
         .lines()
         .filter(|line| line.starts_with("    def test_"))
         .count();
-    assert!(
-        expected > 0,
-        "{} defines no unittest methods",
-        fixture.display()
-    );
+    if expected == 0 {
+        return Err(format!("{} defines no unittest methods", fixture.display()));
+    }
     let stdout = String::from_utf8_lossy(&output.stdout);
     let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(
-        output.status.success(),
-        "{} failed ({}):\n{stdout}\n{stderr}",
-        fixture.display(),
-        output.status,
-    );
+    if !output.status.success() {
+        return Err(format!(
+            "{} failed ({}):\n{stdout}\n{stderr}",
+            fixture.display(),
+            output.status,
+        ));
+    }
     let ran = format!(
         "Ran {expected} test{} in ",
         if expected == 1 { "" } else { "s" }
     );
-    assert!(
-        stderr.lines().any(|line| line.starts_with(&ran)),
-        "{} exited successfully without running its {expected} unittest method(s):\n{stderr}",
-        fixture.display(),
-    );
-    assert_eq!(
-        stderr.lines().last(),
-        Some("OK"),
-        "{} must end with unittest's OK summary:\n{stderr}",
-        fixture.display(),
-    );
+    if !stderr.lines().any(|line| line.starts_with(&ran)) {
+        return Err(format!(
+            "{} exited successfully without running its {expected} unittest method(s):\n{stderr}",
+            fixture.display(),
+        ));
+    }
+    if stderr.lines().last() != Some("OK") {
+        return Err(format!(
+            "{} must end with unittest's OK summary:\n{stderr}",
+            fixture.display(),
+        ));
+    }
+    Ok(())
 }
 
-/// Negative control for [`assert_unittest_fixture_passed`]: a zero exit status is rejected
+/// Negative control for [`check_unittest_fixture`]: a zero exit status is rejected
 /// unless unittest reports running every defined method and ends with `OK`.
 #[cfg(unix)]
 #[test]
@@ -67,7 +66,7 @@ fn unittest_fixture_check_rejects_partial_or_unreported_runs() {
     )
     .expect("write synthetic unittest fixture");
     let status = |program: &str| {
-        std::process::Command::new(program)
+        Command::new(program)
             .status()
             .unwrap_or_else(|error| panic!("failed to spawn {program}: {error}"))
     };
@@ -93,37 +92,49 @@ fn unittest_fixture_check_rejects_partial_or_unreported_runs() {
             output(failure, complete),
         ),
     ] {
-        let result =
-            std::panic::catch_unwind(|| assert_unittest_fixture_passed(&rejected, &fixture));
         assert!(
-            result.is_err(),
+            check_unittest_fixture(&rejected, &fixture).is_err(),
             "{label} satisfied the unittest fixture check"
         );
     }
-    assert_unittest_fixture_passed(&output(success, complete), &fixture);
+    check_unittest_fixture(&output(success, complete), &fixture)
+        .expect("complete unittest summary must pass the fixture check");
 }
 
 #[test]
 fn probe_seams_are_cfg_gated_not_feature_gated() {
-    let lib = read("crates/blr/src/lib.rs");
+    let lib = common::read("crates/blr/src/lib.rs");
     assert!(
         lib.contains("#[cfg(blr_perf_probe)]\n#[doc(hidden)]\npub mod perf;"),
         "the perf module must be cfg-gated and hidden, so an ordinary build never exposes it"
     );
 
-    let items = read("crates/blr/src/types/nodes/items.rs");
+    let items = common::read("crates/blr/src/types/nodes/items.rs");
     assert!(
-        items.contains("#[cfg(blr_perf_probe)]\n#[doc(hidden)]\npub mod perf_probe {"),
-        "the generation-map probe seam must be cfg-gated"
+        items.contains("#[cfg(blr_perf_probe)]\n#[doc(hidden)]\npub mod perf_probe;")
+            && items.contains("#[cfg(blr_perf_probe)]\n#[doc(hidden)]\npub mod runtime_probe;"),
+        "both node-item probe paths must stay cfg-gated and hidden"
+    );
+    let perf_probe = common::read("crates/blr/src/types/nodes/items/perf_probe.rs");
+    assert!(
+        perf_probe.contains("pub struct ProbeHandle")
+            && perf_probe.contains("collection_generation(&CollectionIdentity"),
+        "the generation-map probe must exercise the production cache"
+    );
+    let runtime_probe = common::read("crates/blr/src/types/nodes/items/runtime_probe.rs");
+    assert!(
+        runtime_probe.contains("raw_stale_before_python_runtime_oracle")
+            && runtime_probe.contains("stale_key_runtime_oracle_impl"),
+        "the runtime probe must retain the stale-key ordering oracle"
     );
 
     // A Cargo feature would be enabled by `--all-features`, which every gate uses. A `--cfg` flag
     // cannot be reached that way.
-    let manifest = read("crates/blr/Cargo.toml");
+    let manifest = common::read("crates/blr/Cargo.toml");
     let features = manifest
         .split("[features]")
         .nth(1)
-        .map(|rest| rest.split("\n[").next().unwrap_or(rest).to_owned())
+        .map(|rest| rest.split("\n[").next().unwrap_or(rest))
         .unwrap_or_default();
     assert!(
         !features.contains("perf"),
@@ -133,7 +144,7 @@ fn probe_seams_are_cfg_gated_not_feature_gated() {
 
 #[test]
 fn probe_cfg_is_declared_so_warnings_stay_denied() {
-    let workspace = read("Cargo.toml");
+    let workspace = common::read("Cargo.toml");
     assert!(
         workspace.contains(
             r#"unexpected_cfgs = { level = "warn", check-cfg = ["cfg(blr_perf_probe)"] }"#
@@ -144,7 +155,7 @@ fn probe_cfg_is_declared_so_warnings_stay_denied() {
 
 #[test]
 fn probe_runner_is_inert_without_the_cfg_and_refuses_unlabelled_runs() {
-    let example = read("crates/blr/examples/perf_probe.rs");
+    let example = common::read("crates/blr/examples/perf_probe.rs");
     assert!(
         example.contains("#[cfg(not(blr_perf_probe))]")
             && example.contains("std::process::exit(2)"),
@@ -161,13 +172,90 @@ fn probe_runner_is_inert_without_the_cfg_and_refuses_unlabelled_runs() {
 }
 
 #[test]
+fn perf06_contention_checksum_matches_the_validator_contract() {
+    const FIXTURE: &str = r#"
+import json
+import sys
+sys.path.insert(0, "scripts")
+import perf_samples
+
+revision = "a" * 40
+samples = []
+for (variant, cell), count in perf_samples.expected_groups("perf06").items():
+    checksum = perf_samples.host_expected_checksum("perf06", variant, cell)
+    for repetition in range(count):
+        samples.append({
+            "row": "BLR-PERF-06", "variant": variant, "cell": cell,
+            "repetition": repetition, "setup_ns": 0, "op_ns": 0,
+            "checksum": checksum, "vm_rss_kb": 100, "vm_hwm_kb": 120,
+            "revision": revision, "dirty": "1",
+        })
+
+old_checksum = 1_000
+old_samples = [dict(sample) for sample in samples]
+for sample in old_samples:
+    if sample["variant"] == "mutex-contention" and sample["cell"] == "threads=1":
+        sample["checksum"] = old_checksum
+try:
+    perf_samples.summarize((json.dumps(sample) for sample in old_samples), "perf06", revision, "1")
+except ValueError as error:
+    assert "PERF06 checksum differs from the declared fixture" in str(error), error
+    print(f"red: old checksum={old_checksum} rejected by validator")
+else:
+    raise AssertionError("old contention checksum unexpectedly passed")
+
+result = perf_samples.summarize((json.dumps(sample) for sample in samples), "perf06", revision, "1")
+contention = {
+    (group["variant"], group["cell"]): group["checksum"]
+    for group in result["groups"]
+}
+assert contention[("mutex-contention", "threads=1")] == 1
+assert contention[("mutex-contention", "threads=8")] == 8
+print("green: corrected thread-dimension checksums accepted for all 292 PERF-06 samples")
+"#;
+    let root = common::repo_root();
+    let example = common::read("crates/blr/examples/perf_probe.rs");
+    assert!(
+        example.contains("perf06_contention_checksum(threads, successes)?"),
+        "the contention producer must validate successful acquisitions before emitting a checksum"
+    );
+    assert!(
+        example.contains("&format!(\"threads={threads}\")")
+            && example.contains("\"mutex-contention\"")
+            && example.contains("checksum,\n                );"),
+        "the contention sample must preserve its threads dimension and emit the validated checksum"
+    );
+
+    // Exercise the repository's real validator with a complete synthetic PERF-06 row. The old
+    // producer's 1,000-acquisition checksum must fail; the corrected thread dimension must pass.
+    let interpreter = std::env::var_os("PYO3_PYTHON").unwrap_or_else(|| "python3".into());
+    let output = Command::new(interpreter)
+        .arg("-c")
+        .arg(FIXTURE)
+        .current_dir(&root)
+        .output()
+        .expect("run synthetic PERF-06 checksum contract against the Python validator");
+    assert!(
+        output.status.success(),
+        "synthetic PERF-06 checksum contract failed:\n{}\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        "red: old checksum=1000 rejected by validator\n\
+green: corrected thread-dimension checksums accepted for all 292 PERF-06 samples\n"
+    );
+}
+
+#[test]
 fn no_benchmark_harness_enters_the_dependency_graph() {
     for manifest in [
         "Cargo.toml",
         "crates/blr/Cargo.toml",
         "crates/blr_sys/Cargo.toml",
     ] {
-        let text = read(manifest);
+        let text = common::read(manifest);
         assert!(
             !text.contains("[[bench]]"),
             "{manifest} must not declare a bench target: `cargo test --all-targets` would run it"
@@ -179,7 +267,7 @@ fn no_benchmark_harness_enters_the_dependency_graph() {
             );
         }
     }
-    let lock = read("Cargo.lock");
+    let lock = common::read("Cargo.lock");
     for crate_name in ["name = \"criterion\"", "name = \"divan\"", "name = \"iai\""] {
         assert!(
             !lock.contains(crate_name),
@@ -194,7 +282,7 @@ fn no_gate_sets_the_probe_cfg_or_runs_the_probe() {
     // fake subprocesses; no ordinary gate invokes either driver with real tools.
     const DRIVERS: &[&str] = &["perf_baseline.sh", "perf_native.py", "perf_build.py"];
 
-    let root = repo_root();
+    let root = common::repo_root();
     let mut scanned = 0usize;
 
     let workflows = root.join(".github/workflows");
@@ -247,22 +335,18 @@ fn no_gate_sets_the_probe_cfg_or_runs_the_probe() {
             ) {
                 continue;
             }
-            let name = path
-                .file_name()
-                .unwrap_or_default()
-                .to_string_lossy()
-                .into_owned();
+            let name = path.file_name().unwrap_or_default().to_string_lossy();
             let text = fs::read_to_string(&path).expect("read script");
             let mentions = text.contains("blr_perf_probe") || text.contains("perf_probe");
-            if DRIVERS.contains(&name.as_str()) {
+            if DRIVERS.contains(&name.as_ref()) {
                 assert!(
-                    mentions || (name == "perf_build.py" && text.contains("--no-cache")),
+                    mentions || (name.as_ref() == "perf_build.py" && text.contains("--no-cache")),
                     "{name} must collect its declared measurement"
                 );
                 continue;
             }
             if matches!(
-                name.as_str(),
+                name.as_ref(),
                 "perf_baseline_fixture_test.sh"
                     | "perf_native_fixture_test.py"
                     | "perf_build_fixture_test.py"
@@ -297,7 +381,7 @@ fn no_gate_sets_the_probe_cfg_or_runs_the_probe() {
 
 #[test]
 fn driver_failure_and_output_guards_are_exercised_with_mock_tools() {
-    let root = repo_root();
+    let root = common::repo_root();
     let fixture = root.join("scripts/perf_baseline_fixture_test.sh");
     if !fixture.exists() {
         assert!(
@@ -306,12 +390,12 @@ fn driver_failure_and_output_guards_are_exercised_with_mock_tools() {
         );
         return;
     }
-    let output = bash()
+    let output = common::bash()
         .arg(&fixture)
         .env_remove("CARGO")
         .output()
         .expect("run benchmark-driver fixture with mock tools");
-    assert_fixture_passed(
+    common::assert_fixture_passed(
         &output,
         "scripts/perf_baseline_fixture_test.sh",
         "perf baseline mocked fixture: PASS — status capture, partial artifacts, path guards, and atomic ownership",
@@ -320,7 +404,7 @@ fn driver_failure_and_output_guards_are_exercised_with_mock_tools() {
 
 #[test]
 fn synthetic_sample_validation_covers_matrix_and_failure_cases() {
-    let root = repo_root();
+    let root = common::repo_root();
     let fixture = root.join("scripts/perf_samples_fixture_test.py");
     if !fixture.exists() {
         assert!(
@@ -329,16 +413,16 @@ fn synthetic_sample_validation_covers_matrix_and_failure_cases() {
         );
         return;
     }
-    let output = std::process::Command::new("python3")
+    let output = Command::new("python3")
         .arg(&fixture)
         .output()
         .expect("run synthetic sample fixtures without any measurement");
-    assert_unittest_fixture_passed(&output, &fixture);
+    check_unittest_fixture(&output, &fixture).expect("sample validation fixture must pass");
 }
 
 #[test]
 fn native_driver_orchestration_uses_only_mocked_subprocesses_in_gates() {
-    let root = repo_root();
+    let root = common::repo_root();
     let fixture = root.join("scripts/perf_native_fixture_test.py");
     if !fixture.exists() {
         assert!(
@@ -347,17 +431,17 @@ fn native_driver_orchestration_uses_only_mocked_subprocesses_in_gates() {
         );
         return;
     }
-    let output = std::process::Command::new("python3")
+    let output = Command::new("python3")
         .arg(&fixture)
         .env("PYTHONDONTWRITEBYTECODE", "1")
         .output()
         .expect("run native orchestration with mocked subprocesses only");
-    assert_unittest_fixture_passed(&output, &fixture);
+    check_unittest_fixture(&output, &fixture).expect("native driver fixture must pass");
 }
 
 #[test]
 fn cold_build_collection_uses_only_mocked_subprocesses_in_gates() {
-    let root = repo_root();
+    let root = common::repo_root();
     let fixture = root.join("scripts/perf_build_fixture_test.py");
     if !fixture.exists() {
         assert!(
@@ -366,12 +450,12 @@ fn cold_build_collection_uses_only_mocked_subprocesses_in_gates() {
         );
         return;
     }
-    let output = std::process::Command::new("python3")
+    let output = Command::new("python3")
         .arg(&fixture)
         .env("PYTHONDONTWRITEBYTECODE", "1")
         .output()
         .expect("run cold build orchestration with mocked subprocesses only");
-    assert_unittest_fixture_passed(&output, &fixture);
+    check_unittest_fixture(&output, &fixture).expect("cold build fixture must pass");
 }
 
 #[test]
@@ -399,7 +483,7 @@ fn no_timing_artifact_is_committed() {
     }
 
     let mut found = Vec::new();
-    walk(&repo_root(), &mut found);
+    walk(&common::repo_root(), &mut found);
     assert!(
         found.is_empty(),
         "timing artifacts must stay outside the repository: {found:?}"

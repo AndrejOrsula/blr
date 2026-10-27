@@ -1,10 +1,19 @@
 //! Live force-field round-trip (`#[ignore]`: needs a bpy runtime).
+use blr::CollisionSettingsMethods;
+use blr::bpy::ObjectMethods;
 mod common;
 
-use blr::blr_sys::bpy::types::{Modifier, Texture};
-use blr::prelude::*;
-use common::restore_ops;
-use pyo3::{intern, prelude::*, types::PyDict};
+use blr::blr_sys::bpy::types::Modifier;
+use blr::blr_sys::bpy::types::Texture;
+use blr::bpy;
+use blr::prelude::{
+    BlError, BlResult, BlenderSession, CollisionSpec, FieldSettings, FieldSettings_shape,
+    FieldSettings_type, FieldSettingsMethods, ForceFieldSpec, Modifier_type, ModifierMethods,
+    Object, ObjectExt, ObjectPhysicsExt, ObjectPrimitivesExt, PyObjectBase,
+};
+use pyo3::intern;
+use pyo3::prelude::{Bound, PyAny, Python};
+use pyo3::types::{PyAnyMethods, PyDict, PyDictMethods};
 use std::ffi::CString;
 
 fn install_failing_force_field_ops(py: Python<'_>) -> BlResult<Bound<'_, PyAny>> {
@@ -122,10 +131,15 @@ fn surface_modifier_pointers(object: &Object, py: Python<'_>) -> BlResult<Vec<us
 fn force_field_round_trip() {
     Python::initialize();
     Python::attach(|py| {
-        let session = BlenderSession::from_attached(py).unwrap();
-        let access = session.access(py).unwrap();
-        let obj = Object::new_empty(access, [0.0; 3], [0.0; 3]).unwrap();
-        assert!(obj.force_field(access).unwrap().is_none());
+        let session = BlenderSession::from_attached(py).expect("round-trip operation failed");
+        let access = session.access(py).expect("round-trip operation failed");
+        let obj =
+            Object::new_empty(access, [0.0; 3], [0.0; 3]).expect("round-trip operation failed");
+        assert!(
+            obj.force_field(access)
+                .expect("round-trip operation failed")
+                .is_none()
+        );
 
         let field = obj
             .set_force_field(
@@ -136,15 +150,29 @@ fn force_field_round_trip() {
                     .distance_max(12.0)
                     .use_max_distance(false),
             )
-            .unwrap();
+            .expect("round-trip operation failed");
         assert!(matches!(
-            field.r#type(py).unwrap(),
+            field.r#type(py).expect("round-trip operation failed"),
             FieldSettings_type::Wind
         ));
-        assert_eq!(field.strength(py).unwrap(), 5.0);
-        assert!(!field.use_max_distance(py).unwrap());
-        assert_eq!(field.distance_max(py).unwrap(), 12.0);
-        assert!(obj.force_field(access).unwrap().is_some());
+        assert_eq!(
+            field.strength(py).expect("round-trip operation failed"),
+            5.0
+        );
+        assert!(
+            !field
+                .use_max_distance(py)
+                .expect("round-trip operation failed")
+        );
+        assert_eq!(
+            field.distance_max(py).expect("round-trip operation failed"),
+            12.0
+        );
+        assert!(
+            obj.force_field(access)
+                .expect("round-trip operation failed")
+                .is_some()
+        );
 
         let updated = obj
             .set_force_field(
@@ -157,21 +185,42 @@ fn force_field_round_trip() {
                     .use_max_distance(false)
                     .use_max_distance(true),
             )
-            .unwrap();
+            .expect("round-trip operation failed");
         assert!(matches!(
-            updated.r#type(py).unwrap(),
+            updated.r#type(py).expect("round-trip operation failed"),
             FieldSettings_type::Force
         ));
-        assert_eq!(updated.strength(py).unwrap(), 7.0);
-        assert!(updated.use_max_distance(py).unwrap());
-        assert_eq!(updated.distance_max(py).unwrap(), 18.0);
+        assert_eq!(
+            updated.strength(py).expect("round-trip operation failed"),
+            7.0
+        );
+        assert!(
+            updated
+                .use_max_distance(py)
+                .expect("round-trip operation failed")
+        );
+        assert_eq!(
+            updated
+                .distance_max(py)
+                .expect("round-trip operation failed"),
+            18.0
+        );
 
-        obj.clear_force_field(access).unwrap();
+        obj.clear_force_field(access)
+            .expect("round-trip operation failed");
         assert!(matches!(
-            obj.field(py).unwrap().unwrap().r#type(py).unwrap(),
+            obj.field(py)
+                .expect("round-trip operation failed")
+                .expect("field allocation must remain")
+                .r#type(py)
+                .expect("round-trip operation failed"),
             FieldSettings_type::None
         ));
-        assert!(obj.force_field(access).unwrap().is_none());
+        assert!(
+            obj.force_field(access)
+                .expect("round-trip operation failed")
+                .is_none()
+        );
     });
 }
 
@@ -180,19 +229,32 @@ fn force_field_round_trip() {
 fn force_field_getter_hides_retained_inactive_settings() {
     Python::initialize();
     Python::attach(|py| {
-        let session = BlenderSession::from_attached(py).unwrap();
-        let access = session.access(py).unwrap();
-        let object = Object::new_empty(access, [0.0; 3], [0.0; 3]).unwrap();
+        let session = BlenderSession::from_attached(py).expect("inactive-field operation failed");
+        let access = session.access(py).expect("inactive-field operation failed");
+        let object =
+            Object::new_empty(access, [0.0; 3], [0.0; 3]).expect("inactive-field operation failed");
 
         object
             .set_force_field(access, &ForceFieldSpec::default())
-            .unwrap();
-        object.clear_force_field(access).unwrap();
+            .expect("inactive-field operation failed");
+        object
+            .clear_force_field(access)
+            .expect("inactive-field operation failed");
 
         // Blender intentionally retains the shared `Object.pd` allocation after a field is
         // disabled. The ergonomic getter reports the active role, not pointer presence.
-        assert!(object.field(py).unwrap().is_some());
-        assert!(object.force_field(access).unwrap().is_none());
+        assert!(
+            object
+                .field(py)
+                .expect("inactive-field operation failed")
+                .is_some()
+        );
+        assert!(
+            object
+                .force_field(access)
+                .expect("inactive-field operation failed")
+                .is_none()
+        );
     });
 }
 
@@ -201,45 +263,45 @@ fn force_field_getter_hides_retained_inactive_settings() {
 fn force_field_surface_modifier_round_trip_owns_exact_modifier() {
     Python::initialize();
     Python::attach(|py| {
-        let session = BlenderSession::from_attached(py).unwrap();
-        let access = session.access(py).unwrap();
+        let session = BlenderSession::from_attached(py).expect("Surface transition failed");
+        let access = session.access(py).expect("Surface transition failed");
         let object =
             Object::new_mesh_primitive_cube(access, 2.0, true, [0.0; 3], [0.0; 3], [1.0; 3])
-                .unwrap();
+                .expect("Surface transition failed");
 
         object
             .set_force_field(
                 access,
                 &ForceFieldSpec::default().shape(FieldSettings_shape::Surface),
             )
-            .unwrap();
+            .expect("Surface transition failed");
         let surface_before = object
             .modifiers(py)
-            .unwrap()
+            .expect("Surface transition failed")
             .iter(py)
-            .unwrap()
+            .expect("Surface transition failed")
             .into_iter()
             .find(|modifier| matches!(modifier.r#type(py), Ok(Modifier_type::Surface)))
             .expect("facade-created Surface modifier");
         let pointer_before: usize = surface_before
             .bind(py)
             .call_method0(intern!(py, "as_pointer"))
-            .unwrap()
+            .expect("Surface transition failed")
             .extract()
-            .unwrap();
+            .expect("Surface transition failed");
 
         object
             .set_force_field(
                 access,
                 &ForceFieldSpec::default().shape(FieldSettings_shape::Point),
             )
-            .unwrap();
+            .expect("Surface transition failed");
         assert!(
             !object
                 .modifiers(py)
-                .unwrap()
+                .expect("Surface transition failed")
                 .iter(py)
-                .unwrap()
+                .expect("Surface transition failed")
                 .into_iter()
                 .any(|modifier| matches!(modifier.r#type(py), Ok(Modifier_type::Surface)))
         );
@@ -249,35 +311,42 @@ fn force_field_surface_modifier_round_trip_owns_exact_modifier() {
                 access,
                 &ForceFieldSpec::default().shape(FieldSettings_shape::Surface),
             )
-            .unwrap();
+            .expect("Surface transition failed");
         let surface_after = object
             .modifiers(py)
-            .unwrap()
+            .expect("Surface transition failed")
             .iter(py)
-            .unwrap()
+            .expect("Surface transition failed")
             .into_iter()
             .find(|modifier| matches!(modifier.r#type(py), Ok(Modifier_type::Surface)))
             .expect("facade-created Surface modifier after reactivation");
         let pointer_after: usize = surface_after
             .bind(py)
             .call_method0(intern!(py, "as_pointer"))
-            .unwrap()
+            .expect("Surface transition failed")
             .extract()
-            .unwrap();
+            .expect("Surface transition failed");
         assert_ne!(pointer_before, 0);
         assert_ne!(pointer_after, 0);
 
-        object.clear_force_field(access).unwrap();
+        object
+            .clear_force_field(access)
+            .expect("Surface transition failed");
         assert!(
             !object
                 .modifiers(py)
-                .unwrap()
+                .expect("Surface transition failed")
                 .iter(py)
-                .unwrap()
+                .expect("Surface transition failed")
                 .into_iter()
                 .any(|modifier| matches!(modifier.r#type(py), Ok(Modifier_type::Surface)))
         );
-        assert!(object.force_field(access).unwrap().is_none());
+        assert!(
+            object
+                .force_field(access)
+                .expect("Surface transition failed")
+                .is_none()
+        );
     });
 }
 
@@ -459,7 +528,11 @@ fn force_field_surface_rollback_without_replacement_reports_cleanup_error() {
         let types = failure_state
             .call_method1(intern!(py, "__getitem__"), ("types",))?
             .extract::<Vec<String>>()?;
-        assert_eq!(types, ["FORCE", "TEXTURE", "FORCE"]);
+        assert_eq!(
+            types,
+            ["FORCE", "TEXTURE", "FORCE"],
+            "rollback must stage through TEXTURE",
+        );
         let error = result.expect_err("injected forward and rollback failures must be reported");
         let BlError::PrimaryAndCleanup { primary, cleanup } = &error else {
             panic!("expected primary and cleanup diagnostics, got {error:?}");
@@ -520,14 +593,18 @@ fn force_field_surface_rollback_without_replacement_reports_cleanup_error() {
     clippy::float_cmp,
     reason = "collision transitions must leave the stored field strength unchanged"
 )]
+#[expect(
+    clippy::too_many_lines,
+    reason = "the fixture checks both roles across reactivation and modifier removal"
+)]
 fn force_field_and_collision_roles_survive_shared_pd_transitions() {
     Python::initialize();
     Python::attach(|py| {
-        let session = BlenderSession::from_attached(py).unwrap();
-        let access = session.access(py).unwrap();
+        let session = BlenderSession::from_attached(py).expect("collision operation failed");
+        let access = session.access(py).expect("collision operation failed");
         let object =
             Object::new_mesh_primitive_cube(access, 2.0, true, [0.0; 3], [0.0; 3], [1.0; 3])
-                .unwrap();
+                .expect("collision operation failed");
 
         object
             .enable_collision(
@@ -541,7 +618,7 @@ fn force_field_and_collision_roles_survive_shared_pd_transitions() {
                     .stickiness(0.21)
                     .permeability(0.31),
             )
-            .unwrap();
+            .expect("collision operation failed");
         object
             .set_force_field(
                 access,
@@ -549,58 +626,142 @@ fn force_field_and_collision_roles_survive_shared_pd_transitions() {
                     .kind(FieldSettings_type::Wind)
                     .strength(4.0),
             )
-            .unwrap();
-        object.clear_force_field(access).unwrap();
+            .expect("collision operation failed");
+        object
+            .clear_force_field(access)
+            .expect("collision operation failed");
 
         let collision = object
             .collision_settings(access)
-            .unwrap()
+            .expect("collision operation failed")
             .expect("collision role");
-        assert!((collision.damping(py).unwrap() - 0.37).abs() < 1e-6);
-        assert!((collision.thickness_outer(py).unwrap() - 0.11).abs() < 1e-6);
-        assert!(!collision.r#use(py).unwrap());
-        assert!((collision.thickness_inner(py).unwrap() - 0.13).abs() < 1e-6);
-        assert!((collision.cloth_friction(py).unwrap() - 2.7).abs() < 1e-6);
-        assert!((collision.stickiness(py).unwrap() - 0.21).abs() < 1e-6);
-        assert!((collision.permeability(py).unwrap() - 0.31).abs() < 1e-6);
-        assert!(object.force_field(access).unwrap().is_none());
+        assert!((collision.damping(py).expect("collision property query") - 0.37).abs() < 1e-6);
+        assert!(
+            (collision
+                .thickness_outer(py)
+                .expect("collision property query")
+                - 0.11)
+                .abs()
+                < 1e-6
+        );
+        assert!(!collision.r#use(py).expect("collision property query"));
+        assert!(
+            (collision
+                .thickness_inner(py)
+                .expect("collision property query")
+                - 0.13)
+                .abs()
+                < 1e-6
+        );
+        assert!(
+            (collision
+                .cloth_friction(py)
+                .expect("collision property query")
+                - 2.7)
+                .abs()
+                < 1e-6
+        );
+        assert!((collision.stickiness(py).expect("collision property query") - 0.21).abs() < 1e-6);
+        assert!(
+            (collision
+                .permeability(py)
+                .expect("collision property query")
+                - 0.31)
+                .abs()
+                < 1e-6
+        );
+        assert!(
+            object
+                .force_field(access)
+                .expect("collision operation failed")
+                .is_none()
+        );
 
         object
             .set_force_field(access, &ForceFieldSpec::default().strength(2.0))
-            .unwrap();
+            .expect("collision operation failed");
         let collision = object
             .collision_settings(access)
-            .unwrap()
+            .expect("collision operation failed")
             .expect("collision role after field reactivation");
-        assert!((collision.damping(py).unwrap() - 0.37).abs() < 1e-6);
-        assert!((collision.thickness_outer(py).unwrap() - 0.11).abs() < 1e-6);
-        assert!(!collision.r#use(py).unwrap());
-        assert!((collision.thickness_inner(py).unwrap() - 0.13).abs() < 1e-6);
-        assert!((collision.cloth_friction(py).unwrap() - 2.7).abs() < 1e-6);
-        assert!((collision.stickiness(py).unwrap() - 0.21).abs() < 1e-6);
-        assert!((collision.permeability(py).unwrap() - 0.31).abs() < 1e-6);
+        assert!((collision.damping(py).expect("collision property query") - 0.37).abs() < 1e-6);
+        assert!(
+            (collision
+                .thickness_outer(py)
+                .expect("collision property query")
+                - 0.11)
+                .abs()
+                < 1e-6
+        );
+        assert!(!collision.r#use(py).expect("collision property query"));
+        assert!(
+            (collision
+                .thickness_inner(py)
+                .expect("collision property query")
+                - 0.13)
+                .abs()
+                < 1e-6
+        );
+        assert!(
+            (collision
+                .cloth_friction(py)
+                .expect("collision property query")
+                - 2.7)
+                .abs()
+                < 1e-6
+        );
+        assert!((collision.stickiness(py).expect("collision property query") - 0.21).abs() < 1e-6);
+        assert!(
+            (collision
+                .permeability(py)
+                .expect("collision property query")
+                - 0.31)
+                .abs()
+                < 1e-6
+        );
         let collision_modifier = object
             .modifiers(py)
-            .unwrap()
+            .expect("collision operation failed")
             .iter(py)
-            .unwrap()
+            .expect("collision operation failed")
             .into_iter()
             .find(|modifier| matches!(modifier.r#type(py), Ok(Modifier_type::Collision)))
             .expect("collision modifier");
-        object.remove_modifier(access, &collision_modifier).unwrap();
+        object
+            .remove_modifier(access, &collision_modifier)
+            .expect("collision operation failed");
 
         // Removing collision clears only `pd.deflect`; the field role remains active.
-        assert!(object.collision(py).unwrap().is_some());
-        assert!(object.collision_settings(access).unwrap().is_none());
+        assert!(
+            object
+                .collision(py)
+                .expect("collision role query")
+                .is_some(),
+            "collision allocation must remain",
+        );
+        assert!(
+            object
+                .collision_settings(access)
+                .expect("collision settings query")
+                .is_none(),
+            "collision role must be inactive",
+        );
         let field = object
             .force_field(access)
-            .unwrap()
+            .expect("collision operation failed")
             .expect("force-field role");
-        assert!(matches!(
-            field.r#type(py).unwrap(),
-            FieldSettings_type::Force
-        ));
-        assert_eq!(field.strength(py).unwrap(), 2.0);
+        assert!(
+            matches!(
+                field.r#type(py).expect("force-field type query"),
+                FieldSettings_type::Force
+            ),
+            "force-field role must remain active",
+        );
+        assert_eq!(
+            field.strength(py).expect("force-field strength query"),
+            2.0,
+            "force-field strength must remain 2.0",
+        );
     });
 }
 
@@ -609,27 +770,29 @@ fn force_field_and_collision_roles_survive_shared_pd_transitions() {
 fn force_field_rejects_surface_removal_and_preserves_pointer() {
     Python::initialize();
     Python::attach(|py| {
-        let session = BlenderSession::from_attached(py).unwrap();
-        let access = session.access(py).unwrap();
+        let session = BlenderSession::from_attached(py).expect("Surface rejection fixture failed");
+        let access = session
+            .access(py)
+            .expect("Surface rejection fixture failed");
         let object =
             Object::new_mesh_primitive_cube(access, 2.0, true, [0.0; 3], [0.0; 3], [1.0; 3])
-                .unwrap();
+                .expect("Surface rejection fixture failed");
         // Blender's `object.modifier_add` operator does not accept the generated Surface type;
         // create the pre-existing RNA modifier through the collection API instead.
         let surface: Modifier = object
             .modifiers(py)
-            .unwrap()
+            .expect("Surface rejection fixture failed")
             .bind(py)
             .call_method1(intern!(py, "new"), ("ForeignSurface", "SURFACE"))
-            .unwrap()
+            .expect("Surface rejection fixture failed")
             .extract()
-            .unwrap();
+            .expect("Surface rejection fixture failed");
         let surface_pointer = surface
             .bind(py)
             .call_method0(intern!(py, "as_pointer"))
-            .unwrap()
+            .expect("Surface rejection fixture failed")
             .extract::<usize>()
-            .unwrap();
+            .expect("Surface rejection fixture failed");
 
         let error = object
             .set_force_field(access, &ForceFieldSpec::default())
@@ -639,21 +802,26 @@ fn force_field_rejects_surface_removal_and_preserves_pointer() {
                 .to_string()
                 .contains("foreign or ambiguous Surface modifier")
         );
-        assert!(object.field(py).unwrap().is_none());
+        assert!(
+            object
+                .field(py)
+                .expect("Surface rejection fixture failed")
+                .is_none()
+        );
         let surface_after = object
             .modifiers(py)
-            .unwrap()
+            .expect("Surface rejection fixture failed")
             .iter(py)
-            .unwrap()
+            .expect("Surface rejection fixture failed")
             .into_iter()
             .find(|modifier| matches!(modifier.r#type(py), Ok(Modifier_type::Surface)))
             .expect("pre-existing Surface modifier");
         let surface_after_pointer = surface_after
             .bind(py)
             .call_method0(intern!(py, "as_pointer"))
-            .unwrap()
+            .expect("Surface rejection fixture failed")
             .extract::<usize>()
-            .unwrap();
+            .expect("Surface rejection fixture failed");
         assert_eq!(surface_after_pointer, surface_pointer);
     });
 }
@@ -661,60 +829,79 @@ fn force_field_rejects_surface_removal_and_preserves_pointer() {
 #[test]
 #[ignore = "requires a Blender runtime"]
 fn force_field_preserves_selected_and_active_objects() {
+    use blr::bpy::ViewLayerMethods;
+
     Python::initialize();
     Python::attach(|py| {
-        let session = BlenderSession::from_attached(py).unwrap();
-        let access = session.access(py).unwrap();
-        let receiver = Object::new_empty(access, [0.0; 3], [0.0; 3]).unwrap();
-        let other = Object::new_empty(access, [2.0, 0.0, 0.0], [0.0; 3]).unwrap();
-        let view_layer = bpy::context::view_layer(py).unwrap().unwrap();
+        let session =
+            BlenderSession::from_attached(py).expect("selection fixture operation failed");
+        let access = session
+            .access(py)
+            .expect("selection fixture operation failed");
+        let receiver = Object::new_empty(access, [0.0; 3], [0.0; 3])
+            .expect("selection fixture operation failed");
+        let other = Object::new_empty(access, [2.0, 0.0, 0.0], [0.0; 3])
+            .expect("selection fixture operation failed");
+        let view_layer = bpy::context::view_layer(py)
+            .expect("selection fixture operation failed")
+            .expect("active view layer required");
 
         let deselect = |object: &Object| {
             let kwargs = PyDict::new(py);
-            kwargs.set_item(intern!(py, "state"), false).unwrap();
+            kwargs
+                .set_item(intern!(py, "state"), false)
+                .expect("selection fixture operation failed");
             kwargs
                 .set_item(intern!(py, "view_layer"), view_layer.bind(py))
-                .unwrap();
+                .expect("selection fixture operation failed");
             object
                 .bind(py)
                 .call_method(intern!(py, "select_set"), (), Some(&kwargs))
-                .unwrap();
+                .expect("selection fixture operation failed");
         };
-        for selected in bpy::context_manifest::selected_objects(py).unwrap() {
+        for selected in
+            bpy::context_manifest::selected_objects(py).expect("selection fixture operation failed")
+        {
             deselect(&selected);
         }
         let select = |object: &Object| {
             let kwargs = PyDict::new(py);
-            kwargs.set_item(intern!(py, "state"), true).unwrap();
+            kwargs
+                .set_item(intern!(py, "state"), true)
+                .expect("selection fixture operation failed");
             kwargs
                 .set_item(intern!(py, "view_layer"), view_layer.bind(py))
-                .unwrap();
+                .expect("selection fixture operation failed");
             object
                 .bind(py)
                 .call_method(intern!(py, "select_set"), (), Some(&kwargs))
-                .unwrap();
+                .expect("selection fixture operation failed");
         };
         select(&receiver);
         select(&other);
         view_layer
             .objects(py)
-            .unwrap()
+            .expect("selection fixture operation failed")
             .bind(py)
             .setattr(intern!(py, "active"), other.bind(py))
-            .unwrap();
+            .expect("selection fixture operation failed");
 
-        let selected_before = bpy::context_manifest::selected_objects(py).unwrap();
-        let active_before = bpy::context_manifest::active_object(py).unwrap();
+        let selected_before = bpy::context_manifest::selected_objects(py)
+            .expect("selection fixture operation failed");
+        let active_before =
+            bpy::context_manifest::active_object(py).expect("selection fixture operation failed");
         receiver
             .set_force_field(access, &ForceFieldSpec::default())
-            .unwrap();
+            .expect("selection fixture operation failed");
 
-        let selected_after = bpy::context_manifest::selected_objects(py).unwrap();
+        let selected_after = bpy::context_manifest::selected_objects(py)
+            .expect("selection fixture operation failed");
         assert_eq!(selected_after.len(), selected_before.len());
         for (before, after) in selected_before.iter().zip(selected_after.iter()) {
             assert!(after.bind(py).is(before.bind(py).as_any()));
         }
-        let active_after = bpy::context_manifest::active_object(py).unwrap();
+        let active_after =
+            bpy::context_manifest::active_object(py).expect("selection fixture operation failed");
         match (active_before, active_after) {
             (Some(before), Some(after)) => assert!(after.bind(py).is(before.bind(py).as_any())),
             (None, None) => {}
@@ -726,6 +913,8 @@ fn force_field_preserves_selected_and_active_objects() {
 #[test]
 #[ignore = "requires a Blender runtime"]
 fn force_field_operator_failure_preserves_selected_and_active_objects() {
+    use blr::bpy::ViewLayerMethods;
+
     Python::initialize();
     Python::attach(|py| -> BlResult<()> {
         let session = BlenderSession::from_attached(py)?;
@@ -755,7 +944,7 @@ fn force_field_operator_failure_preserves_selected_and_active_objects() {
         let active_before = bpy::context_manifest::active_object(py)?;
         let original_ops = install_failing_force_field_ops(py)?;
         let result = receiver.set_force_field(access, &ForceFieldSpec::default());
-        restore_ops(py, &original_ops)?;
+        common::restore_ops(py, &original_ops)?;
         let error = result.expect_err("injected force-field operator must fail");
         assert!(matches!(&error, BlError::PartialMutation { .. }));
         assert!(

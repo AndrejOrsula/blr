@@ -7,9 +7,11 @@
 
 #[cfg(test)]
 mod tests {
+    use blr::blr_sys::PyObjectBase;
     use blr::nalgebra::UnitQuaternion;
-    use blr::prelude::*;
-    use pyo3::{prelude::*, types::PyType};
+    use blr::prelude::{BlError, BlendProject, BlenderSession, BoneSpec, Object, ObjectExt, bpy};
+    use pyo3::prelude::{Bound, PyResult, Python};
+    use pyo3::types::{PyAny, PyAnyMethods, PyModule, PyType};
 
     fn assert_partial_error(error: BlError, operation: &str) {
         match error {
@@ -71,6 +73,8 @@ def injected(self, name, value):
         reason = "f32-representable camera values round-trip unchanged through Blender storage"
     )]
     fn camera_pairs_preserve_second_setter_errors_and_partial_values() {
+        use blr::prelude::{CameraExt, CameraMethods};
+
         Python::initialize();
         Python::attach(|py| {
             let session = BlenderSession::from_attached(py).expect("session");
@@ -130,6 +134,8 @@ def injected(self, name, value):
         reason = "a failed quaternion write must leave the previously stored floats bit-identical"
     )]
     fn pose_rotation_preserves_second_setter_error_after_mode_change() {
+        use blr::prelude::{PoseBoneExt, PoseBoneMethods};
+
         Python::initialize();
         Python::attach(|py| {
             let session = BlenderSession::from_attached(py).expect("session");
@@ -265,6 +271,8 @@ def injected(self, name, value):
     #[test]
     #[ignore = "requires live Blender 5.2; run one test per process in the bpy image"]
     fn parenting_reports_partial_setter_failures_and_invalidates_evaluated_meshes() {
+        use blr::prelude::{MeshGeometryExt, ObjectMethods};
+
         Python::initialize();
         Python::attach(|py| {
             let session = BlenderSession::from_attached(py).expect("session");

@@ -2,9 +2,11 @@
 //!
 //! Recipes contain values only: they own no Blender handles and create no cleanup leases.
 
-use std::{error::Error, fmt};
+use std::error::Error;
+use std::fmt;
 
-use super::{MeshPrimitive, PrimitivePlacement};
+use super::MeshPrimitive;
+use super::PrimitivePlacement;
 
 /// A named mesh recipe with its primitive, placement, and object display color.
 #[derive(Clone, Debug, PartialEq)]
@@ -21,6 +23,7 @@ pub struct MeshRecipe {
 
 impl MeshRecipe {
     /// Creates a recipe with the shared default placement and white object color.
+    #[must_use]
     pub fn new(name: impl Into<String>, primitive: MeshPrimitive) -> Self {
         Self {
             name: name.into(),
@@ -67,6 +70,7 @@ impl MeshRecipe {
 }
 
 /// Validation failure while adding a mesh recipe to a scene.
+#[must_use]
 #[derive(Clone, Debug, PartialEq)]
 pub enum RecipeError {
     /// A recipe name is empty.
@@ -327,7 +331,9 @@ mod tests {
     )]
     fn add_appends_valid_mesh_and_returns_scene() {
         let mut scene = SceneRecipe::new();
-        let returned = scene.add(cube("Cube")).unwrap();
+        let returned = scene
+            .add(cube("Cube"))
+            .expect("valid cube recipe is accepted");
         assert_eq!(returned.len(), 1);
         assert_eq!(scene.meshes()[0].color, [1.0; 4]);
     }
@@ -335,7 +341,9 @@ mod tests {
     #[test]
     fn failed_add_keeps_existing_entries_unchanged() {
         let mut scene = SceneRecipe::new();
-        scene.add(cube("Cube")).unwrap();
+        scene
+            .add(cube("Cube"))
+            .expect("valid cube recipe is accepted");
         let before = scene.clone();
         assert!(scene.add(cube("Cube")).is_err());
         assert_eq!(scene, before);
@@ -405,7 +413,7 @@ mod tests {
                     ..PrimitivePlacement::default()
                 }),
             )
-            .unwrap();
+            .expect("native-valid recipe is accepted");
         assert_eq!(scene.len(), 1);
     }
 }

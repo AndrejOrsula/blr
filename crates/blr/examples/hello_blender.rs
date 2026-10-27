@@ -1,8 +1,10 @@
 //! Minimal application using the configured Blender 5.2 runtime.
 
-use blr::prelude::*;
+use blr::{BlResult, BlendProject, BlenderSession, MeshPrimitive, Object, PrimitivePlacement};
 
 fn main() -> BlResult<()> {
+    use blr::ObjectPrimitivesExt;
+
     let session = BlenderSession::initialize()?;
     let _project = BlendProject::empty(&session)?;
     session.with_python(|access| {

@@ -5,15 +5,37 @@ mod common;
 
 #[cfg(test)]
 mod tests {
-    use crate::common::rna_pointer;
+    use crate::common;
+    use blr::MeshAttributeExt;
+    use blr::MeshExt;
+    use blr::MeshGeometryExt;
+    use blr::MeshPrimitivesExt;
+    use blr::NodeExt;
+    use blr::NodeTreeExt;
+    use blr::ObjectExt;
+    use blr::ObjectPrimitivesExt;
+    use blr::SceneExt;
     use blr::blr_sys::bpy::types::{
         NodeSocketColor, NodeSocketFloat, NodeSocketFloatFactor, ShaderNodeBackground,
         ShaderNodeBsdfPrincipled,
     };
-    use blr::prelude::*;
-    use blr::{Material, Mesh};
-    use pyo3::{intern, prelude::*};
-    use std::panic::{AssertUnwindSafe, catch_unwind};
+    use blr::bpy::NodeSocketColorMethods;
+    use blr::prelude::PyObjectBase;
+    use blr::prelude::{
+        Attribute_domain, BMesh, BlError, BlResult, BlendProject, BlenderSession, Modifier_type,
+        Object, PrimitiveFill, SessionAccess, TorusRadii, bpy,
+    };
+    use blr::{EvaluatedMesh, Material, Mesh};
+    use pyo3::intern;
+    use pyo3::prelude::{Bound, PyResult, Python};
+    use pyo3::types::PyAnyMethods;
+    use std::cell::RefCell;
+    use std::collections::HashMap;
+    use std::marker::PhantomData;
+    use std::panic;
+    use std::panic::AssertUnwindSafe;
+    use std::rc::Rc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
 
     #[test]
     #[ignore = "requires a live bpy interpreter; run in the bpy container"]
@@ -112,9 +134,56 @@ mod tests {
         (result, read_invalidated && close_invalidated)
     }
 
+    fn assert_evaluated_positions_match_world_transform(
+        py: Python<'_>,
+        cube: &Object,
+        positions: &[[f32; 3]],
+    ) {
+        assert!(
+            positions
+                .iter()
+                .flatten()
+                .all(|coordinate| coordinate.abs() < 1.0),
+            "evaluated positions stay in mesh-local space despite the object's nonidentity transform"
+        );
+        let matrix_world = cube.bind(py).getattr("matrix_world").expect("world matrix");
+        let mathutils = py.import(intern!(py, "mathutils")).expect("mathutils");
+        let local = mathutils
+            .getattr("Vector")
+            .expect("Vector")
+            .call1((positions[0],))
+            .expect("local vector");
+        let world: [f32; 3] = matrix_world
+            .call_method1("__matmul__", (local,))
+            .expect("transform local position")
+            .extract()
+            .expect("world position");
+        assert!(
+            (world[0] - positions[0][0] * 2.0 - 10.0).abs() < 1e-5,
+            "world X coordinate: observed {}, expected {}",
+            world[0],
+            positions[0][0] * 2.0 + 10.0
+        );
+        assert!(
+            (world[1] - positions[0][1] * 3.0 + 3.0).abs() < 1e-5,
+            "world Y coordinate: observed {}, expected {}",
+            world[1],
+            positions[0][1] * 3.0 - 3.0
+        );
+        assert!(
+            (world[2] - positions[0][2] * 4.0 - 5.0).abs() < 1e-5,
+            "world Z coordinate: observed {}, expected {}",
+            world[2],
+            positions[0][2] * 4.0 + 5.0
+        );
+    }
+
     #[test]
     #[ignore = "requires a live bpy interpreter; run in the bpy container"]
     fn evaluated_geometry_round_trip() {
+        use blr::ModifierExt;
+        use blr::bpy::SubsurfModifierMethods;
+
         Python::initialize();
         Python::attach(|py| {
             let session = BlenderSession::from_attached(py).expect("session");
@@ -161,28 +230,7 @@ mod tests {
                 "subsurf must add vertices (got {})",
                 eval_positions.len()
             );
-            assert!(
-                eval_positions
-                    .iter()
-                    .flatten()
-                    .all(|coordinate| coordinate.abs() < 1.0),
-                "evaluated positions stay in mesh-local space despite the object's nonidentity transform"
-            );
-            let matrix_world = cube.bind(py).getattr("matrix_world").expect("world matrix");
-            let mathutils = py.import(intern!(py, "mathutils")).expect("mathutils");
-            let local = mathutils
-                .getattr("Vector")
-                .expect("Vector")
-                .call1((eval_positions[0],))
-                .expect("local vector");
-            let world: [f32; 3] = matrix_world
-                .call_method1("__matmul__", (local,))
-                .expect("transform local position")
-                .extract()
-                .expect("world position");
-            assert!((world[0] - eval_positions[0][0] * 2.0 - 10.0).abs() < 1e-5);
-            assert!((world[1] - eval_positions[0][1] * 3.0 + 3.0).abs() < 1e-5);
-            assert!((world[2] - eval_positions[0][2] * 4.0 - 5.0).abs() < 1e-5);
+            assert_evaluated_positions_match_world_transform(py, &cube, &eval_positions);
             assert_eq!(
                 evaluated.normals(access).expect("eval normals").len(),
                 eval_positions.len()
@@ -358,7 +406,7 @@ mod tests {
                     .expect("cube");
             let depsgraph = bpy::evaluated_depsgraph_get(py).expect("depsgraph");
 
-            let panic_result = catch_unwind(AssertUnwindSafe(|| {
+            let panic_result = panic::catch_unwind(AssertUnwindSafe(|| {
                 cube.with_evaluated_mesh(
                     access,
                     &depsgraph,
@@ -385,6 +433,8 @@ mod tests {
     #[test]
     #[ignore = "requires a live bpy interpreter; run in the bpy container"]
     fn find_parent_object_uses_identity_not_substring() {
+        use blr::bpy::IDMethods;
+
         Python::initialize();
         Python::attach(|py| {
             let session = BlenderSession::from_attached(py).expect("session");
@@ -434,16 +484,19 @@ mod tests {
                 .find_parent_object(access)
                 .expect("find_parent_object mesh2")
                 .expect("mesh2 must have a parent object");
-            let cube2_pointer = rna_pointer(cube2.bind(py).as_any()).expect("cube2 pointer");
+            let cube2_pointer =
+                common::rna_pointer(cube2.bind(py).as_any()).expect("cube2 pointer");
             assert!(
-                rna_pointer(parent2.bind(py).as_any()).expect("parent2 pointer") == cube2_pointer,
+                common::rna_pointer(parent2.bind(py).as_any()).expect("parent2 pointer")
+                    == cube2_pointer,
                 "find_parent_object must use stable RNA identity: expected '{name2}', \
                  but a substring match would return '{name1}'"
             );
             let mesh2_parents = mesh2.parent_objects(access).expect("parent_objects mesh2");
             assert_eq!(mesh2_parents.len(), 1, "mesh2 must have exactly one parent");
             assert_eq!(
-                rna_pointer(mesh2_parents[0].bind(py).as_any()).expect("parent list pointer"),
+                common::rna_pointer(mesh2_parents[0].bind(py).as_any())
+                    .expect("parent list pointer"),
                 cube2_pointer,
                 "parent_objects must use stable RNA identity"
             );
@@ -453,9 +506,11 @@ mod tests {
                 .find_parent_object(access)
                 .expect("find_parent_object mesh1")
                 .expect("mesh1 must have a parent object");
-            let cube1_pointer = rna_pointer(cube1.bind(py).as_any()).expect("cube1 pointer");
+            let cube1_pointer =
+                common::rna_pointer(cube1.bind(py).as_any()).expect("cube1 pointer");
             assert!(
-                rna_pointer(parent1.bind(py).as_any()).expect("parent1 pointer") == cube1_pointer,
+                common::rna_pointer(parent1.bind(py).as_any()).expect("parent1 pointer")
+                    == cube1_pointer,
                 "find_parent_object for mesh1 must return cube1"
             );
         });
@@ -734,6 +789,9 @@ mod tests {
         reason = "rollback must restore the exact previously stored socket floats"
     )]
     fn held_evaluated_mesh_is_invalidated_by_material_pbr_writes() {
+        use blr::MaterialExt;
+        use blr::bpy::NodeSocketFloatFactorMethods;
+
         Python::initialize();
         Python::attach(|py| {
             let session = BlenderSession::from_attached(py).expect("session");
@@ -825,6 +883,9 @@ mod tests {
         reason = "rollback must restore the exact previously stored socket floats"
     )]
     fn held_evaluated_mesh_is_invalidated_by_world_background_writes() {
+        use blr::WorldExt;
+        use blr::bpy::NodeSocketFloatMethods;
+
         Python::initialize();
         Python::attach(|py| {
             let session = BlenderSession::from_attached(py).expect("session");
@@ -886,28 +947,80 @@ mod tests {
         });
     }
 
-    /// Holds a value inside a `PyCFunction` closure, which must be `Send + Sync`.
-    struct SameThread<T>(T);
+    #[derive(Clone)]
+    struct FrameChangeCallbackState {
+        session: Rc<BlenderSession>,
+        held: Rc<RefCell<EvaluatedMesh>>,
+        observed: Rc<RefCell<Vec<String>>>,
+        list: &'static str,
+    }
 
-    // SAFETY: Blender runs frame-change handlers synchronously on the thread that calls
-    // `scene.frame_set`, which is the test's thread; the handlers are removed before the test
-    // returns, so the wrapped value is never touched from another thread.
-    unsafe impl<T> Send for SameThread<T> {}
-    // SAFETY: as for `Send`: every access happens on the test's thread.
-    unsafe impl<T> Sync for SameThread<T> {}
+    static NEXT_FRAME_CHANGE_TOKEN: AtomicUsize = AtomicUsize::new(1);
 
-    impl<T> SameThread<T> {
-        fn get(&self) -> &T {
-            &self.0
+    std::thread_local! {
+        static FRAME_CHANGE_CALLBACKS: RefCell<HashMap<usize, FrameChangeCallbackState>> =
+            RefCell::new(HashMap::new());
+    }
+
+    /// Keeps non-`Send` callback state on its registering thread. Python closures retain only
+    /// the integer key, so invocation on another thread safely finds no state.
+    #[must_use = "dropping the token unregisters the callback state"]
+    struct FrameChangeToken {
+        key: usize,
+        _owner_thread: PhantomData<Rc<()>>,
+    }
+
+    impl FrameChangeToken {
+        fn register(state: FrameChangeCallbackState) -> Self {
+            let mut key = NEXT_FRAME_CHANGE_TOKEN.load(Ordering::Relaxed);
+            loop {
+                let next = key
+                    .checked_add(1)
+                    .expect("frame-change callback token overflow");
+                match NEXT_FRAME_CHANGE_TOKEN.compare_exchange_weak(
+                    key,
+                    next,
+                    Ordering::Relaxed,
+                    Ordering::Relaxed,
+                ) {
+                    Ok(_) => break,
+                    Err(current) => key = current,
+                }
+            }
+            FRAME_CHANGE_CALLBACKS.with(|callbacks| {
+                let previous = callbacks.borrow_mut().insert(key, state);
+                assert!(previous.is_none(), "frame-change callback token reused");
+            });
+            Self {
+                key,
+                _owner_thread: PhantomData,
+            }
         }
+    }
+
+    impl Drop for FrameChangeToken {
+        fn drop(&mut self) {
+            // Drop the payload after releasing the TLS borrow: resource destructors may re-enter
+            // Python.
+            let removed =
+                FRAME_CHANGE_CALLBACKS.with(|callbacks| callbacks.borrow_mut().remove(&self.key));
+            drop(removed);
+        }
+    }
+
+    fn frame_change_callback_state(key: usize) -> Option<FrameChangeCallbackState> {
+        FRAME_CHANGE_CALLBACKS.with(|callbacks| callbacks.borrow().get(&key).cloned())
     }
 
     #[test]
     #[ignore = "requires a live bpy interpreter; run in the bpy container"]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "Keep callback safety and frame invalidation oracles in one live fixture"
+    )]
     fn frame_change_handlers_cannot_read_held_evaluated_mesh() {
+        use pyo3::exceptions::PyRuntimeError;
         use pyo3::types::{PyCFunction, PyDict, PyTuple};
-        use std::cell::RefCell;
-        use std::rc::Rc;
 
         Python::initialize();
         Python::attach(|py| -> BlResult<()> {
@@ -924,8 +1037,13 @@ mod tests {
             let handlers = py.import("bpy")?.getattr("app")?.getattr("handlers")?;
             let mut registered = Vec::new();
             for list in ["frame_change_pre", "frame_change_post"] {
-                let state =
-                    SameThread((Rc::clone(&session), Rc::clone(&held), Rc::clone(&observed)));
+                let state = FrameChangeToken::register(FrameChangeCallbackState {
+                    session: Rc::clone(&session),
+                    held: Rc::clone(&held),
+                    observed: Rc::clone(&observed),
+                    list,
+                });
+                let key = state.key;
                 let handler = PyCFunction::new_closure(
                     py,
                     None,
@@ -933,32 +1051,62 @@ mod tests {
                     move |args: &Bound<'_, PyTuple>,
                           _kwargs: Option<&Bound<'_, PyDict>>|
                           -> PyResult<()> {
-                        let (session, held, observed) = state.get();
-                        let outcome = match session.access(args.py()) {
-                            Ok(access) => match held.borrow().positions(access) {
-                                Ok(positions) => format!("{list}: read {}", positions.len()),
+                        let Some(state) = frame_change_callback_state(key) else {
+                            return Err(PyRuntimeError::new_err(
+                                "frame-change handler invoked outside its owner-thread scope",
+                            ));
+                        };
+                        let outcome = match state.session.access(args.py()) {
+                            Ok(access) => match state.held.borrow().positions(access) {
+                                Ok(positions) => {
+                                    format!("{}: read {}", state.list, positions.len())
+                                }
                                 Err(BlError::ValueError(message))
                                     if message.contains("invalidated") =>
                                 {
-                                    format!("{list}: invalidated")
+                                    format!("{}: invalidated", state.list)
                                 }
-                                Err(error) => format!("{list}: {error:?}"),
+                                Err(error) => format!("{}: {error:?}", state.list),
                             },
-                            Err(error) => format!("{list}: access {error:?}"),
+                            Err(error) => format!("{}: access {error:?}", state.list),
                         };
-                        observed.borrow_mut().push(outcome);
+                        state.observed.borrow_mut().push(outcome);
                         Ok(())
                     },
                 )?;
                 handlers
                     .getattr(list)?
                     .call_method1("append", (&handler,))?;
-                registered.push((list, handler));
+                registered.push((list, handler, state));
             }
+
+            let off_thread_handler = registered[0].1.clone().unbind();
+            let off_thread_rejected = py.detach(move || {
+                std::thread::spawn(move || {
+                    Python::attach(|py| {
+                        let rejected = matches!(
+                            off_thread_handler.bind(py).call0(),
+                            Err(error) if error.is_instance_of::<PyRuntimeError>(py)
+                        );
+                        drop(off_thread_handler);
+                        rejected
+                    })
+                })
+                .join()
+                .expect("off-thread callback probe")
+            });
+            assert!(
+                off_thread_rejected,
+                "off-thread callback must return PyRuntimeError before accessing owner-thread state"
+            );
+            assert!(
+                observed.borrow().is_empty(),
+                "off-thread callback must not add an observation"
+            );
 
             let scene = bpy::context::scene(py)?.expect("active scene");
             let frame = scene.set_frame(access, 2);
-            for (list, handler) in &registered {
+            for (list, handler, _state) in &registered {
                 handlers
                     .getattr(*list)?
                     .call_method1("remove", (handler,))?;
@@ -979,6 +1127,23 @@ mod tests {
                 Err(BlError::ValueError(message)) if message.contains("invalidated")
             ));
             assert!(held.borrow_mut().close(access).is_err());
+
+            let observations_after_frame = observed.borrow().clone();
+            let stale_handler = registered[0].1.clone().unbind();
+            drop(registered);
+            let stale_callback_rejected = matches!(
+                stale_handler.bind(py).call0(),
+                Err(error) if error.is_instance_of::<PyRuntimeError>(py)
+            );
+            assert!(
+                stale_callback_rejected,
+                "stale callback must return PyRuntimeError after its token is dropped"
+            );
+            assert_eq!(
+                *observed.borrow(),
+                observations_after_frame,
+                "stale callback must not add an observation"
+            );
             Ok(())
         })
         .expect("frame-change handler probe");

@@ -6,17 +6,21 @@
 )]
 mod procedural_asset;
 
+use blr::enums::GltfFormat;
+use blr::export::GltfExporter;
+use blr::prelude::{BlResult, BlendProject, BlenderSession, Object, bpy};
+use blr::pyo3::prelude::PyErr;
+use blr::pyo3::types::PyDict;
+use blr::raw::blr_sys::bpy::types::{GeometryNodeExtrudeMesh, NodeGroupInput, NodeGroupOutput};
 use blr::{
     GeometryNodeTree, MeshAttributeData, MeshCoordinateSpace, MeshSnapshotNormals,
     MeshSnapshotOptions, MeshSnapshotSource, NodeSocketFloat,
-    export::GltfExporter,
-    prelude::*,
-    pyo3::{prelude::*, types::PyDict},
-    raw::blr_sys::bpy::types::{GeometryNodeExtrudeMesh, NodeGroupInput, NodeGroupOutput},
 };
+use procedural_asset::Geometry;
 pub(crate) use procedural_asset::Options;
-use procedural_asset::{Geometry, invalid};
-use std::{fs, path::Path, process::ExitCode};
+use std::fs;
+use std::path::Path;
+use std::process::ExitCode;
 
 #[expect(
     clippy::cast_precision_loss,
@@ -64,6 +68,13 @@ pub(crate) fn run_with_checkpoint(
     options: &Options,
     mut before_render: impl FnMut(&Path) -> BlResult<()>,
 ) -> BlResult<()> {
+    use blr::bpy::ImageMethods;
+    use blr::pyo3::prelude::{PyAnyMethods, PyDictMethods};
+    use blr::{
+        NodeExt, NodeTreeExt, NodeTreeInterfaceExt, NodeTreeNewExt, NodesModifierExt, ObjectExt,
+        SceneExt,
+    };
+
     options.validate()?;
     fs::create_dir(&options.output)?;
     let output = fs::canonicalize(&options.output)?;
@@ -82,7 +93,7 @@ pub(crate) fn run_with_checkpoint(
             let tree = GeometryNodeTree::new(access, "ExtrudedGrid")?;
             let interface = tree
                 .group_interface(access)?
-                .ok_or_else(|| invalid("missing node interface"))?;
+                .ok_or_else(|| procedural_asset::invalid("missing node interface"))?;
             interface.add_geometry_io(access)?;
             interface.add_input::<NodeSocketFloat>(access, "Height")?;
             let input = tree.add_node::<NodeGroupInput>(access)?;
@@ -112,22 +123,26 @@ pub(crate) fn run_with_checkpoint(
             Ok((scene, snapshot))
         })?;
         if snapshot.positions.is_empty() || snapshot.triangles.is_empty() {
-            return Err(invalid("Geometry Nodes produced no mesh"));
+            return Err(procedural_asset::invalid("Geometry Nodes produced no mesh"));
         }
         let Some(MeshAttributeData::Float2(uvs)) =
             snapshot.attributes.first().map(|attribute| &attribute.data)
         else {
-            return Err(invalid("Geometry Nodes did not retain the UV map"));
+            return Err(procedural_asset::invalid(
+                "Geometry Nodes did not retain the UV map",
+            ));
         };
         if uvs.len() != snapshot.loop_vertices.len()
             || snapshot.corner_normals.as_ref().map(Vec::len) != Some(uvs.len())
         {
-            return Err(invalid("evaluated UV and normal corner mappings disagree"));
+            return Err(procedural_asset::invalid(
+                "evaluated UV and normal corner mappings disagree",
+            ));
         }
         project.export(
             &GltfExporter::builder()
                 .use_selection(true)
-                .export_format(blr::enums::GltfFormat::Glb)
+                .export_format(GltfFormat::Glb)
                 .build()?,
             directory.join("asset.glb"),
         )?;
@@ -145,7 +160,7 @@ pub(crate) fn run_with_checkpoint(
             record.set_item("variant", name)?;
             let source = record
                 .get_item("source")?
-                .ok_or_else(|| invalid("missing source"))?;
+                .ok_or_else(|| procedural_asset::invalid("missing source"))?;
             source.set_item(
                 "shared_recipe_sha256",
                 procedural_asset::sha256(
@@ -190,10 +205,12 @@ pub(crate) fn run_with_checkpoint(
 }
 
 fn main() -> ExitCode {
-    let help = procedural_asset::HELP
-        .replace("procedural_asset", "geometry_nodes")
-        .replace("Prism sides", "Grid cells per axis")
-        .replace("Bottom radius", "Grid half-width");
+    let help = procedural_asset::help(
+        "geometry_nodes",
+        "Grid cells per axis",
+        "Grid half-width",
+        "Square preview size",
+    );
     match Options::parse(std::env::args_os().skip(1)) {
         Ok(None) => {
             println!("{help}\nCreates low/high variants at half/full height.");

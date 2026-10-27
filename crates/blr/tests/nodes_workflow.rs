@@ -6,8 +6,9 @@
 mod recipe;
 mod workflow_support;
 
-use blr::prelude::*;
-use std::{fs, path::Path};
+use blr::{BlError, BlResult, BlendProject, BlenderSession, Object, bpy};
+use std::fs;
+use std::path::Path;
 
 #[test]
 fn node_recipe_rejects_output_collisions_before_startup() -> BlResult<()> {
@@ -18,14 +19,31 @@ fn node_recipe_rejects_output_collisions_before_startup() -> BlResult<()> {
         let error = recipe::run(&options).expect_err("a colliding output must be rejected");
         workflow_support::assert_output_rejected(&error, &output, kind);
     }
-    assert_eq!(fs::read_to_string(root.path().join("keep"))?, "user data");
-    assert_eq!(fs::read_dir(root.path())?.count(), 1);
+    assert_eq!(
+        fs::read_to_string(root.path().join("keep"))?,
+        "user data",
+        "rejecting colliding outputs must preserve the existing file"
+    );
+    assert_eq!(
+        fs::read_dir(root.path())?.count(),
+        1,
+        "rejecting colliding outputs must not create additional files"
+    );
     Ok(())
 }
 
-fn verify(output: &Path, gltf: bool, height: f64) -> BlResult<()> {
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum OutputFormat {
+    Blend,
+    Glb,
+}
+
+fn verify(output: &Path, format: OutputFormat, height: f64) -> BlResult<()> {
+    use blr::MeshGeometryExt;
+    use blr::ObjectExt;
+
     let session = BlenderSession::initialize()?;
-    let _project = if gltf {
+    let _project = if format == OutputFormat::Glb {
         let project = BlendProject::empty(&session)?;
         project.import_default(output.join("asset.glb"))?;
         project
@@ -45,10 +63,18 @@ fn verify(output: &Path, gltf: bool, height: f64) -> BlResult<()> {
         );
         object.with_evaluated_mesh(access, &graph, false, |access, mesh| {
             let points = mesh.positions(access)?;
-            if !gltf {
-                assert_eq!(points.len(), 41);
+            if format == OutputFormat::Blend {
+                assert_eq!(
+                    points.len(),
+                    41,
+                    "the saved mesh should retain all vertices"
+                );
             }
-            assert_eq!(mesh.triangles(access)?.len(), 64);
+            assert_eq!(
+                mesh.triangles(access)?.len(),
+                64,
+                "the saved mesh should retain the expected triangle count"
+            );
             for (axis, (low, high)) in [(-1.0, 1.0), (-1.0, 1.0), (0.0, height)]
                 .into_iter()
                 .enumerate()
@@ -93,10 +119,10 @@ fn nodes_workflow_evaluates_reopens_and_exports_both_variants() -> BlResult<()> 
         let options = recipe::Options::parse(workflow_support::args(output))?.expect("options");
         return match phase.as_str() {
             "create" => recipe::run(&options),
-            "low" => verify(&output.join("low"), false, 1.0),
-            "high" => verify(&output.join("high"), false, 2.0),
-            "low_glb" => verify(&output.join("low"), true, 1.0),
-            "high_glb" => verify(&output.join("high"), true, 2.0),
+            "low" => verify(&output.join("low"), OutputFormat::Blend, 1.0),
+            "high" => verify(&output.join("high"), OutputFormat::Blend, 2.0),
+            "low_glb" => verify(&output.join("low"), OutputFormat::Glb, 1.0),
+            "high_glb" => verify(&output.join("high"), OutputFormat::Glb, 2.0),
             "failure" => {
                 let failure = recipe::run_with_checkpoint(&options, |directory| {
                     fs::create_dir(directory.join("preview.png"))?;
@@ -105,9 +131,18 @@ fn nodes_workflow_evaluates_reopens_and_exports_both_variants() -> BlResult<()> 
                 workflow_support::assert_render_to_directory_failed(
                     &failure.expect_err("rendering onto a directory must fail"),
                 );
-                assert!(output.join("low/asset.glb").is_file());
-                assert!(!output.join("low/manifest.json").exists());
-                assert!(!output.join("manifest.json").exists());
+                assert!(
+                    output.join("low/asset.glb").is_file(),
+                    "the completed low variant should remain after preview failure"
+                );
+                assert!(
+                    !output.join("low/manifest.json").exists(),
+                    "the failed low variant must not publish its manifest"
+                );
+                assert!(
+                    !output.join("manifest.json").exists(),
+                    "the failed workflow must not publish its top-level manifest"
+                );
                 Ok(())
             }
             _ => panic!("unknown phase"),

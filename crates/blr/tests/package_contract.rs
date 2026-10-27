@@ -6,11 +6,8 @@
 
 mod common;
 
-use common::{assert_fixture_passed, bash, read, repo_root};
-use std::{fs, process::Command};
-
-#[cfg(unix)]
-use std::os::unix::fs::MetadataExt;
+use std::fs;
+use std::process::Command;
 
 // Cargo never runs a build script's own `#[cfg(test)]` module. Compiling both build scripts into
 // this harness runs those unit tests (`*_build_script::tests::*`), including the Linux-only
@@ -36,7 +33,10 @@ const DOCKER_META_MARKER_CONTENT: &[u8] = b"blr repository metadata excluded mar
 /// read-only marker and both paths are absent; an ambient environment value, source checkout,
 /// or arbitrary tarball fails closed.
 fn repo_meta_excluded() -> bool {
-    let root = repo_root();
+    #[cfg(unix)]
+    use std::os::unix::fs::MetadataExt;
+
+    let root = common::repo_root();
     let marker = root.join(DOCKER_META_MARKER);
     let metadata = match fs::symlink_metadata(&marker) {
         Ok(metadata) => metadata,
@@ -101,12 +101,12 @@ macro_rules! require_repo_meta {
 
 #[test]
 fn readme_doctest_is_staged_into_out_dir() {
-    let lib = read("crates/blr/src/lib.rs");
+    let lib = common::read("crates/blr/src/lib.rs");
     assert!(
         lib.contains("include_str!(concat!(env!(\"OUT_DIR\"), \"/README.md\"))"),
         "README doctest must read the build-script staged artifact"
     );
-    let build = read("crates/blr/build.rs");
+    let build = common::read("crates/blr/build.rs");
     assert!(
         build.contains("cargo:rerun-if-changed") && build.contains("README.md"),
         "blr build.rs must track and stage the root README"
@@ -115,7 +115,7 @@ fn readme_doctest_is_staged_into_out_dir() {
 
 #[test]
 fn blr_sys_repository_generator_targets_are_excluded() {
-    let manifest = read("crates/blr_sys/Cargo.toml");
+    let manifest = common::read("crates/blr_sys/Cargo.toml");
     for target in [
         "\"examples/generate.rs\"",
         "\"tests/codegen_contract.rs\"",
@@ -131,7 +131,7 @@ fn blr_sys_repository_generator_targets_are_excluded() {
 
 #[test]
 fn blr_repository_contract_targets_are_excluded() {
-    let manifest = read("crates/blr/Cargo.toml");
+    let manifest = common::read("crates/blr/Cargo.toml");
     for target in [
         "tests/ci_contract.rs",
         "tests/package_contract.rs",
@@ -148,7 +148,7 @@ fn blr_repository_contract_targets_are_excluded() {
 
 #[test]
 fn public_release_manifests_bind_registry_and_documentation() {
-    let workspace = read("Cargo.toml");
+    let workspace = common::read("Cargo.toml");
     assert!(
         workspace.contains("repository = \"https://github.com/AndrejOrsula/blr\""),
         "workspace repository must identify the approved public source"
@@ -168,7 +168,7 @@ fn public_release_manifests_bind_registry_and_documentation() {
             "documentation = \"https://andrejorsula.github.io/blr/blr_sys/\"",
         ),
     ] {
-        let source = read(manifest);
+        let source = common::read(manifest);
         assert!(
             source
                 .lines()
@@ -197,7 +197,7 @@ fn public_release_manifests_bind_registry_and_documentation() {
 #[test]
 fn embedded_nopie_truth_table_is_pinned() {
     for file in ["crates/blr/build.rs", "crates/blr_sys/build.rs"] {
-        let source = read(file);
+        let source = common::read(file);
         assert!(
             source.contains("None | Some(\"0\")"),
             "{file}: unset/0 must disable NOPIE"
@@ -216,7 +216,7 @@ fn embedded_nopie_truth_table_is_pinned() {
 #[test]
 fn embedded_nopie_link_flags_have_one_target_gated_source() {
     for file in ["crates/blr/build.rs", "crates/blr_sys/build.rs"] {
-        let source = read(file);
+        let source = common::read(file);
         let production = source
             .split("#[cfg(test)]")
             .next()
@@ -249,7 +249,7 @@ fn embedded_nopie_link_flags_have_one_target_gated_source() {
 #[test]
 fn package_gate_fixture_contract_is_executable() {
     require_repo_meta!();
-    let fixture = repo_root().join("scripts/package_gate_fixture_test.sh");
+    let fixture = common::repo_root().join("scripts/package_gate_fixture_test.sh");
     assert!(fixture.is_file(), "package gate fixture is missing");
     let source = fs::read_to_string(&fixture)
         .unwrap_or_else(|error| panic!("failed to read {}: {error}", fixture.display()));
@@ -285,11 +285,11 @@ fn package_gate_fixture_contract_is_executable() {
             "package gate fixture missing coverage marker {needle:?}"
         );
     }
-    let output = bash()
+    let output = common::bash()
         .arg(&fixture)
         .output()
         .expect("failed to spawn package gate fixture");
-    assert_fixture_passed(
+    common::assert_fixture_passed(
         &output,
         "scripts/package_gate_fixture_test.sh",
         "package gate fixture: PASS — executable, discovery, staging, consumer, lock-pin and cleanup cases passed",
@@ -299,7 +299,7 @@ fn package_gate_fixture_contract_is_executable() {
 #[test]
 fn extracted_package_gate_compiles_a_blr_only_downstream_consumer() {
     require_repo_meta!();
-    let manifest = read("scripts/package_gate_consumer/Cargo.toml");
+    let manifest = common::read("scripts/package_gate_consumer/Cargo.toml");
     let dependency_section = manifest
         .split("[dependencies]")
         .nth(1)
@@ -315,7 +315,7 @@ fn extracted_package_gate_compiles_a_blr_only_downstream_consumer() {
         ["blr = { version = \"0.2.0\", default-features = false }"],
         "consumer must declare blr as its only direct dependency"
     );
-    let gate = read("scripts/package_gate.sh");
+    let gate = common::read("scripts/package_gate.sh");
     for required in [
         "metadata --offline --all-features --format-version 1",
         "check_lock.py",
@@ -338,7 +338,7 @@ fn extracted_package_gate_compiles_a_blr_only_downstream_consumer() {
         !gate.contains("generate-lockfile"),
         "consumer lock setup must retain seed pins through offline metadata"
     );
-    let consumer = read("scripts/package_gate_consumer/src/main.rs");
+    let consumer = common::read("scripts/package_gate_consumer/src/main.rs");
     for required in [
         "BlendImporter",
         "BlendExporter",
@@ -378,7 +378,7 @@ fn extracted_package_gate_compiles_a_blr_only_downstream_consumer() {
 #[test]
 fn package_gate_consumer_is_its_own_workspace_root() {
     require_repo_meta!();
-    let consumer = repo_root().join("scripts/package_gate_consumer");
+    let consumer = common::repo_root().join("scripts/package_gate_consumer");
     let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
     let output = Command::new(cargo)
         .args([
@@ -410,7 +410,7 @@ fn package_gate_consumer_is_its_own_workspace_root() {
 #[test]
 fn release_artifact_fixture_contract_is_executable() {
     require_repo_meta!();
-    let fixture = repo_root().join("scripts/release_artifact_fixture_test.sh");
+    let fixture = common::repo_root().join("scripts/release_artifact_fixture_test.sh");
     assert!(fixture.is_file(), "release artifact fixture is missing");
     let source = fs::read_to_string(&fixture)
         .unwrap_or_else(|error| panic!("failed to read {}: {error}", fixture.display()));
@@ -428,7 +428,7 @@ fn release_artifact_fixture_contract_is_executable() {
             "release artifact fixture missing coverage marker {needle:?}"
         );
     }
-    let artifact_script = read("scripts/release_artifact.sh");
+    let artifact_script = common::read("scripts/release_artifact.sh");
     for required in [
         "readonly FORMAT='blr-release-artifact-v2'",
         "readonly SOURCE_REPOSITORY='AndrejOrsula/blr'",
@@ -440,11 +440,11 @@ fn release_artifact_fixture_contract_is_executable() {
             "release artifact contract missing {required:?}"
         );
     }
-    let output = bash()
+    let output = common::bash()
         .arg(&fixture)
         .output()
         .expect("failed to spawn release artifact fixture");
-    assert_fixture_passed(
+    common::assert_fixture_passed(
         &output,
         "scripts/release_artifact_fixture_test.sh",
         "release artifact fixture: PASS — artifact metadata/extraction, cleanup absence, and adversarial verification cases passed",

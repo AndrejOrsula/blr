@@ -83,6 +83,20 @@ if ! grep -Fq 'node_version' "$SCRIPT_DIR/build-blender.sh" || \
   exit 1
 fi
 printf 'BLENDER_NODE_VERSION_AND_PATH_READ_FROM_PINS\n'
+# shellcheck disable=SC2016 # These literals must match the recipe source.
+if ! grep -Fq -- '-DCMAKE_CROSSCOMPILING_EMULATOR:FILEPATH="$node"' "$SCRIPT_DIR/configure-blender.sh" || \
+  ! grep -Fq -- '-DNODE_JS_EXECUTABLE:FILEPATH="$node"' "$SCRIPT_DIR/configure-blender.sh"; then
+  printf 'headless configure does not replace cached Node executables on configure and reconfigure\n' >&2
+  exit 1
+fi
+# shellcheck disable=SC2016 # These literals must match the recipe source.
+if ! grep -Fq 'expect_cache_value CMAKE_CROSSCOMPILING_EMULATOR "$node"' "$SCRIPT_DIR/build-blender.sh" || \
+  ! grep -Fq 'expect_cache_value NODE_JS_EXECUTABLE "$node"' "$SCRIPT_DIR/build-blender.sh" || \
+  ! grep -Fq 'PATH="$(dirname -- "$node"):$PATH" cmake --build' "$SCRIPT_DIR/build-blender.sh"; then
+  printf 'headless build does not validate cached Node and pin PATH for generated recipes\n' >&2
+  exit 1
+fi
+printf 'BLENDER_NODE_CACHE_AND_SHEBANG_GUARDS_PRESENT\n'
 fake_blender_build="$tmp/fake-blender-build"
 dangling_output="$tmp/dangling-blender-output"
 mkdir -p "$fake_blender_build"
@@ -165,7 +179,7 @@ cat > "$bin/python3" <<'SH'
 set -euo pipefail
 case "$*" in
   *'["host_tools"]'*) printf '%s\n' "${BLR_FIXTURE_MISSING_GCC:?}" ;;
-  *) exec /usr/bin/python3 "$@" ;;
+  *) exec /usr/bin/env -u PYTHONHOME /usr/bin/python3 "$@" ;;
 esac
 SH
 cat > "$bin/realpath" <<'SH'
@@ -181,7 +195,7 @@ exec /usr/bin/realpath "$@"
 SH
 chmod +x "$bin/python3" "$bin/realpath"
 export BLR_FIXTURE_MISSING_GCC="$missing_gcc"
-if PATH="$bin:$PATH" EM_CACHE="$private_em_cache" \
+if PATH="$bin:$PATH" PYTHONHOME="$tmp/cpython-3.13.17" EM_CACHE="$private_em_cache" \
   "$SCRIPT_DIR/python/build-cpython.sh" --cache-root "$cpy_cache" --emsdk "$sdk" \
   --sysroot "$cpy_sysroot" --native-only >"$tmp/cpython-nested.log" 2>&1; then
   printf 'CPython guard fixture did not stop at its compiler stub\n' >&2

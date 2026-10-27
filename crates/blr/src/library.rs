@@ -24,21 +24,27 @@
 //! context manager returns a truthy value from `__exit__`: a `Result<Vec<_>>` has no meaningful
 //! suppressed-load value. The `__exit__` hook still receives the exact Python exception triple,
 //! and any exit failure is retained with the body failure.
+use crate::error::BlError;
 use crate::project::BlendProject;
+use crate::result::Result;
 use crate::utils::observability::redacted_path;
-use crate::utils::pyx::{finish_with_cleanup, rna_pointer};
-use crate::{error::BlError, result::Result};
-use blr_sys::bpy::types::{Collection, Material, NodeTree, Object};
-use pyo3::{
-    intern,
-    prelude::*,
-    types::{PyDict, PyList},
-};
-use std::{
-    cell::Cell,
-    collections::{BTreeMap, HashSet},
-    path::Path,
-};
+use crate::utils::python_helpers;
+use blr_sys::bpy::types::Collection;
+use blr_sys::bpy::types::Material;
+use blr_sys::bpy::types::NodeTree;
+use blr_sys::bpy::types::Object;
+use pyo3::intern;
+use pyo3::prelude::{Bound, FromPyObject, Py, PyAny, Python};
+use pyo3::types::PyAnyMethods;
+use pyo3::types::PyDict;
+use pyo3::types::PyDictMethods;
+use pyo3::types::PyList;
+use pyo3::types::PyStringMethods;
+use pyo3::types::PyTypeMethods;
+use std::cell::Cell;
+use std::collections::BTreeMap;
+use std::collections::HashSet;
+use std::path::Path;
 
 const LIBRARY_OPERATION: &str = "load library datablocks";
 const MISSING_NAMES_DIAGNOSTIC_MAX_BYTES: usize = 8_192;
@@ -319,7 +325,7 @@ fn snapshot_library_collection(
     let mut ids = BTreeMap::new();
     for item in collection.try_iter()? {
         let item = item?;
-        ids.insert(rna_pointer(&item)?, item.unbind());
+        ids.insert(python_helpers::rna_pointer(&item)?, item.unbind());
     }
     Ok(ids)
 }
@@ -418,7 +424,7 @@ fn find_library_id<'py>(
 ) -> Result<Option<Bound<'py, PyAny>>> {
     for item in collection.try_iter()? {
         let item = item?;
-        if rna_pointer(&item)? == pointer {
+        if python_helpers::rna_pointer(&item)? == pointer {
             return Ok(Some(item));
         }
     }
@@ -447,7 +453,7 @@ fn rollback_library_delta(
 
     let mut by_collection: BTreeMap<String, Vec<(usize, Py<PyAny>)>> = BTreeMap::new();
     for (name, item) in added {
-        let pointer = rna_pointer(item.bind(data.py()))?;
+        let pointer = python_helpers::rna_pointer(item.bind(data.py()))?;
         by_collection.entry(name).or_default().push((pointer, item));
     }
 
@@ -572,7 +578,7 @@ fn finish_library_context<'py, T>(
         // link/append boundary.  Without a state witness available to this generic helper, an
         // exit error must not look like an ordinary cleanup failure.
         (Ok(_value), Err(exit)) => Err(partial_library_error(exit, 0)),
-        (body, exit) => finish_with_cleanup(body, exit),
+        (body, exit) => python_helpers::finish_with_cleanup(body, exit),
     }
 }
 
@@ -597,30 +603,31 @@ fn finish_library_context_after_assignment<'py, T>(
             };
             return match rollback() {
                 Ok(()) => Err(primary),
-                Err(cleanup) => {
-                    finish_with_cleanup(Err(partial_library_error(primary, 0)), Err(cleanup))
-                }
+                Err(cleanup) => python_helpers::finish_with_cleanup(
+                    Err(partial_library_error(primary, 0)),
+                    Err(cleanup),
+                ),
             };
         }
         Err(exit) => exit,
     };
 
     if !assignment_attempted {
-        return finish_with_cleanup(body, Err(exit));
+        return python_helpers::finish_with_cleanup(body, Err(exit));
     }
 
     let rollback = rollback();
     match (body, rollback) {
         (Ok(_value), Ok(())) => Err(exit),
-        (Err(primary), Ok(())) => finish_with_cleanup(Err(primary), Err(exit)),
+        (Err(primary), Ok(())) => python_helpers::finish_with_cleanup(Err(primary), Err(exit)),
         (Ok(_value), Err(cleanup)) => {
-            finish_with_cleanup(Err(partial_library_error(exit, 0)), Err(cleanup))
+            python_helpers::finish_with_cleanup(Err(partial_library_error(exit, 0)), Err(cleanup))
         }
         (Err(primary), Err(cleanup)) => {
             let primary = partial_library_error(primary, 0);
             let cleanup = combine_library_diagnostics([exit, cleanup])
                 .expect("two cleanup diagnostics must combine");
-            finish_with_cleanup(Err(primary), Err(cleanup))
+            python_helpers::finish_with_cleanup(Err(primary), Err(cleanup))
         }
     }
 }
@@ -634,7 +641,7 @@ fn finish_library_post_exit_error(
 ) -> BlError {
     match rollback {
         Ok(()) => primary,
-        Err(cleanup) => finish_with_cleanup::<()>(
+        Err(cleanup) => python_helpers::finish_with_cleanup::<()>(
             Err(partial_library_error(primary, completed_steps)),
             Err(cleanup),
         )
@@ -791,12 +798,13 @@ impl BlendProject {
     /// ```no_run
     /// use blr::prelude::*;
     ///
-    /// let session = BlenderSession::initialize().unwrap();
-    /// let project = BlendProject::empty(&session).unwrap();
-    /// let chairs = project
-    ///     .append_objects("assets/furniture.blend", &["Chair"])
-    ///     .unwrap();
-    /// assert_eq!(chairs.len(), 1);
+    /// fn main() -> BlResult<()> {
+    ///     let session = BlenderSession::initialize()?;
+    ///     let project = BlendProject::empty(&session)?;
+    ///     let chairs = project.append_objects("assets/furniture.blend", &["Chair"])?;
+    ///     assert_eq!(chairs.len(), 1);
+    ///     Ok(())
+    /// }
     /// ```
     pub fn append_objects(
         &self,
@@ -945,8 +953,14 @@ impl BlendProject {
 #[cfg(test)]
 mod tests {
     use super::{LibraryDataSnapshot, finish_library_context, log_library_failure};
-    use crate::{error::BlError, result::Result};
-    use pyo3::{intern, prelude::*, types::PyDict};
+    use crate::error::BlError;
+    use crate::result::Result;
+    use pyo3::intern;
+    use pyo3::prelude::{Bound, FromPyObject, Py, PyAny, PyModule, PyResult, Python};
+    use pyo3::types::PyAnyMethods;
+    use pyo3::types::PyDict;
+    use pyo3::types::PyDictMethods;
+    use pyo3::types::PyStringMethods;
 
     #[test]
     fn library_failure_trace_omits_path_but_error_keeps_it() {
@@ -965,12 +979,11 @@ mod tests {
         assert!(!format!("{event:?}").contains(secret_path));
         assert!(error.to_string().contains(secret_path));
     }
-    use std::{
-        cell::Cell,
-        collections::{BTreeMap, BTreeSet},
-        panic::AssertUnwindSafe,
-        path::Path,
-    };
+    use std::cell::Cell;
+    use std::collections::BTreeMap;
+    use std::collections::BTreeSet;
+    use std::panic::AssertUnwindSafe;
+    use std::path::Path;
     use tempfile::NamedTempFile;
 
     /// Restores the process-global `bpy` module after a fake-library test, including when an

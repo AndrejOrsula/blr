@@ -3,24 +3,35 @@
 
 #[cfg(test)]
 mod tests {
-    use blr::prelude::*;
-    use pyo3::{intern, prelude::*};
+    use blr::ObjectPrimitivesExt;
+    use blr::ShapeKeyExt;
+    use blr::prelude::PyObjectBase;
+    use blr::prelude::{BlError, BlResult, BlendProject, BlenderSession, Object, ObjectExt};
+    use pyo3::Python;
+    use pyo3::intern;
 
     #[test]
     #[ignore = "requires a live bpy interpreter; run in the bpy container"]
     fn shape_keys_round_trip() {
+        use blr::ShapeKeyMethods;
+
         Python::initialize();
         Python::attach(|py| {
             let session = BlenderSession::from_attached(py).expect("session");
             let _blend = BlendProject::empty(&session).expect("factory reset");
             let access = session.access(py).expect("access");
-            let cube =
-                Object::new_mesh_primitive_cube(access, 2.0, true, [0.0; 3], [0.0; 3], [1.0; 3])
-                    .expect("cube");
+            let cube = Object::new_mesh_primitive_cube(
+                access, 2.0, /* calc_uvs = */ true, [0.0; 3], [0.0; 3], [1.0; 3],
+            )
+            .expect("cube");
 
             // Basis (reference) then a morph target; both copy the base mesh.
-            let _basis = cube.add_shape_key(access, "Basis", false).expect("basis");
-            let morph = cube.add_shape_key(access, "Morph", false).expect("morph");
+            let _basis = cube
+                .add_shape_key(access, "Basis", /* from_mix = */ false)
+                .expect("basis");
+            let morph = cube
+                .add_shape_key(access, "Morph", /* from_mix = */ false)
+                .expect("morph");
             assert_eq!(cube.shape_keys(access).expect("keys").len(), 2);
 
             // Author the morph: lift every vertex by 1.0 along Z.
@@ -57,7 +68,11 @@ mod tests {
 
             // Blend value round-trips (generated ShapeKeyMethods).
             morph.set_value(py, 1.0).expect("set value");
-            assert!((morph.value(py).expect("value") - 1.0).abs() < 1e-6);
+            let value = morph.value(py).expect("value");
+            assert!(
+                (value - 1.0).abs() < 1e-6,
+                "shape-key blend value round-trip: got {value}, expected 1.0"
+            );
 
             // Lookup hit/miss.
             assert!(cube.shape_key(access, "Morph").expect("lookup").is_some());
@@ -67,9 +82,11 @@ mod tests {
                     .is_none()
             );
 
-            // Length mismatch -> ValueError.
             let bad = morph.set_positions(access, &[[0.0f32; 3]; 3]);
-            assert!(matches!(bad, Err(BlError::ValueError(_))));
+            assert!(
+                matches!(bad, Err(BlError::ValueError(_))),
+                "length mismatch must return ValueError"
+            );
 
             // Remove one, then clear all.
             cube.remove_shape_key(access, &morph).expect("remove");
@@ -78,8 +95,10 @@ mod tests {
                     .expect("lookup after remove")
                     .is_none()
             );
-            cube.add_shape_key(access, "A", false).expect("add A");
-            cube.add_shape_key(access, "B", false).expect("add B");
+            cube.add_shape_key(access, "A", /* from_mix = */ false)
+                .expect("add A");
+            cube.add_shape_key(access, "B", /* from_mix = */ false)
+                .expect("add B");
             cube.clear_shape_keys(access).expect("clear");
             assert!(cube.shape_key(access, "A").expect("lookup A").is_none());
             assert!(cube.shape_key(access, "B").expect("lookup B").is_none());
@@ -93,6 +112,8 @@ mod tests {
         reason = "linear live-Blender scenario checks every rejected foreign-handle call in order"
     )]
     fn foreign_shape_key_handle_is_rejected_without_mutating_owner() {
+        use pyo3::types::PyAnyMethods;
+
         Python::initialize();
         Python::attach(|py| {
             let session = BlenderSession::from_attached(py).expect("session");
@@ -101,7 +122,7 @@ mod tests {
             let owner = Object::new_mesh_primitive_cube(
                 access,
                 1.0,
-                true,
+                /* calc_uvs = */ true,
                 [0.0; 3],
                 [0.0; 3],
                 [1.0; 3],
@@ -110,23 +131,23 @@ mod tests {
             let foreign_owner = Object::new_mesh_primitive_cube(
                 access,
                 1.0,
-                true,
+                /* calc_uvs = */ true,
                 [3.0, 0.0, 0.0],
                 [0.0; 3],
                 [1.0; 3],
             )
             .expect("foreign owner");
             let owner_basis = owner
-                .add_shape_key(access, "Basis", false)
+                .add_shape_key(access, "Basis", /* from_mix = */ false)
                 .expect("owner basis");
             let local = owner
-                .add_shape_key(access, "Shared", false)
+                .add_shape_key(access, "Shared", /* from_mix = */ false)
                 .expect("local key");
             let _foreign_basis = foreign_owner
-                .add_shape_key(access, "Basis", false)
+                .add_shape_key(access, "Basis", /* from_mix = */ false)
                 .expect("foreign basis");
             let foreign = foreign_owner
-                .add_shape_key(access, "Shared", false)
+                .add_shape_key(access, "Shared", /* from_mix = */ false)
                 .expect("foreign key");
             assert_eq!(
                 owner_basis
@@ -179,8 +200,14 @@ mod tests {
             let foreign_before = shape_key_pointers(&foreign_owner)?;
             assert_eq!(owner_before.len(), 2);
             assert_eq!(foreign_before.len(), 2);
-            assert!(owner_before.contains(&local_pointer));
-            assert!(foreign_before.contains(&foreign_pointer));
+            assert!(
+                owner_before.contains(&local_pointer),
+                "owner shape-key collection must contain its local key pointer"
+            );
+            assert!(
+                foreign_before.contains(&foreign_pointer),
+                "foreign owner shape-key collection must contain its own key pointer"
+            );
 
             let rejected = owner.remove_shape_key(access, &foreign);
             assert!(

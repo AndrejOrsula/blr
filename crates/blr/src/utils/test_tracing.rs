@@ -19,21 +19,19 @@
 //! another. Interest is computed a single time and is always `always`, so there is nothing left to
 //! invalidate. Routing stays thread-scoped through a thread-local sink: only the thread inside
 //! [`with_capture`] records, everyone else's events are dropped, which preserves the previous
-//! semantics. Captures on different threads are therefore independent and need no lock.
+//! semantics. Each thread owns its capture state directly, so simultaneous captures are
+//! independent.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
-use std::sync::{
-    Arc, Mutex, MutexGuard,
-    atomic::{AtomicU64, Ordering},
-};
+use std::fmt::Debug;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Mutex, MutexGuard, Once};
 
-use tracing::{
-    Event, Level, Metadata, Subscriber,
-    field::{Field, Visit},
-    span::{Attributes, Id, Record},
-    subscriber::Interest,
-};
+use tracing::field::{Field, Visit};
+use tracing::span::{Attributes, Id, Record};
+use tracing::subscriber::Interest;
+use tracing::{Event, Level, Metadata, Subscriber};
 
 /// One span observed by [`with_capture`], in creation order.
 #[derive(Clone, Debug)]
@@ -57,6 +55,7 @@ pub(crate) struct CapturedEvent {
 }
 
 /// Everything captured while the closure passed to [`with_capture`] ran.
+#[must_use]
 #[derive(Clone, Debug, Default)]
 pub(crate) struct CaptureLog {
     pub(crate) spans: Vec<CapturedSpan>,
@@ -148,7 +147,7 @@ impl FieldRenderer {
 }
 
 impl Visit for FieldRenderer {
-    fn record_debug(&mut self, field: &Field, value: &dyn std::fmt::Debug) {
+    fn record_debug(&mut self, field: &Field, value: &dyn Debug) {
         self.store(field, format!("{value:?}"));
     }
 
@@ -179,19 +178,14 @@ static NEXT_SPAN_ID: AtomicU64 = AtomicU64::new(1);
 
 thread_local! {
     /// The capture this thread is recording into, if any.
-    static SINK: RefCell<Option<Arc<Mutex<CaptureState>>>> = const { RefCell::new(None) };
+    static SINK: RefCell<Option<CaptureState>> = const { RefCell::new(None) };
 }
 
 /// Runs `f` against this thread's capture state, or does nothing when the thread is not capturing.
 fn with_sink<R>(f: impl FnOnce(&mut CaptureState) -> R) -> Option<R> {
     SINK.with(|sink| {
-        let sink = sink.borrow();
-        let state = sink.as_ref()?;
-        let mut state = match state.lock() {
-            Ok(guard) => guard,
-            Err(poisoned) => poisoned.into_inner(),
-        };
-        Some(f(&mut state))
+        let mut sink = sink.borrow_mut();
+        Some(f(sink.as_mut()?))
     })
 }
 
@@ -272,37 +266,42 @@ impl Subscriber for RouterSubscriber {
     }
 }
 
-/// Runs `f` with a fresh capture subscriber installed as this thread's default subscriber and
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum CaptureError {
+    Nested,
+}
+
+/// Runs `f` with a fresh thread-local capture sink routed by the process-wide subscriber, then
 /// returns the closure result together with everything captured.
 pub(crate) fn with_capture<R>(f: impl FnOnce() -> R) -> (R, CaptureLog) {
+    try_with_capture(f).unwrap_or_else(|error| match error {
+        CaptureError::Nested => panic!("captures must not nest on one thread"),
+    })
+}
+
+fn try_with_capture<R>(f: impl FnOnce() -> R) -> Result<(R, CaptureLog), CaptureError> {
     install_router();
 
     // Nested captures would silently steal each other's events; the harness has no such use.
-    // Check before touching the sink, so a caught nesting panic leaves the outer capture
-    // recording.
+    // Check before touching the sink, so rejected nesting leaves the outer capture recording.
     let nested = SINK.with(|sink| sink.borrow().is_some());
-    assert!(!nested, "captures must not nest on one thread");
+    if nested {
+        return Err(CaptureError::Nested);
+    }
 
     // Create the guard before installing the sink, so the sink is cleared even if `f` (or the
     // installation itself) unwinds and one failing assertion cannot leave this thread recording
     // into a dead capture for the rest of the test binary.
     let restore = SinkGuard;
-    let state = Arc::new(Mutex::new(CaptureState::default()));
-    SINK.with(|sink| *sink.borrow_mut() = Some(Arc::clone(&state)));
+    SINK.with(|sink| *sink.borrow_mut() = Some(CaptureState::default()));
     let value = f();
-    drop(restore);
 
-    let state = match state.lock() {
-        Ok(guard) => guard,
-        Err(poisoned) => poisoned.into_inner(),
-    };
-    (
-        value,
-        CaptureLog {
-            spans: state.spans.clone(),
-            events: state.events.clone(),
-        },
-    )
+    let state = SINK
+        .with(|sink| sink.borrow_mut().take())
+        .expect("capture state must remain installed until the closure returns");
+    drop(restore);
+    let CaptureState { spans, events, .. } = state;
+    Ok((value, CaptureLog { spans, events }))
 }
 
 /// Clears this thread's sink on drop, including during an unwind.
@@ -319,7 +318,7 @@ impl Drop for SinkGuard {
 /// A failure means something else already claimed the global default; the capture then records
 /// nothing, which surfaces as an empty log rather than as silent partial data.
 fn install_router() {
-    static INSTALLED: std::sync::Once = std::sync::Once::new();
+    static INSTALLED: Once = Once::new();
     INSTALLED.call_once(|| {
         let _ = tracing::subscriber::set_global_default(RouterSubscriber);
     });
@@ -333,15 +332,15 @@ fn install_router() {
 /// other's fakes.
 pub(crate) fn python_test_lock() -> MutexGuard<'static, ()> {
     static LOCK: Mutex<()> = Mutex::new(());
-    match LOCK.lock() {
-        Ok(guard) => guard,
-        Err(poisoned) => poisoned.into_inner(),
-    }
+    LOCK.lock()
+        .expect("Python test lock poisoned after a prior panic")
 }
 
 #[cfg(test)]
 mod tests {
-    use super::with_capture;
+    use super::{CaptureError, try_with_capture, with_capture};
+    use std::sync::{Barrier, mpsc};
+    use std::thread;
     use tracing::Level;
 
     #[test]
@@ -377,18 +376,11 @@ mod tests {
     }
 
     #[test]
-    fn caught_nested_capture_panic_keeps_the_outer_sink() {
+    fn rejected_nested_capture_keeps_the_outer_sink() {
         let ((), log) = with_capture(|| {
             tracing::info!("before nested");
-            let nested = std::panic::catch_unwind(|| {
-                with_capture(|| tracing::info!("nested must not record"))
-            });
-            let payload = nested.expect_err("a nested capture must panic");
-            let message = payload
-                .downcast_ref::<&str>()
-                .copied()
-                .or_else(|| payload.downcast_ref::<String>().map(String::as_str));
-            assert_eq!(message, Some("captures must not nest on one thread"));
+            let nested = try_with_capture(|| tracing::info!("nested must not record"));
+            assert!(matches!(nested, Err(CaptureError::Nested)));
             tracing::info!("after nested");
         });
         assert_eq!(log.event_messages(), ["before nested", "after nested"]);
@@ -396,5 +388,81 @@ mod tests {
         // The outer capture still cleared the sink on exit.
         let ((), log) = with_capture(|| tracing::info!("next capture"));
         assert_eq!(log.event_messages(), ["next capture"]);
+    }
+
+    #[test]
+    #[should_panic(expected = "captures must not nest on one thread")]
+    fn nested_capture_wrapper_preserves_panic_contract() {
+        let _ = with_capture(|| with_capture(|| tracing::info!("nested must not record")));
+    }
+
+    #[test]
+    fn concurrent_captures_are_thread_local() {
+        use std::sync::Arc;
+
+        let barrier = Arc::new(Barrier::new(2));
+        let left_barrier = Arc::clone(&barrier);
+        let left = thread::spawn(move || {
+            let ((), log) = with_capture(|| {
+                left_barrier.wait();
+                tracing::info!("left capture");
+            });
+            log
+        });
+        let right = thread::spawn(move || {
+            let ((), log) = with_capture(|| {
+                barrier.wait();
+                tracing::info!("right capture");
+            });
+            log
+        });
+
+        assert_eq!(
+            left.join()
+                .expect("left capture thread must finish")
+                .event_messages(),
+            ["left capture"]
+        );
+        assert_eq!(
+            right
+                .join()
+                .expect("right capture thread must finish")
+                .event_messages(),
+            ["right capture"]
+        );
+    }
+
+    struct PostUnwindProbe {
+        sender: mpsc::Sender<Result<((), super::CaptureLog), CaptureError>>,
+    }
+
+    impl Drop for PostUnwindProbe {
+        fn drop(&mut self) {
+            let capture = try_with_capture(|| tracing::info!("capture after unwind"));
+            let _ = self.sender.send(capture);
+        }
+    }
+
+    #[test]
+    fn unwind_clears_sink_before_worker_local_drop() {
+        let (sender, receiver) = mpsc::channel();
+        let worker = thread::spawn(move || {
+            let _probe = PostUnwindProbe { sender };
+            let _ = with_capture(|| panic!("injected capture panic payload"));
+        });
+
+        let panic = worker
+            .join()
+            .expect_err("capture worker must report its panic");
+        assert_eq!(
+            panic.downcast_ref::<&str>().copied(),
+            Some("injected capture panic payload")
+        );
+
+        let ((), capture) = receiver
+            .recv()
+            .expect("worker drop probe must report its follow-up capture")
+            .expect("sink must be reset before the worker-local drop probe");
+        assert_eq!(capture.event_messages(), ["capture after unwind"]);
     }
 }

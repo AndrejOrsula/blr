@@ -12,6 +12,7 @@ pub enum PrimitiveFill {
 }
 
 impl PrimitiveFill {
+    #[must_use]
     pub(crate) const fn as_rna_value(self) -> &'static str {
         match self {
             Self::Nothing => "NOTHING",

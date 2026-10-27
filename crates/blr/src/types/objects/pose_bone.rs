@@ -13,36 +13,36 @@
 //! use blr::prelude::*;
 //! use blr::{nalgebra::UnitQuaternion, Object};
 //!
-//! let session = BlenderSession::initialize().unwrap();
-//! let _blend = BlendProject::empty(&session).unwrap();
-//! session
-//!     .with_python(|access| {
-//!         let armature = Object::new_armature(access, [0.0; 3], [0.0; 3])?;
-//!         armature.add_bones(
-//!             access,
-//!             &[BoneSpec {
-//!                 name: "root".into(),
-//!                 head: [0.0; 3],
-//!                 tail: [0.0, 1.0, 0.0],
-//!                 ..Default::default()
-//!             }],
-//!         )?;
-//!         let root = armature
-//!             .pose_bone(access, "root")?
-//!             .expect("root pose bone");
-//!         // `set_location` is an explicit generated-layer operation.
-//!         let py = access.raw_python();
-//!         root.set_location(py, &[1.0, 0.0, 0.0])?;
-//!         root.set_rotation(access, UnitQuaternion::from_euler_angles(0.0, 0.0, 1.0))?;
-//!         Ok(())
-//!     })
-//!     .unwrap();
+//! fn main() -> BlResult<()> {
+//!     let session = BlenderSession::initialize()?;
+//!     let _blend = BlendProject::empty(&session)?;
+//!     session
+//!         .with_python(|access| {
+//!             let armature = Object::new_armature(access, [0.0; 3], [0.0; 3])?;
+//!             armature.add_bones(
+//!                 access,
+//!                 &[BoneSpec {
+//!                     name: "root".into(),
+//!                     head: [0.0; 3],
+//!                     tail: [0.0, 1.0, 0.0],
+//!                     ..Default::default()
+//!                 }],
+//!             )?;
+//!             let root = armature
+//!                 .pose_bone(access, "root")?
+//!                 .expect("root pose bone");
+//!             // `set_location` is an explicit generated-layer operation.
+//!             let py = access.raw_python();
+//!             root.set_location(py, &[1.0, 0.0, 0.0])?;
+//!             root.set_rotation(access, UnitQuaternion::from_euler_angles(0.0, 0.0, 1.0))?;
+//!             Ok(())
+//!         })?;
+//!     Ok(())
+//! }
 //! ```
 use nalgebra::{Unit, UnitQuaternion, Vector3};
 
-use crate::runtime::SessionAccess;
-use crate::utils::transaction;
-use crate::{error::BlError, math, result::Result};
+use crate::{error::BlError, math, result::Result, runtime::SessionAccess, utils::transaction};
 
 // Re-exported (publicly) so callers can name the pose types and use the generated pose methods;
 // the `pub use` also brings them into scope for use within this module.
@@ -127,8 +127,9 @@ pub trait PoseBoneExt: Sized {
     ///
     /// Non-finite components or a non-finite or zero quaternion norm return [`BlError::ValueError`]
     /// before either assignment is dispatched. A failed assignment is reported as
-    /// [`BlError::PartialMutation`] with the count of preceding successful assignments and the
-    /// original Python error; earlier values remain assigned and are not rolled back.
+    /// [`BlError::PartialMutation`] with the count of preceding successful assignments; earlier
+    /// values remain assigned and are not rolled back. A leading fence failure before the first
+    /// assignment is returned as an ordinary error.
     fn set_rotation(
         &self,
         access: SessionAccess<'_, '_>,
@@ -157,17 +158,15 @@ impl PoseBoneExt for PoseBone {
         let rotation_wxyz = checked_rotation_wxyz(&rotation)?;
         let py = access.checked_python()?;
         transaction::run("PoseBone::set_rotation", |runner| {
-            runner.non_restorable_step(|| {
-                crate::types::objects::mesh_geometry::fenced(|| {
+            runner.irreversible_dispatch(|| {
+                crate::types::objects::mesh_geometry::fenced_outcome(|| {
                     self.set_rotation_mode(py, &PoseBone_rotation_mode::Quaternion)
                 })
-                .map_err(Into::into)
             })?;
-            runner.non_restorable_step(|| {
-                crate::types::objects::mesh_geometry::fenced(|| {
+            runner.irreversible_dispatch(|| {
+                crate::types::objects::mesh_geometry::fenced_outcome(|| {
                     self.set_rotation_quaternion(py, &rotation_wxyz)
                 })
-                .map_err(Into::into)
             })?;
             Ok(())
         })

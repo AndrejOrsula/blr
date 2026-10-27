@@ -3,12 +3,18 @@
 
 #[cfg(test)]
 mod tests {
-    use blr::prelude::*;
-    use pyo3::prelude::*;
+    use blr::error::BlError;
+    use blr::project::BlendProject;
+    use blr::pyo3::Python;
+    use blr::runtime::BlenderSession;
+    use blr::types::Image;
 
     #[test]
     #[ignore = "requires a live bpy interpreter; run in the bpy container"]
     fn image_handling_round_trip() {
+        use blr::bpy::ImageMethods;
+        use blr::types::ImageExt;
+
         Python::initialize();
         Python::attach(|py| {
             let session = BlenderSession::from_attached(py).expect("session");
@@ -18,20 +24,31 @@ mod tests {
 
             // Create a 4x4 image; generated ImageMethods::size reports [width, height].
             let image = Image::new(access, "Tex", 4, 4).expect("new image");
-            assert_eq!(image.size(py).expect("size"), [4, 4]);
+            assert_eq!(
+                image.size(py).expect("size"),
+                [4, 4],
+                "new image should retain its requested dimensions"
+            );
 
             // Pixels round-trip (RGBA = 4 channels).
             let pixels = vec![0.5_f32; 4 * 4 * 4];
             image.write_pixels(access, &pixels).expect("write pixels");
             let read = image.read_pixels(access).expect("read pixels");
-            assert_eq!(read.len(), pixels.len());
+            assert_eq!(
+                read.len(),
+                pixels.len(),
+                "read_pixels should return every written RGBA component"
+            );
             for (got, want) in read.iter().zip(pixels.iter()) {
                 assert!((got - want).abs() < 1e-6, "pixel: got {got} want {want}");
             }
 
             // Length mismatch -> ValueError.
             let bad = image.write_pixels(access, &[0.0_f32; 3]);
-            assert!(matches!(bad, Err(BlError::ValueError(_))));
+            assert!(
+                matches!(bad, Err(BlError::ValueError(_))),
+                "write_pixels should reject a buffer with the wrong length"
+            );
 
             // Save to disk, then load it back.
             let path = dir.path().join("tex.png");
@@ -48,18 +65,24 @@ mod tests {
 
             // Resize changes the reported size.
             image.resize(access, 8, 8).expect("resize");
-            assert_eq!(image.size(py).expect("size after resize"), [8, 8]);
+            assert_eq!(
+                image.size(py).expect("size after resize"),
+                [8, 8],
+                "resize should update the image dimensions"
+            );
 
             // Lookup hit/miss.
             assert!(
                 Image::try_from_name(access, "Tex")
                     .expect("lookup")
-                    .is_some()
+                    .is_some(),
+                "an image should be found under its name"
             );
             assert!(
                 Image::try_from_name(access, "Nope")
                     .expect("lookup missing")
-                    .is_none()
+                    .is_none(),
+                "an unknown image name should return no image"
             );
         });
     }

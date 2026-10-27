@@ -11,23 +11,45 @@ mod common;
 
 #[cfg(test)]
 mod tests {
-    use crate::common::{restore_ops, rna_pointer};
-    use blr::prelude::*;
-    use blr::{TrackToConstraint_track_axis, TrackToConstraint_up_axis, ViewLayer};
-    use pyo3::{intern, prelude::*, types::PyDict};
-    use std::{
-        ffi::CString,
-        panic::{AssertUnwindSafe, catch_unwind},
+    use crate::common;
+    use blr::bpy::{
+        ActionConstraintMethods, BooleanModifierMethods, CameraSolverConstraintMethods,
+        ConstraintMethods, CopyScaleConstraintMethods, DecimateModifierMethods,
+        FloorConstraintMethods, FollowTrackConstraintMethods, GeometryAttributeConstraintMethods,
+        KinematicConstraintMethods, MaintainVolumeConstraintMethods, ModifierMethods,
+        ObjectMethods, ObjectSolverConstraintMethods, ShrinkwrapConstraintMethods,
+        StretchToConstraintMethods, SubsurfModifierMethods, TrackToConstraintMethods,
+        TransformConstraintMethods, ViewLayerMethods,
     };
+    use blr::prelude::{
+        BlError, BlResult, BlendProject, BlenderSession, Constraint_type, ConstraintExt,
+        Modifier_type, ModifierExt, Object, Object_mode, ObjectExt, ObjectPrimitivesExt,
+        OriginCenter, OriginType, PyObjectBase, PyTypeMarker, bpy,
+    };
+    use blr::{TrackToConstraint_track_axis, TrackToConstraint_up_axis, ViewLayer};
+    use pyo3::intern;
+    use pyo3::prelude::*;
+    use pyo3::types::PyDict;
+    use std::ffi::CString;
+    use std::panic::{AssertUnwindSafe, catch_unwind};
+
+    #[derive(Clone, Copy)]
+    enum SelectionState {
+        Select,
+        Deselect,
+    }
 
     fn select_object(
         py: Python<'_>,
         object: &Object,
-        state: bool,
+        state: SelectionState,
         view_layer: &ViewLayer,
     ) -> BlResult<()> {
         let kwargs = PyDict::new(py);
-        kwargs.set_item(intern!(py, "state"), state)?;
+        kwargs.set_item(
+            intern!(py, "state"),
+            matches!(state, SelectionState::Select),
+        )?;
         kwargs.set_item(intern!(py, "view_layer"), view_layer.bind(py))?;
         object
             .bind(py)
@@ -178,7 +200,7 @@ mod tests {
             .modifiers(py)?
             .iter(py)?
             .into_iter()
-            .map(|modifier| rna_pointer(modifier.bind(py).as_any()))
+            .map(|modifier| common::rna_pointer(modifier.bind(py).as_any()))
             .collect()
     }
 
@@ -227,13 +249,13 @@ mod tests {
             track_to.set_target(py, Some(target.clone_ref(py)))?;
             track_to.set_track_axis(py, &TrackToConstraint_track_axis::TrackNegativeZ)?;
             track_to.set_up_axis(py, &TrackToConstraint_up_axis::UpY)?;
-            let tgt_name: String = track_to
+            let target_name: String = track_to
                 .bind(py)
                 .getattr(intern!(py, "target"))?
                 .getattr(intern!(py, "name"))?
                 .extract()?;
             let expected: String = target.bind(py).getattr(intern!(py, "name"))?.extract()?;
-            assert_eq!(tgt_name, expected, "track_to target round-trip");
+            assert_eq!(target_name, expected, "track_to target round-trip");
 
             // Wrong-downcast contract for constraints too.
             assert!(
@@ -260,17 +282,17 @@ mod tests {
             foreign.bind(py).setattr(intern!(py, "name"), "Shared")?;
             assert_eq!(local.name(py)?, foreign.name(py)?);
 
-            let local_pointer = rna_pointer(local.bind(py).as_any())?;
-            let foreign_pointer = rna_pointer(foreign.bind(py).as_any())?;
+            let local_pointer = common::rna_pointer(local.bind(py).as_any())?;
+            let foreign_pointer = common::rna_pointer(foreign.bind(py).as_any())?;
             let owner_constraints = owner.bind(py).getattr(intern!(py, "constraints"))?;
             let foreign_constraints = foreign_owner.bind(py).getattr(intern!(py, "constraints"))?;
             let owner_before: Vec<usize> = owner_constraints
                 .try_iter()?
-                .map(|constraint| rna_pointer(constraint?.as_any()))
+                .map(|constraint| common::rna_pointer(constraint?.as_any()))
                 .collect::<BlResult<_>>()?;
             let foreign_before: Vec<usize> = foreign_constraints
                 .try_iter()?
-                .map(|constraint| rna_pointer(constraint?.as_any()))
+                .map(|constraint| common::rna_pointer(constraint?.as_any()))
                 .collect::<BlResult<_>>()?;
             assert_eq!(owner_before, vec![local_pointer]);
             assert_eq!(foreign_before, vec![foreign_pointer]);
@@ -284,14 +306,14 @@ mod tests {
                 .bind(py)
                 .getattr(intern!(py, "constraints"))?
                 .try_iter()?
-                .map(|constraint| rna_pointer(constraint?.as_any()))
+                .map(|constraint| common::rna_pointer(constraint?.as_any()))
                 .collect::<BlResult<_>>()?;
             assert_eq!(owner_after_rejection, owner_before);
             let foreign_after_rejection: Vec<usize> = foreign_owner
                 .bind(py)
                 .getattr(intern!(py, "constraints"))?
                 .try_iter()?
-                .map(|constraint| rna_pointer(constraint?.as_any()))
+                .map(|constraint| common::rna_pointer(constraint?.as_any()))
                 .collect::<BlResult<_>>()?;
             assert_eq!(foreign_after_rejection, foreign_before);
 
@@ -308,7 +330,7 @@ mod tests {
                 .bind(py)
                 .getattr(intern!(py, "constraints"))?
                 .try_iter()?
-                .map(|constraint| rna_pointer(constraint?.as_any()))
+                .map(|constraint| common::rna_pointer(constraint?.as_any()))
                 .collect::<BlResult<_>>()?;
             assert_eq!(foreign_after_local_remove, foreign_before);
             Ok(())
@@ -327,12 +349,12 @@ mod tests {
             let foreign = Object::new_mesh(access, [3.0, 0.0, 0.0], [0.0; 3])?;
             let receiver_modifier = receiver.add_modifier(access, Modifier_type::Bevel)?;
             let foreign_modifier = foreign.add_modifier(access, Modifier_type::Bevel)?;
-            let receiver_pointer = rna_pointer(receiver_modifier.bind(py).as_any())?;
-            let foreign_pointer = rna_pointer(foreign_modifier.bind(py).as_any())?;
+            let receiver_pointer = common::rna_pointer(receiver_modifier.bind(py).as_any())?;
+            let foreign_pointer = common::rna_pointer(foreign_modifier.bind(py).as_any())?;
 
             let original_ops = install_failing_modifier_ops(py)?;
             let result = receiver.add_modifier(access, Modifier_type::Cast);
-            restore_ops(py, &original_ops)?;
+            common::restore_ops(py, &original_ops)?;
             let error = result.expect_err("injected modifier operator must fail");
             assert!(
                 matches!(
@@ -346,13 +368,13 @@ mod tests {
             let receiver_modifiers = receiver.modifiers(py)?.iter(py)?;
             assert_eq!(receiver_modifiers.len(), 1);
             assert_eq!(
-                rna_pointer(receiver_modifiers[0].bind(py).as_any())?,
+                common::rna_pointer(receiver_modifiers[0].bind(py).as_any())?,
                 receiver_pointer
             );
             let foreign_modifiers = foreign.modifiers(py)?.iter(py)?;
             assert_eq!(foreign_modifiers.len(), 1);
             assert_eq!(
-                rna_pointer(foreign_modifiers[0].bind(py).as_any())?,
+                common::rna_pointer(foreign_modifiers[0].bind(py).as_any())?,
                 foreign_pointer
             );
             Ok(())
@@ -370,10 +392,10 @@ mod tests {
 
             let mixed = Object::new_mesh(access, [0.0; 3], [0.0; 3])?;
             let mixed_before = mixed.add_modifier(access, Modifier_type::Bevel)?;
-            let mixed_before_pointer = rna_pointer(mixed_before.bind(py).as_any())?;
+            let mixed_before_pointer = common::rna_pointer(mixed_before.bind(py).as_any())?;
             let original_ops = install_modifier_add_mutator(py, "mixed")?;
             let mixed_result = mixed.add_modifier(access, Modifier_type::Cast);
-            restore_ops(py, &original_ops)?;
+            common::restore_ops(py, &original_ops)?;
             let mixed_error = mixed_result.expect_err("mixed modifier delta must fail");
             assert!(
                 matches!(mixed_error, BlError::PartialMutation { .. }),
@@ -388,10 +410,10 @@ mod tests {
 
             let reordered = Object::new_mesh(access, [3.0, 0.0, 0.0], [0.0; 3])?;
             let reordered_before = reordered.add_modifier(access, Modifier_type::Bevel)?;
-            let reordered_before_pointer = rna_pointer(reordered_before.bind(py).as_any())?;
+            let reordered_before_pointer = common::rna_pointer(reordered_before.bind(py).as_any())?;
             let original_ops = install_modifier_add_mutator(py, "reorder")?;
             let reordered_result = reordered.add_modifier(access, Modifier_type::Cast);
-            restore_ops(py, &original_ops)?;
+            common::restore_ops(py, &original_ops)?;
             let reordered_error = reordered_result.expect_err("reordered modifier delta must fail");
             assert!(
                 matches!(reordered_error, BlError::PartialMutation { .. }),
@@ -407,10 +429,11 @@ mod tests {
 
             let wrong_type = Object::new_mesh(access, [6.0, 0.0, 0.0], [0.0; 3])?;
             let wrong_type_before = wrong_type.add_modifier(access, Modifier_type::Bevel)?;
-            let wrong_type_before_pointer = rna_pointer(wrong_type_before.bind(py).as_any())?;
+            let wrong_type_before_pointer =
+                common::rna_pointer(wrong_type_before.bind(py).as_any())?;
             let original_ops = install_modifier_add_mutator(py, "wrong_type")?;
             let wrong_type_result = wrong_type.add_modifier(access, Modifier_type::Cast);
-            restore_ops(py, &original_ops)?;
+            common::restore_ops(py, &original_ops)?;
             let wrong_type_error =
                 wrong_type_result.expect_err("wrong modifier type readback must fail");
             assert!(
@@ -440,12 +463,12 @@ mod tests {
             let object = Object::new_mesh(access, [0.0; 3], [0.0; 3])?;
             let first = object.add_modifier(access, Modifier_type::Bevel)?;
             let second = object.add_modifier(access, Modifier_type::Cast)?;
-            let first_pointer = rna_pointer(first.bind(py).as_any())?;
-            let second_pointer = rna_pointer(second.bind(py).as_any())?;
+            let first_pointer = common::rna_pointer(first.bind(py).as_any())?;
+            let second_pointer = common::rna_pointer(second.bind(py).as_any())?;
 
             let original_ops = install_overmutating_modifier_remove_ops(py)?;
             let result = catch_unwind(AssertUnwindSafe(|| object.remove_modifier(access, &second)));
-            restore_ops(py, &original_ops)?;
+            common::restore_ops(py, &original_ops)?;
             let result = result.expect("overmutating modifier removal must not panic");
             let error = result.expect_err("overmutating modifier removal must fail");
             assert!(
@@ -488,7 +511,7 @@ mod tests {
 
             let (original_ops, stats) = install_failing_modifier_remove_ops(py, 2)?;
             let result = object.clear_modifiers(access);
-            restore_ops(py, &original_ops)?;
+            common::restore_ops(py, &original_ops)?;
             let error = result.expect_err("the injected second removal must fail");
 
             match &error {
@@ -524,7 +547,7 @@ mod tests {
             assert_eq!(
                 stats
                     .get_item(intern!(py, "calls"))?
-                    .unwrap()
+                    .expect("modifier-removal test initializes its call counter")
                     .extract::<usize>()?,
                 2
             );
@@ -984,14 +1007,14 @@ mod tests {
             let receiver_modifiers = receiver.modifiers(py)?.iter(py)?;
             assert_eq!(receiver_modifiers.len(), 1);
             assert_eq!(
-                rna_pointer(receiver_modifiers[0].bind(py).as_any())?,
-                rna_pointer(receiver_modifier.bind(py).as_any())?
+                common::rna_pointer(receiver_modifiers[0].bind(py).as_any())?,
+                common::rna_pointer(receiver_modifier.bind(py).as_any())?
             );
             let foreign_modifiers = foreign.modifiers(py)?.iter(py)?;
             assert_eq!(foreign_modifiers.len(), 1);
             assert_eq!(
-                rna_pointer(foreign_modifiers[0].bind(py).as_any())?,
-                rna_pointer(foreign_modifier.bind(py).as_any())?
+                common::rna_pointer(foreign_modifiers[0].bind(py).as_any())?,
+                common::rna_pointer(foreign_modifier.bind(py).as_any())?
             );
             Ok(())
         })
@@ -1021,10 +1044,10 @@ mod tests {
             })?;
 
             for selected in bpy::context_manifest::selected_objects(py)? {
-                select_object(py, &selected, false, &view_layer)?;
+                select_object(py, &selected, SelectionState::Deselect, &view_layer)?;
             }
-            select_object(py, &receiver, true, &view_layer)?;
-            select_object(py, &other, true, &view_layer)?;
+            select_object(py, &receiver, SelectionState::Select, &view_layer)?;
+            select_object(py, &other, SelectionState::Select, &view_layer)?;
             view_layer
                 .objects(py)?
                 .bind(py)
@@ -1063,8 +1086,8 @@ mod tests {
                 "only the receiver may participate in Edit Mode"
             );
             assert_eq!(
-                rna_pointer(objects_in_mode[0].bind(py).as_any())?,
-                rna_pointer(receiver.bind(py).as_any())?,
+                common::rna_pointer(objects_in_mode[0].bind(py).as_any())?,
+                common::rna_pointer(receiver.bind(py).as_any())?,
                 "a second selected object entered Edit Mode"
             );
             receiver.set_mode(access, Object_mode::Object)?;
@@ -1076,8 +1099,8 @@ mod tests {
             let other_modifiers = other.modifiers(py)?.iter(py)?;
             assert_eq!(other_modifiers.len(), 1);
             assert_eq!(
-                rna_pointer(other_modifiers[0].bind(py).as_any())?,
-                rna_pointer(other_modifier.bind(py).as_any())?
+                common::rna_pointer(other_modifiers[0].bind(py).as_any())?,
+                common::rna_pointer(other_modifier.bind(py).as_any())?
             );
 
             let active = bpy::context_manifest::active_object(py)?.ok_or_else(|| {

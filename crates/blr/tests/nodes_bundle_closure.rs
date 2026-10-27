@@ -9,12 +9,18 @@
 mod tests {
     use blr::GeometryNodeTree;
     use blr::blr_sys::bpy::types::GeometryNodeSetPosition;
-    use blr::prelude::*;
+    use blr::bpy::NodeMethods;
+    use blr::prelude::{
+        BlResult, BlendProject, BlenderSession, GeometryNodeClosureToListExt, NodeClosureOutputExt,
+        NodeCombineBundleExt, NodeEvaluateClosureExt, NodeExt, NodeSeparateBundleExt,
+        NodeTreeClosureExt, NodeTreeExt, NodeTreeNewExt, Object, SocketItemType, StructureType,
+        bpy,
+    };
     use blr::types::{
         GeometryNodeClosureToList, NodeClosureOutput, NodeCombineBundle, NodeEvaluateClosure,
         NodeGroupInput, NodeGroupOutput, NodeSeparateBundle,
     };
-    use pyo3::prelude::*;
+    use pyo3::Python;
 
     #[test]
     #[ignore = "requires a live bpy runtime; run with `--ignored` inside the bpy container"]
@@ -80,20 +86,20 @@ mod tests {
 
             // move: "flag" (index 2) to index 0.
             separate.move_bundle_item(access, 2, 0)?;
-            let sep_first = separate
+            let separate_first = separate
                 .bundle_items(access)?
                 .get(access, 0)?
                 .expect("index 0 present after move");
-            assert_eq!(sep_first.name(access)?, "flag");
+            assert_eq!(separate_first.name(access)?, "flag");
 
             // remove_bundle_item_at: the handle-free removal path (no live handle needed).
             separate.remove_bundle_item_at(access, 0)?;
             assert_eq!(separate.bundle_items(access)?.len(access)?, 2);
-            let sep_remaining = separate
+            let separate_remaining = separate
                 .bundle_items(access)?
                 .get(access, 0)?
                 .expect("index 0 present after remove_bundle_item_at");
-            assert_eq!(sep_remaining.name(access)?, "geo");
+            assert_eq!(separate_remaining.name(access)?, "geo");
 
             separate.clear_bundle_items(access)?;
             assert_eq!(separate.bundle_items(access)?.len(access)?, 0);
@@ -104,6 +110,8 @@ mod tests {
     #[test]
     #[ignore = "requires a live bpy runtime; run alone in an isolated Blender process"]
     fn stale_node_item_keys_are_rejected_before_item_access() -> BlResult<()> {
+        use blr::prelude::PyObjectBase;
+
         Python::initialize();
         Python::attach(|py| -> BlResult<()> {
             let session = BlenderSession::from_attached(py)?;
@@ -120,18 +128,25 @@ mod tests {
                 .find_node(access, &combine_name)?
                 .downcast::<NodeCombineBundle>(access.raw_python())?;
             fresh_combine.add_bundle_item(access, SocketItemType::Float, "fresh")?;
-            assert!(cross_wrapper.name(access).is_err());
+            assert!(
+                cross_wrapper.name(access).is_err(),
+                "mutation through a fresh wrapper invalidates the old key"
+            );
 
             // add invalidates a key from the same collection, and remove through that stale key
             // is rejected before Blender sees an item pointer.
             let stale_after_add =
                 combine.add_bundle_item(access, SocketItemType::Float, "first")?;
             combine.add_bundle_item(access, SocketItemType::Float, "second")?;
-            assert!(stale_after_add.name(access).is_err());
+            assert!(
+                stale_after_add.name(access).is_err(),
+                "adding an item invalidates prior keys"
+            );
             assert!(
                 combine
                     .remove_bundle_item(access, &stale_after_add)
-                    .is_err()
+                    .is_err(),
+                "removing through a stale key is rejected"
             );
 
             // remove invalidates a key that was freshly read immediately beforehand.
@@ -140,12 +155,18 @@ mod tests {
                 .get(access, 0)?
                 .expect("item exists before remove");
             combine.remove_bundle_item_at(access, 0)?;
-            assert!(before_remove.name(access).is_err());
+            assert!(
+                before_remove.name(access).is_err(),
+                "removing an item invalidates its key"
+            );
 
             // clear invalidates every key in the collection.
             let before_clear = combine.add_bundle_item(access, SocketItemType::Boolean, "clear")?;
             combine.clear_bundle_items(access)?;
-            assert!(before_clear.name(access).is_err());
+            assert!(
+                before_clear.name(access).is_err(),
+                "clearing items invalidates prior keys"
+            );
 
             // move invalidates keys even though the item count is unchanged.
             combine.add_bundle_item(access, SocketItemType::Float, "left")?;
@@ -155,31 +176,46 @@ mod tests {
                 .get(access, 0)?
                 .expect("item exists before move");
             combine.move_bundle_item(access, 0, 1)?;
-            assert!(before_move.name(access).is_err());
+            assert!(
+                before_move.name(access).is_err(),
+                "moving items invalidates prior keys"
+            );
 
             // The same key contract covers closure signatures, call-site items, and list items.
-            let (_, closure_out) = tree.add_closure_zone(access)?;
+            let (_, closure_output) = tree.add_closure_zone(access)?;
             let cross_wrapper =
-                closure_out.add_input_item(access, SocketItemType::Float, "cross")?;
-            let closure_name = closure_out.name(access.raw_python())?;
+                closure_output.add_input_item(access, SocketItemType::Float, "cross")?;
+            let closure_name = closure_output.name(access.raw_python())?;
             let fresh_closure = tree
                 .find_node(access, &closure_name)?
                 .downcast::<NodeClosureOutput>(access.raw_python())?;
             fresh_closure.add_input_item(access, SocketItemType::Float, "fresh")?;
-            assert!(cross_wrapper.name(access).is_err());
+            assert!(
+                cross_wrapper.name(access).is_err(),
+                "fresh closure wrapper invalidates old keys"
+            );
             let stale_closure =
-                closure_out.add_input_item(access, SocketItemType::Float, "first")?;
-            closure_out.add_input_item(access, SocketItemType::Float, "second")?;
-            assert!(stale_closure.name(access).is_err());
+                closure_output.add_input_item(access, SocketItemType::Float, "first")?;
+            closure_output.add_input_item(access, SocketItemType::Float, "second")?;
+            assert!(
+                stale_closure.name(access).is_err(),
+                "adding closure inputs invalidates prior keys"
+            );
             let evaluate = tree.add_node::<NodeEvaluateClosure>(access)?;
             let stale_call_site =
                 evaluate.add_output_item(access, SocketItemType::Float, "first")?;
             evaluate.add_output_item(access, SocketItemType::Float, "second")?;
-            assert!(stale_call_site.name(access).is_err());
+            assert!(
+                stale_call_site.name(access).is_err(),
+                "adding call-site outputs invalidates prior keys"
+            );
             let to_list = tree.add_node::<GeometryNodeClosureToList>(access)?;
             let stale_list = to_list.add_list_item(access, SocketItemType::Float, "first")?;
             to_list.add_list_item(access, SocketItemType::Float, "second")?;
-            assert!(stale_list.identifier(access).is_err());
+            assert!(
+                stale_list.identifier(access).is_err(),
+                "adding list items invalidates prior keys"
+            );
 
             // A different collection has a separate generation: mutating it does not stale the
             // key from `combine`.
@@ -197,6 +233,9 @@ mod tests {
     #[test]
     #[ignore = "requires a live bpy runtime; run with `--ignored` inside the bpy container"]
     fn closure_zone_pairing() -> BlResult<()> {
+        use blr::NodeClosureInputExt;
+        use blr::bpy::NodeTreeMethods;
+
         Python::initialize();
         Python::attach(|py| -> BlResult<()> {
             let session = BlenderSession::from_attached(py)?;
@@ -207,89 +246,89 @@ mod tests {
             // Zone pairing + typed round-trip back to the output node.
             let node_count = tree.nodes(py)?.len(py)?;
             let link_count = tree.links(py)?.len(py)?;
-            let (cin, cout) = tree.add_closure_zone(access)?;
+            let (closure_input, closure_output) = tree.add_closure_zone(access)?;
             assert_eq!(tree.nodes(py)?.len(py)?, node_count + 2);
             assert_eq!(tree.links(py)?.len(py)?, link_count);
-            let paired = cin.paired_output_node(access)?;
-            assert_eq!(paired.name(py)?, cout.name(py)?);
+            let paired = closure_input.paired_output_node(access)?;
+            assert_eq!(paired.name(py)?, closure_output.name(py)?);
 
             // Signature editing lives on the OUTPUT node.
-            let geo_in = cout.add_input_item(access, SocketItemType::Geometry, "geo")?;
-            cout.add_output_item(access, SocketItemType::Geometry, "out")?;
-            assert_eq!(cout.input_items(access)?.len(access)?, 1);
-            assert_eq!(cout.output_items(access)?.len(access)?, 1);
+            let geo_in = closure_output.add_input_item(access, SocketItemType::Geometry, "geo")?;
+            closure_output.add_output_item(access, SocketItemType::Geometry, "out")?;
+            assert_eq!(closure_output.input_items(access)?.len(access)?, 1);
+            assert_eq!(closure_output.output_items(access)?.len(access)?, 1);
             assert_eq!(geo_in.socket_type(access)?, SocketItemType::Geometry);
             // Signature items materialize as sockets: the closure's inputs appear on the
             // input node's outputs (inside the zone), the closure socket on the output node.
-            cin.output(access, "geo")?;
-            cout.output(access, "Closure")?;
+            closure_input.output(access, "geo")?;
+            closure_output.output(access, "Closure")?;
 
-            // Second input item + move/remove_at/clear coverage on `cout`'s input_items.
-            cout.add_input_item(access, SocketItemType::Float, "scale")?;
-            assert_eq!(cout.input_items(access)?.len(access)?, 2);
+            // Second input item + move/remove_at/clear coverage on `closure_output`'s input_items.
+            closure_output.add_input_item(access, SocketItemType::Float, "scale")?;
+            assert_eq!(closure_output.input_items(access)?.len(access)?, 2);
 
             // move: "scale" (index 1) to index 0.
-            cout.move_input_item(access, 1, 0)?;
-            let cout_in_first = cout
+            closure_output.move_input_item(access, 1, 0)?;
+            let closure_output_first = closure_output
                 .input_items(access)?
                 .get(access, 0)?
                 .expect("index 0 present after move");
-            assert_eq!(cout_in_first.name(access)?, "scale");
+            assert_eq!(closure_output_first.name(access)?, "scale");
 
             // remove_input_item_at: the handle-free removal path (no live handle needed).
-            cout.remove_input_item_at(access, 0)?;
-            assert_eq!(cout.input_items(access)?.len(access)?, 1);
-            let cout_in_remaining = cout
+            closure_output.remove_input_item_at(access, 0)?;
+            assert_eq!(closure_output.input_items(access)?.len(access)?, 1);
+            let closure_output_remaining = closure_output
                 .input_items(access)?
                 .get(access, 0)?
                 .expect("index 0 present after remove_input_item_at");
-            assert_eq!(cout_in_remaining.name(access)?, "geo");
+            assert_eq!(closure_output_remaining.name(access)?, "geo");
 
-            cout.clear_input_items(access)?;
-            assert_eq!(cout.input_items(access)?.len(access)?, 0);
+            closure_output.clear_input_items(access)?;
+            assert_eq!(closure_output.input_items(access)?.len(access)?, 0);
 
             // remove_output_item (by-handle path): re-fetch a live handle immediately before
-            // removal rather than reusing `cout`'s earlier output-item add — same dangling-
+            // removal rather than reusing `closure_output`'s earlier output-item add — same dangling-
             // reference hazard as the item-collection mutations above.
-            let out_item = cout
+            let out_item = closure_output
                 .output_items(access)?
                 .get(access, 0)?
                 .expect("output item present before removal");
-            cout.remove_output_item(access, &out_item)?;
-            assert_eq!(cout.output_items(access)?.len(access)?, 0);
+            closure_output.remove_output_item(access, &out_item)?;
+            assert_eq!(closure_output.output_items(access)?.len(access)?, 0);
 
             // Call-site items on NodeEvaluateClosure mirror the grammar.
-            let eval = tree.add_node::<NodeEvaluateClosure>(access)?;
-            eval.add_input_item(access, SocketItemType::Geometry, "geo")?;
-            eval.add_output_item(access, SocketItemType::Geometry, "out")?;
-            assert_eq!(eval.input_items(access)?.len(access)?, 1);
-            eval.input(access, "geo")?;
-            eval.output(access, "out")?;
+            let evaluation = tree.add_node::<NodeEvaluateClosure>(access)?;
+            evaluation.add_input_item(access, SocketItemType::Geometry, "geo")?;
+            evaluation.add_output_item(access, SocketItemType::Geometry, "out")?;
+            assert_eq!(evaluation.input_items(access)?.len(access)?, 1);
+            evaluation.input(access, "geo")?;
+            evaluation.output(access, "out")?;
 
-            // Second input item + move/remove_at/clear coverage, mirroring the `cout` section
-            // above (a different node/collection, so none of this touches `cout`'s items).
-            eval.add_input_item(access, SocketItemType::Float, "scale")?;
-            assert_eq!(eval.input_items(access)?.len(access)?, 2);
+            // Second input item + move/remove_at/clear coverage, mirroring closure_output above.
+            // The evaluation collection is separate, so closure_output's items are unaffected.
+            evaluation.add_input_item(access, SocketItemType::Float, "scale")?;
+            assert_eq!(evaluation.input_items(access)?.len(access)?, 2);
 
-            eval.move_input_item(access, 1, 0)?;
-            let eval_in_first = eval
+            evaluation.move_input_item(access, 1, 0)?;
+            let evaluation_first = evaluation
                 .input_items(access)?
                 .get(access, 0)?
                 .expect("index 0 present after move");
-            assert_eq!(eval_in_first.name(access)?, "scale");
+            assert_eq!(evaluation_first.name(access)?, "scale");
 
-            eval.remove_input_item_at(access, 0)?;
-            assert_eq!(eval.input_items(access)?.len(access)?, 1);
+            evaluation.remove_input_item_at(access, 0)?;
+            assert_eq!(evaluation.input_items(access)?.len(access)?, 1);
 
-            eval.clear_input_items(access)?;
-            assert_eq!(eval.input_items(access)?.len(access)?, 0);
-            eval.clear_output_items(access)?;
-            assert_eq!(eval.output_items(access)?.len(access)?, 0);
+            evaluation.clear_input_items(access)?;
+            assert_eq!(evaluation.input_items(access)?.len(access)?, 0);
+            evaluation.clear_output_items(access)?;
+            assert_eq!(evaluation.output_items(access)?.len(access)?, 0);
 
             // Closure-to-list items (extra read-only identifier field).
             let to_list = tree.add_node::<GeometryNodeClosureToList>(access)?;
-            let li = to_list.add_list_item(access, SocketItemType::Float, "value")?;
-            let _identifier: i64 = li.identifier(access)?;
+            let list_item = to_list.add_list_item(access, SocketItemType::Float, "value")?;
+            let _identifier: i64 = list_item.identifier(access)?;
             assert_eq!(to_list.list_items(access)?.len(access)?, 1);
 
             // Add two more items, then exercise move/remove_at before the final clear.
@@ -313,7 +352,8 @@ mod tests {
             assert_eq!(to_list.list_items(access)?.len(access)?, 0);
 
             // Nested socket types: closures/bundles nest inside signatures.
-            let nested = cout.add_input_item(access, SocketItemType::Bundle, "payload")?;
+            let nested =
+                closure_output.add_input_item(access, SocketItemType::Bundle, "payload")?;
             assert_eq!(nested.socket_type(access)?, SocketItemType::Bundle);
             Ok(())
         })
@@ -322,6 +362,11 @@ mod tests {
     #[test]
     #[ignore = "requires a live bpy runtime; run with `--ignored` inside the bpy container"]
     fn bundle_closure_end_to_end() -> BlResult<()> {
+        use blr::MeshGeometryExt;
+        use blr::NodeTreeInterfaceExt;
+        use blr::bpy::NodeTreeMethods;
+        use blr::prelude::{ObjectExt, ObjectPrimitivesExt};
+
         Python::initialize();
         Python::attach(|py| -> BlResult<()> {
             let session = BlenderSession::from_attached(py)?;
@@ -348,8 +393,8 @@ mod tests {
                 })?;
 
             let tree = GeometryNodeTree::new(access, "BundleClosureE2E")?;
-            let iface = tree.interface(py)?.expect("node tree interface");
-            iface.add_geometry_io(access)?;
+            let interface = tree.interface(py)?.expect("node tree interface");
+            interface.add_geometry_io(access)?;
             let group_in = tree.add_node::<NodeGroupInput>(access)?;
             let group_out = tree.add_node::<NodeGroupOutput>(access)?;
 
@@ -362,21 +407,21 @@ mod tests {
             tree.link(access, &combine, "Bundle", &separate, "Bundle")?;
 
             // Closure whose body offsets positions by +1.0 in Z.
-            let (cin, cout) = tree.add_closure_zone(access)?;
-            cout.add_input_item(access, SocketItemType::Geometry, "geo")?;
-            cout.add_output_item(access, SocketItemType::Geometry, "out")?;
+            let (closure_input, closure_output) = tree.add_closure_zone(access)?;
+            closure_output.add_input_item(access, SocketItemType::Geometry, "geo")?;
+            closure_output.add_output_item(access, SocketItemType::Geometry, "out")?;
             let set_pos = tree.add_node::<GeometryNodeSetPosition>(access)?;
             set_pos.set_input(access, "Offset", [0.0, 0.0, 1.0])?;
-            tree.link(access, &cin, "geo", &set_pos, "Geometry")?;
-            tree.link(access, &set_pos, "Geometry", &cout, "out")?;
+            tree.link(access, &closure_input, "geo", &set_pos, "Geometry")?;
+            tree.link(access, &set_pos, "Geometry", &closure_output, "out")?;
 
             // Evaluate the closure on the un-bundled geometry.
-            let eval = tree.add_node::<NodeEvaluateClosure>(access)?;
-            eval.add_input_item(access, SocketItemType::Geometry, "geo")?;
-            eval.add_output_item(access, SocketItemType::Geometry, "out")?;
-            tree.link(access, &cout, "Closure", &eval, "Closure")?;
-            tree.link(access, &separate, "geo", &eval, "geo")?;
-            tree.link(access, &eval, "out", &group_out, "Geometry")?;
+            let evaluation = tree.add_node::<NodeEvaluateClosure>(access)?;
+            evaluation.add_input_item(access, SocketItemType::Geometry, "geo")?;
+            evaluation.add_output_item(access, SocketItemType::Geometry, "out")?;
+            tree.link(access, &closure_output, "Closure", &evaluation, "Closure")?;
+            tree.link(access, &separate, "geo", &evaluation, "geo")?;
+            tree.link(access, &evaluation, "out", &group_out, "Geometry")?;
 
             cube.add_geometry_nodes(access, &tree)?;
 

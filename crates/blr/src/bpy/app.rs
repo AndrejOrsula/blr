@@ -1,7 +1,10 @@
 //! Bindings for [`bpy.app`](https://docs.blender.org/api/latest/bpy.app.html).
 use crate::result::Result;
-use pyo3::{intern, prelude::*};
-use std::path::{Path, PathBuf};
+use pyo3::intern;
+use pyo3::prelude::{Bound, PyAny, Python};
+use pyo3::types::PyAnyMethods;
+use std::path::Path;
+use std::path::PathBuf;
 
 /// Borrows the `bpy.app` module.
 fn app(py: Python<'_>) -> Result<Bound<'_, PyAny>> {

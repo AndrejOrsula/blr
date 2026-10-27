@@ -2,38 +2,38 @@
 //! their `ParticleSettings` are configured from a spec.
 use std::collections::BTreeSet;
 
-use blr_sys::PyObjectBase;
 use blr_sys::bpy::types::{
     Object, ObjectMethods, ParticleSettings, ParticleSettings_emit_from,
     ParticleSettings_physics_type, ParticleSettings_render_type, ParticleSettings_type,
     ParticleSettingsMethods, ParticleSystem, ParticleSystemMethods,
 };
-use pyo3::{
-    intern,
-    types::{PyAnyMethods, PyDict},
-};
+use blr_sys::{PyCollection, PyObjectBase};
+use pyo3::types::{PyAnyMethods, PyDict};
+use pyo3::{Python, intern};
 
-use super::numeric::{validate_f32, validate_i32};
+use super::numeric;
+use crate::bpy;
+use crate::error::BlError;
+use crate::result::Result;
 use crate::runtime::SessionAccess;
 use crate::types::temp_override::TempOverride;
-use crate::utils::pyx::{finish_with_cleanup, rna_pointer, single_object_override};
+use crate::utils::python_helpers;
 use crate::utils::transaction::{self, RollbackRunner};
-use crate::{bpy, error::BlError, result::Result};
 
 type ParticlePointers = BTreeSet<usize>;
 
-fn particle_pointers(object: &Object, py: pyo3::Python<'_>) -> Result<ParticlePointers> {
+fn particle_pointers(object: &Object, py: Python<'_>) -> Result<ParticlePointers> {
     object
         .particle_systems(py)?
         .iter(py)?
         .into_iter()
-        .map(|system| rna_pointer(system.bind(py).as_any()))
+        .map(|system| python_helpers::rna_pointer(system.bind(py).as_any()))
         .collect()
 }
 
 fn particle_system_for_pointer(
     object: &Object,
-    py: pyo3::Python<'_>,
+    py: Python<'_>,
     pointer: usize,
 ) -> Result<Option<(usize, ParticleSystem)>> {
     for (index, system) in object
@@ -42,17 +42,14 @@ fn particle_system_for_pointer(
         .into_iter()
         .enumerate()
     {
-        if rna_pointer(system.bind(py).as_any())? == pointer {
+        if python_helpers::rna_pointer(system.bind(py).as_any())? == pointer {
             return Ok(Some((index, system)));
         }
     }
     Ok(None)
 }
 
-fn particle_active_index(
-    systems: &blr_sys::PyCollection<ParticleSystem>,
-    py: pyo3::Python<'_>,
-) -> Result<i64> {
+fn particle_active_index(systems: &PyCollection<ParticleSystem>, py: Python<'_>) -> Result<i64> {
     Ok(systems
         .bind(py)
         .getattr(intern!(py, "active_index"))?
@@ -60,7 +57,7 @@ fn particle_active_index(
 }
 
 fn restore_particle_active_index(
-    systems: &blr_sys::PyCollection<ParticleSystem>,
+    systems: &PyCollection<ParticleSystem>,
     access: SessionAccess<'_, '_>,
     expected: i64,
 ) -> Result<()> {
@@ -78,8 +75,8 @@ fn restore_particle_active_index(
 }
 
 fn validate_particle_active_index(
-    systems: &blr_sys::PyCollection<ParticleSystem>,
-    py: pyo3::Python<'_>,
+    systems: &PyCollection<ParticleSystem>,
+    py: Python<'_>,
     pointers: &ParticlePointers,
 ) -> Result<()> {
     let active_index = particle_active_index(systems, py)?;
@@ -116,18 +113,53 @@ fn with_secondary(primary: BlError, secondary: BlError) -> BlError {
 
 /// Particle operators run under a temporary override.  An exit failure after a successful
 /// dispatch remains a structural mutation outcome and must not be returned as an ordinary error.
-fn finish_with_mutation_cleanup<T>(
+fn finish_with_mutation_cleanup(
     operation: &'static str,
     completed_steps: usize,
-    primary: Result<T>,
+    primary: transaction::DispatchOutcome<()>,
     cleanup: Result<()>,
-) -> Result<T> {
+) -> transaction::DispatchOutcome<()> {
     match primary {
-        Ok(value) => match cleanup {
-            Ok(()) => Ok(value),
+        transaction::DispatchOutcome::Blocked(primary) => match cleanup {
+            Ok(()) => transaction::DispatchOutcome::Blocked(primary),
+            Err(cleanup) => {
+                tracing::warn!(
+                    primary_category = primary.tracing_category(),
+                    cleanup_category = cleanup.tracing_category(),
+                    "cleanup failed after primary operation failed; preserving both errors",
+                );
+                transaction::DispatchOutcome::Blocked(with_secondary(primary, cleanup))
+            }
+        },
+        transaction::DispatchOutcome::Attempted(Ok(())) => match cleanup {
+            Ok(()) => transaction::DispatchOutcome::Attempted(Ok(())),
+            Err(cleanup) => transaction::DispatchOutcome::Attempted(Err(partial(
+                operation,
+                completed_steps,
+                cleanup,
+            ))),
+        },
+        transaction::DispatchOutcome::Attempted(Err(primary)) => {
+            transaction::DispatchOutcome::Attempted(python_helpers::finish_with_cleanup(
+                Err(primary),
+                cleanup,
+            ))
+        }
+    }
+}
+
+fn finish_transaction_with_mutation_cleanup(
+    operation: &'static str,
+    completed_steps: usize,
+    primary: Result<()>,
+    cleanup: Result<()>,
+) -> Result<()> {
+    match primary {
+        Ok(()) => match cleanup {
+            Ok(()) => Ok(()),
             Err(cleanup) => Err(partial(operation, completed_steps, cleanup)),
         },
-        Err(primary) => finish_with_cleanup(Err(primary), cleanup),
+        Err(primary) => python_helpers::finish_with_cleanup(Err(primary), cleanup),
     }
 }
 
@@ -194,14 +226,14 @@ impl ParticleSpec {
     /// `frame_start`, `frame_end`, `lifetime` or `hair_length` is not finite or not representable
     /// as a Blender float.
     pub fn validate(&self) -> Result<()> {
-        validate_i32("count", self.count)?;
+        numeric::validate_i32("count", self.count)?;
         for (name, value) in [
             ("frame_start", self.frame_start),
             ("frame_end", self.frame_end),
             ("lifetime", self.lifetime),
             ("hair_length", self.hair_length),
         ] {
-            validate_f32(name, value)?;
+            numeric::validate_f32(name, value)?;
         }
         Ok(())
     }
@@ -324,14 +356,29 @@ fn apply_particle_settings(
     Ok(())
 }
 
-fn particle_operator(object: &Object, access: SessionAccess<'_, '_>, operator: &str) -> Result<()> {
-    let py = access.checked_python()?;
-    let overrides = single_object_override(py, object.bind(py).as_any())?;
-    let mut guard = TempOverride::new(access, &overrides)?;
-    let py = access.checked_python()?;
-    let primary = crate::types::objects::mesh_geometry::fenced(|| {
-        bpy::ops_call(py, "object", operator, &PyDict::new(py)).map(|_| ())
-    });
+fn particle_operator(
+    object: &Object,
+    access: SessionAccess<'_, '_>,
+    operator: &str,
+) -> transaction::DispatchOutcome<()> {
+    let py = match access.checked_python() {
+        Ok(py) => py,
+        Err(error) => return transaction::DispatchOutcome::Blocked(error),
+    };
+    let overrides = match python_helpers::single_object_override(py, object.bind(py).as_any()) {
+        Ok(overrides) => overrides,
+        Err(error) => return transaction::DispatchOutcome::Blocked(error),
+    };
+    let mut guard = match TempOverride::new(access, &overrides) {
+        Ok(guard) => guard,
+        Err(error) => return transaction::DispatchOutcome::Blocked(error),
+    };
+    let primary = match access.checked_python() {
+        Ok(py) => crate::types::objects::mesh_geometry::fenced_outcome(|| {
+            bpy::ops_call(py, "object", operator, &PyDict::new(py)).map(|_| ())
+        }),
+        Err(error) => transaction::DispatchOutcome::Blocked(error),
+    };
     finish_with_mutation_cleanup("particle operator", 1, primary, guard.close(access))
 }
 
@@ -359,10 +406,14 @@ pub(crate) fn add_particle_system(
         });
 
         let operator = particle_operator(object, access, "particle_system_add");
+        let operator_result = match operator {
+            transaction::DispatchOutcome::Blocked(error) => return Err(error),
+            transaction::DispatchOutcome::Attempted(operator_result) => operator_result,
+        };
         let after = access
             .checked_python()
             .and_then(|py| particle_pointers(object, py));
-        let after = match (operator, after) {
+        let after = match (operator_result, after) {
             (Err(source), Err(probe)) => {
                 return Err(partial(
                     "add particle system",
@@ -499,14 +550,14 @@ pub(crate) fn remove_particle_system(
     // Find the active-index position only after proving that both the exact system and its
     // settings are members of this object's particle-system collection. Names are local labels,
     // and an index found without the identity checks could target a same-named foreign system.
-    let requested_system = rna_pointer(system.bind(py).as_any())?;
+    let requested_system = python_helpers::rna_pointer(system.bind(py).as_any())?;
     let requested_settings = system.settings(py)?;
-    let requested_settings = rna_pointer(requested_settings.bind(py).as_any())?;
+    let requested_settings = python_helpers::rna_pointer(requested_settings.bind(py).as_any())?;
     let systems = object.particle_systems(py)?;
     let mut before = ParticlePointers::new();
     let mut matched = None;
     for (i, candidate) in systems.iter(py)?.into_iter().enumerate() {
-        let pointer = rna_pointer(candidate.bind(py).as_any())?;
+        let pointer = python_helpers::rna_pointer(candidate.bind(py).as_any())?;
         before.insert(pointer);
         if pointer == requested_system && matched.is_none() {
             matched = Some((i, candidate));
@@ -514,7 +565,8 @@ pub(crate) fn remove_particle_system(
     }
     if let Some((_, candidate)) = &matched {
         let candidate_settings = candidate.settings(py)?;
-        if rna_pointer(candidate_settings.bind(py).as_any())? != requested_settings {
+        if python_helpers::rna_pointer(candidate_settings.bind(py).as_any())? != requested_settings
+        {
             return Err(BlError::ValueError(
                 "particle system settings do not belong to the requested system".to_owned(),
             ));
@@ -529,7 +581,7 @@ pub(crate) fn remove_particle_system(
         BlError::ValueError("particle system index does not fit Blender's integer range".to_owned())
     })?;
     let bound = object.bind(py);
-    let overrides = single_object_override(py, bound.as_any())?;
+    let overrides = python_helpers::single_object_override(py, bound.as_any())?;
     let mut guard = TempOverride::new(access, &overrides)?;
     let primary = transaction::run("remove particle system", |runner| {
         let py = access.checked_python()?;
@@ -553,15 +605,15 @@ pub(crate) fn remove_particle_system(
             Ok(())
         })?;
 
-        let operator = crate::types::objects::mesh_geometry::fenced(|| {
-            access.checked_python().and_then(|py| {
+        let operator = match access.checked_python() {
+            Ok(py) => crate::types::objects::mesh_geometry::fenced_outcome(|| {
                 bpy::ops_call(py, "object", "particle_system_remove", &PyDict::new(py)).map(|_| ())
-            })
-        });
-        let after = access
-            .checked_python()
-            .and_then(|py| particle_pointers(object, py));
-        runner.non_restorable_step(|| match (operator, after) {
+            }),
+            Err(error) => transaction::DispatchOutcome::Blocked(error),
+        };
+        runner.non_restorable_dispatch(|| operator.map_attempted(|operator| {
+            let after = access.checked_python().and_then(|py| particle_pointers(object, py));
+            match (operator, after) {
             (Err(source), Err(probe)) => Err(with_secondary(source, probe)),
             // There is no inverse for a particle-system removal. Keep the attempted operation
             // structural even when the pointer set happens to be unchanged.
@@ -576,8 +628,14 @@ pub(crate) fn remove_particle_system(
                     )))
                 }
             }
-        })?;
+            }
+        }))?;
         Ok(())
     });
-    finish_with_mutation_cleanup("remove particle system", 2, primary, guard.close(access))
+    finish_transaction_with_mutation_cleanup(
+        "remove particle system",
+        2,
+        primary,
+        guard.close(access),
+    )
 }

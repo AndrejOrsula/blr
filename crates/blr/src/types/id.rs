@@ -22,13 +22,13 @@
 //! # Example
 //!
 //! ```no_run
-//! use blr::prelude::*;
 //! use blr::Object;
+//! use blr::prelude::*;
 //!
-//! let session = BlenderSession::initialize().unwrap();
-//! let _blend = BlendProject::empty(&session).unwrap();
-//! session
-//!     .with_python(|access| {
+//! fn main() -> blr::BlResult<()> {
+//!     let session = BlenderSession::initialize()?;
+//!     let _blend = BlendProject::empty(&session)?;
+//!     session.with_python(|access| {
 //!         let obj = Object::new_mesh(access, [0.0; 3], [0.0; 3])?;
 //!         obj.set_custom_property(access, "class_id", 3_i64)?;
 //!         let class_id: Option<i64> = obj.custom_property(access, "class_id")?;
@@ -36,15 +36,17 @@
 //!         assert!(obj.has_custom_property(access, "class_id")?);
 //!         assert!(obj.remove_custom_property(access, "class_id")?);
 //!         Ok(())
-//!     })
-//!     .unwrap();
+//!     })?;
+//!     Ok(())
+//! }
 //! ```
 use blr_sys::bpy::types::IDMethods;
-use pyo3::{intern, prelude::*};
+use pyo3::intern;
+use pyo3::types::PyAnyMethods;
+use pyo3::{FromPyObject, IntoPyObject};
 
 use crate::result::Result;
 use crate::runtime::SessionAccess;
-use crate::utils::pyx::get_opt;
 
 /// Custom-property (ID-property) access for any Blender datablock (blanket-implemented
 /// over the generated [`IDMethods`]).
@@ -84,7 +86,7 @@ pub trait IdExt: IDMethods {
         let py = access.checked_python()?;
         // bpy's `.get(key)` returns Python `None` when absent (id-properties never store
         // a real `None`), which avoids `KeyError` handling.
-        get_opt::<T>(self.__pyo3_obj().bind(py), py, key)
+        crate::utils::python_helpers::get_opt::<T>(self.__pyo3_obj().bind(py), py, key)
     }
 
     /// Returns whether custom property `key` is set (`key in id`).

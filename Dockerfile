@@ -136,6 +136,7 @@ RUN set -eux; \
       -o Acquire::AllowDowngradeToInsecureRepositories=false \
     && apt-get install -y --no-install-recommends \
       build-essential=12.10ubuntu1 ca-certificates=20260816ubuntu0.24.04.1 \
+      git=1:2.43.0-1ubuntu7.4 \
       curl=8.5.0-2ubuntu10.16 openssl=3.0.13-0ubuntu3.16 \
       libx11-6=2:1.8.7-1ubuntu0.1 libxxf86vm1=1:1.1.4-1build4 \
       libxcursor1=1:1.2.1-1build1 libxi6=2:1.8.1-1build1 \
@@ -283,7 +284,7 @@ WORKDIR /workspace
 # stay outside the image even if a future context rule accidentally broadens.
 COPY --chown=${BLR_UID}:${BLR_GID} Cargo.toml Cargo.lock README.md /workspace/
 COPY --chown=${BLR_UID}:${BLR_GID} crates /workspace/crates
-COPY --chown=${BLR_UID}:${BLR_GID} scripts/run_live_tests.sh scripts/collect_live_tests.sh scripts/live_quarantine.lib.sh scripts/live_runner.lib.sh scripts/live_quarantine.txt scripts/live_test_baseline.txt scripts/live_runner_fixture_test.sh /workspace/scripts/
+COPY --chown=${BLR_UID}:${BLR_GID} scripts/run_live_tests.sh scripts/collect_live_tests.sh scripts/live_quarantine.lib.sh scripts/live_runner.lib.sh scripts/live_quarantine.txt scripts/live_test_baseline.txt scripts/live_runner_fixture_test.sh scripts/perf_samples.py /workspace/scripts/
 COPY --chown=${BLR_UID}:${BLR_GID} scripts/quarantine/mantaflow_fluid_crash.py /workspace/scripts/quarantine/
 # This marker is a positive, non-ambient proof that the preceding COPY came from the
 # Docker build context. It is deliberately root-owned and read-only to the image user.

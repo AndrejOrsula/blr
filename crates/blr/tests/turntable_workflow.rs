@@ -6,8 +6,11 @@
 mod recipe;
 mod workflow_support;
 
-use blr::prelude::*;
-use std::{fs, path::Path};
+use blr::project::BlendProject;
+use blr::result::BlResult;
+use blr::runtime::BlenderSession;
+use std::fs;
+use std::path::Path;
 
 #[test]
 fn turntable_rejects_output_collisions_before_startup() -> BlResult<()> {
@@ -18,8 +21,16 @@ fn turntable_rejects_output_collisions_before_startup() -> BlResult<()> {
         let error = recipe::run(&options).expect_err("a colliding output must be rejected");
         workflow_support::assert_output_rejected(&error, &output, kind);
     }
-    assert_eq!(fs::read_to_string(root.path().join("keep"))?, "user data");
-    assert_eq!(fs::read_dir(root.path())?.count(), 1);
+    assert_eq!(
+        fs::read_to_string(root.path().join("keep"))?,
+        "user data",
+        "collision rejection preserves the existing file contents"
+    );
+    assert_eq!(
+        fs::read_dir(root.path())?.count(),
+        1,
+        "collision rejection leaves the output directory unchanged"
+    );
     Ok(())
 }
 
@@ -78,9 +89,18 @@ fn turntable_workflow_reopens_keyed_poses_and_reproduces_pixels() -> BlResult<()
                 workflow_support::assert_render_to_directory_failed(
                     &failure.expect_err("rendering onto a directory must fail"),
                 );
-                assert!(output.join("frames/frame-0002.png").is_file());
-                assert!(output.join("frames/frame-0003.png").is_dir());
-                assert!(!output.join("manifest.json").exists());
+                assert!(
+                    output.join("frames/frame-0002.png").is_file(),
+                    "the frame before the render failure remains available"
+                );
+                assert!(
+                    output.join("frames/frame-0003.png").is_dir(),
+                    "the injected frame-three directory remains after the failure"
+                );
+                assert!(
+                    !output.join("manifest.json").exists(),
+                    "a failed render does not publish the manifest"
+                );
                 Ok(())
             }
             _ => panic!("unknown phase"),

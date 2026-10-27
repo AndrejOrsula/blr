@@ -184,9 +184,9 @@ test('authoring builder compiles and serves the captured bytes it hashes', async
   assert.match(compile, /harnessInputs\.buffers\.get\(`web\/site\/\$\{siteRelative\}`\)/);
   assert.match(compile, /cacheAssets\.get\(cacheNames\[pathname\]\)/);
   assert.doesNotMatch(compile, /fs\.readFile\(/);
-  assert.match(source, /currentInputs\(\)[\s\S]*?bytesByPath\.set\(relativePath, bytes\)/);
+  assert.match(source, /currentInputs\(pins\)[\s\S]*?bytesByPath\.set\(relativePath, bytes\)/);
   assert.match(source, /harnessModuleClosure\(\)[\s\S]*?discovered\.set\(relativePath, bytes\)/);
-  assert.match(source, /buffers\.set\(relativePath, bytes\)/);
+  assert.match(source, /buffers\.set\(relativePath, await fs\.readFile\(path\.join\(repoRoot, relativePath\)\)\)/);
   assert.match(source, /buffers\.get\("web\/site\/compiler\/cache-manifest\.json"\)/);
-  assert.match(source, /compileAndProbe\(options, pinInfo, cacheAssets, inputs, capturedInputs\.bytesByPath, harnessInputs\)/);
+  assert.match(source, /compileAndProbe\(options, pinInfo, cacheAssets, capturedInputs\.bytesByPath, harnessInputs\)/);
 });

@@ -4,8 +4,9 @@
 #[cfg(test)]
 mod tests {
     use blr::nalgebra::{Quaternion, UnitQuaternion};
-    use blr::prelude::*;
-    use pyo3::prelude::*;
+    use blr::prelude::{BlError, BlendProject, BlenderSession, BoneSpec, Object};
+    use pyo3::prelude::Python;
+    use pyo3::types::PyAnyMethods;
 
     #[test]
     #[ignore = "requires a live bpy interpreter; run in the bpy container"]
@@ -18,6 +19,8 @@ mod tests {
         reason = "a rejected rotation write must leave the stored values bit-identical"
     )]
     fn pose_bones_round_trip() {
+        use blr::prelude::{ObjectExt, PoseBoneExt, PoseBoneMethods, PyObjectBase};
+
         Python::initialize();
         Python::attach(|py| {
             let session = BlenderSession::from_attached(py).expect("session");
@@ -52,8 +55,8 @@ mod tests {
             // Location round-trips (generated PoseBoneMethods).
             root.set_location(py, &[1.0, 0.0, 0.0])
                 .expect("set location");
-            let loc = root.location(py).expect("location");
-            for (got, want) in loc.iter().zip([1.0, 0.0, 0.0].iter()) {
+            let location = root.location(py).expect("location");
+            for (got, want) in location.iter().zip([1.0, 0.0, 0.0].iter()) {
                 assert!((got - want).abs() < 1e-6, "location: got {got} want {want}");
             }
 
@@ -109,10 +112,13 @@ mod tests {
                 UnitQuaternion::new_unchecked(Quaternion::new(f64::NAN, 0.0, 0.0, 0.0)),
                 UnitQuaternion::new_unchecked(Quaternion::new(0.0, 0.0, 0.0, 0.0)),
             ] {
-                assert!(matches!(
-                    root.set_rotation(access, rotation),
-                    Err(BlError::ValueError(_))
-                ));
+                assert!(
+                    matches!(
+                        root.set_rotation(access, rotation),
+                        Err(BlError::ValueError(_))
+                    ),
+                    "invalid rotation {rotation:?} must be rejected"
+                );
                 let mode_after: String = bound
                     .getattr("rotation_mode")
                     .expect("mode after rejected set")

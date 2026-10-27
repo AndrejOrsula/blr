@@ -79,7 +79,6 @@
 //!     Ok(())
 //! }
 //! ```
-#![cfg_attr(docsrs, feature(doc_cfg))]
 #![warn(missing_docs)]
 pub mod bmesh;
 pub mod bpy;
@@ -165,10 +164,10 @@ pub mod prelude {
     // above hand back. Dynamic node-item collections are deliberately omitted: their generated
     // wrappers are raw-tier values, while `NodeItemCollection`/`NodeItemKey` provide the safe
     // generation-checked surface.
-    pub use crate::utils::{
-        requirements::verify_bpy_requirements,
-        thread_safety::{bpy_thread_id, is_current_thread_bpy_safe},
-        version::{bpy_version, bpy_version_major, bpy_version_minor, bpy_version_patch},
+    pub use crate::utils::requirements::verify_bpy_requirements;
+    pub use crate::utils::thread_safety::{bpy_thread_id, is_current_thread_bpy_safe};
+    pub use crate::utils::version::{
+        bpy_version, bpy_version_major, bpy_version_minor, bpy_version_patch,
     };
     pub use blr_sys::PyTypeMarker;
     pub use blr_sys::bpy::types::{
@@ -224,7 +223,6 @@ pub use derive_builder;
 ///
 /// Its version is part of the `blr` API; see the crate-level dependency re-export policy.
 #[cfg(feature = "glam")]
-#[cfg_attr(docsrs, doc(cfg(feature = "glam")))]
 pub use glam;
 /// `nalgebra` math types used in public signatures, for example the
 /// `nalgebra::UnitQuaternion` taken by `ObjectExt::rotate_quaternion`.
@@ -318,13 +316,11 @@ pub use types::{
     VertexGroupMethods, VertexGroups, ViewLayer, ViewLayerExt, WaveModifier, WeldModifier, Window,
     WireframeModifier, World, WorldExt,
 };
+pub use utils::error::{self, BlError};
 pub(crate) use utils::macros;
+pub use utils::result::{self, BlResult};
+pub use utils::thread_safety;
 pub use utils::version::{bpy_version, bpy_version_major, bpy_version_minor, bpy_version_patch};
-pub use utils::{
-    error::{self, BlError},
-    result::{self, BlResult},
-    thread_safety,
-};
 
 // Compile-gates the package and checkout README examples. `build.rs` stages both files in OUT_DIR;
 // the checkout README is empty in extracted archives, where that repository-only file is absent.

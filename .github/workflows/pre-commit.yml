@@ -17,7 +17,7 @@ permissions:
 
 
 env:
-  PYTHON_VERSION: "3.10.9"
+  PYTHON_VERSION: "3.13.17"
   SKIP: cargo-fmt,cargo-update,cargo-clippy,cargo-check,cargo-test,cargo-test-doc,cargo-doc,cargo-deny-check
 
 jobs:

@@ -1,8 +1,11 @@
 //! Non-finite shader requests fail before looking up Blender's node tree.
 
-use blr::prelude::*;
-use blr::types::{Material, World};
-use pyo3::{intern, prelude::*};
+use blr::error::BlError;
+use blr::result::BlResult;
+use blr::runtime::BlenderSession;
+use blr::types::{Material, MaterialExt, World, WorldExt};
+use pyo3::intern;
+use pyo3::prelude::*;
 
 #[test]
 fn nonfinite_shader_requests_do_not_lookup_fake_bpy_node_tree() -> BlResult<()> {

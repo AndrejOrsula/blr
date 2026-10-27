@@ -12,17 +12,15 @@
     reason = "each integration-test crate compiles this module and uses only the helpers it needs"
 )]
 
-use blr::{
-    BlResult,
-    domain::{OperatorOutcome, OperatorRequest},
-    pyo3::{intern, prelude::*},
-    runtime::{OperatorExecutionError, OperatorExecutor, OperatorResult},
-};
-use std::{
-    fs,
-    path::{Path, PathBuf},
-    process::{Command, Output},
-};
+use blr::BlResult;
+use blr::domain::{OperatorOutcome, OperatorRequest};
+use blr::pyo3::intern;
+use blr::pyo3::prelude::{Bound, Python};
+use blr::pyo3::types::PyAny;
+use blr::runtime::{OperatorExecutionError, OperatorExecutor, OperatorResult};
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
 
 /// The repository root, two levels above this crate's manifest directory.
 pub fn repo_root() -> PathBuf {
@@ -103,6 +101,7 @@ pub fn install_executable(path: &Path, contents: &str) {
 
 /// Blender's `as_pointer()` identity for an RNA value.
 pub fn rna_pointer(value: &Bound<'_, PyAny>) -> BlResult<usize> {
+    use blr::pyo3::types::PyAnyMethods;
     Ok(value
         .call_method0(intern!(value.py(), "as_pointer"))?
         .extract()?)
@@ -110,6 +109,7 @@ pub fn rna_pointer(value: &Bound<'_, PyAny>) -> BlResult<usize> {
 
 /// Reinstates the `bpy.ops` object captured before a test installed a failure-injecting proxy.
 pub fn restore_ops(py: Python<'_>, original_ops: &Bound<'_, PyAny>) -> BlResult<()> {
+    use blr::pyo3::types::PyAnyMethods;
     py.import(intern!(py, "bpy"))?
         .setattr(intern!(py, "ops"), original_ops)?;
     Ok(())
@@ -127,7 +127,7 @@ pub struct RecordingOperatorExecutor {
 
 impl RecordingOperatorExecutor {
     /// An adapter whose next request fails with `error`.
-    pub fn failing(error: OperatorExecutionError) -> Self {
+    pub fn new_with_error(error: OperatorExecutionError) -> Self {
         Self {
             error: Some(error),
             ..Self::default()
@@ -135,7 +135,7 @@ impl RecordingOperatorExecutor {
     }
 
     /// An adapter that returns `outcome` for every request.
-    pub fn returning(outcome: OperatorOutcome) -> Self {
+    pub fn new_with_outcome(outcome: OperatorOutcome) -> Self {
         Self {
             outcome,
             ..Self::default()

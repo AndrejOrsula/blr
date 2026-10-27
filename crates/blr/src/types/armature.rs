@@ -6,7 +6,7 @@
 //! # Example
 //!
 //! ```no_run
-//! use blr::prelude::*;
+//! use blr::prelude::{BlResult, BlendProject, BlenderSession, BoneSpec, ObjectExt};
 //! use blr::Object;
 //!
 //! # fn main() -> BlResult<()> {
@@ -41,16 +41,19 @@
 
 // Re-exported (publicly) so callers can name the generated armature types and read bone data;
 // the armature methods themselves are on `ObjectExt`.
+use blr_sys::bpy::types::Object;
 pub use blr_sys::bpy::types::{Armature, Bone, BoneMethods, EditBone};
-use blr_sys::{PyObjectBase, bpy::types::Object};
-use pyo3::{intern, prelude::*};
+use pyo3::Bound;
+use pyo3::Py;
+use pyo3::Python;
+use pyo3::intern;
+use pyo3::types::PyAny;
+use pyo3::types::PyAnyMethods;
 use std::collections::{HashMap, HashSet};
 
-use crate::{
-    error::BlError,
-    result::Result,
-    utils::{numeric::is_finite_blender_float, transaction},
-};
+use crate::error::BlError;
+use crate::result::Result;
+use crate::utils::{numeric, transaction};
 
 /// A rest-pose bone to create via [`crate::ObjectExt::add_bones`]. `head`/`tail` are in
 /// armature-local space; `parent` is another bone's name, resolved within the armature.
@@ -130,7 +133,7 @@ pub(crate) fn validate_bone_plan(
             .iter()
             .chain(spec.tail.iter())
             .chain(std::iter::once(&spec.roll))
-            .all(|&value| is_finite_blender_float(value))
+            .all(|&value| numeric::is_finite_blender_float(value))
         {
             return Err(BlError::ValueError(format!(
                 "bone {:?} has non-finite or Blender-float-unrepresentable head, tail, or roll values",
@@ -329,6 +332,8 @@ impl BoneMutationBackend for BlenderBoneBackend<'_> {
 
 /// Builds a prevalidated bone plan while retaining exact rollback diagnostics.
 pub(crate) fn build_bones(object: &Object, py: Python<'_>, bones: &[BoneSpec]) -> Result<()> {
+    use blr_sys::PyObjectBase;
+
     let edit_bones = object
         .bind(py)
         .getattr(intern!(py, "data"))?
@@ -339,7 +344,8 @@ pub(crate) fn build_bones(object: &Object, py: Python<'_>, bones: &[BoneSpec]) -
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::{cell::RefCell, collections::BTreeMap};
+    use std::cell::RefCell;
+    use std::collections::BTreeMap;
 
     #[test]
     #[allow(
@@ -420,7 +426,8 @@ mod tests {
                 ],
                 &existing
             )),
-            "bone plan contains a parent cycle involving \"tail\""
+            "bone plan contains a parent cycle involving \"tail\"",
+            "the first cycle witness must precede later parent validation failures"
         );
         assert_eq!(
             value_error_message(validate_bone_plan(
@@ -583,15 +590,33 @@ mod tests {
         }
 
         fn set_head(&self, bone: &Self::Bone, value: [f64; 3]) -> Result<()> {
-            self.mutate(|state| state.bones.get_mut(bone).unwrap().head = value)
+            self.mutate(|state| {
+                state
+                    .bones
+                    .get_mut(bone)
+                    .expect("created bone remains in recording backend")
+                    .head = value;
+            })
         }
 
         fn set_tail(&self, bone: &Self::Bone, value: [f64; 3]) -> Result<()> {
-            self.mutate(|state| state.bones.get_mut(bone).unwrap().tail = value)
+            self.mutate(|state| {
+                state
+                    .bones
+                    .get_mut(bone)
+                    .expect("created bone remains in recording backend")
+                    .tail = value;
+            })
         }
 
         fn set_roll(&self, bone: &Self::Bone, value: f64) -> Result<()> {
-            self.mutate(|state| state.bones.get_mut(bone).unwrap().roll = value)
+            self.mutate(|state| {
+                state
+                    .bones
+                    .get_mut(bone)
+                    .expect("created bone remains in recording backend")
+                    .roll = value;
+            })
         }
 
         fn find(&self, name: &str) -> Result<Option<Self::Bone>> {
@@ -605,7 +630,11 @@ mod tests {
 
         fn set_parent(&self, child: &Self::Bone, parent: &Self::Bone) -> Result<()> {
             self.mutate(|state| {
-                state.bones.get_mut(child).unwrap().parent = Some(parent.clone());
+                state
+                    .bones
+                    .get_mut(child)
+                    .expect("created child remains in recording backend")
+                    .parent = Some(parent.clone());
             })
         }
     }
@@ -669,7 +698,7 @@ mod tests {
     #[test]
     fn bone_plan_success_commits_expected_parent_graph() {
         let backend = RecordingBackend::default();
-        execute_bone_plan(&backend, &two_bone_plan()).unwrap();
+        execute_bone_plan(&backend, &two_bone_plan()).expect("valid two-bone plan should execute");
         let state = backend.state.borrow();
         assert_eq!(state.bones.len(), 2);
         assert_eq!(state.bones["child"].parent.as_deref(), Some("root"));

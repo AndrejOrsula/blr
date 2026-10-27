@@ -7,8 +7,15 @@
 #[path = "../examples/procedural_asset.rs"]
 mod procedural_asset;
 
-use blr::{BlError, BlResult, BlendProject, BlenderSession, pyo3::prelude::*};
-use std::{ffi::OsString, fs, path::Path, process::Command};
+use blr::BlError;
+use blr::BlResult;
+use blr::BlendProject;
+use blr::BlenderSession;
+use pyo3::types::PyDict;
+use std::ffi::OsString;
+use std::fs;
+use std::path::Path;
+use std::process::Command;
 use tempfile::tempdir;
 
 #[path = "test_support/native_child.rs"]
@@ -49,7 +56,10 @@ fn invalid_asset_parameters_fail_before_creating_outputs() {
             procedural_asset::Options::parse(args).is_err(),
             "{flag} {value}"
         );
-        assert!(!output.exists());
+        assert!(
+            !output.exists(),
+            "invalid {flag} {value} must not create output"
+        );
     }
     assert!(procedural_asset::Options::parse([]).is_err());
     assert!(procedural_asset::Options::parse(["--output".into()]).is_err());
@@ -82,6 +92,8 @@ fn asset_output_collision_preserves_existing_content_before_runtime_startup() ->
     reason = "the fresh-process asset checks are one embedded Python verification script"
 )]
 fn verify_saved_asset(output: &Path, gltf: bool) -> BlResult<()> {
+    use pyo3::types::PyDictMethods;
+
     let session = BlenderSession::initialize()?;
     let _project = if gltf {
         let project = BlendProject::empty(&session)?;
@@ -92,7 +104,7 @@ fn verify_saved_asset(output: &Path, gltf: bool) -> BlResult<()> {
     };
     session.with_python(|access| {
         let py = access.raw_python();
-        let globals = pyo3::types::PyDict::new(py);
+        let globals = PyDict::new(py);
         globals.set_item("bpy", py.import("bpy")?)?;
         globals.set_item("root", output.to_str().expect("test path is UTF-8"))?;
         globals.set_item("gltf", gltf)?;

@@ -1,7 +1,9 @@
 //! Diagnose the configured embedded runtime in a fresh process, without loading a document.
 
-use blr::{BlResult, BlenderSession, pyo3::prelude::*, pyo3::types::PyDict};
-use std::{ffi::OsString, fmt::Write, process::ExitCode};
+use blr::pyo3::{PyErr, Python};
+use blr::{BlResult, BlenderSession};
+use std::ffi::OsString;
+use std::process::ExitCode;
 
 const HELP: &str = "Usage: doctor [--help]\n\
 Reports build, Python and Blender identities and activates a BlenderSession.\n\
@@ -18,6 +20,8 @@ struct Report {
 
 impl Report {
     fn render(&self) -> String {
+        use std::fmt::Write;
+
         let mut output = String::from("blr runtime diagnostic\n");
         for (key, value) in self.fields.iter().chain(&self.errors) {
             // Escaping prevents multiline Python errors or path values from forging report rows.
@@ -48,6 +52,9 @@ impl Report {
 }
 
 fn inspect_runtime(py: Python<'_>, report: &mut Report) -> BlResult<()> {
+    use blr::pyo3::prelude::PyAnyMethods;
+    use blr::pyo3::types::{PyDict, PyDictMethods, PyStringMethods};
+
     let sys = py.import("sys")?;
     for (key, name) in [
         ("python.version", "version"),

@@ -26,18 +26,20 @@
 //! to reach a tracing macro (imports, `as` aliases, glob imports, crate renames and paths built
 //! from macro metavariables), because an alias call is not textually a `tracing::` call.
 
-use std::{
-    collections::{BTreeMap, BTreeSet},
-    fs,
-    path::{Path, PathBuf},
-};
-
-use syn::{
-    Attribute, ItemMod, Macro,
-    ext::IdentExt,
-    parse::{Parse, ParseStream, Parser},
-    visit::{self, Visit},
-};
+use std::collections::BTreeMap;
+use std::collections::BTreeSet;
+use std::fs;
+use std::path::Path;
+use std::path::PathBuf;
+use syn::Attribute;
+use syn::ItemMod;
+use syn::Macro;
+use syn::ext::IdentExt;
+use syn::parse::Parse;
+use syn::parse::ParseStream;
+use syn::parse::Parser;
+use syn::visit;
+use syn::visit::Visit;
 
 // ---------------------------------------------------------------------------------------------
 // Contract table
@@ -82,7 +84,7 @@ const fn row(
 const CONTRACT: &[ContractRow] = &[
     // --- dynamic bpy operator dispatch (failure owner: operator failures) ---
     row(
-        "bpy/mod.rs",
+        "bpy/operator.rs",
         Kind::Span,
         "debug",
         "blr.bpy.operator",
@@ -90,7 +92,7 @@ const CONTRACT: &[ContractRow] = &[
         1,
     ),
     row(
-        "bpy/mod.rs",
+        "bpy/operator.rs",
         Kind::Event,
         "debug",
         "dispatching bpy operator",
@@ -98,7 +100,7 @@ const CONTRACT: &[ContractRow] = &[
         1,
     ),
     row(
-        "bpy/mod.rs",
+        "bpy/operator.rs",
         Kind::Event,
         "warn",
         "bpy operator failed",
@@ -106,7 +108,7 @@ const CONTRACT: &[ContractRow] = &[
         1,
     ),
     row(
-        "bpy/mod.rs",
+        "bpy/operator.rs",
         Kind::Event,
         "warn",
         "bpy operator returned malformed status",
@@ -114,7 +116,7 @@ const CONTRACT: &[ContractRow] = &[
         1,
     ),
     row(
-        "bpy/mod.rs",
+        "bpy/operator.rs",
         Kind::Event,
         "debug",
         "bpy operator returned parsed status",
@@ -122,7 +124,7 @@ const CONTRACT: &[ContractRow] = &[
         1,
     ),
     row(
-        "bpy/mod.rs",
+        "bpy/operator.rs",
         Kind::Event,
         "warn",
         "bpy operator status rejected",
@@ -130,7 +132,7 @@ const CONTRACT: &[ContractRow] = &[
         1,
     ),
     row(
-        "bpy/mod.rs",
+        "bpy/operator.rs",
         Kind::Event,
         "debug",
         "bpy operator completed",
@@ -139,7 +141,7 @@ const CONTRACT: &[ContractRow] = &[
     ),
     // --- bmesh operators and bmesh cleanup (failure owner) ---
     row(
-        "bmesh/mod.rs",
+        "bmesh/owned.rs",
         Kind::Span,
         "debug",
         "blr.bmesh.operator",
@@ -155,7 +157,7 @@ const CONTRACT: &[ContractRow] = &[
         2,
     ),
     row(
-        "bmesh/mod.rs",
+        "bmesh/owned.rs",
         Kind::Event,
         "debug",
         "bmesh operator returned geometry",
@@ -163,7 +165,7 @@ const CONTRACT: &[ContractRow] = &[
         1,
     ),
     row(
-        "bmesh/mod.rs",
+        "bmesh/owned.rs",
         Kind::Event,
         "debug",
         "bmesh operator completed",
@@ -171,7 +173,7 @@ const CONTRACT: &[ContractRow] = &[
         1,
     ),
     row(
-        "bmesh/mod.rs",
+        "bmesh/owned.rs",
         Kind::Event,
         "warn",
         "bmesh operator failed",
@@ -179,7 +181,7 @@ const CONTRACT: &[ContractRow] = &[
         1,
     ),
     row(
-        "bmesh/mod.rs",
+        "bmesh/owned.rs",
         Kind::Event,
         "warn",
         "bmesh cleanup skipped on the wrong thread",
@@ -194,7 +196,7 @@ const CONTRACT: &[ContractRow] = &[
         1,
     ),
     row(
-        "bmesh/mod.rs",
+        "bmesh/owned.rs",
         Kind::Event,
         "warn",
         "bmesh cleanup skipped after runtime invalidation",
@@ -208,7 +210,7 @@ const CONTRACT: &[ContractRow] = &[
         1,
     ),
     row(
-        "bmesh/mod.rs",
+        "bmesh/owned.rs",
         Kind::Event,
         "warn",
         "bmesh cleanup failed; error ignored",
@@ -222,7 +224,7 @@ const CONTRACT: &[ContractRow] = &[
         1,
     ),
     row(
-        "bmesh/mod.rs",
+        "bmesh/owned.rs",
         Kind::Event,
         "warn",
         "bmesh cleanup skipped because Python was unavailable",
@@ -230,7 +232,7 @@ const CONTRACT: &[ContractRow] = &[
         1,
     ),
     row(
-        "bmesh/mod.rs",
+        "bmesh/owned.rs",
         Kind::Event,
         "warn",
         "bmesh cleanup panicked; error ignored",
@@ -244,7 +246,7 @@ const CONTRACT: &[ContractRow] = &[
         1,
     ),
     row(
-        "bmesh/mod.rs",
+        "bmesh/owned.rs",
         Kind::Event,
         "warn",
         "bmesh cleanup failed after callback panic",
@@ -257,7 +259,7 @@ const CONTRACT: &[ContractRow] = &[
         ],
         1,
     ),
-    // --- library loading (bpy::ops-free load path; cleanup warnings owned by utils/pyx.rs) ---
+    // --- library loading (bpy::ops-free load path; cleanup warnings owned by utils/python_helpers.rs) ---
     row(
         "library.rs",
         Kind::Span,
@@ -453,7 +455,7 @@ const CONTRACT: &[ContractRow] = &[
     ),
     // --- production operator executor (failures owned by bpy::ops_call_neutral) ---
     row(
-        "runtime/blender.rs",
+        "runtime/blender_operator_executor.rs",
         Kind::Span,
         "info",
         "blr.operator.execute",
@@ -516,7 +518,7 @@ const CONTRACT: &[ContractRow] = &[
     ),
     // --- guarded-cleanup combinator (failure owner: cleanup diagnostics) ---
     row(
-        "utils/pyx.rs",
+        "utils/python_helpers.rs",
         Kind::Event,
         "warn",
         "cleanup failed after primary operation failed; preserving both errors",
@@ -524,16 +526,34 @@ const CONTRACT: &[ContractRow] = &[
         1,
     ),
     row(
-        "utils/pyx.rs",
+        "utils/python_helpers.rs",
         Kind::Event,
         "warn",
         "cleanup failed; cleanup error returned",
         &["cleanup_category"],
         1,
     ),
-    // --- project lifecycle (bpy::ops_call owns operator warnings; see project.rs) ---
+    // Dispatch-blocked operator cleanup is owned by each physics wrapper so the outcome remains
+    // Blocked while a failed override close still reports both bounded error categories.
     row(
-        "project.rs",
+        "types/objects/physics/particles.rs",
+        Kind::Event,
+        "warn",
+        "cleanup failed after primary operation failed; preserving both errors",
+        &["primary_category", "cleanup_category"],
+        1,
+    ),
+    row(
+        "types/objects/physics/rigid_body.rs",
+        Kind::Event,
+        "warn",
+        "cleanup failed after primary operation failed; preserving both errors",
+        &["primary_category", "cleanup_category"],
+        1,
+    ),
+    // --- project lifecycle (bpy::ops_call owns operator warnings; see project/blend_project.rs) ---
+    row(
+        "project/blend_project.rs",
         Kind::Event,
         "info",
         "project lifecycle operation completed",
@@ -541,7 +561,7 @@ const CONTRACT: &[ContractRow] = &[
         1,
     ),
     row(
-        "project.rs",
+        "project/blend_project.rs",
         Kind::Event,
         "debug",
         "project lifecycle operation failed",
@@ -549,7 +569,7 @@ const CONTRACT: &[ContractRow] = &[
         1,
     ),
     row(
-        "project.rs",
+        "project/blend_project.rs",
         Kind::Span,
         "info",
         "blr.project.lifecycle",
@@ -557,7 +577,7 @@ const CONTRACT: &[ContractRow] = &[
         1,
     ),
     row(
-        "project.rs",
+        "project/blend_project.rs",
         Kind::Span,
         "info",
         "blr.project.lifecycle",
@@ -565,7 +585,7 @@ const CONTRACT: &[ContractRow] = &[
         1,
     ),
     row(
-        "project.rs",
+        "project/blend_project.rs",
         Kind::Span,
         "info",
         "blr.project.lifecycle",
@@ -633,11 +653,14 @@ const CONTRACT: &[ContractRow] = &[
 
 /// Files registered as failure-owner seams: the only files allowed to contain warn-level
 /// events. Everything else reports failures through returned errors while the deepest owning
-/// seam emits the single warning (`project.rs`/`library.rs` therefore log outcomes at
+/// seam emits the single warning (`project/blend_project.rs`/`library.rs` therefore log outcomes at
 /// debug/info only).
 const FAILURE_OWNERS: &[(&str, &str)] = &[
-    ("bpy/mod.rs", "dynamic bpy operator dispatch failures"),
-    ("bmesh/mod.rs", "bmesh operator failures and bmesh cleanup"),
+    ("bpy/operator.rs", "dynamic bpy operator dispatch failures"),
+    (
+        "bmesh/owned.rs",
+        "bmesh operator failures and bmesh cleanup",
+    ),
     (
         "types/objects/mesh_geometry.rs",
         "evaluated-mesh cleanup failures",
@@ -650,8 +673,19 @@ const FAILURE_OWNERS: &[(&str, &str)] = &[
         "types/temp_override.rs",
         "temporary context override cleanup failures",
     ),
+    (
+        "types/objects/physics/particles.rs",
+        "blocked particle dispatch paired with override-close failure",
+    ),
+    (
+        "types/objects/physics/rigid_body.rs",
+        "blocked rigid-body dispatch paired with override-close failure",
+    ),
     ("runtime/session.rs", "permanent session invalidation"),
-    ("utils/pyx.rs", "combined primary/cleanup diagnostics"),
+    (
+        "utils/python_helpers.rs",
+        "combined primary/cleanup diagnostics",
+    ),
     ("utils/transaction.rs", "rollback-action failures"),
 ];
 
@@ -2216,7 +2250,9 @@ fn tracing_dependency_stays_attribute_free_and_subscriberless() {
     );
 
     // The inventory exemption for the capture harness is sound only while the module stays
-    // test-gated (a non-test `test_tracing` could emit tracing this file never sees).
+    // test-gated (a non-test `test_tracing` could emit tracing this file never sees). The harness's
+    // routing, nested-capture, and unwind-reset behavior is covered by its behavioral unit tests;
+    // this contract owns production tracing inventory and the test-only boundary.
     let utils_mod = fs::read_to_string(manifest_dir.join("src/utils/mod.rs"))
         .expect("utils module list must be readable");
     assert!(

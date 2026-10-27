@@ -1,5 +1,11 @@
-use blr::domain::{MeshPrimitive, MeshRecipe, PrimitiveFill, RecipeError, SceneRecipe};
+use blr::domain::MeshPrimitive;
+use blr::domain::MeshRecipe;
+use blr::domain::PrimitiveFill;
+use blr::domain::RecipeError;
+use blr::domain::SceneRecipe;
 
+/// Builds the tower example as a [`SceneRecipe`].
+/// Returns [`RecipeError`] if any recipe fails validation.
 pub fn scene() -> Result<SceneRecipe, RecipeError> {
     let mut scene = SceneRecipe::new();
     scene.add(

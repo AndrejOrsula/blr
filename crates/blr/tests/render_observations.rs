@@ -1,10 +1,25 @@
 //! Native E08 pass-buffer semantic oracle. Run this ignored test in the pinned Blender process.
 
-use blr::{
-    observation::{ObservationPasses, RenderObservationOptions},
-    prelude::*,
-    pyo3::{intern, prelude::*, types::PyDict},
-};
+use blr::BlError;
+use blr::BlResult;
+use blr::BlendProject;
+use blr::BlenderSession;
+use blr::Object;
+use blr::ObjectExt;
+use blr::ObjectPrimitivesExt;
+use blr::SceneExt;
+use blr::ViewLayerExt;
+use blr::bpy;
+use blr::bpy::SceneMethods;
+use blr::bpy::ViewLayerMethods;
+use blr::observation::ObservationPasses;
+use blr::observation::RenderObservationOptions;
+use blr::prelude::PyObjectBase;
+use pyo3::intern;
+use pyo3::prelude::Python;
+use pyo3::types::PyAnyMethods;
+use pyo3::types::PyDict;
+use pyo3::types::PyDictMethods;
 
 #[test]
 #[ignore = "requires Blender 5.2.2 Cycles CPU; run in an isolated native test process"]

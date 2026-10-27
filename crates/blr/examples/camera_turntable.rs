@@ -6,14 +6,16 @@
 )]
 mod procedural_asset;
 
-use blr::{
-    export::GltfExporter,
-    prelude::*,
-    pyo3::{prelude::*, types::PyList},
-};
+use blr::export::GltfExporter;
+use blr::project::BlendProject;
+use blr::pyo3::types::PyList;
+use blr::result::BlResult;
+use blr::runtime::BlenderSession;
+use blr::types::Object;
 pub(crate) use procedural_asset::Options;
-use procedural_asset::invalid;
-use std::{fs, path::Path, process::ExitCode};
+use std::fs;
+use std::path::Path;
+use std::process::ExitCode;
 
 pub(crate) const FRAME_COUNT: i32 = 8;
 
@@ -29,6 +31,11 @@ pub(crate) fn run_with_checkpoint(
     options: &Options,
     mut before_render: impl FnMut(&Path, i32) -> BlResult<()>,
 ) -> BlResult<()> {
+    use blr::bpy::{ImageMethods, ObjectMethods};
+    use blr::prelude::PyObjectBase;
+    use blr::types::{ObjectExt, SceneExt};
+    use pyo3::types::{PyAnyMethods, PyDict, PyDictMethods, PyListMethods};
+
     options.validate()?;
     fs::create_dir(&options.output)?;
     let output = fs::canonicalize(&options.output)?;
@@ -41,7 +48,7 @@ pub(crate) fn run_with_checkpoint(
         let py = access.raw_python();
         let camera = scene
             .active_camera(access)?
-            .ok_or_else(|| invalid("missing camera"))?;
+            .ok_or_else(|| procedural_asset::invalid("missing camera"))?;
         let sun = Object::from_name(access, "AssetSun")?;
         let extent = options.height.max(2.0 * options.radius);
         let start_angle = (-2.6_f64).atan2(1.8);
@@ -70,7 +77,9 @@ pub(crate) fn run_with_checkpoint(
             camera.set_rotation_quaternion(py, &rotation)?;
             let inserted = camera.keyframe_transform_for_rotation_mode(access, Some(frame))?;
             if !inserted.all_inserted() {
-                return Err(invalid("camera keyframe insertion returned false"));
+                return Err(procedural_asset::invalid(
+                    "camera keyframe insertion returned false",
+                ));
             }
             // A camera-aligned sun makes all eight views useful; each rendered pose is keyed.
             let light_rotation: [f64; 3] = py
@@ -82,7 +91,9 @@ pub(crate) fn run_with_checkpoint(
             sun.set_rotation_euler(py, &light_rotation)?;
             let light_inserted = sun.keyframe_transform_for_rotation_mode(access, Some(frame))?;
             if !light_inserted.all_inserted() {
-                return Err(invalid("light keyframe insertion returned false"));
+                return Err(procedural_asset::invalid(
+                    "light keyframe insertion returned false",
+                ));
             }
         }
         scene.set_frame_range(access, 1, FRAME_COUNT)?;
@@ -108,7 +119,7 @@ pub(crate) fn run_with_checkpoint(
             let py = access.raw_python();
             Ok(scene
                 .active_camera(access)?
-                .ok_or_else(|| invalid("missing camera"))?
+                .ok_or_else(|| procedural_asset::invalid("missing camera"))?
                 .bind(py)
                 .getattr("matrix_world")?
                 .extract()?)
@@ -135,7 +146,7 @@ pub(crate) fn run_with_checkpoint(
         record.set_item("lighting", "sun orientation keyed to camera; fixed world")?;
         let source = record
             .get_item("source")?
-            .ok_or_else(|| invalid("missing source"))?;
+            .ok_or_else(|| procedural_asset::invalid("missing source"))?;
         source.set_item(
             "shared_recipe_sha256",
             procedural_asset::sha256(py, include_bytes!("procedural_asset.rs"))?,
@@ -146,14 +157,14 @@ pub(crate) fn run_with_checkpoint(
         )?;
         let files = record
             .get_item("files")?
-            .ok_or_else(|| invalid("missing files"))?;
+            .ok_or_else(|| procedural_asset::invalid("missing files"))?;
         let frames = PyList::empty(py);
         for (frame, matrix) in (1..=FRAME_COUNT).zip(matrices) {
             let name = format!("frames/frame-{frame:04}.png");
             let file = procedural_asset::file_record(py, &output, &name, "image/png")?;
             file.set_item("size", [options.resolution; 2])?;
             files.set_item(&name, file)?;
-            let pose = pyo3::types::PyDict::new(py);
+            let pose = PyDict::new(py);
             pose.set_item("frame", frame)?;
             pose.set_item("file", name)?;
             pose.set_item("camera_to_world", matrix)?;
@@ -165,9 +176,12 @@ pub(crate) fn run_with_checkpoint(
 }
 
 fn main() -> ExitCode {
-    let help = procedural_asset::HELP
-        .replace("procedural_asset", "camera_turntable")
-        .replace("Square preview size", "Square frame size");
+    let help = procedural_asset::help(
+        "camera_turntable",
+        "Prism sides",
+        "Bottom radius",
+        "Square frame size",
+    );
     match Options::parse(std::env::args_os().skip(1)) {
         Ok(None) => {
             println!("{help}\nCreates eight keyed orbit frames at 8 fps.");

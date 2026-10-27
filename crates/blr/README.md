@@ -54,7 +54,7 @@ project operations and request inspection:
 ```rust,no_run
 use blr::export::GltfExporter;
 use blr::import::{BlendImport, PlyImporter};
-use blr::{BlendProject, BlResult};
+use blr::{BlResult, BlendProject};
 use std::path::Path;
 
 fn transfer(project: &BlendProject, input: &Path, output: &Path) -> BlResult<()> {

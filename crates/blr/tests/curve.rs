@@ -7,9 +7,15 @@
 
 #[cfg(test)]
 mod tests {
-    use blr::prelude::*;
+    use blr::prelude::PyObjectBase;
+    use blr::prelude::{
+        BezierPoint, BlError, BlResult, BlendProject, BlenderSession, CurveExt, NurbsOptions,
+        Object_mode, ObjectExt,
+    };
     use blr::{Curve, TextCurve};
-    use pyo3::{intern, prelude::*};
+    use pyo3::intern;
+    use pyo3::prelude::Python;
+    use pyo3::types::PyAnyMethods;
 
     #[test]
     #[ignore = "requires a live bpy runtime; run with `--ignored` inside the bpy container"]
@@ -24,6 +30,8 @@ mod tests {
     fn curve_and_text() -> BlResult<()> {
         Python::initialize();
         Python::attach(|py| -> BlResult<()> {
+            use blr::prelude::{CurveMethods, TextCurveExt, TextCurveMethods};
+
             let session = BlenderSession::from_attached(py)?;
             let access = session.access(py)?;
             let _blend = BlendProject::empty(&session)?;
@@ -99,8 +107,8 @@ mod tests {
             );
             let curve_obj = curve.to_object(access, "Path")?;
             assert_eq!(objects.len()?, object_count + 1);
-            let ctype: String = curve_obj.bind(py).getattr(intern!(py, "type"))?.extract()?;
-            assert_eq!(ctype, "CURVE", "curve object type");
+            let curve_type: String = curve_obj.bind(py).getattr(intern!(py, "type"))?.extract()?;
+            assert_eq!(curve_type, "CURVE", "curve object type");
             // `to_object` must update the active view layer before returning, so context-scoped
             // operations can use the newly linked object immediately.
             curve_obj.set_active(access)?;
@@ -265,8 +273,8 @@ mod tests {
             assert_eq!(body, "Hello", "body round-trip");
             let text_obj = text.to_object(access, "Label")?;
             assert_eq!(objects.len()?, object_count + 2);
-            let ttype: String = text_obj.bind(py).getattr(intern!(py, "type"))?.extract()?;
-            assert_eq!(ttype, "FONT", "text object type");
+            let text_type: String = text_obj.bind(py).getattr(intern!(py, "type"))?.extract()?;
+            assert_eq!(text_type, "FONT", "text object type");
             text_obj.set_active(access)?;
             text_obj.set_mode(access, Object_mode::Edit)?;
             text_obj.set_mode(access, Object_mode::Object)?;

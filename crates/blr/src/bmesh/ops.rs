@@ -1,17 +1,17 @@
 //! bmesh editing operators over `bmesh.ops`.
 //!
-//! These are `impl BMesh` methods kept separate from the core handle/`BmGeom` machinery in the
-//! parent module. As a child module, `ops` can call the parent's module-private helpers
-//! (`run_op_returning`, `run_op_inplace`) and touch `BmGeom`'s private accessors.
+//! These are `impl BMesh` methods kept separate from the core handle/`BmGeom` machinery. The
+//! implementation module exposes only the parent-visible helpers needed by these operators.
 //! Floating-point operator arguments are checked for finiteness and Blender `f32` representability
 //! before kwargs are built or geometry generations are invalidated; Blender remains responsible
 //! for each operator's own range and geometric semantics.
 use super::{BMesh, BmGeom};
-use crate::{error::BlError, result::Result, runtime::SessionAccess};
-use pyo3::{
-    intern,
-    types::{PyDict, PyDictMethods},
-};
+use crate::error::BlError;
+use crate::result::Result;
+use crate::runtime::SessionAccess;
+use pyo3::intern;
+use pyo3::types::PyDict;
+use pyo3::types::PyDictMethods;
 
 #[expect(
     clippy::cast_possible_truncation,

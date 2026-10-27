@@ -1,16 +1,18 @@
 //! Object-level owned mesh snapshot sources and coordinate conversion.
 
 use blr_sys::PyObjectBase;
-use blr_sys::bpy::types::{Depsgraph, IDMethods, Mesh, Object, Object_type, ObjectMethods};
-use pyo3::{intern, prelude::*};
+use blr_sys::bpy::types::{Depsgraph, Mesh, Object, Object_type};
+use pyo3::intern;
+use pyo3::prelude::{Bound, PyAny};
+use pyo3::types::PyAnyMethods;
 
-use super::{MeshSnapshotSource, ObjectExt};
+use super::MeshSnapshotSource;
 
 use crate::error::BlError;
 use crate::result::Result;
 use crate::runtime::SessionAccess;
 use crate::types::objects::mesh_geometry::{
-    MeshCoordinateSpace, MeshGeometryExt, MeshSnapshot, MeshSnapshotOptions,
+    MeshCoordinateSpace, MeshSnapshot, MeshSnapshotOptions,
 };
 
 fn document_epoch() -> Result<u64> {
@@ -22,6 +24,8 @@ fn ensure_document_epoch(access: SessionAccess<'_, '_>, expected: u64) -> Result
 }
 
 fn mesh_data(object: &Object, access: SessionAccess<'_, '_>) -> Result<Mesh> {
+    use blr_sys::bpy::types::ObjectMethods;
+
     let py = access.checked_python()?;
     if object.r#type(py)? != Object_type::Mesh {
         return Err(BlError::ValueError(
@@ -76,6 +80,8 @@ fn evaluated_world_matrix(
     access: SessionAccess<'_, '_>,
     depsgraph: &Depsgraph,
 ) -> Result<[[f64; 4]; 4]> {
+    use blr_sys::bpy::types::IDMethods;
+
     let py = access.checked_python()?;
     let evaluated = object
         .evaluated_get(py, depsgraph)?
@@ -133,6 +139,9 @@ pub(super) fn mesh_snapshot(
     space: MeshCoordinateSpace,
     options: &MeshSnapshotOptions,
 ) -> Result<MeshSnapshot> {
+    use super::ObjectExt;
+    use crate::types::objects::mesh_geometry::MeshGeometryExt;
+
     // Reject invalid requests before synchronizing Blender or reserving an evaluated temporary.
     options.validate()?;
     let expected_epoch = document_epoch()?;

@@ -4,17 +4,22 @@
 //! used by the real render dispatch and RNA property setters, so assertions cover Rust cleanup
 //! behavior rather than Blender handler logging.
 
-use blr::{
-    observation::{ObservationPasses, RenderObservationOptions},
-    prelude::*,
-    pyo3::{intern, prelude::*},
-};
+use blr::SceneExt;
+use blr::ViewLayerExt;
+use blr::bpy::SceneMethods;
+use blr::bpy::ViewLayerMethods;
+use blr::observation::{ObservationPasses, RenderObservationOptions};
+use blr::prelude::PyObjectBase;
+use blr::prelude::{BlError, BlendProject, BlenderSession, Object, bpy};
+use blr::pyo3::intern;
+use blr::pyo3::prelude::{Bound, PyAny, PyAnyMethods, PyModule, PyResult, Python};
+use blr::types::{Scene, ViewLayer};
 use std::collections::HashSet;
 
 struct Fixture<'py> {
     session: BlenderSession,
-    scene: blr::types::Scene,
-    layer: blr::types::ViewLayer,
+    scene: Scene,
+    layer: ViewLayer,
     render: Bound<'py, PyAny>,
     group: usize,
     groups: HashSet<usize>,
@@ -38,6 +43,7 @@ fn groups(py: Python<'_>) -> PyResult<HashSet<usize>> {
 }
 
 fn fixture(py: Python<'_>) -> PyResult<Fixture<'_>> {
+    use blr::ObjectExt;
     let session = BlenderSession::from_attached(py).expect("attached session");
     let access = session.access(py).expect("session access");
     let _project = BlendProject::empty(&session).expect("factory reset");
@@ -381,6 +387,9 @@ fn object_index_change_during_render_rejects_observation_and_restores_state() {
 #[test]
 #[ignore = "requires Blender 5.2.2; run in an isolated native test process"]
 fn pixel_budget_preflight_preserves_held_evaluated_mesh() {
+    use blr::MeshGeometryExt;
+    use blr::ObjectExt;
+    use blr::ObjectPrimitivesExt;
     Python::initialize();
     Python::attach(|py| {
         let f = fixture(py).expect("fixture");

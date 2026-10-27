@@ -1,23 +1,36 @@
 //! Host and Blender runtime coverage for `bpy.app` helpers.
 
-use blr::prelude::*;
-use pyo3::{intern, prelude::*, types::PyDict};
+use blr::bpy;
+use blr::error::BlError;
+use blr::project::BlendProject;
+use blr::result::BlResult;
+use blr::runtime::BlenderSession;
+use pyo3::Python;
+use pyo3::intern;
+use pyo3::types::PyDict;
 use std::ffi::CString;
-use std::sync::{Mutex, MutexGuard};
+#[cfg(unix)]
+use std::ffi::OsString;
+use std::path::Path;
+#[cfg(unix)]
+use std::path::PathBuf;
+use std::sync::Mutex;
+use std::sync::MutexGuard;
 
 #[path = "test_support/native_child.rs"]
 mod native_child;
 
 fn python_test_lock() -> MutexGuard<'static, ()> {
     static LOCK: Mutex<()> = Mutex::new(());
-    match LOCK.lock() {
-        Ok(guard) => guard,
-        Err(poisoned) => poisoned.into_inner(),
-    }
+    LOCK.lock()
+        .expect("Python test lock poisoned; refusing to reuse uncertain Python state")
 }
 
 #[test]
 fn set_binary_path_passes_a_utf8_string_to_python() -> BlResult<()> {
+    use pyo3::types::PyAnyMethods;
+    use pyo3::types::PyDictMethods;
+
     let _python = python_test_lock();
     Python::initialize();
     Python::attach(|py| -> BlResult<()> {
@@ -58,9 +71,10 @@ fake_bpy.app = App()
         modules.set_item("bpy", &fake_bpy)?;
 
         let result = (|| -> BlResult<()> {
-            let expected = std::path::Path::new("/tmp/blr-binary-path");
+            let expected = Path::new("/tmp/blr-binary-path");
             bpy::app::set_binary_path(py, expected)?;
-            assert_eq!(bpy::app::binary_path(py)?, expected.to_path_buf());
+            let actual = bpy::app::binary_path(py)?;
+            assert_eq!(actual.as_path(), expected);
             Ok(())
         })();
 
@@ -78,9 +92,7 @@ fn set_binary_path_rejects_non_utf8_paths_before_python_assignment() -> BlResult
     use std::os::unix::ffi::OsStringExt;
 
     let _python = python_test_lock();
-    let invalid = std::path::PathBuf::from(std::ffi::OsString::from_vec(vec![
-        b'/', b'b', b'l', b'r', 0x80,
-    ]));
+    let invalid = PathBuf::from(OsString::from_vec(vec![b'/', b'b', b'l', b'r', 0x80]));
     Python::initialize();
     Python::attach(|py| -> BlResult<()> {
         let error = bpy::app::set_binary_path(py, &invalid)
@@ -133,16 +145,17 @@ fn live_binary_path_assignment_and_autodetection_round_trip() -> BlResult<()> {
         .unwrap_or_else(|error| panic!("{error}"));
         return Ok(());
     }
-    let fake_binary = std::path::PathBuf::from(std::env::var_os(CHILD).expect("child binary path"));
+    let fake_binary = PathBuf::from(std::env::var_os(CHILD).expect("child binary path"));
     Python::initialize();
     Python::attach(|py| -> BlResult<()> {
         let session = BlenderSession::from_attached(py)?;
         let _blend = BlendProject::empty(&session)?;
         let original_binary_path = bpy::app::binary_path(py)?;
         let result = (|| -> BlResult<()> {
-            let direct = std::path::Path::new("/tmp/blr-live-binary-path");
+            let direct = Path::new("/tmp/blr-live-binary-path");
             bpy::app::set_binary_path(py, direct)?;
-            assert_eq!(bpy::app::binary_path(py)?, direct.to_path_buf());
+            let actual = bpy::app::binary_path(py)?;
+            assert_eq!(actual.as_path(), direct);
 
             let access = session.access(py)?;
             blr::utils::app::try_autoupdate_app_binary_path(access)?;

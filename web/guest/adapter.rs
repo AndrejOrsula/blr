@@ -27,7 +27,9 @@ pub use legacy::{Error, Object, Scene};
 
 /// Conversion to the browser's existing scene-command v1 representation.
 pub mod browser {
-    use super::{domain::*, legacy, Error};
+    use super::domain::{MeshPrimitive, MeshRecipe, PrimitiveFill, SceneRecipe, TorusRadii};
+    use super::legacy;
+    use super::Error;
 
     /// Validates and serializes a native scene recipe using the existing v1 wire format.
     pub fn to_json(scene: &SceneRecipe) -> Result<String, Error> {

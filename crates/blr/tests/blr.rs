@@ -2,19 +2,18 @@
 
 #[cfg(test)]
 mod tests {
-    use blr::{
-        Mesh,
-        enums::{AxisEnum, DirectionXYZ, PlyImportColors},
-        export::{
-            AbcExporter, BlendExport, DaeExporter, FbxExporter, GltfExporter, ObjExporter,
-            PlyExporter, StlExporter, UsdExporter, X3dExporter,
-        },
-        import::PlyImporter,
-        prelude::*,
+    // Exercise the public prelude as downstream integration tests commonly import it.
+    use blr::Mesh;
+    use blr::enums::{AxisEnum, DirectionXYZ, PlyImportColors};
+    use blr::export::{
+        AbcExporter, BlendExport, DaeExporter, FbxExporter, GltfExporter, ObjExporter, PlyExporter,
+        StlExporter, UsdExporter, X3dExporter,
     };
-    use pyo3::{Python, prelude::PyAnyMethods};
+    use blr::import::PlyImporter;
+    use blr::prelude::*;
+    use pyo3::prelude::PyAnyMethods;
+    use pyo3::{PyErr, Python};
     use std::path::Path;
-    use tempfile::tempdir;
 
     /// All tests must be run sequentially because the Python API of Blender is not thread-safe
     #[test]
@@ -53,7 +52,7 @@ mod tests {
             [1.0, 1.0, 1.0],
         )?;
         cube.set_name(py, "RoundtripProbe")?;
-        let dir = tempdir().unwrap();
+        let dir = tempfile::tempdir().expect("create roundtrip directory");
         let path = dir.path().join("roundtrip.blend");
         blend.save(&path)?;
 
@@ -69,7 +68,10 @@ mod tests {
 
     fn thread_safety(py: Python<'_>) -> BlResult<()> {
         // Assert (any thread is compatible before the first instantiation)
-        assert!(is_current_thread_bpy_safe());
+        assert!(
+            is_current_thread_bpy_safe(),
+            "the attached Python thread must be Blender-safe before instantiation"
+        );
 
         // Arrange + Act
         let session1 = BlenderSession::from_attached(py)?;
@@ -93,7 +95,7 @@ mod tests {
             assert!(!is_current_thread_bpy_safe());
         })
         .join()
-        .unwrap();
+        .expect("thread safety probe must join");
 
         Ok(())
     }
@@ -148,7 +150,7 @@ mod tests {
             [0.0, 0.0, 0.0],
             [1.0, 1.0, 1.0],
         )?;
-        let dir = tempdir().unwrap();
+        let dir = tempfile::tempdir().expect("create OBJ roundtrip directory");
         let filepath = dir.path().join("roundtrip.obj");
         blend.export(&ObjExporter::default(), &filepath)?;
 
@@ -182,7 +184,7 @@ mod tests {
     fn ply_import_with_options(py: Python<'_>) -> BlResult<()> {
         let session = BlenderSession::from_attached(py)?;
         let access = session.access(py)?;
-        let dir = tempdir().unwrap();
+        let dir = tempfile::tempdir().expect("create configured PLY import directory");
         let filepath = dir.path().join("configured.ply");
         // Keep the fixture in the test instead of exporting a preexisting object. This makes the
         // assertions about import options independent of Blender's startup scene and export code.
@@ -238,7 +240,7 @@ mod tests {
                 .map(|vertex| {
                     let vertex = vertex?;
                     let coordinates = vertex.getattr("co")?;
-                    Ok::<_, pyo3::PyErr>([
+                    Ok::<_, PyErr>([
                         coordinates.get_item(0)?.extract::<f64>()?,
                         coordinates.get_item(1)?.extract::<f64>()?,
                         coordinates.get_item(2)?.extract::<f64>()?,
@@ -267,7 +269,7 @@ mod tests {
                 .try_iter()?
                 .map(|row| {
                     let row = row?;
-                    Ok::<_, pyo3::PyErr>([
+                    Ok::<_, PyErr>([
                         row.get_item(0)?.extract::<f64>()?,
                         row.get_item(1)?.extract::<f64>()?,
                         row.get_item(2)?.extract::<f64>()?,
@@ -347,7 +349,7 @@ mod tests {
                 .try_iter()?
                 .map(|row| {
                     let row = row?;
-                    Ok::<_, pyo3::PyErr>([
+                    Ok::<_, PyErr>([
                         row.get_item(0)?.extract::<f64>()?,
                         row.get_item(1)?.extract::<f64>()?,
                         row.get_item(2)?.extract::<f64>()?,
@@ -463,12 +465,12 @@ mod tests {
     )]
     fn export(blend: &BlendProject) -> BlResult<()> {
         fn export_default(blend: &BlendProject) -> BlResult<()> {
-            fn test_with<T: BlendExport + Default>(
+            fn test_with<Exporter: BlendExport + Default>(
                 blend: &BlendProject,
                 dirpath: &Path,
             ) -> BlResult<()> {
                 // Arrange
-                let exporter = T::default();
+                let exporter = Exporter::default();
                 let filepath = dirpath.join(format!("test.{}", exporter.extension()));
 
                 // Act
@@ -482,13 +484,13 @@ mod tests {
                     result_filepath.exists(),
                     "exporter did not write {result_filepath:?}"
                 );
-                let written = std::fs::metadata(&result_filepath).map_or(0, |m| m.len());
+                let written = std::fs::metadata(&result_filepath)?.len();
                 assert!(written > 0, "exported file {result_filepath:?} is empty");
                 Ok(())
             }
 
             // Arrange
-            let tempdir = tempdir().unwrap();
+            let tempdir = tempfile::tempdir().expect("create exporter output directory");
             let dirpath = tempdir.path();
             test_with::<AbcExporter>(blend, dirpath)?;
             test_with::<FbxExporter>(blend, dirpath)?;
@@ -501,12 +503,12 @@ mod tests {
         }
 
         fn export_default_from_extension(blend: &BlendProject) -> BlResult<()> {
-            fn test_with<T: BlendExport + Default>(
+            fn test_with<Exporter: BlendExport + Default>(
                 blend: &BlendProject,
                 dirpath: &Path,
             ) -> BlResult<()> {
                 // Arrange
-                let filepath = dirpath.join(format!("test.{}", T::EXTENSIONS[0]));
+                let filepath = dirpath.join(format!("test.{}", Exporter::EXTENSIONS[0]));
 
                 // Act
                 let result_filepath = blend.export_default(&filepath)?;
@@ -517,7 +519,7 @@ mod tests {
             }
 
             // Arrange
-            let tempdir = tempdir().unwrap();
+            let tempdir = tempfile::tempdir().expect("create exporter output directory");
             let dirpath = tempdir.path();
             test_with::<AbcExporter>(blend, dirpath)?;
             test_with::<FbxExporter>(blend, dirpath)?;
@@ -531,7 +533,7 @@ mod tests {
 
         fn export_with_builder(blend: &BlendProject) -> BlResult<()> {
             // Arrange
-            let tempdir = tempdir().unwrap();
+            let tempdir = tempfile::tempdir().expect("create exporter output directory");
             let dirpath = tempdir.path();
             let filepath = dirpath.join("test");
 
@@ -545,10 +547,7 @@ mod tests {
                     let result_filepath = blend.export(&exporter, &filepath)?;
 
                     // Assert
-                    assert_eq!(
-                        result_filepath.to_str().unwrap(),
-                        format!("{filepath}.{ext}", filepath = filepath.display(),)
-                    );
+                    assert_eq!(result_filepath, filepath.with_extension(ext));
                 };
             }
             test_with!(AbcExporter);
@@ -563,41 +562,55 @@ mod tests {
 
         fn export_invalid_filepath(blend: &BlendProject) {
             // Arrange
-            let dir = tempdir().unwrap();
+            let dir = tempfile::tempdir().expect("create invalid-export fixture directory");
             let dirpath = dir.path();
 
             // Act + Assert (invalid filepath - existing directory)
             let result = blend.export(&StlExporter::default(), dirpath);
-            assert!(result.is_err());
+            assert!(
+                result.is_err(),
+                "exporting to an existing directory must fail"
+            );
 
             // Act + Assert (invalid filepath - invalid extension)
             let result = blend.export(&ObjExporter::default(), dirpath.join("test.stl"));
-            assert!(result.is_err());
+            assert!(
+                result.is_err(),
+                "an OBJ exporter must reject a .stl filepath"
+            );
 
             // Act + Assert (invalid filepath - unsupported extension)
             let result = blend.export_default(dirpath.join("test.txt"));
-            assert!(result.is_err());
+            assert!(
+                result.is_err(),
+                "default export must reject an unsupported .txt extension"
+            );
 
             // Act + Assert (invalid filepath - no extension)
             let result = blend.export_default(dirpath.join("test"));
-            assert!(result.is_err());
+            assert!(
+                result.is_err(),
+                "default export must reject a filepath without an extension"
+            );
         }
 
         /// COLLADA (.dae) and X3D (.x3d) were removed in Blender 5.2; their exporters must
         /// report the format as unsupported instead of writing a file.
         fn export_removed_formats(blend: &BlendProject) {
-            let dir = tempdir().unwrap();
+            let dir = tempfile::tempdir().expect("create removed-exporter fixture directory");
             let dirpath = dir.path();
 
             assert!(
                 blend
                     .export(&DaeExporter::default(), dirpath.join("test.dae"))
-                    .is_err()
+                    .is_err(),
+                "the removed COLLADA exporter must report an unsupported format"
             );
             assert!(
                 blend
                     .export(&X3dExporter::default(), dirpath.join("test.x3d"))
-                    .is_err()
+                    .is_err(),
+                "the removed X3D exporter must report an unsupported format"
             );
         }
 

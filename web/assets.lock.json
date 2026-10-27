@@ -8,12 +8,12 @@
         "sha256": "082fec49a3b030524916fd69ae861b6b0b72ef940129500f4e66d934244ae8ec"
       },
       "blender.wasm": {
-        "size": 109754064,
-        "sha256": "e647af2aee435d2015fd605261ce8fbed370471a1609973e87d59ac9b54affeb"
+        "size": 109761865,
+        "sha256": "39eef2118219724257ee14d038a318d6e714423db56c045a4a370ecbf18c6da0"
       },
       "blender.wasm.gz": {
-        "size": 31385290,
-        "sha256": "0012f8ce040b3f653641a7bbc4257be12e9bdbdbef05f1c5fd3150d3fb3e7885"
+        "size": 31385809,
+        "sha256": "4d10b1155f1fa1264661f487f38789e54587651b34398655208c911a9024a7d5"
       },
       "compression": {
         "tool": "node",
@@ -22,36 +22,36 @@
         "level": 9,
         "mtime": 0,
         "command": "node zlib.gzipSync(level=9,mtime=0)",
-        "raw_sha256": "e647af2aee435d2015fd605261ce8fbed370471a1609973e87d59ac9b54affeb",
-        "gzip_sha256": "0012f8ce040b3f653641a7bbc4257be12e9bdbdbef05f1c5fd3150d3fb3e7885"
+        "raw_sha256": "39eef2118219724257ee14d038a318d6e714423db56c045a4a370ecbf18c6da0",
+        "gzip_sha256": "4d10b1155f1fa1264661f487f38789e54587651b34398655208c911a9024a7d5"
       }
     },
     "guiRuntime": {
       "blender.js": {
-        "sha256": "7be2b7fcfad0739d52b7abe6ca850b6302358d3642cd40e8bc926bc71e3c383b",
-        "size": 313812
+        "size": 313812,
+        "sha256": "2915df0c470c9b6f4876adf7c8550d0c9139bcc7c4a37a2911a50d525a167d6e"
       },
       "blender.wasm": {
-        "sha256": "976c7174bd7489602e14f440e9d429a9dd2d6657702ff569805948571100e1fc",
-        "size": 145626260
+        "size": 145634083,
+        "sha256": "dee8a981409aeb8ff79a8fadbbb0121f41e6ac08153a8ca81a12276126e60a4e"
       },
       "blender.wasm.gz": {
-        "sha256": "3820f4b7d2b937f56bcca5abb1ecf2d1ada248d6495b2623aaac96c1d04276d2",
-        "size": 58615661
+        "size": 58616486,
+        "sha256": "4de11d6c71155e02cdce6d300efa515866e8090e4df9152e5e054a8497b6e9fe"
       },
       "compression": {
         "command": "node zlib.gzipSync(level=9,mtime=0)",
-        "gzip_sha256": "3820f4b7d2b937f56bcca5abb1ecf2d1ada248d6495b2623aaac96c1d04276d2",
+        "gzip_sha256": "4de11d6c71155e02cdce6d300efa515866e8090e4df9152e5e054a8497b6e9fe",
         "level": 9,
         "mtime": 0,
         "node_version": "v24.19.0",
-        "raw_sha256": "976c7174bd7489602e14f440e9d429a9dd2d6657702ff569805948571100e1fc",
+        "raw_sha256": "dee8a981409aeb8ff79a8fadbbb0121f41e6ac08153a8ca81a12276126e60a4e",
         "tool": "node",
         "zlib_version": "1.3.2.1-motley-3246f1b"
       },
       "buildReceipt": {
         "size": 19901,
-        "sha256": "004baa2814543d718113d84ac16ad488ec9d30998ef9232214a27cacd38c1105"
+        "sha256": "e50ae964099d779a3ce05cb8e45825158eb4c94cd26a7b7358511380b4b21da1"
       }
     },
     "demoKit": {
@@ -202,8 +202,8 @@
       "source": "guest:blr_demo.rs",
       "target": "blr_demo.rs",
       "publicHelper": true,
-      "size": 16462,
-      "sha256": "5314d50bf1d6b25e35aa91e46d427d8edcc82feab46e97ccc3b4dfbcf8952157"
+      "size": 16692,
+      "sha256": "3d76ed61a185ad6b6e3921c8b6b5c1580c0e041643a7d0628b9d13f66a49c91e"
     },
     {
       "source": "site:coi-serviceworker.js",
@@ -524,15 +524,15 @@
       "source": "guest:examples.json",
       "target": "examples.json",
       "publicHelper": false,
-      "size": 16123,
-      "sha256": "90fd9bf175d49fb0012dd53f3bc8f54076b8e5a4cc238e2a67e5c97ca70a5530"
+      "size": 16899,
+      "sha256": "122dcd74d97e2a67592997d5b6aaef6375921d24331deac9bcadd780acc6b136"
     },
     {
       "source": "guest:libblr.rlib",
       "target": "libblr.rlib",
       "publicAuthoringLibrary": true,
-      "size": 549088,
-      "sha256": "ccea498ca8af01a1424826bff8f1dd2ad181d873cb318e9b6c851e44010c6f4e"
+      "size": 550374,
+      "sha256": "14bd52a756d2e6b1f592e92a049c92dbd48418fe6e0cf93eddc3cd4dfab5fedb"
     },
     {
       "source": "site:gui-capability-worker.js",

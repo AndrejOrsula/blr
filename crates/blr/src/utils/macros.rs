@@ -116,6 +116,7 @@ macro_rules! operator_config {
     (@arguments $name:ident { $($field:ident),* }) => {
         impl $name {
             /// Records every field as wire-neutral Blender operator arguments.
+            #[must_use]
             pub(crate) fn build_arguments(&self) -> $crate::domain::OperatorArguments {
                 #[allow(unused_mut)] // Empty operator configs still share this expansion.
                 let mut arguments = $crate::domain::OperatorArguments::new();
@@ -277,14 +278,14 @@ macro_rules! string_enum {
                 for (variant, repr) in [$( ($name::$variant, $repr), )+] {
                     assert_eq!(variant.to_string(), repr);
                     assert_eq!(
-                        <$name as ::core::convert::TryFrom<&str>>::try_from(repr).unwrap(),
+                        <$name as ::core::convert::TryFrom<&str>>::try_from(repr).expect("serialized enum variant should parse"),
                         variant
                     );
-                    assert_eq!(repr.parse::<$name>().unwrap(), variant);
+                    assert_eq!(repr.parse::<$name>().expect("serialized enum variant should parse"), variant);
                 }
                 let try_from_error =
-                    <$name as ::core::convert::TryFrom<&str>>::try_from("nonsense").unwrap_err();
-                let from_str_error = "nonsense".parse::<$name>().unwrap_err();
+                    <$name as ::core::convert::TryFrom<&str>>::try_from("nonsense").expect_err("unknown enum variant should be rejected");
+                let from_str_error = "nonsense".parse::<$name>().expect_err("unknown enum variant should be rejected");
                 assert_eq!(from_str_error.to_string(), try_from_error.to_string());
                 assert!(matches!(
                     from_str_error,
@@ -294,23 +295,23 @@ macro_rules! string_enum {
                 ::pyo3::Python::initialize();
                 ::pyo3::Python::attach(|py| {
                     for (variant, repr) in [$( ($name::$variant, $repr), )+] {
-                        let owned = ::pyo3::IntoPyObject::into_pyobject(variant, py).unwrap();
+                        let owned = ::pyo3::IntoPyObject::into_pyobject(variant, py).expect("enum should convert to a Python string");
                         assert!(owned.is_instance_of::<::pyo3::types::PyString>());
-                        assert_eq!(owned.to_str().unwrap(), repr);
-                        assert_eq!(owned.extract::<$name>().unwrap(), variant);
+                        assert_eq!(owned.to_str().expect("enum string should be valid UTF-8"), repr);
+                        assert_eq!(owned.extract::<$name>().expect("enum string should extract"), variant);
 
-                        let borrowed = ::pyo3::IntoPyObject::into_pyobject(&variant, py).unwrap();
+                        let borrowed = ::pyo3::IntoPyObject::into_pyobject(&variant, py).expect("enum reference should convert to a Python string");
                         assert!(borrowed.is_instance_of::<::pyo3::types::PyString>());
-                        assert_eq!(borrowed.to_str().unwrap(), repr);
-                        assert_eq!(borrowed.extract::<$name>().unwrap(), variant);
+                        assert_eq!(borrowed.to_str().expect("enum string should be valid UTF-8"), repr);
+                        assert_eq!(borrowed.extract::<$name>().expect("enum string should extract"), variant);
                     }
 
-                    let non_string = 7u8.into_pyobject(py).unwrap();
-                    let type_error = non_string.extract::<$name>().unwrap_err();
+                    let non_string = 7u8.into_pyobject(py).expect("integer should convert to a Python integer");
+                    let type_error = non_string.extract::<$name>().expect_err("non-string Python value should be rejected");
                     assert!(type_error.is_instance_of::<::pyo3::exceptions::PyTypeError>(py));
 
                     let unknown = ::pyo3::types::PyString::new(py, "nonsense");
-                    let value_error = unknown.extract::<$name>().unwrap_err();
+                    let value_error = unknown.extract::<$name>().expect_err("unknown enum string should be rejected");
                     assert!(value_error.is_instance_of::<::pyo3::exceptions::PyValueError>(py));
                 });
             }
@@ -368,14 +369,29 @@ mod into_builder_tests {
             flag: true,
             count: -3,
         };
-        assert_eq!(value.clone().configure().build().unwrap(), value);
         assert_eq!(
-            Demo::builder().count(5).build().unwrap(),
+            value
+                .clone()
+                .configure()
+                .build()
+                .expect("configured Demo should build"),
+            value
+        );
+        assert_eq!(
+            Demo::builder()
+                .count(5)
+                .build()
+                .expect("Demo builder should build"),
             Demo {
                 flag: false,
                 count: 5
             }
         );
-        assert_eq!(DemoBuilder::from(value.clone()).build().unwrap(), value);
+        assert_eq!(
+            DemoBuilder::from(value.clone())
+                .build()
+                .expect("converted Demo builder should build"),
+            value
+        );
     }
 }

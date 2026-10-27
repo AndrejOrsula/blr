@@ -3,27 +3,31 @@
 //! These helpers drive `scene.render` (a [`RenderSettings`](blr_sys::bpy::types::RenderSettings))
 //! and the `bpy.ops.render.render` operator so callers can configure output and produce image
 //! files in a few typed calls, e.g. for capturing renders as observations.
+use crate::bpy;
+use crate::error::BlError;
 use crate::observation::{RenderObservation, RenderObservationOptions};
+use crate::result::Result;
+use crate::runtime::SessionAccess;
 use crate::types::TempOverride;
-use crate::types::nodes::{CompositorNodeTree, bl_idname};
-use crate::types::objects::ObjectExt;
-use crate::utils::pyx::{finish_with_cleanup, rna_pointer};
+use crate::types::nodes::CompositorNodeTree;
+use crate::types::nodes::bl_idname;
+use crate::utils::python_helpers;
 use crate::utils::transaction;
-use crate::{bpy, error::BlError, result::Result, runtime::SessionAccess};
-use blr_sys::{
-    PyObjectBase, PyTypeMarker,
-    bpy::types::{
-        ImageFormatSettingsMethods, NodeTree, Object, Object_type, RenderSettingsMethods,
-        RigidBodyWorld, Scene, SceneMethods, World, WorldMethods,
-    },
+use blr_sys::PyObjectBase;
+use blr_sys::PyTypeMarker;
+use blr_sys::bpy::types::{
+    NodeTree, Object, Object_type, RenderSettingsMethods, RigidBodyWorld, Scene, SceneMethods,
+    World,
 };
-use pyo3::{intern, prelude::*, types::PyDict};
+use pyo3::intern;
+use pyo3::types::{PyAny, PyAnyMethods, PyDict, PyDictMethods};
+use pyo3::{Bound, Python};
 use std::path::Path;
 
 fn collection_pointers(collection: &Bound<'_, PyAny>) -> Result<Vec<usize>> {
     collection
         .try_iter()?
-        .map(|value| rna_pointer(&value?))
+        .map(|value| python_helpers::rna_pointer(&value?))
         .collect()
 }
 
@@ -60,7 +64,7 @@ fn remove_datablock(
     collection: &Bound<'_, PyAny>,
     value: &Bound<'_, PyAny>,
 ) -> Result<()> {
-    let pointer = rna_pointer(value)?;
+    let pointer = python_helpers::rna_pointer(value)?;
     let before = collection_pointers(collection)?;
     if !before.contains(&pointer) {
         return Err(BlError::ValueError(format!(
@@ -78,11 +82,12 @@ fn remove_datablock(
 /// created by the operation.  `world_remove` is an operator, so the scene override established by
 /// the caller remains active while this inverse runs.
 fn remove_rigidbody_world(py: Python<'_>, scene: &Scene, expected_pointer: usize) -> Result<()> {
+    crate::runtime::ensure_live_if_initialized()?;
     let current = scene.bind(py).getattr(intern!(py, "rigidbody_world"))?;
     if current.is_none() {
         return Ok(());
     }
-    let current_pointer = rna_pointer(current.as_any())?;
+    let current_pointer = python_helpers::rna_pointer(current.as_any())?;
     if current_pointer != expected_pointer {
         return Err(BlError::ValueError(
             "refusing to remove a different rigid-body world during rollback".to_owned(),
@@ -91,6 +96,13 @@ fn remove_rigidbody_world(py: Python<'_>, scene: &Scene, expected_pointer: usize
     let operator = crate::types::objects::mesh_geometry::fenced(|| {
         bpy::ops_call(py, "rigidbody", "world_remove", &PyDict::new(py)).map(|_| ())
     });
+    if let Err(liveness) = crate::runtime::ensure_live_if_initialized() {
+        let source = match operator {
+            Ok(()) => liveness,
+            Err(primary) => with_secondary(primary, liveness),
+        };
+        return Err(partial("remove rigid-body world", 0, source));
+    }
     let after = rigidbody_world_pointer(scene, py);
     match (operator, after) {
         (Err(source), Err(probe)) => Err(BlError::PartialMutation {
@@ -156,7 +168,7 @@ fn rigidbody_world_pointer(scene: &Scene, py: Python<'_>) -> Result<Option<usize
     if value.is_none() {
         Ok(None)
     } else {
-        Ok(Some(rna_pointer(value.as_any())?))
+        Ok(Some(python_helpers::rna_pointer(value.as_any())?))
     }
 }
 
@@ -175,6 +187,15 @@ fn with_secondary(primary: BlError, secondary: BlError) -> BlError {
     }
 }
 
+fn dispatch_and_invalidate<T, E>(
+    dispatch: impl FnOnce() -> std::result::Result<T, E>,
+) -> transaction::DispatchOutcome<T>
+where
+    BlError: From<E>,
+{
+    crate::types::objects::mesh_geometry::fenced_outcome(dispatch)
+}
+
 /// Completes an operation which mutated Blender while a temporary context override was active.
 ///
 /// A failed `TempOverride::close` after a successful mutation is itself a partial outcome: the
@@ -191,7 +212,7 @@ fn finish_mutation_with_cleanup<T>(
             Ok(()) => Ok(value),
             Err(cleanup) => Err(partial(operation, completed_steps, cleanup)),
         },
-        Err(primary) => finish_with_cleanup(Err(primary), cleanup),
+        Err(primary) => python_helpers::finish_with_cleanup(Err(primary), cleanup),
     }
 }
 
@@ -201,13 +222,23 @@ fn finish_mutation_with_cleanup<T>(
 /// registers its inverse before dispatch, and its apply/rollback closures both read the exact
 /// property back so a silent setter cannot be reported as success.
 struct ScenePropertyWrite<'a> {
-    apply: Box<dyn FnOnce() -> Result<()> + 'a>,
+    apply: Box<dyn FnOnce() -> transaction::DispatchOutcome<()> + 'a>,
     rollback: Box<dyn FnOnce() -> Result<()> + 'a>,
 }
 
 impl<'a> ScenePropertyWrite<'a> {
     fn new(
         apply: impl FnOnce() -> Result<()> + 'a,
+        rollback: impl FnOnce() -> Result<()> + 'a,
+    ) -> Self {
+        Self {
+            apply: Box::new(|| transaction::DispatchOutcome::Attempted(apply())),
+            rollback: Box::new(rollback),
+        }
+    }
+
+    fn new_dispatch(
+        apply: impl FnOnce() -> transaction::DispatchOutcome<()> + 'a,
         rollback: impl FnOnce() -> Result<()> + 'a,
     ) -> Self {
         Self {
@@ -227,12 +258,8 @@ fn execute_scene_property_writes<'a>(
 fn execute_scene_property_write<T>(
     setter: impl FnOnce() -> Result<()>,
     readback: impl FnOnce() -> Result<T>,
-) -> Result<T> {
-    execute_scene_property_write_with_fence(
-        setter,
-        readback,
-        crate::types::objects::mesh_geometry::fenced,
-    )
+) -> transaction::DispatchOutcome<T> {
+    execute_scene_property_write_with_fence(setter, readback, dispatch_and_invalidate)
 }
 
 /// Runs `setter` through `fence`, which must invalidate evaluated-mesh reservations around it,
@@ -240,13 +267,12 @@ fn execute_scene_property_write<T>(
 fn execute_scene_property_write_with_fence<T, Setter>(
     setter: Setter,
     readback: impl FnOnce() -> Result<T>,
-    fence: impl FnOnce(Setter) -> Result<()>,
-) -> Result<T>
+    fence: impl FnOnce(Setter) -> transaction::DispatchOutcome<()>,
+) -> transaction::DispatchOutcome<T>
 where
     Setter: FnOnce() -> Result<()>,
 {
-    fence(setter)?;
-    readback()
+    fence(setter).map_attempted(|result| result.and_then(|()| readback()))
 }
 
 fn execute_scene_property_writes_with_final_readback<'a>(
@@ -261,8 +287,7 @@ fn execute_scene_property_writes_with_final_readback<'a>(
         // field in isolation.
         runner.register_rollback(rollback_final_readback);
         for write in writes {
-            runner.register_rollback(write.rollback);
-            runner.non_restorable_step(write.apply)?;
+            runner.non_restorable_dispatch_with_rollback(write.apply, write.rollback)?;
         }
         runner.non_restorable_step(final_readback)?;
         Ok(())
@@ -355,7 +380,7 @@ fn scene_camera_pointer<S: SceneMethods>(scene: &S, py: Python<'_>) -> Result<Op
     scene
         .camera(py)?
         .as_ref()
-        .map(|camera| rna_pointer(camera.bind(py).as_any()))
+        .map(|camera| python_helpers::rna_pointer(camera.bind(py).as_any()))
         .transpose()
 }
 
@@ -364,7 +389,7 @@ fn scene_world_pointer(scene: &Scene, py: Python<'_>) -> Result<Option<usize>> {
     if value.is_none() {
         Ok(None)
     } else {
-        Ok(Some(rna_pointer(value.as_any())?))
+        Ok(Some(python_helpers::rna_pointer(value.as_any())?))
     }
 }
 
@@ -380,7 +405,7 @@ fn scene_compositor_pointer(scene: &Scene, py: Python<'_>) -> Result<Option<usiz
     if value.is_none() {
         Ok(None)
     } else {
-        Ok(Some(rna_pointer(value.as_any())?))
+        Ok(Some(python_helpers::rna_pointer(value.as_any())?))
     }
 }
 
@@ -464,6 +489,8 @@ pub trait SceneExt: Sized {
     where
         Self: SceneMethods,
     {
+        use crate::types::objects::ObjectExt;
+
         if let Some(camera) = camera
             && camera.object_type(access)? != Object_type::Camera
         {
@@ -476,16 +503,16 @@ pub trait SceneExt: Sized {
         let previous = self.camera(py)?;
         let previous_pointer = previous
             .as_ref()
-            .map(|value| rna_pointer(value.bind(py).as_any()))
+            .map(|value| python_helpers::rna_pointer(value.bind(py).as_any()))
             .transpose()?;
         let expected_pointer = camera
-            .map(|value| rna_pointer(value.bind(py).as_any()))
+            .map(|value| python_helpers::rna_pointer(value.bind(py).as_any()))
             .transpose()?;
         let apply_scene = self;
         let rollback_scene = self;
         execute_scene_property_writes(
             "set scene active camera",
-            [ScenePropertyWrite::new(
+            [ScenePropertyWrite::new_dispatch(
                 move || {
                     execute_scene_property_write(
                         || Ok(apply_scene.set_camera(py, camera.map(|value| value.clone_ref(py)))?),
@@ -513,6 +540,7 @@ pub trait SceneExt: Sized {
                             )
                         },
                     )
+                    .into_result()
                 },
             )],
         )
@@ -877,6 +905,8 @@ impl SceneExt for Scene {
         access: SessionAccess<'_, '_>,
         format: ImageFormatSettings_file_format,
     ) -> Result<()> {
+        use blr_sys::bpy::types::ImageFormatSettingsMethods;
+
         let py = access.checked_python()?;
         self.render(py)?
             .image_settings(py)?
@@ -899,14 +929,12 @@ impl SceneExt for Scene {
         // Bypass the generated `frame_set`: Blender 5.2 made `subframe` keyword-only, so the
         // generated 2-positional-arg call raises `TypeError`. Omitting it entirely lets Python
         // default it to `0.0` (the value this used to pass explicitly), so behavior is unchanged.
-        let result = crate::types::objects::mesh_geometry::fenced(|| {
+        let result = dispatch_and_invalidate(|| {
             self.bind(py)
                 .call_method1(intern!(py, "frame_set"), (i64::from(frame),))
-        });
-        finish_with_cleanup(
-            result.map(|_| ()).map_err(BlError::from),
-            access.ensure_live(),
-        )
+        })
+        .into_result();
+        python_helpers::finish_with_cleanup(result.map(|_| ()), access.ensure_live())
     }
 
     fn set_frame_range(&self, access: SessionAccess<'_, '_>, start: i32, end: i32) -> Result<()> {
@@ -990,6 +1018,8 @@ impl SceneExt for Scene {
     }
 
     fn ensure_world(&self, access: SessionAccess<'_, '_>) -> Result<World> {
+        use blr_sys::bpy::types::WorldMethods;
+
         let py = access.checked_python()?;
         if let Some(existing) = self.try_world(access)? {
             return Ok(existing);
@@ -1029,9 +1059,9 @@ impl SceneExt for Scene {
                 let actual_pointer = if assigned.is_none() {
                     None
                 } else {
-                    Some(rna_pointer(assigned.as_any())?)
+                    Some(python_helpers::rna_pointer(assigned.as_any())?)
                 };
-                let expected_pointer = rna_pointer(world.bind(py).as_any())?;
+                let expected_pointer = python_helpers::rna_pointer(world.bind(py).as_any())?;
                 validate_pointer_postcondition(
                     "scene world assignment",
                     expected_pointer,
@@ -1052,9 +1082,9 @@ impl SceneExt for Scene {
         let previous = self.compositing_node_group(py)?;
         let previous_pointer = previous
             .as_ref()
-            .map(|value| rna_pointer(value.bind(py).as_any()))
+            .map(|value| python_helpers::rna_pointer(value.bind(py).as_any()))
             .transpose()?;
-        let expected_pointer = rna_pointer(tree.bind(py).as_any())?;
+        let expected_pointer = python_helpers::rna_pointer(tree.bind(py).as_any())?;
         execute_scene_property_writes(
             "set scene compositor",
             [ScenePropertyWrite::new(
@@ -1138,9 +1168,9 @@ impl SceneExt for Scene {
                 let actual_pointer = if assigned.is_none() {
                     None
                 } else {
-                    Some(rna_pointer(assigned.as_any())?)
+                    Some(python_helpers::rna_pointer(assigned.as_any())?)
                 };
-                let expected_pointer = rna_pointer(tree.bind(py).as_any())?;
+                let expected_pointer = python_helpers::rna_pointer(tree.bind(py).as_any())?;
                 validate_pointer_postcondition(
                     "scene compositor assignment",
                     expected_pointer,
@@ -1161,13 +1191,24 @@ impl SceneExt for Scene {
             let primary: Result<RigidBodyWorld> = transaction::run(
                 "ensure rigid-body world",
                 |runner| {
-                    let operator = crate::types::objects::mesh_geometry::fenced(|| {
+                    let operator = crate::types::objects::mesh_geometry::fenced_outcome(|| {
                         bpy::ops_call(py, "rigidbody", "world_add", &PyDict::new(py)).map(|_| ())
                     });
+                    let operator = match operator {
+                        transaction::DispatchOutcome::Blocked(error) => return Err(error),
+                        transaction::DispatchOutcome::Attempted(result) => result,
+                    };
+                    if let Err(liveness) = crate::runtime::ensure_live_if_initialized() {
+                        let source = match operator {
+                            Ok(()) => liveness,
+                            Err(primary) => with_secondary(primary, liveness),
+                        };
+                        return Err(partial("ensure rigid-body world", 0, source));
+                    }
                     let current = scene.getattr(intern!(py, "rigidbody_world"));
                     let after = match &current {
                         Ok(current) if current.is_none() => Ok(None),
-                        Ok(current) => rna_pointer(current.as_any()).map(Some),
+                        Ok(current) => python_helpers::rna_pointer(current.as_any()).map(Some),
                         Err(error) => Err(BlError::PyError(error.clone_ref(py))),
                     };
                     let created_pointer =
@@ -1208,7 +1249,8 @@ impl SceneExt for Scene {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::{cell::RefCell, rc::Rc};
+    use std::cell::RefCell;
+    use std::rc::Rc;
 
     #[expect(
         clippy::struct_excessive_bools,
@@ -1407,13 +1449,13 @@ mod tests {
     fn fake_camera_fence(
         state: &Rc<RefCell<FakeSceneCamera>>,
         setter: impl FnOnce() -> Result<()>,
-    ) -> Result<()> {
+    ) -> transaction::DispatchOutcome<()> {
         state.borrow_mut().reservation_live = false;
         let result = setter();
         let mut state = state.borrow_mut();
         state.invalidations += 1;
         state.reservation_live = false;
-        result
+        transaction::DispatchOutcome::Attempted(result)
     }
 
     fn fake_camera_readback(
@@ -1441,7 +1483,7 @@ mod tests {
     ) -> ScenePropertyWrite<'static> {
         let apply_state = Rc::clone(state);
         let restore_state = Rc::clone(state);
-        ScenePropertyWrite::new(
+        ScenePropertyWrite::new_dispatch(
             move || {
                 let setter_state = Rc::clone(&apply_state);
                 let invalidate_state = Rc::clone(&apply_state);
@@ -1481,6 +1523,7 @@ mod tests {
                     move || fake_camera_readback(&readback_state, previous),
                     move |setter| fake_camera_fence(&invalidate_state, setter),
                 )
+                .into_result()
             },
         )
     }

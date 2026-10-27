@@ -10,23 +10,26 @@
 use blr_sys::PyObjectBase;
 use blr_sys::PyTypeMarker;
 use blr_sys::bpy::types::{
-    NodeSocketMethods, NodeTreeInterface, NodeTreeInterfaceMethods, NodeTreeInterfaceSocket,
-    NodeTreeInterfaceSocketMethods,
+    NodeSocketMethods, NodeTreeInterface, NodeTreeInterfaceSocket, NodeTreeInterfaceSocketMethods,
 };
-use std::{cell::Cell, rc::Rc};
+use std::cell::Cell;
 
 // Re-exported (publicly) so callers can name the interface-socket config enums without reaching
 // into `blr_sys`, matching the crate's other config-enum re-exports (`Modifier_type`, etc.).
 pub use blr_sys::bpy::types::{
     NodeTreeInterfaceSocket_attribute_domain, NodeTreeInterfaceSocket_default_input,
 };
-use pyo3::types::PyDict;
-use pyo3::{intern, prelude::*};
+use pyo3::intern;
+use pyo3::prelude::{Bound, PyAny, Python};
+use pyo3::types::{PyAnyMethods, PyDict, PyDictMethods};
 
-use crate::types::nodes::bl_idname;
-use crate::utils::pyx::{finish_with_cleanup, rna_pointer};
+use crate::error::BlError;
+use crate::result::Result;
+use crate::runtime::SessionAccess;
+use crate::types::nodes;
+use crate::utils::python_helpers;
+use crate::utils::python_helpers::finish_with_cleanup;
 use crate::utils::transaction::{self, RollbackRunner};
-use crate::{error::BlError, result::Result, runtime::SessionAccess};
 
 /// Calls bpy's `interface.new_socket` via kwargs — the generated binding requires the optional
 /// `parent` panel positionally and cannot express "no parent".
@@ -40,12 +43,11 @@ fn new_socket<'py>(
     let kwargs = PyDict::new(py);
     kwargs.set_item(intern!(py, "in_out"), in_out)?;
     kwargs.set_item(intern!(py, "socket_type"), socket_type)?;
-    let result = crate::types::objects::mesh_geometry::fenced(|| {
+    crate::types::objects::mesh_geometry::fenced(|| {
         interface
             .bind(py)
             .call_method(intern!(py, "new_socket"), (name,), Some(&kwargs))
-    });
-    Ok(result?)
+    })
 }
 
 fn validate_socket_postcondition(
@@ -105,7 +107,7 @@ fn interface_socket_pointers(interface: &Bound<'_, PyAny>) -> Result<Vec<usize>>
         let item_type: blr_sys::bpy::types::NodeTreeInterfaceItem_item_type =
             item.getattr(intern!(py, "item_type"))?.extract()?;
         if item_type == blr_sys::bpy::types::NodeTreeInterfaceItem_item_type::Socket {
-            pointers.push(rna_pointer(item.as_any())?);
+            pointers.push(python_helpers::rna_pointer(item.as_any())?);
         }
     }
     Ok(pointers)
@@ -153,7 +155,7 @@ fn find_socket_by_pointer<'py>(
         let item_type: blr_sys::bpy::types::NodeTreeInterfaceItem_item_type =
             item.getattr(intern!(py, "item_type"))?.extract()?;
         if item_type == blr_sys::bpy::types::NodeTreeInterfaceItem_item_type::Socket
-            && rna_pointer(item.as_any())? == expected_pointer
+            && python_helpers::rna_pointer(item.as_any())? == expected_pointer
         {
             return Ok(Some(item));
         }
@@ -249,18 +251,16 @@ fn register_socket_rollback<'a>(
     interface: &NodeTreeInterface,
     py: Python<'a>,
     expected_before: Vec<usize>,
-) -> Rc<Cell<Option<usize>>> {
-    let returned_pointer = Rc::new(Cell::new(None));
-    let rollback_pointer = Rc::clone(&returned_pointer);
+    returned_pointer_witness: &'a Cell<Option<usize>>,
+) {
     let rollback_interface = interface.__pyo3_obj().clone_ref(py);
     runner.register_rollback(move || {
         remove_sockets_added_since(
             rollback_interface.bind(py),
             &expected_before,
-            rollback_pointer.get(),
+            returned_pointer_witness.get(),
         )
     });
-    returned_pointer
 }
 
 #[derive(Clone, Copy)]
@@ -277,11 +277,18 @@ fn create_socket<'a>(
     py: Python<'a>,
     spec: SocketSpec<'_>,
     before: &[usize],
+    returned_pointer_witness: &'a Cell<Option<usize>>,
 ) -> Result<Bound<'a, PyAny>> {
     // Arm exact-identity cleanup before dispatch: new_socket may mutate the interface and then
     // fail, or any of the handle/membership readbacks below may fail before an added pointer is
     // known. Rollback discovers the delta from the pre-mutation snapshot and removes only it.
-    let returned_pointer_witness = register_socket_rollback(runner, interface, py, before.to_vec());
+    register_socket_rollback(
+        runner,
+        interface,
+        py,
+        before.to_vec(),
+        returned_pointer_witness,
+    );
     let socket = runner.irreversible_step(|| {
         let primary = new_socket(interface, py, spec.name, spec.in_out, spec.socket_type);
         finish_with_cleanup(primary, integrity())
@@ -292,7 +299,8 @@ fn create_socket<'a>(
         ));
     }
 
-    let returned_pointer = runner.non_restorable_step(|| rna_pointer(socket.as_any()))?;
+    let returned_pointer =
+        runner.non_restorable_step(|| python_helpers::rna_pointer(socket.as_any()))?;
     returned_pointer_witness.set(Some(returned_pointer));
     let after = runner.non_restorable_step(|| interface_socket_pointers(interface.bind(py)))?;
     runner.non_restorable_step(|| validate_socket_creation(before, &after, returned_pointer))?;
@@ -306,8 +314,9 @@ fn add_socket<S: NodeSocketMethods + PyTypeMarker>(
     in_out: &str,
 ) -> Result<NodeTreeInterfaceSocket> {
     let py = access.checked_python()?;
-    let socket_type = bl_idname::<S>();
+    let socket_type = nodes::bl_idname::<S>();
     let before = interface_socket_pointers(interface.bind(py))?;
+    let returned_pointer_witness = Cell::new(None);
     transaction::run("add node interface socket", |runner| {
         let socket = create_socket(
             runner,
@@ -320,6 +329,7 @@ fn add_socket<S: NodeSocketMethods + PyTypeMarker>(
                 socket_type,
             },
             &before,
+            &returned_pointer_witness,
         )?;
         runner.non_restorable_step(|| verify_socket_postcondition(&socket, in_out, socket_type))?;
         runner.non_restorable_step(|| {
@@ -408,6 +418,8 @@ impl NodeTreeInterfaceExt for NodeTreeInterface {
         &self,
         access: SessionAccess<'_, '_>,
     ) -> Result<(NodeTreeInterfaceSocket, NodeTreeInterfaceSocket)> {
+        use blr_sys::bpy::types::NodeTreeInterfaceMethods;
+
         let py = access.checked_python()?;
         if !self.items_tree(py)?.iter(py)?.is_empty() {
             return Err(BlError::ValueError(
@@ -417,6 +429,8 @@ impl NodeTreeInterfaceExt for NodeTreeInterface {
             ));
         }
         let before = interface_socket_pointers(self.bind(py))?;
+        let input_pointer_witness = Cell::new(None);
+        let output_pointer_witness = Cell::new(None);
         transaction::run("add geometry node interface I/O", |runner| {
             let input = create_socket(
                 runner,
@@ -429,6 +443,7 @@ impl NodeTreeInterfaceExt for NodeTreeInterface {
                     socket_type: "NodeSocketGeometry",
                 },
                 &before,
+                &input_pointer_witness,
             )?;
             runner.non_restorable_step(|| {
                 verify_socket_postcondition(&input, "INPUT", "NodeSocketGeometry")
@@ -452,6 +467,7 @@ impl NodeTreeInterfaceExt for NodeTreeInterface {
                     socket_type: "NodeSocketGeometry",
                 },
                 &before_output,
+                &output_pointer_witness,
             )?;
             runner.non_restorable_step(|| {
                 verify_socket_postcondition(&output, "OUTPUT", "NodeSocketGeometry")
@@ -518,7 +534,7 @@ fn set_attribute_domain_checked(
 ) -> Result<()> {
     let result =
         crate::types::objects::mesh_geometry::fenced(|| socket.set_attribute_domain(py, &expected));
-    finish_with_cleanup(result.map_err(Into::into), access.ensure_live())?;
+    finish_with_cleanup(result, access.ensure_live())?;
     let actual = socket.attribute_domain(py)?;
     validate_attribute_domain_readback(expected, actual)
 }
@@ -532,7 +548,7 @@ fn set_default_attribute_name_checked(
     let result = crate::types::objects::mesh_geometry::fenced(|| {
         socket.set_default_attribute_name(py, expected)
     });
-    finish_with_cleanup(result.map_err(Into::into), access.ensure_live())?;
+    finish_with_cleanup(result, access.ensure_live())?;
     let actual = socket.default_attribute_name(py)?;
     validate_default_attribute_name_readback(expected, &actual)
 }
@@ -588,6 +604,7 @@ impl NodeTreeInterfaceSocketExt for NodeTreeInterfaceSocket {
 #[cfg(test)]
 mod tests {
     use std::cell::RefCell;
+    use std::rc::Rc;
 
     use super::*;
 
@@ -655,7 +672,7 @@ mod tests {
                 )
             });
 
-            assert!(result.is_err());
+            assert!(result.is_err(), "attribute plan step {fail_at} must fail");
             assert_eq!(*state.borrow(), before, "failure {fail_at} leaked state");
         }
     }
@@ -724,8 +741,14 @@ mod tests {
 
         match result {
             Err(BlError::PrimaryAndCleanup { primary, cleanup }) => {
-                assert!(matches!(*primary, BlError::PartialMutation { .. }));
-                assert!(matches!(*cleanup, BlError::ValueError(_)));
+                assert!(
+                    matches!(primary.as_ref(), BlError::PartialMutation { .. }),
+                    "expected partial-mutation primary error, got {primary:?}"
+                );
+                assert!(
+                    matches!(cleanup.as_ref(), BlError::ValueError(_)),
+                    "expected value-error cleanup, got {cleanup:?}"
+                );
             }
             other => panic!("expected partial mutation with cleanup diagnostics, got {other:?}"),
         }
@@ -888,13 +911,14 @@ fake_interface = FakeInterface(fail_on_call, fail_remove)
                     .expect("set fake remove behavior");
                 py.run(source.as_c_str(), Some(&globals), None)
                     .expect("create fake interface");
-                let fake = globals
-                    .get_item("fake_interface")
+                let fake = PyDictMethods::get_item(&globals, "fake_interface")
                     .expect("read fake interface")
                     .expect("fake interface exists");
                 let interface = NodeTreeInterface::__from_obj(fake.unbind());
                 let before = interface_socket_pointers(interface.bind(py).as_any())
                     .expect("read initial fake membership");
+                let first_pointer_witness = Cell::new(None);
+                let second_pointer_witness = Cell::new(None);
                 let result = transaction::run("fake interface socket creation", |runner| {
                     let first = create_socket(
                         runner,
@@ -907,11 +931,15 @@ fake_interface = FakeInterface(fail_on_call, fail_remove)
                             socket_type: "NodeSocketFloat",
                         },
                         &before,
+                        &first_pointer_witness,
                     )?;
                     if fail_second_socket {
-                        let first_pointer = rna_pointer(first.as_any())?;
+                        let first_pointer = python_helpers::rna_pointer(first.as_any())?;
                         let before_second = interface_socket_pointers(interface.bind(py).as_any())?;
-                        assert!(before_second.contains(&first_pointer));
+                        assert!(
+                            before_second.contains(&first_pointer),
+                            "first socket pointer {first_pointer} must remain before second creation"
+                        );
                         create_socket(
                             runner,
                             || Ok(()),
@@ -923,6 +951,7 @@ fake_interface = FakeInterface(fail_on_call, fail_remove)
                                 socket_type: "NodeSocketFloat",
                             },
                             &before_second,
+                            &second_pointer_witness,
                         )?;
                     }
                     Ok(())
@@ -1028,8 +1057,7 @@ fake_interface = FakeInterface(fail_on_call, behavior, fail_remove)
             .expect("set fake remove behavior");
         py.run(source.as_c_str(), Some(&globals), None)
             .expect("create fake interface");
-        let fake = globals
-            .get_item("fake_interface")
+        let fake = PyDictMethods::get_item(&globals, "fake_interface")
             .expect("read fake interface")
             .expect("fake interface exists");
         NodeTreeInterface::__from_obj(fake.unbind())
@@ -1047,6 +1075,7 @@ fake_interface = FakeInterface(fail_on_call, behavior, fail_remove)
                 let interface = production_fake_interface(py, 1, behavior, false);
                 let before = interface_socket_pointers(interface.bind(py).as_any())
                     .expect("read initial fake membership");
+                let pointer_witness = Cell::new(None);
                 let result = transaction::run("fake uncertain socket creation", |runner| {
                     create_socket(
                         runner,
@@ -1059,6 +1088,7 @@ fake_interface = FakeInterface(fail_on_call, behavior, fail_remove)
                             socket_type: "NodeSocketFloat",
                         },
                         &before,
+                        &pointer_witness,
                     )?;
                     Ok(())
                 });
@@ -1089,6 +1119,7 @@ fake_interface = FakeInterface(fail_on_call, behavior, fail_remove)
                 let interface = production_fake_interface(py, 1, behavior, false);
                 let before = interface_socket_pointers(interface.bind(py).as_any())
                     .expect("read initial fake membership");
+                let pointer_witness = Cell::new(None);
                 let result = transaction::run("fake ambiguous socket creation", |runner| {
                     create_socket(
                         runner,
@@ -1101,6 +1132,7 @@ fake_interface = FakeInterface(fail_on_call, behavior, fail_remove)
                             socket_type: "NodeSocketFloat",
                         },
                         &before,
+                        &pointer_witness,
                     )?;
                     Ok(())
                 });
@@ -1125,6 +1157,8 @@ fake_interface = FakeInterface(fail_on_call, behavior, fail_remove)
             let interface = production_fake_interface(py, 2, "pointer_error", true);
             let before = interface_socket_pointers(interface.bind(py).as_any())
                 .expect("read initial fake membership");
+            let input_pointer_witness = Cell::new(None);
+            let output_pointer_witness = Cell::new(None);
             let result = transaction::run("fake geometry socket creation", |runner| {
                 let input = create_socket(
                     runner,
@@ -1137,10 +1171,14 @@ fake_interface = FakeInterface(fail_on_call, behavior, fail_remove)
                         socket_type: "NodeSocketFloat",
                     },
                     &before,
+                    &input_pointer_witness,
                 )?;
-                let input_pointer = rna_pointer(input.as_any())?;
+                let input_pointer = python_helpers::rna_pointer(input.as_any())?;
                 let before_output = interface_socket_pointers(interface.bind(py).as_any())?;
-                assert!(before_output.contains(&input_pointer));
+                assert!(
+                    before_output.contains(&input_pointer),
+                    "input socket pointer {input_pointer} must remain before output creation"
+                );
                 create_socket(
                     runner,
                     || Ok(()),
@@ -1152,6 +1190,7 @@ fake_interface = FakeInterface(fail_on_call, behavior, fail_remove)
                         socket_type: "NodeSocketFloat",
                     },
                     &before_output,
+                    &output_pointer_witness,
                 )?;
                 Ok(())
             });

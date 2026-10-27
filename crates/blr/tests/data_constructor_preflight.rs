@@ -2,12 +2,23 @@
 
 #[cfg(test)]
 mod tests {
-    use blr::Collection;
-    use blr::prelude::*;
-    use pyo3::{intern, prelude::*};
+    use blr::BlError;
+    use blr::CollectionExt;
+    use blr::bpy;
+    use blr::prelude::PyObjectBase;
+    use blr::project::BlendProject;
+    use blr::raw::pyo3::Python;
+    use blr::raw::pyo3::intern;
+    use blr::result::BlResult;
+    use blr::runtime::BlenderSession;
+    use blr::types::Collection;
+    use blr::types::Object;
+    use pyo3::types::PyAnyMethods;
     use std::collections::HashSet;
 
     fn context_state(py: Python<'_>) -> BlResult<(Option<i64>, HashSet<i64>, Option<String>)> {
+        use blr::bpy::IDMethods;
+
         let active_object = bpy::context_manifest::active_object(py)?;
         let active = active_object
             .as_ref()
@@ -33,13 +44,19 @@ mod tests {
     #[test]
     #[ignore = "requires a live bpy interpreter; run in the bpy container"]
     fn invalid_data_constructor_transforms_leave_blender_state_untouched() -> BlResult<()> {
+        use blr::MeshGeometryExt;
+        use blr::ObjectPrimitivesExt;
+        use blr::types::ObjectExt;
+
         Python::initialize();
         Python::attach(|py| -> BlResult<()> {
             let session = BlenderSession::from_attached(py)?;
             let _blend = BlendProject::empty(&session)?;
             let access = session.access(py)?;
-            let cube =
-                Object::new_mesh_primitive_cube(access, 1.0, true, [0.0; 3], [0.0; 3], [1.0; 3])?;
+            let cube = Object::new_mesh_primitive_cube(
+                access, 1.0, true, // calc_uvs
+                [0.0; 3], [0.0; 3], [1.0; 3],
+            )?;
             cube.set_active(access)?;
             let depsgraph = bpy::evaluated_depsgraph_get(py)?;
             let mut held = cube.evaluated_mesh(access, &depsgraph)?;
@@ -131,6 +148,9 @@ mod tests {
         reason = "the requested coordinates are exact in f32, so Blender stores them unchanged"
     )]
     fn valid_data_constructor_transforms_still_create_named_objects() -> BlResult<()> {
+        use blr::bpy::IDMethods;
+        use blr::types::ObjectExt;
+
         Python::initialize();
         Python::attach(|py| -> BlResult<()> {
             let session = BlenderSession::from_attached(py)?;
@@ -158,7 +178,10 @@ mod tests {
             ] {
                 for (index, expected) in expected.into_iter().enumerate() {
                     let actual = actual.get_item(index)?.extract::<f64>()?;
-                    assert!((actual - expected).abs() < 1e-6);
+                    assert!(
+                        (actual - expected).abs() < 1e-6,
+                        "armature coordinate {index}: got {actual}, expected {expected}"
+                    );
                 }
             }
             Ok(())

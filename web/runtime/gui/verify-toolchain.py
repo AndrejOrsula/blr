@@ -83,6 +83,15 @@ def verify_profile_compiler_flags(cache, dependencies_root: Path) -> None:
         fail("GUI CMake cache differs from the exact shader build-info remap")
 
 
+def verify_node_executables(cache, emsdk: Path) -> None:
+    node_version = PINS["emscripten"]["node_version"]
+    node_dir = Path("node") / f"{node_version.removeprefix('v')}_64bit"
+    expected_node = str((emsdk / node_dir / "bin/node").resolve(strict=True))
+    for key in ("CMAKE_CROSSCOMPILING_EMULATOR", "NODE_JS_EXECUTABLE"):
+        if cache.get(key) != expected_node:
+            fail(f"GUI CMake cache does not select pinned Node: {key}")
+
+
 def verify_gui_profile(
     preset: Path,
     cache_path: Path,
@@ -114,6 +123,7 @@ def verify_gui_profile(
         if cache.get(key) != value:
             fail(f"GUI CMake cache differs from exact profile: {key}")
     verify_profile_compiler_flags(cache, dependencies_root)
+    verify_node_executables(cache, emsdk)
     make_pin = PINS["host_tools"]["make"]["path"]
     if Path(cache.get("CMAKE_MAKE_PROGRAM", "")).resolve() != Path(make_pin).resolve():
         fail("GUI CMake cache does not select pinned make")

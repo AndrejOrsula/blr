@@ -7,20 +7,19 @@ use blr_sys::PyObjectBase;
 use blr_sys::bpy::types::{
     IDMethods, Object, Object_mode, ObjectMethods, ViewLayer, ViewLayerMethods,
 };
-use pyo3::{intern, prelude::*, types::PyDict};
+use pyo3::intern;
+use pyo3::prelude::*;
+use pyo3::types::PyDict;
 
+use crate::bpy;
+use crate::enums::OriginCenter;
+use crate::enums::OriginType;
+use crate::error::BlError;
+use crate::result::Result;
 use crate::runtime::SessionAccess;
 use crate::types::temp_override::TempOverride;
-use crate::utils::{
-    pyx::{finish_with_cleanup, rna_pointer, single_object_override},
-    transaction,
-};
-use crate::{
-    bpy,
-    enums::{OriginCenter, OriginType},
-    error::BlError,
-    result::Result,
-};
+use crate::utils::python_helpers;
+use crate::utils::transaction;
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub(super) struct ObjectToken {
@@ -45,10 +44,17 @@ fn mode_context_snapshots() -> &'static Mutex<HashMap<ObjectToken, ObjectContext
 }
 
 fn lock_mode_context_snapshots()
--> std::sync::MutexGuard<'static, HashMap<ObjectToken, ObjectContextSnapshot>> {
-    mode_context_snapshots()
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
+-> Result<std::sync::MutexGuard<'static, HashMap<ObjectToken, ObjectContextSnapshot>>> {
+    match mode_context_snapshots().lock() {
+        Ok(snapshots) => Ok(snapshots),
+        Err(poisoned) => {
+            crate::runtime::mark_runtime_poisoned();
+            drop(poisoned);
+            Err(BlError::DependencyError(
+                "deferred object mode context is poisoned; runtime invalidated".to_owned(),
+            ))
+        }
+    }
 }
 
 fn set_selected(
@@ -177,21 +183,17 @@ fn selected_tokens(py: Python<'_>, document_epoch: u64) -> Result<Vec<ObjectToke
 /// Compiled only under `--cfg blr_perf_probe`. Isolation and restoration are measured as the pair
 /// a receiver operator actually performs, without a Blender operator body in the timed region.
 #[cfg(blr_perf_probe)]
-#[doc(hidden)]
-pub mod perf_probe {
-    use super::{
-        Object, Result, SessionAccess, isolate_receiver_selection, restore_object_context,
-    };
-
-    /// Isolates `object` as the sole selected/active receiver and restores the previous context,
-    /// returning the number of objects the snapshot had to restore.
-    pub fn isolate_and_restore(object: &Object, access: SessionAccess<'_, '_>) -> Result<usize> {
-        let (view_layer, snapshot, _token, _mode, _receiver) =
-            isolate_receiver_selection(object, access, "perf_probe")?;
-        let restored = snapshot.selected.len();
-        restore_object_context(access, &view_layer, &snapshot)?;
-        Ok(restored)
-    }
+pub fn isolate_and_restore(object: &Object, access: SessionAccess<'_, '_>) -> Result<usize> {
+    let ReceiverIsolationOutcome {
+        view_layer,
+        snapshot,
+        receiver_token: _token,
+        prior_mode: _mode,
+        receiver: _receiver,
+    } = isolate_receiver_selection(object, access, "perf_probe")?;
+    let restored = snapshot.selected.len();
+    restore_object_context(access, &view_layer, &snapshot)?;
+    Ok(restored)
 }
 
 fn restore_selection(
@@ -220,7 +222,7 @@ fn restore_selection(
                         set_selected(py, &object, false, view_layer)
                     }
                 })();
-                result = finish_with_cleanup(result, step);
+                result = python_helpers::finish_with_cleanup(result, step);
             }
         }
         Err(error) => result = Err(error),
@@ -234,7 +236,7 @@ fn restore_selection(
         Ok(by_uid) => {
             for token in selected_before {
                 if let Err(error) = access.ensure_live() {
-                    result = finish_with_cleanup(result, Err(error));
+                    result = python_helpers::finish_with_cleanup(result, Err(error));
                     break;
                 }
                 let step = by_uid
@@ -246,10 +248,10 @@ fn restore_selection(
                         ))
                     })
                     .and_then(|object| set_selected(py, object, true, view_layer));
-                result = finish_with_cleanup(result, step);
+                result = python_helpers::finish_with_cleanup(result, step);
             }
         }
-        Err(error) => result = finish_with_cleanup(result, Err(error)),
+        Err(error) => result = python_helpers::finish_with_cleanup(result, Err(error)),
     }
 
     // Blender may accept an individual selection write while still leaving a different final
@@ -266,7 +268,7 @@ fn restore_selection(
         }
         Ok(())
     })();
-    result = finish_with_cleanup(result, readback);
+    result = python_helpers::finish_with_cleanup(result, readback);
     result
 }
 
@@ -285,7 +287,8 @@ fn set_active_object(
     let actual = objects.bind(py).getattr(intern!(py, "active"))?;
     let matches = match active {
         Some(expected) if !actual.is_none() => {
-            rna_pointer(&actual)? == rna_pointer(expected.bind(py).as_any())?
+            python_helpers::rna_pointer(&actual)?
+                == python_helpers::rna_pointer(expected.bind(py).as_any())?
         }
         None => actual.is_none(),
         Some(_) => false,
@@ -308,7 +311,7 @@ fn restore_object_context(
     let active = access
         .ensure_live()
         .and_then(|()| restore_active(access, py, view_layer, snapshot.active));
-    finish_with_cleanup(selection, active)
+    python_helpers::finish_with_cleanup(selection, active)
 }
 
 fn restore_active(
@@ -327,7 +330,7 @@ fn restore_active(
         {
             Ok(object) => Some(object),
             Err(error) => {
-                result = finish_with_cleanup(result, Err(error));
+                result = python_helpers::finish_with_cleanup(result, Err(error));
                 None
             }
         },
@@ -340,7 +343,7 @@ fn restore_active(
         let write = access
             .ensure_live()
             .and_then(|()| set_active_object(py, view_layer, active.as_ref()));
-        result = finish_with_cleanup(result, write);
+        result = python_helpers::finish_with_cleanup(result, write);
     }
 
     let readback = (|| {
@@ -357,7 +360,7 @@ fn restore_active(
         }
         Ok(())
     })();
-    finish_with_cleanup(result, readback)
+    python_helpers::finish_with_cleanup(result, readback)
 }
 
 fn contains_partial_mutation(error: &BlError) -> bool {
@@ -393,7 +396,7 @@ fn finish_isolation_failure<T>(
 ) -> Result<T> {
     match (primary, restore) {
         (primary, Ok(())) => primary,
-        (Err(primary), Err(restore)) => finish_with_cleanup(
+        (Err(primary), Err(restore)) => python_helpers::finish_with_cleanup(
             Err(primary),
             Err(partial_context_cleanup(operation, restore)),
         ),
@@ -401,17 +404,19 @@ fn finish_isolation_failure<T>(
     }
 }
 
+struct ReceiverIsolationOutcome {
+    view_layer: ViewLayer,
+    snapshot: ObjectContextSnapshot,
+    receiver_token: ObjectToken,
+    prior_mode: Object_mode,
+    receiver: Object,
+}
+
 fn isolate_receiver_selection(
     object: &Object,
     access: SessionAccess<'_, '_>,
     operation: &'static str,
-) -> Result<(
-    ViewLayer,
-    ObjectContextSnapshot,
-    ObjectToken,
-    Object_mode,
-    Object,
-)> {
+) -> Result<ReceiverIsolationOutcome> {
     let py = access.checked_python()?;
     let document_epoch = crate::runtime::current_document_epoch()?;
     let view_layer = bpy::context::view_layer(py)?
@@ -441,13 +446,22 @@ fn isolate_receiver_selection(
     let receiver_selected = snapshot.selected.contains(&receiver_token);
     for (selected, selected_token) in selected.iter().zip(snapshot.selected.iter()) {
         if *selected_token != receiver_token {
-            setup = finish_with_cleanup(setup, set_selected(py, selected, false, &view_layer));
+            setup = python_helpers::finish_with_cleanup(
+                setup,
+                set_selected(py, selected, false, &view_layer),
+            );
         }
     }
     if !receiver_selected {
-        setup = finish_with_cleanup(setup, set_selected(py, &receiver, true, &view_layer));
+        setup = python_helpers::finish_with_cleanup(
+            setup,
+            set_selected(py, &receiver, true, &view_layer),
+        );
     }
-    setup = finish_with_cleanup(setup, set_active_object(py, &view_layer, Some(&receiver)));
+    setup = python_helpers::finish_with_cleanup(
+        setup,
+        set_active_object(py, &view_layer, Some(&receiver)),
+    );
     if let Err(error) = setup {
         return finish_isolation_failure(
             operation,
@@ -485,7 +499,13 @@ fn isolate_receiver_selection(
         );
     }
 
-    Ok((view_layer, snapshot, receiver_token, mode_before, receiver))
+    Ok(ReceiverIsolationOutcome {
+        view_layer,
+        snapshot,
+        receiver_token,
+        prior_mode: mode_before,
+        receiver,
+    })
 }
 
 fn run_receiver_override_parts<'py, R>(
@@ -494,7 +514,7 @@ fn run_receiver_override_parts<'py, R>(
     operation: impl FnOnce(Python<'py>) -> Result<R>,
 ) -> Result<(Result<R>, Result<()>)> {
     let py = access.checked_python()?;
-    let overrides = single_object_override(py, object.bind(py).as_any())?;
+    let overrides = python_helpers::single_object_override(py, object.bind(py).as_any())?;
     let mut guard = TempOverride::new(access, &overrides)?;
     let primary = operation(py);
     let cleanup = guard.close(access);
@@ -511,8 +531,13 @@ fn with_receiver_operator<'py, R>(
     // process-wide Blender context while the first receiver owns restoration.
     let receiver_token = token_for_access(object, access)?;
     ensure_deferred_mode_receiver(receiver_token)?;
-    let (view_layer, snapshot, _, _, receiver) =
-        isolate_receiver_selection(object, access, "object.origin_set")?;
+    let ReceiverIsolationOutcome {
+        view_layer,
+        snapshot,
+        receiver_token: _,
+        prior_mode: _,
+        receiver,
+    } = isolate_receiver_selection(object, access, "object.origin_set")?;
     let (primary, override_cleanup) =
         match run_receiver_override_parts(&receiver, access, operation) {
             Ok(parts) => parts,
@@ -523,7 +548,7 @@ fn with_receiver_operator<'py, R>(
                         Err(error),
                         restore_object_context(access, &view_layer, &snapshot),
                     ),
-                    Err(integrity) => finish_with_cleanup(
+                    Err(integrity) => python_helpers::finish_with_cleanup(
                         Err(error),
                         Err(partial_context_cleanup("object.origin_set", integrity)),
                     ),
@@ -533,19 +558,19 @@ fn with_receiver_operator<'py, R>(
     // The operator callback and override exit are retained calls. Either can invalidate safe
     // access, so recheck before restoring process-wide Blender context.
     if let Err(integrity) = access.checked_python() {
-        let cleanup = finish_with_cleanup(override_cleanup, Err(integrity))
+        let cleanup = python_helpers::finish_with_cleanup(override_cleanup, Err(integrity))
             .expect_err("a failed integrity check cannot produce successful cleanup");
         let primary =
             primary.map_err(|error| uncertain_mutation_failure("object.origin_set", error));
         return match primary {
             Ok(_) => Err(successful_mutation_cleanup("object.origin_set", cleanup)),
-            Err(primary) => finish_with_cleanup(
+            Err(primary) => python_helpers::finish_with_cleanup(
                 Err(primary),
                 Err(partial_context_cleanup("object.origin_set", cleanup)),
             ),
         };
     }
-    let cleanup = finish_with_cleanup(
+    let cleanup = python_helpers::finish_with_cleanup(
         override_cleanup,
         restore_object_context(access, &view_layer, &snapshot),
     );
@@ -556,7 +581,7 @@ fn with_receiver_operator<'py, R>(
             Err(successful_mutation_cleanup("object.origin_set", cleanup))
         }
         (Err(primary), Ok(())) => Err(primary),
-        (Err(primary), Err(cleanup)) => finish_with_cleanup(
+        (Err(primary), Err(cleanup)) => python_helpers::finish_with_cleanup(
             Err(primary),
             Err(partial_context_cleanup("object.origin_set", cleanup)),
         ),
@@ -564,12 +589,12 @@ fn with_receiver_operator<'py, R>(
 }
 
 #[cfg(test)]
-fn has_mode_context(receiver: ObjectToken) -> bool {
-    lock_mode_context_snapshots().contains_key(&receiver)
+fn has_mode_context(receiver: ObjectToken) -> Result<bool> {
+    Ok(lock_mode_context_snapshots()?.contains_key(&receiver))
 }
 
 fn ensure_deferred_mode_receiver(receiver: ObjectToken) -> Result<()> {
-    let snapshots = lock_mode_context_snapshots();
+    let snapshots = lock_mode_context_snapshots()?;
     let other = snapshots
         .keys()
         .filter(|token| **token != receiver)
@@ -584,10 +609,11 @@ fn ensure_deferred_mode_receiver(receiver: ObjectToken) -> Result<()> {
     Ok(())
 }
 
-fn save_mode_context(receiver: ObjectToken, snapshot: ObjectContextSnapshot) {
-    lock_mode_context_snapshots()
+fn save_mode_context(receiver: ObjectToken, snapshot: ObjectContextSnapshot) -> Result<()> {
+    lock_mode_context_snapshots()?
         .entry(receiver)
         .or_insert(snapshot);
+    Ok(())
 }
 
 /// Defers `snapshot` to the receiver's eventual Object-mode transition, but only while the document
@@ -596,33 +622,36 @@ fn save_mode_context(receiver: ObjectToken, snapshot: ObjectContextSnapshot) {
 /// the mode back; saving afterwards would resurrect a snapshot for a document that no safe call can
 /// reach again. The check is Python-free and runs on the owner thread, so no document transition
 /// can interleave between it and the save.
-fn defer_mode_context(receiver: ObjectToken, snapshot: ObjectContextSnapshot) {
+fn defer_mode_context(receiver: ObjectToken, snapshot: ObjectContextSnapshot) -> Result<()> {
     if crate::runtime::current_document_epoch().ok() == Some(receiver.document_epoch) {
-        save_mode_context(receiver, snapshot);
+        save_mode_context(receiver, snapshot)?;
     }
+    Ok(())
 }
 
-fn take_mode_context(receiver: ObjectToken) -> Option<ObjectContextSnapshot> {
-    lock_mode_context_snapshots().remove(&receiver)
+fn take_mode_context(receiver: ObjectToken) -> Result<Option<ObjectContextSnapshot>> {
+    Ok(lock_mode_context_snapshots()?.remove(&receiver))
 }
 
 /// Drops every deferred snapshot that either belongs to `receiver` or names it in its saved
 /// selection/active context.  The latter matters when Blender removes an object selected by a
 /// different receiver: retaining that receiver's snapshot would later try to restore a dead (or
 /// pointer-reused) ID.  Compare the epoch-qualified RNA session UID, never the Python wrapper.
-pub(super) fn clear_mode_context_for_object(receiver: ObjectToken) {
-    lock_mode_context_snapshots().retain(|owner, snapshot| {
+pub(super) fn clear_mode_context_for_object(receiver: ObjectToken) -> Result<()> {
+    lock_mode_context_snapshots()?.retain(|owner, snapshot| {
         *owner != receiver
             && !snapshot.selected.contains(&receiver)
             && snapshot.active != Some(receiver)
     });
+    Ok(())
 }
 
 /// Clears every deferred mode snapshot without touching Python. Runtime document transitions and
 /// safe collection membership invalidation call this mode-only hook before old Blender IDs can be
 /// replaced or leave the current view layer.
-pub(super) fn clear_mode_contexts() {
-    lock_mode_context_snapshots().clear();
+pub(super) fn clear_mode_contexts() -> Result<()> {
+    lock_mode_context_snapshots()?.clear();
+    Ok(())
 }
 
 /// Seeds a real lookup and returns its post-transition behavioral assertion.
@@ -643,10 +672,15 @@ pub(crate) fn document_cache_probe_for_test() -> impl FnOnce() {
             selected: vec![receiver],
             active: Some(receiver),
         },
-    );
+    )
+    .expect("snapshot lock");
     assert!(ensure_deferred_mode_receiver(other).is_err());
     move || {
-        assert!(take_mode_context(receiver).is_none());
+        assert!(
+            take_mode_context(receiver)
+                .expect("snapshot lock")
+                .is_none()
+        );
         assert!(ensure_deferred_mode_receiver(other).is_ok());
     }
 }
@@ -680,7 +714,7 @@ fn partial_mode_failure(source: BlError, completed_steps: usize) -> BlError {
 }
 
 fn successful_mutation_cleanup(operation: &'static str, cleanup: BlError) -> BlError {
-    // The caller has already run `finish_with_cleanup` over all cleanup steps, preserving its
+    // The caller has already run `python_helpers::finish_with_cleanup` over all cleanup steps, preserving its
     // warning and nested diagnostics. Classify the resulting cleanup failure as partial because
     // the mutating operator has already reported success.
     if contains_partial_mutation(&cleanup) {
@@ -699,7 +733,7 @@ fn finish_mode_set(mode_result: Result<()>, cleanup: Result<()>) -> Result<()> {
         (Ok(()), Ok(())) => Ok(()),
         (Ok(()), Err(cleanup)) => Err(successful_mutation_cleanup(MODE_SET_OPERATION, cleanup)),
         (Err(primary), Ok(())) => Err(primary),
-        (Err(primary), Err(cleanup)) => finish_with_cleanup(
+        (Err(primary), Err(cleanup)) => python_helpers::finish_with_cleanup(
             Err(primary),
             Err(partial_context_cleanup(MODE_SET_OPERATION, cleanup)),
         ),
@@ -734,7 +768,7 @@ fn reconcile_mode_result(
             let (source, completed_steps) = match primary {
                 Ok(()) => (readback, 1),
                 Err(primary) => (
-                    match finish_with_cleanup::<()>(Err(primary), Err(readback)) {
+                    match python_helpers::finish_with_cleanup::<()>(Err(primary), Err(readback)) {
                         Err(error) => error,
                         Ok(()) => unreachable!("two errors cannot combine into success"),
                     },
@@ -790,8 +824,13 @@ pub(super) fn set_mode(
     // LIFO restoration semantics for two independent receivers.
     ensure_deferred_mode_receiver(receiver_token)?;
     let py = access.checked_python()?;
-    let (view_layer, context_before, isolated_receiver_token, mode_before, receiver) =
-        isolate_receiver_selection(object, access, MODE_SET_OPERATION)?;
+    let ReceiverIsolationOutcome {
+        view_layer,
+        snapshot: context_before,
+        receiver_token: isolated_receiver_token,
+        prior_mode: mode_before,
+        receiver,
+    } = isolate_receiver_selection(object, access, MODE_SET_OPERATION)?;
     let operation = run_receiver_override_parts(&receiver, access, |py| {
         let kwargs = PyDict::new(py);
         kwargs.set_item(intern!(py, "mode"), mode.as_py_name())?;
@@ -808,7 +847,7 @@ pub(super) fn set_mode(
                 Err(error),
                 restore_object_context(access, &view_layer, &context_before),
             ),
-            Err(integrity) => finish_with_cleanup(
+            Err(integrity) => python_helpers::finish_with_cleanup(
                 Err(error),
                 Err(partial_context_cleanup(MODE_SET_OPERATION, integrity)),
             ),
@@ -818,9 +857,9 @@ pub(super) fn set_mode(
             // retained operator callback is the last safe point before mode readback and context
             // restoration; never touch Blender after it fails.
             if let Err(integrity) = access.checked_python() {
-                let cleanup = finish_with_cleanup(override_cleanup, Err(integrity))
+                let cleanup = python_helpers::finish_with_cleanup(override_cleanup, Err(integrity))
                     .expect_err("a failed integrity check cannot produce successful cleanup");
-                let primary = finish_with_cleanup::<()>(Err(primary), Err(cleanup))
+                let primary = python_helpers::finish_with_cleanup::<()>(Err(primary), Err(cleanup))
                     .expect_err("a failed mode operator or integrity check cannot succeed");
                 return finish_mode_set(Err(partial_mode_failure(primary, 0)), Ok(()));
             }
@@ -830,37 +869,21 @@ pub(super) fn set_mode(
                 Err(primary),
                 receiver.mode(py).map_err(Into::into),
             );
-            let context_cleanup = match actual_mode {
-                Some(Object_mode::Object) => {
-                    // Consume before querying/restoring. A failed restore must not leave a stale
-                    // token available for a later operation.
-                    let restore_to =
-                        take_mode_context(isolated_receiver_token).unwrap_or(context_before);
-                    restore_object_context(access, &view_layer, &restore_to)
-                }
-                Some(_) => {
-                    // Blender really left this receiver in a non-Object mode despite reporting
-                    // an error. Preserve the original context for the eventual Object transition.
-                    defer_mode_context(isolated_receiver_token, context_before);
-                    Ok(())
-                }
-                None => {
-                    // Mode readback failed after the operator was invoked. Consume any retained
-                    // snapshot and make one best-effort context restore; the mode result remains
-                    // PartialMutation and both cleanup failures are retained.
-                    let restore_to =
-                        take_mode_context(isolated_receiver_token).unwrap_or(context_before);
-                    restore_object_context(access, &view_layer, &restore_to)
-                }
-            };
-            let cleanup = finish_with_cleanup(override_cleanup, context_cleanup);
+            let context_cleanup = restore_mode_context_after_transition(
+                access,
+                &view_layer,
+                isolated_receiver_token,
+                context_before,
+                actual_mode,
+            );
+            let cleanup = python_helpers::finish_with_cleanup(override_cleanup, context_cleanup);
             finish_mode_set(mode_result, cleanup)
         }
         Ok((Ok(()), override_cleanup)) => {
             // The override exit callback can poison the runtime after the operator returns.
             // Do not continue with mode readback or context restoration in that state.
             if let Err(integrity) = access.checked_python() {
-                let cleanup = finish_with_cleanup(override_cleanup, Err(integrity))
+                let cleanup = python_helpers::finish_with_cleanup(override_cleanup, Err(integrity))
                     .expect_err("a failed integrity check cannot produce successful cleanup");
                 return finish_mode_set(
                     Err(successful_mutation_cleanup(MODE_SET_OPERATION, cleanup)),
@@ -873,27 +896,35 @@ pub(super) fn set_mode(
                 Ok(()),
                 receiver.mode(py).map_err(Into::into),
             );
-            let context_cleanup = match actual_mode {
-                Some(Object_mode::Object) => {
-                    // Consume the deferred snapshot before restoration. If no snapshot exists,
-                    // context_before is the exact pre-isolation state for an Object->Object call.
-                    let restore_to =
-                        take_mode_context(isolated_receiver_token).unwrap_or(context_before);
-                    restore_object_context(access, &view_layer, &restore_to)
-                }
-                Some(_) => {
-                    defer_mode_context(isolated_receiver_token, context_before);
-                    Ok(())
-                }
-                None => {
-                    let restore_to =
-                        take_mode_context(isolated_receiver_token).unwrap_or(context_before);
-                    restore_object_context(access, &view_layer, &restore_to)
-                }
-            };
-            let cleanup = finish_with_cleanup(override_cleanup, context_cleanup);
+            let context_cleanup = restore_mode_context_after_transition(
+                access,
+                &view_layer,
+                isolated_receiver_token,
+                context_before,
+                actual_mode,
+            );
+            let cleanup = python_helpers::finish_with_cleanup(override_cleanup, context_cleanup);
             finish_mode_set(mode_result, cleanup)
         }
+    }
+}
+
+fn restore_mode_context_after_transition(
+    access: SessionAccess<'_, '_>,
+    view_layer: &ViewLayer,
+    receiver_token: ObjectToken,
+    context_before: ObjectContextSnapshot,
+    actual_mode: Option<Object_mode>,
+) -> Result<()> {
+    match actual_mode {
+        Some(Object_mode::Object) | None => {
+            // Consume deferred state before restoring; failed cleanup must not leave it reusable.
+            take_mode_context(receiver_token).and_then(|snapshot| {
+                restore_object_context(access, view_layer, &snapshot.unwrap_or(context_before))
+            })
+        }
+        // Preserve the original context until this receiver returns to Object mode.
+        Some(_) => defer_mode_context(receiver_token, context_before),
     }
 }
 
@@ -931,7 +962,7 @@ mod tests {
         TEST_LOCK
             .get_or_init(|| Mutex::new(()))
             .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .expect("context tests lock must not be poisoned")
     }
 
     #[test]
@@ -952,9 +983,14 @@ mod tests {
                 selected: vec![token],
                 active: Some(token),
             },
+        )
+        .expect("snapshot lock");
+        assert!(take_mode_context(token).expect("snapshot lock").is_some());
+        assert!(
+            take_mode_context(same_uid_new_epoch)
+                .expect("snapshot lock")
+                .is_none()
         );
-        assert!(take_mode_context(token).is_some());
-        assert!(take_mode_context(same_uid_new_epoch).is_none());
     }
 
     #[test]
@@ -970,11 +1006,14 @@ mod tests {
                 selected: vec![],
                 active: None,
             },
-        );
+        )
+        .expect("snapshot lock");
 
-        let consumed = take_mode_context(token).expect("snapshot must be present");
+        let consumed = take_mode_context(token)
+            .expect("snapshot lock")
+            .expect("snapshot must be present");
         assert_eq!(consumed.selected, [] as [ObjectToken; 0]);
-        assert!(take_mode_context(token).is_none());
+        assert!(take_mode_context(token).expect("snapshot lock").is_none());
     }
 
     #[test]
@@ -994,24 +1033,30 @@ mod tests {
                 selected: vec![],
                 active: None,
             },
-        );
+        )
+        .expect("snapshot lock");
         save_mode_context(
             retained,
             ObjectContextSnapshot {
                 selected: vec![],
                 active: None,
             },
-        );
+        )
+        .expect("snapshot lock");
 
-        clear_mode_context_for_object(deleted);
-        assert!(take_mode_context(deleted).is_none());
-        assert!(take_mode_context(retained).is_some());
+        clear_mode_context_for_object(deleted).expect("snapshot lock");
+        assert!(take_mode_context(deleted).expect("snapshot lock").is_none());
+        assert!(
+            take_mode_context(retained)
+                .expect("snapshot lock")
+                .is_some()
+        );
     }
 
     #[test]
     fn removing_a_token_drops_snapshots_that_reference_it() {
         let _guard = test_guard();
-        clear_mode_contexts();
+        clear_mode_contexts().expect("snapshot lock");
         let removed = ObjectToken {
             document_epoch: 10,
             session_uid: 43,
@@ -1035,27 +1080,42 @@ mod tests {
                 selected: vec![selected_reference, removed],
                 active: Some(selected_reference),
             },
-        );
+        )
+        .expect("snapshot lock");
         save_mode_context(
             active_reference,
             ObjectContextSnapshot {
                 selected: vec![active_reference],
                 active: Some(removed),
             },
-        );
+        )
+        .expect("snapshot lock");
         save_mode_context(
             unrelated,
             ObjectContextSnapshot {
                 selected: vec![unrelated],
                 active: Some(unrelated),
             },
-        );
+        )
+        .expect("snapshot lock");
 
-        clear_mode_context_for_object(removed);
-        assert!(take_mode_context(selected_reference).is_none());
-        assert!(take_mode_context(active_reference).is_none());
-        assert!(take_mode_context(unrelated).is_some());
-        clear_mode_contexts();
+        clear_mode_context_for_object(removed).expect("snapshot lock");
+        assert!(
+            take_mode_context(selected_reference)
+                .expect("snapshot lock")
+                .is_none()
+        );
+        assert!(
+            take_mode_context(active_reference)
+                .expect("snapshot lock")
+                .is_none()
+        );
+        assert!(
+            take_mode_context(unrelated)
+                .expect("snapshot lock")
+                .is_some()
+        );
+        clear_mode_contexts().expect("snapshot lock");
     }
 
     #[test]
@@ -1075,25 +1135,27 @@ mod tests {
                 selected: vec![],
                 active: None,
             },
-        );
+        )
+        .expect("snapshot lock");
         save_mode_context(
             second,
             ObjectContextSnapshot {
                 selected: vec![],
                 active: None,
             },
-        );
+        )
+        .expect("snapshot lock");
 
-        clear_mode_contexts();
-        clear_mode_contexts();
-        assert!(take_mode_context(first).is_none());
-        assert!(take_mode_context(second).is_none());
+        clear_mode_contexts().expect("snapshot lock");
+        clear_mode_contexts().expect("snapshot lock");
+        assert!(take_mode_context(first).expect("snapshot lock").is_none());
+        assert!(take_mode_context(second).expect("snapshot lock").is_none());
     }
 
     #[test]
     fn deferred_mode_context_rejects_a_second_receiver_before_isolation() {
         let _guard = test_guard();
-        clear_mode_contexts();
+        clear_mode_contexts().expect("snapshot lock");
         let first = ObjectToken {
             document_epoch: 11,
             session_uid: 51,
@@ -1108,15 +1170,76 @@ mod tests {
                 selected: vec![],
                 active: None,
             },
-        );
+        )
+        .expect("snapshot lock");
 
         let error = ensure_deferred_mode_receiver(second)
             .expect_err("a second receiver cannot nest a deferred mode context");
         assert!(
             matches!(error, BlError::ValueError(message) if message.contains("session_uid 51"))
         );
-        assert!(has_mode_context(first));
-        clear_mode_contexts();
+        assert!(has_mode_context(first).expect("snapshot lock"));
+        clear_mode_contexts().expect("snapshot lock");
+    }
+
+    #[test]
+    fn poisoned_mode_snapshot_fails_preflight_before_context_mutation() {
+        const CHILD: &str = "BLR_MODE_SNAPSHOT_POISON_CHILD";
+        if std::env::var_os(CHILD).is_none() {
+            crate::utils::test_child::run_exact_child(
+                "types::objects::object::context::tests::poisoned_mode_snapshot_fails_preflight_before_context_mutation",
+                CHILD,
+                "1",
+            );
+            return;
+        }
+
+        let _python = crate::utils::test_tracing::python_test_lock();
+        Python::initialize();
+        Python::attach(|py| -> Result<()> {
+            install_receiver_context_fake(py)?;
+            let session = crate::runtime::BlenderSession::from_attached(py)?;
+            let access = session.access(py)?;
+            let bpy = py.import(intern!(py, "bpy"))?;
+            let context = bpy.getattr(intern!(py, "context"))?;
+            let receiver = Object::__from_obj(bpy.getattr(intern!(py, "receiver"))?.unbind());
+
+            context.call_method1(intern!(py, "reset"), ("both",))?;
+            let poisoner = std::thread::spawn(|| {
+                let _snapshots = mode_context_snapshots().lock().expect("initial lock");
+                panic!("poison deferred mode snapshots");
+            });
+            assert!(poisoner.join().is_err(), "poisoning thread must panic");
+
+            let error = set_origin(
+                &receiver,
+                access,
+                OriginType::OriginGeometry,
+                OriginCenter::Median,
+            )
+            .expect_err("poisoned deferred state must reject context work");
+            assert!(matches!(error, BlError::DependencyError(_)));
+            assert!(
+                access.ensure_live().is_err(),
+                "poison must invalidate runtime"
+            );
+            assert_eq!(
+                context
+                    .getattr(intern!(py, "select_set_calls"))?
+                    .extract::<usize>()?,
+                0,
+                "poisoned preflight must not change object selection"
+            );
+            assert_eq!(
+                context
+                    .getattr(intern!(py, "active_set_calls"))?
+                    .extract::<usize>()?,
+                0,
+                "poisoned preflight must not change active object"
+            );
+            Ok(())
+        })
+        .expect("poisoned mode snapshot regression must complete");
     }
 
     #[test]
@@ -1433,7 +1556,7 @@ class FakeViewLayer:
                 } if matches!(&*source, BlError::PyError(_))
             ));
             let active = objects.bind(py).getattr(intern!(py, "active"))?;
-            assert_eq!(rna_pointer(&active)?, 101);
+            assert_eq!(python_helpers::rna_pointer(&active)?, 101);
 
             objects
                 .bind(py)
@@ -1454,7 +1577,7 @@ class FakeViewLayer:
                 .setattr(intern!(py, "forced_readback"), py.None())?;
             set_active_object(py, &view_layer, Some(&object))?;
             let active = objects.bind(py).getattr(intern!(py, "active"))?;
-            assert_eq!(rna_pointer(&active)?, 101);
+            assert_eq!(python_helpers::rna_pointer(&active)?, 101);
             set_active_object(py, &view_layer, None)?;
             assert!(objects.bind(py).getattr(intern!(py, "active"))?.is_none());
             Ok(())
@@ -1729,7 +1852,8 @@ sys.modules['bpy.types'] = fake_types
                     selected: vec![],
                     active: None,
                 },
-            );
+            )
+            .expect("deferred mode snapshot lock must be available");
             let origin_error = invoke_origin().expect_err("deferred owner must block origin_set");
             assert!(matches!(origin_error, BlError::ValueError(message) if message.contains("deferred context")));
             assert_context(&[101, 202], 202)?;
@@ -1738,7 +1862,7 @@ sys.modules['bpy.types'] = fake_types
             assert!(matches!(active_error, BlError::ValueError(message) if message.contains("deferred context")));
             assert_context(&[101, 202], 202)?;
             assert_eq!(context.getattr(intern!(py, "operator_calls"))?.extract::<usize>()?, 0);
-            clear_mode_contexts();
+            clear_mode_contexts()?;
 
             // A dispatched mode operator which reports an error without changing the mode is
             // still an uncertain mutation boundary, even though the mode readback is unchanged.
@@ -1750,13 +1874,13 @@ sys.modules['bpy.types'] = fake_types
                 .to_string()
                 .contains("injected unchanged mode operator failure"));
             assert!(matches!(
-                unchanged_mode_error,
+                &unchanged_mode_error,
                 BlError::PartialMutation {
                     operation: "object.mode_set",
                     completed_steps: 0,
                     source,
-                } if matches!(&*source, BlError::PyError(_))
-            ));
+                } if matches!(&**source, BlError::PyError(_))
+            ), "{unchanged_mode_error:?}");
             assert_context(&[101, 202], 202)?;
 
             // Every selection setter direction and readback path runs through production
@@ -1769,7 +1893,7 @@ sys.modules['bpy.types'] = fake_types
             ] {
                 reset(selection)?;
                 set_flag(flag)?;
-                invoke_origin().expect_err("selection fault must fail origin_set");
+                drop(invoke_origin().expect_err("selection fault must fail origin_set"));
                 assert_context(expected, 202)?;
             }
 
@@ -1792,7 +1916,7 @@ sys.modules['bpy.types'] = fake_types
                 reset("both")?;
                 set_flag(flag)?;
                 assert!(context.getattr(flag)?.extract::<bool>()?);
-                invoke_origin().expect_err("active fault must fail origin_set");
+                drop(invoke_origin().expect_err("active fault must fail origin_set"));
                 assert_context(&[101, 202], 202)?;
             }
 
@@ -2035,8 +2159,9 @@ sys.modules['bpy.types'] = fake_types
                 selected: vec![token],
                 active: Some(token),
             },
-        );
-        assert!(!has_mode_context(token));
+        )
+        .expect("missing current document leaves snapshots untouched");
+        assert!(!has_mode_context(token).expect("snapshot lock"));
     }
 
     #[test]
@@ -2115,7 +2240,7 @@ sys.modules['bpy.types'] = fake_types
                 Err(BlError::DependencyError(message)) if message.contains("invalidated")
             ));
             assert!(
-                !has_mode_context(token),
+                !has_mode_context(token).expect("snapshot lock"),
                 "an invalidated runtime must not retain a deferred mode snapshot"
             );
             Ok(())
@@ -2201,7 +2326,7 @@ def restore():
                 Err(BlError::DependencyError(message)) if message.contains("invalidated")
             ));
             assert!(
-                !has_mode_context(token),
+                !has_mode_context(token).expect("snapshot lock"),
                 "an invalidated runtime must not retain a deferred mode snapshot"
             );
             Ok(())

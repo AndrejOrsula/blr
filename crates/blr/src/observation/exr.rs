@@ -1,20 +1,17 @@
 //! Bounded decoding for the single-layer `OpenEXR` pass files emitted by Blender.
 
-use std::{
-    fs::File,
-    io::{Read, Seek, SeekFrom},
-    path::Path,
-};
+use std::fs::File;
+use std::io::SeekFrom;
+use std::path::Path;
 
-use exr::{
-    block::reader::Reader,
-    image::{AnyChannels, FlatImage, FlatSamples},
-    math::Vec2,
-    meta::{BlockDescription, MetaData, attribute::SampleType},
-    prelude::{ReadChannels, ReadLayers},
-};
+use exr::block::reader::Reader;
+use exr::image::{AnyChannels, FlatImage, FlatSamples};
+use exr::math::Vec2;
+use exr::meta::attribute::SampleType;
+use exr::meta::{BlockDescription, MetaData};
 
-use crate::{BlError, result::Result};
+use crate::BlError;
+use crate::result::Result;
 
 const MAX_HEADER_BYTES: u64 = 16 * 1024 * 1024;
 const MAX_FILE_OVERHEAD: u64 = 16 * 1024 * 1024;
@@ -89,6 +86,9 @@ pub(super) fn read_pass(
     height: u32,
     max_pixels: usize,
 ) -> Result<Vec<f32>> {
+    use exr::prelude::{ReadChannels, ReadLayers};
+    use std::io::{Read, Seek};
+
     let invalid =
         |message: String| BlError::ValueError(format!("invalid {} EXR: {message}", pass.name()));
     let width_usize =
@@ -343,13 +343,13 @@ fn channel_arrays<'a, const N: usize>(
 
 #[cfg(test)]
 mod tests {
-    use std::{fs, path::Path};
+    use std::fs;
+    use std::path::{Path, PathBuf};
 
-    use exr::{
-        image::{AnyChannel, AnyChannels, Encoding, FlatSamples, Image, Layer},
-        math::Vec2,
-        prelude::{ImageAttributes, LayerAttributes, SmallVec, WritableImage, f16},
-    };
+    use exr::image::{AnyChannel, AnyChannels, Encoding, FlatSamples, Image, Layer};
+    use exr::math::Vec2;
+    use exr::meta::attribute::IntegerBounds;
+    use exr::prelude::{ImageAttributes, LayerAttributes, SmallVec, f16};
 
     use super::{Pass, read_pass};
 
@@ -360,6 +360,8 @@ mod tests {
         height: usize,
         channels: Vec<(&str, FlatSamples)>,
     ) {
+        use exr::prelude::WritableImage;
+
         let channels = channels
             .into_iter()
             .map(|(name, data)| AnyChannel::new(name, data))
@@ -370,20 +372,23 @@ mod tests {
             Encoding::UNCOMPRESSED,
             AnyChannels::sort(channels),
         );
-        Image::from_layer(layer).write().to_file(path).unwrap();
+        Image::from_layer(layer)
+            .write()
+            .to_file(path)
+            .expect("write OpenEXR fixture");
     }
 
     fn float_channel(name: &'static str, values: &[f32]) -> (&'static str, FlatSamples) {
         (name, FlatSamples::F32(values.to_vec()))
     }
 
-    fn fixture_path(directory: &Path, name: &str) -> std::path::PathBuf {
+    fn fixture_path(directory: &Path, name: &str) -> PathBuf {
         directory.join(name)
     }
 
     #[test]
     fn decodes_channels_in_top_origin_row_major_order() {
-        let directory = tempfile::tempdir().unwrap();
+        let directory = tempfile::tempdir().expect("create EXR fixture directory");
         let path = fixture_path(directory.path(), "normal.exr");
         write_fixture(
             &path,
@@ -397,7 +402,7 @@ mod tests {
             ],
         );
 
-        let values = read_pass(&path, Pass::Normal, 2, 2, 4).unwrap();
+        let values = read_pass(&path, Pass::Normal, 2, 2, 4).expect("decode normal fixture");
         assert_eq!(
             values,
             [
@@ -408,7 +413,7 @@ mod tests {
 
     #[test]
     fn decodes_color_and_scalar_pass_shapes_in_expected_channel_order() {
-        let directory = tempfile::tempdir().unwrap();
+        let directory = tempfile::tempdir().expect("create EXR fixture directory");
 
         let color_path = fixture_path(directory.path(), "color.exr");
         write_fixture(
@@ -424,7 +429,7 @@ mod tests {
             ],
         );
         assert_eq!(
-            read_pass(&color_path, Pass::Color, 2, 1, 2).unwrap(),
+            read_pass(&color_path, Pass::Color, 2, 1, 2).expect("decode color fixture"),
             [1.0, 3.0, 5.0, 7.0, 2.0, 4.0, 6.0, 8.0]
         );
 
@@ -437,7 +442,7 @@ mod tests {
             vec![float_channel("Depth.V", &[9.0, 10.0])],
         );
         assert_eq!(
-            read_pass(&depth_path, Pass::Depth, 2, 1, 2).unwrap(),
+            read_pass(&depth_path, Pass::Depth, 2, 1, 2).expect("decode depth fixture"),
             [9.0, 10.0]
         );
 
@@ -450,14 +455,17 @@ mod tests {
             vec![float_channel("Object Index.V", &[11.0, 12.0])],
         );
         assert_eq!(
-            read_pass(&object_index_path, Pass::ObjectIndex, 2, 1, 2).unwrap(),
+            read_pass(&object_index_path, Pass::ObjectIndex, 2, 1, 2)
+                .expect("decode object-index fixture"),
             [11.0, 12.0]
         );
     }
 
     #[test]
     fn rejects_wrong_layer_channels_storage_dimensions_and_extra_layer() {
-        let directory = tempfile::tempdir().unwrap();
+        use exr::prelude::WritableImage;
+
+        let directory = tempfile::tempdir().expect("create EXR fixture directory");
         let f32s = || vec![float_channel("Depth.V", &[1.0, 2.0, 3.0, 4.0])];
 
         let wrong_layer = fixture_path(directory.path(), "wrong-layer.exr");
@@ -516,22 +524,23 @@ mod tests {
                 )),
             )
         };
-        let image = Image::empty(ImageAttributes::new(
-            exr::meta::attribute::IntegerBounds::from_dimensions(size),
-        ))
-        .with_layer(layer())
-        .with_layer({
-            let mut duplicate = layer();
-            duplicate.attributes = LayerAttributes::named("Second");
-            duplicate
-        });
-        image.write().to_file(&extra_layer).unwrap();
+        let image = Image::empty(ImageAttributes::new(IntegerBounds::from_dimensions(size)))
+            .with_layer(layer())
+            .with_layer({
+                let mut duplicate = layer();
+                duplicate.attributes = LayerAttributes::named("Second");
+                duplicate
+            });
+        image
+            .write()
+            .to_file(&extra_layer)
+            .expect("write extra-layer fixture");
         assert!(read_pass(&extra_layer, Pass::Depth, 2, 2, 4).is_err());
     }
 
     #[test]
     fn rejects_deep_marker_truncation_and_pixel_limit_before_decode() {
-        let directory = tempfile::tempdir().unwrap();
+        let directory = tempfile::tempdir().expect("create EXR fixture directory");
         let path = fixture_path(directory.path(), "depth.exr");
         write_fixture(
             &path,
@@ -541,13 +550,13 @@ mod tests {
             vec![float_channel("Depth.V", &[1.0, 2.0, 3.0, 4.0])],
         );
 
-        let mut deep = fs::read(&path).unwrap();
+        let mut deep = fs::read(&path).expect("read EXR fixture before marking it deep");
         // OpenEXR version flag 0x800 declares a non-image (deep) file.
         deep[7] |= 0x08;
-        fs::write(&path, deep).unwrap();
+        fs::write(&path, deep).expect("write deep EXR fixture");
         assert!(read_pass(&path, Pass::Depth, 2, 2, 4).is_err());
 
-        fs::write(&path, b"truncated EXR").unwrap();
+        fs::write(&path, b"truncated EXR").expect("write truncated EXR fixture");
         assert!(read_pass(&path, Pass::Depth, 2, 2, 4).is_err());
 
         assert!(read_pass(&path, Pass::Depth, 2, 2, 3).is_err());
@@ -565,8 +574,8 @@ mod tests {
                 AnyChannel::new("Image.A", FlatSamples::F32(vec![5.0])),
             ]),
         };
-        let [alpha, blue, green, red] =
-            super::channel_arrays(&channels, super::COLOR_CHANNELS).unwrap();
+        let [alpha, blue, green, red] = super::channel_arrays(&channels, super::COLOR_CHANNELS)
+            .expect("decode channels with a duplicate red sample");
         assert_eq!(red, [2.0]);
         assert_eq!(green, [3.0]);
         assert_eq!(blue, [4.0]);
@@ -576,7 +585,8 @@ mod tests {
             list: SmallVec::new(),
         };
         assert_eq!(
-            super::channel_arrays(&missing, super::COLOR_CHANNELS).unwrap_err(),
+            super::channel_arrays(&missing, super::COLOR_CHANNELS)
+                .expect_err("missing channels must be rejected"),
             "decoded channel \"Image.A\" is missing"
         );
 
@@ -587,7 +597,8 @@ mod tests {
             )]),
         };
         assert_eq!(
-            super::channel_arrays(&wrong_type, super::COLOR_CHANNELS).unwrap_err(),
+            super::channel_arrays(&wrong_type, super::COLOR_CHANNELS)
+                .expect_err("non-FLOAT channels must be rejected"),
             "decoded channel exr::Text(\"Other\") is not FLOAT"
         );
     }
@@ -602,9 +613,12 @@ mod tests {
             return;
         };
         let directory = Path::new(&directory);
-        let color = read_pass(&directory.join("Image.exr"), Pass::Color, 64, 48, 4096).unwrap();
-        let depth = read_pass(&directory.join("Depth.exr"), Pass::Depth, 64, 48, 4096).unwrap();
-        let normal = read_pass(&directory.join("Normal.exr"), Pass::Normal, 64, 48, 4096).unwrap();
+        let color = read_pass(&directory.join("Image.exr"), Pass::Color, 64, 48, 4096)
+            .expect("decode retained color EXR");
+        let depth = read_pass(&directory.join("Depth.exr"), Pass::Depth, 64, 48, 4096)
+            .expect("decode retained depth EXR");
+        let normal = read_pass(&directory.join("Normal.exr"), Pass::Normal, 64, 48, 4096)
+            .expect("decode retained normal EXR");
         let object = read_pass(
             &directory.join("Object_Index.exr"),
             Pass::ObjectIndex,
@@ -612,7 +626,7 @@ mod tests {
             48,
             4096,
         )
-        .unwrap();
+        .expect("decode retained object-index EXR");
 
         let center = 24 * 64 + 32;
         let background = 2 * 64 + 2;
@@ -653,7 +667,8 @@ mod tests {
         let Ok(path) = std::env::var("BLR_E08_EXR_MARKER") else {
             return;
         };
-        let image = read_pass(Path::new(&path), Pass::Color, 64, 64, 4096).unwrap();
+        let image =
+            read_pass(Path::new(&path), Pass::Color, 64, 64, 4096).expect("decode marker EXR");
         // The native Blender marker scene projected camera-up to (32, 5) and camera-down
         // to (32, 58) with world_to_camera_view and floor((1-v) * height).
         let camera_up = (5 * 64 + 32) * 4;

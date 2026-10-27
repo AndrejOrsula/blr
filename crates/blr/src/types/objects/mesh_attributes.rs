@@ -4,7 +4,7 @@
 //! integers, booleans, vectors, colors, UVs) that geometry-nodes and shaders read by name.
 //! [`MeshAttributeExt`] lets callers create those attributes and bulk-write their values from
 //! Rust slices, the authoring counterpart to the read access the generated
-//! [`MeshMethods`] accessors already provide.
+//! [`MeshMethods`](blr_sys::bpy::types::MeshMethods) accessors already provide.
 //!
 //! Creation goes through `mesh.attributes.new` / `mesh.color_attributes.new` / `mesh.uv_layers.new`
 //! and values are written with `foreach_set` — a non-RNA Python method — so the whole module uses
@@ -16,10 +16,10 @@
 //! use blr::prelude::*;
 //! use blr::{Attribute_data_type, Attribute_domain, Mesh, Object};
 //!
-//! let session = BlenderSession::initialize().unwrap();
-//! let _blend = BlendProject::empty(&session).unwrap();
-//! session
-//!     .with_python(|access| {
+//! fn main() -> blr::BlResult<()> {
+//!     let session = BlenderSession::initialize()?;
+//!     let _blend = BlendProject::empty(&session)?;
+//!     session.with_python(|access| {
 //!         let _cube = Object::new_mesh_primitive_cube(
 //!             access,
 //!             1.0,
@@ -46,20 +46,23 @@
 //!         )?;
 //!         mesh.remove_attribute(access, "face_id")?;
 //!         Ok(())
-//!     })
-//!     .unwrap();
+//!     })?;
+//!     Ok(())
+//! }
 //! ```
 use blr_sys::PyObjectBase;
-use blr_sys::bpy::types::{Attribute, Attribute_data_type, Attribute_domain, Mesh, MeshMethods};
-use pyo3::{intern, prelude::*, types::PyDict};
+use blr_sys::bpy::types::{Attribute, Attribute_data_type, Attribute_domain, Mesh};
+use pyo3::intern;
+use pyo3::prelude::{Bound, IntoPyObject, Py, PyAny, Python};
+#[cfg(test)]
+use pyo3::types::PyModule;
+use pyo3::types::{PyAnyMethods, PyDict};
 
+use crate::error::BlError;
+use crate::result::Result;
 use crate::runtime::SessionAccess;
-use crate::utils::transaction::RollbackRunner;
-use crate::utils::{
-    pyx::{array_to_i32_vec, flatten, foreach_get_f32, new_zeroed_i32_array, rna_pointer},
-    transaction,
-};
-use crate::{error::BlError, result::Result};
+use crate::utils::transaction::{DispatchOutcome, RollbackRunner};
+use crate::utils::{python_helpers, transaction};
 
 /// Owned Blender attribute metadata. `len` counts domain elements, not scalar components.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -262,7 +265,7 @@ fn read_attribute_data(
     let expected = checked_component_len(info, components)?;
     match info.data_type {
         Attribute_data_type::Float => {
-            let values = foreach_get_f32(&data, py, Some(field), expected)?;
+            let values = python_helpers::foreach_get_f32(&data, py, Some(field), expected)?;
             validate_readback_len(&info.name, expected, values.len())?;
             Ok(MeshAttributeData::Float(values))
         }
@@ -277,17 +280,17 @@ fn read_attribute_data(
         }
         Attribute_data_type::FloatVector => Ok(MeshAttributeData::Vector(float_rows::<3>(
             info,
-            &foreach_get_f32(&data, py, Some(field), expected)?,
+            &python_helpers::foreach_get_f32(&data, py, Some(field), expected)?,
         )?)),
         Attribute_data_type::FloatColor | Attribute_data_type::ByteColor => {
             Ok(MeshAttributeData::Color(float_rows::<4>(
                 info,
-                &foreach_get_f32(&data, py, Some(field), expected)?,
+                &python_helpers::foreach_get_f32(&data, py, Some(field), expected)?,
             )?))
         }
         Attribute_data_type::Float2 => Ok(MeshAttributeData::Float2(float_rows::<2>(
             info,
-            &foreach_get_f32(&data, py, Some(field), expected)?,
+            &python_helpers::foreach_get_f32(&data, py, Some(field), expected)?,
         )?)),
         _ => unreachable!("unsupported storage rejected above"),
     }
@@ -375,14 +378,13 @@ fn upsert_in_group<'py>(
         // Keep the raw return value until its exact inverse is registered. Extracting the
         // generated `Attribute` wrapper is fallible, while the raw RNA handle is enough to
         // remove this specific attribute if extraction or a later write fails.
-        let created = runner.non_restorable_step(|| {
-            let result = crate::types::objects::mesh_geometry::fenced(|| {
+        let created = runner.non_restorable_dispatch(|| {
+            crate::types::objects::mesh_geometry::fenced_outcome(|| {
                 group.call_method1(
                     intern!(py, "new"),
                     (name, data_type.as_py_name(), domain.as_py_name()),
                 )
-            });
-            Ok(result?)
+            })
         })?;
         let rollback_attribute = created.clone().unbind();
         runner.register_rollback(move || {
@@ -428,9 +430,9 @@ fn foreach_get_i32<'py>(
     elem: &str,
     len: usize,
 ) -> Result<Vec<i32>> {
-    let buffer = new_zeroed_i32_array(py, len)?;
+    let buffer = python_helpers::new_zeroed_i32_array(py, len)?;
     data.call_method1(intern!(py, "foreach_get"), (elem, &buffer))?;
-    let values = array_to_i32_vec(&buffer)?;
+    let values = python_helpers::array_to_i32_vec(&buffer)?;
     validate_readback_len(elem, len, values.len())?;
     Ok(values)
 }
@@ -445,7 +447,7 @@ fn foreach_get_bool<'py>(
     // Byte-buffer plumbing, matching `foreach_get_f32`/`foreach_get_i32`: a Python list of `len`
     // integers costs one object per element in each direction. `b` items are single signed bytes,
     // so the raw buffer is already the value sequence.
-    let buffer = crate::utils::pyx::new_zeroed_i8_array(py, len)?;
+    let buffer = python_helpers::new_zeroed_i8_array(py, len)?;
     data.call_method1(intern!(py, "foreach_get"), (elem, &buffer))?;
     let raw: Vec<u8> = buffer.call_method0(intern!(py, "tobytes"))?.extract()?;
     validate_readback_len(elem, len, raw.len())?;
@@ -522,7 +524,7 @@ fn collection_index_by_pointer(
 ) -> Result<usize> {
     for (index, item) in collection.try_iter()?.enumerate() {
         let item = item?;
-        if rna_pointer(item.as_any())? == expected_pointer {
+        if python_helpers::rna_pointer(item.as_any())? == expected_pointer {
             return Ok(index);
         }
     }
@@ -541,11 +543,14 @@ fn write_foreach<'py, V>(
     elem: &str,
     flat: V,
     readback: ForeachReadback<'_>,
-) -> Result<()>
+) -> DispatchOutcome<()>
 where
     V: IntoPyObject<'py>,
 {
-    let data = attr.bind(py).getattr(intern!(py, "data"))?;
+    let data = match attr.bind(py).getattr(intern!(py, "data")) {
+        Ok(data) => data,
+        Err(error) => return DispatchOutcome::Blocked(error.into()),
+    };
     write_foreach_data(&data, py, elem, flat, readback)
 }
 
@@ -555,27 +560,39 @@ fn write_foreach_data<'py, V>(
     elem: &str,
     flat: V,
     readback: ForeachReadback<'_>,
-) -> Result<()>
+) -> DispatchOutcome<()>
 where
     V: IntoPyObject<'py>,
 {
-    let result = crate::types::objects::mesh_geometry::fenced(|| {
+    crate::types::objects::mesh_geometry::fenced_outcome(|| {
         data.call_method1(intern!(py, "foreach_set"), (elem, flat))
-    });
-    result?;
-    match readback {
-        ForeachReadback::F32(expected) => {
-            let actual = foreach_get_f32(data, py, Some(elem), expected.len())?;
-            validate_f32_readback(elem, expected, &actual)
+    })
+    .map_attempted(|result| {
+        result?;
+        match readback {
+            ForeachReadback::F32(expected) => {
+                let actual = python_helpers::foreach_get_f32(data, py, Some(elem), expected.len())?;
+                validate_f32_readback(elem, expected, &actual)
+            }
+            ForeachReadback::I32(expected) => {
+                let actual = foreach_get_i32(data, py, elem, expected.len())?;
+                validate_i32_readback(elem, expected, &actual)
+            }
+            ForeachReadback::Bool(expected) => {
+                let actual = foreach_get_bool(data, py, elem, expected.len())?;
+                validate_bool_readback(elem, expected, &actual)
+            }
         }
-        ForeachReadback::I32(expected) => {
-            let actual = foreach_get_i32(data, py, elem, expected.len())?;
-            validate_i32_readback(elem, expected, &actual)
-        }
-        ForeachReadback::Bool(expected) => {
-            let actual = foreach_get_bool(data, py, elem, expected.len())?;
-            validate_bool_readback(elem, expected, &actual)
-        }
+    })
+}
+
+fn dispatch_after_preflight<T>(
+    preflight: Result<T>,
+    dispatch: impl FnOnce(T) -> DispatchOutcome<()>,
+) -> DispatchOutcome<()> {
+    match preflight {
+        Ok(value) => dispatch(value),
+        Err(error) => DispatchOutcome::Blocked(error),
     }
 }
 
@@ -609,7 +626,7 @@ fn optional_pointer(value: &Bound<'_, PyAny>) -> Result<Option<usize>> {
     if value.is_none() {
         Ok(None)
     } else {
-        Ok(Some(rna_pointer(value)?))
+        Ok(Some(python_helpers::rna_pointer(value)?))
     }
 }
 
@@ -713,7 +730,7 @@ fn restore_uv_state(
         }
     };
     let expected_active = match &previous.active {
-        Some(layer) => match rna_pointer(layer.bind(py).as_any()) {
+        Some(layer) => match python_helpers::rna_pointer(layer.bind(py).as_any()) {
             Ok(pointer) => Some(pointer),
             Err(error) => {
                 errors.push(error);
@@ -741,7 +758,7 @@ fn restore_uv_state(
         }
     };
     let expected_active_render = match &previous.active_render {
-        Some(layer) => match rna_pointer(layer.bind(py).as_any()) {
+        Some(layer) => match python_helpers::rna_pointer(layer.bind(py).as_any()) {
             Ok(pointer) => Some(pointer),
             Err(error) => {
                 errors.push(error);
@@ -807,8 +824,8 @@ fn restore_uv_state(
                 let Some(actual) = current.get(index) else {
                     break;
                 };
-                match rna_pointer(actual.as_any()) {
-                    Ok(actual_pointer) => match rna_pointer(expected.layer.bind(py).as_any()) {
+                match python_helpers::rna_pointer(actual.as_any()) {
+                    Ok(actual_pointer) => match python_helpers::rna_pointer(expected.layer.bind(py).as_any()) {
                         Ok(expected_pointer) if actual_pointer != expected_pointer => errors.push(
                             BlError::ValueError(format!(
                                 "UV rollback changed layer identity at index {index}: expected {expected_pointer}, got {actual_pointer}"
@@ -869,7 +886,7 @@ fn snapshot_color_state(
     for item in color_attributes.try_iter()? {
         let item = item?;
         layers.push(ColorLayerSnapshot {
-            pointer: rna_pointer(item.as_any())?,
+            pointer: python_helpers::rna_pointer(item.as_any())?,
             name: item.getattr(intern!(py, "name"))?.extract()?,
             data_type: item.getattr(intern!(py, "data_type"))?.extract()?,
             domain: item.getattr(intern!(py, "domain"))?.extract()?,
@@ -946,7 +963,7 @@ fn restore_color_state(
         }
     };
     let expected_active = match &previous.active {
-        Some(active) => match rna_pointer(active.bind(py).as_any()) {
+        Some(active) => match python_helpers::rna_pointer(active.bind(py).as_any()) {
             Ok(pointer) => Some(pointer),
             Err(error) => {
                 errors.push(error);
@@ -1017,7 +1034,7 @@ fn restore_color_state(
                 let Some(actual) = current.get(index) else {
                     break;
                 };
-                match rna_pointer(actual.as_any()) {
+                match python_helpers::rna_pointer(actual.as_any()) {
                     Ok(actual_pointer) if actual_pointer != expected.pointer => {
                         errors.push(BlError::ValueError(format!(
                             "color rollback changed layer identity at index {}: expected {}, got {}",
@@ -1311,7 +1328,12 @@ impl MeshAttributeExt for Mesh {
             return Ok(None);
         };
         checked_attribute_domain(self, py, &info)?;
-        let values = foreach_get_f32(&data, py, Some("uv"), checked_component_len(&info, 2)?)?;
+        let values = python_helpers::foreach_get_f32(
+            &data,
+            py,
+            Some("uv"),
+            checked_component_len(&info, 2)?,
+        )?;
         Ok(Some(float_rows::<2>(&info, &values)?))
     }
 
@@ -1325,14 +1347,13 @@ impl MeshAttributeExt for Mesh {
         let py = access.checked_python()?;
         let attributes = self.bind(py).getattr(intern!(py, "attributes"))?;
         transaction::run("add mesh attribute", |runner| {
-            let created = runner.non_restorable_step(|| {
-                let result = crate::types::objects::mesh_geometry::fenced(|| {
+            let created = runner.non_restorable_dispatch(|| {
+                crate::types::objects::mesh_geometry::fenced_outcome(|| {
                     attributes.call_method1(
                         intern!(py, "new"),
                         (name, data_type.as_py_name(), domain.as_py_name()),
                     )
-                });
-                Ok(result?)
+                })
             })?;
             let rollback_attribute = created.clone().unbind();
             runner.register_rollback(move || {
@@ -1347,6 +1368,8 @@ impl MeshAttributeExt for Mesh {
     }
 
     fn remove_attribute(&self, access: SessionAccess<'_, '_>, name: &str) -> Result<bool> {
+        use blr_sys::bpy::types::MeshMethods;
+
         let py = access.checked_python()?;
         let group = self.attributes(py)?;
         match group.get_by_key(py, name)? {
@@ -1356,14 +1379,13 @@ impl MeshAttributeExt for Mesh {
                     // Attribute removal has no cheap, lossless inverse (the prior element data
                     // may be arbitrarily large). If Blender reports an error after this call has
                     // started, preserve that uncertainty as structural PartialMutation.
-                    runner.non_restorable_step(|| {
-                        let result = crate::types::objects::mesh_geometry::fenced(|| {
+                    runner.non_restorable_dispatch(|| {
+                        crate::types::objects::mesh_geometry::fenced_outcome(|| {
                             group
                                 .bind(py)
                                 .call_method1(intern!(py, "remove"), (existing.bind(py),))
-                        });
-                        result?;
-                        Ok(())
+                        })
+                        .map_attempted(|result| result.map(|_| ()))
                     })?;
                     Ok(true)
                 })
@@ -1391,14 +1413,10 @@ impl MeshAttributeExt for Mesh {
                 domain,
                 runner,
             )?;
-            runner.non_restorable_step(|| {
-                write_foreach(
-                    &attr,
-                    py,
-                    "value",
-                    crate::utils::pyx::native_f32_array(py, values)?,
-                    ForeachReadback::F32(values),
-                )
+            runner.non_restorable_dispatch(|| {
+                dispatch_after_preflight(python_helpers::native_f32_array(py, values), |native| {
+                    write_foreach(&attr, py, "value", native, ForeachReadback::F32(values))
+                })
             })?;
             Ok(attr)
         })
@@ -1423,7 +1441,7 @@ impl MeshAttributeExt for Mesh {
                 domain,
                 runner,
             )?;
-            runner.non_restorable_step(|| {
+            runner.non_restorable_dispatch(|| {
                 write_foreach(
                     &attr,
                     py,
@@ -1455,7 +1473,7 @@ impl MeshAttributeExt for Mesh {
                 domain,
                 runner,
             )?;
-            runner.non_restorable_step(|| {
+            runner.non_restorable_dispatch(|| {
                 write_foreach(
                     &attr,
                     py,
@@ -1488,11 +1506,11 @@ impl MeshAttributeExt for Mesh {
                 domain,
                 runner,
             )?;
-            let flat = flatten(values);
-            let expected = flat.clone();
-            runner.non_restorable_step(|| {
-                let flat = crate::utils::pyx::native_f32_array(py, &flat)?;
-                write_foreach(&attr, py, "vector", flat, ForeachReadback::F32(&expected))
+            let flat = python_helpers::flatten(values);
+            runner.non_restorable_dispatch(|| {
+                dispatch_after_preflight(python_helpers::native_f32_array(py, &flat), |native| {
+                    write_foreach(&attr, py, "vector", native, ForeachReadback::F32(&flat))
+                })
             })?;
             Ok(attr)
         })
@@ -1529,29 +1547,27 @@ impl MeshAttributeExt for Mesh {
                 domain,
                 runner,
             )?;
-            let expected_pointer =
-                runner.non_restorable_step(|| rna_pointer(attr.bind(py).as_any()))?;
+            let expected_pointer = runner
+                .non_restorable_step(|| python_helpers::rna_pointer(attr.bind(py).as_any()))?;
             let expected_index = runner.non_restorable_step(|| {
                 collection_index_by_pointer(&color_attributes, expected_pointer, "color attribute")
             })?;
 
-            runner.non_restorable_step(|| {
-                let result = crate::types::objects::mesh_geometry::fenced(|| {
+            runner.non_restorable_dispatch(|| {
+                crate::types::objects::mesh_geometry::fenced_outcome(|| {
                     color_attributes.setattr(intern!(py, "active_color"), attr.bind(py))
-                });
-                result?;
-                Ok(())
+                })
             })?;
-            let flat = flatten(values);
-            let expected = flat.clone();
-            runner.non_restorable_step(|| {
-                let flat = crate::utils::pyx::native_f32_array(py, &flat)?;
-                write_foreach(&attr, py, "color", flat, ForeachReadback::F32(&expected))
+            let flat = python_helpers::flatten(values);
+            runner.non_restorable_dispatch(|| {
+                dispatch_after_preflight(python_helpers::native_f32_array(py, &flat), |native| {
+                    write_foreach(&attr, py, "color", native, ForeachReadback::F32(&flat))
+                })
             })?;
             runner.non_restorable_step(|| {
                 let active = color_attributes.getattr(intern!(py, "active_color"))?;
                 let actual = optional_pointer(active.as_any())?;
-                let expected = rna_pointer(attr.bind(py).as_any())?;
+                let expected = python_helpers::rna_pointer(attr.bind(py).as_any())?;
                 if actual != Some(expected) {
                     return Err(BlError::ValueError(
                         "color attribute write did not retain the requested active identity"
@@ -1585,6 +1601,8 @@ impl MeshAttributeExt for Mesh {
         name: &str,
         uvs: &[[f32; 2]],
     ) -> Result<()> {
+        use pyo3::types::PyDictMethods;
+
         validate_finite_components("UV map", uvs.iter().flatten().copied())?;
         let py = access.checked_python()?;
         ensure_domain_len(self, py, Attribute_domain::Corner, uvs.len(), 2)?;
@@ -1649,11 +1667,10 @@ impl MeshAttributeExt for Mesh {
                 // `TypeError`.
                 let kwargs = PyDict::new(py);
                 kwargs.set_item(intern!(py, "name"), name)?;
-                let created = runner.non_restorable_step(|| {
-                    let result = crate::types::objects::mesh_geometry::fenced(|| {
+                let created = runner.non_restorable_dispatch(|| {
+                    crate::types::objects::mesh_geometry::fenced_outcome(|| {
                         uv_layers.call_method(intern!(py, "new"), (), Some(&kwargs))
-                    });
-                    Ok(result?)
+                    })
                 })?;
                 let rollback_layer = created.clone().unbind();
                 let rollback_layers = &uv_layers;
@@ -1672,19 +1689,30 @@ impl MeshAttributeExt for Mesh {
                 existing.clone()
             };
 
-            runner.non_restorable_step(|| {
-                let result = crate::types::objects::mesh_geometry::fenced(|| {
+            runner.non_restorable_dispatch(|| {
+                crate::types::objects::mesh_geometry::fenced_outcome(|| {
                     layer.setattr(intern!(py, "active_render"), true)
-                });
-                result?;
-                Ok(())
+                })
             })?;
-            let flat = flatten(uvs);
-            let expected = flat.clone();
-            runner.non_restorable_step(|| {
-                let data = layer.getattr(intern!(py, "data"))?;
-                let flat = crate::utils::pyx::native_f32_array(py, &flat)?;
-                write_foreach_data(&data, py, "uv", flat, ForeachReadback::F32(&expected))
+            let flat = python_helpers::flatten(uvs);
+            runner.non_restorable_dispatch(|| {
+                dispatch_after_preflight(
+                    layer.getattr(intern!(py, "data")).map_err(Into::into),
+                    |data| {
+                        dispatch_after_preflight(
+                            python_helpers::native_f32_array(py, &flat),
+                            |native| {
+                                write_foreach_data(
+                                    &data,
+                                    py,
+                                    "uv",
+                                    native,
+                                    ForeachReadback::F32(&flat),
+                                )
+                            },
+                        )
+                    },
+                )
             })?;
             runner.non_restorable_step(|| {
                 let expected_count = previous_count + usize::from(creating);
@@ -1696,7 +1724,7 @@ impl MeshAttributeExt for Mesh {
                 }
                 let active_render = uv_layers.getattr(intern!(py, "active_render"))?;
                 let actual = optional_pointer(active_render.as_any())?;
-                let expected = rna_pointer(layer.as_any())?;
+                let expected = python_helpers::rna_pointer(layer.as_any())?;
                 if actual != Some(expected) {
                     return Err(BlError::ValueError(
                         "UV write did not retain the requested active-render identity".to_owned(),
@@ -1735,7 +1763,8 @@ impl MeshAttributeExt for Mesh {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::{cell::RefCell, rc::Rc};
+    use std::cell::RefCell;
+    use std::rc::Rc;
 
     #[derive(Debug, Default, PartialEq, Eq)]
     struct FakeUvState {
@@ -1906,11 +1935,13 @@ mod tests {
                 1
             );
             assert_eq!(
-                rna_pointer(layers.getattr(intern!(py, "active"))?.as_any())?,
+                python_helpers::rna_pointer(layers.getattr(intern!(py, "active"))?.as_any())?,
                 22
             );
             assert_eq!(
-                rna_pointer(layers.getattr(intern!(py, "active_render"))?.as_any())?,
+                python_helpers::rna_pointer(
+                    layers.getattr(intern!(py, "active_render"))?.as_any()
+                )?,
                 11
             );
             assert_eq!(
@@ -2098,7 +2129,7 @@ mod tests {
             colors.setattr(intern!(py, "default_color_name"), "changed")?;
             restore_color_state(py, &colors, &snapshot)?;
             assert_eq!(
-                rna_pointer(colors.getattr(intern!(py, "active_color"))?.as_any())?,
+                python_helpers::rna_pointer(colors.getattr(intern!(py, "active_color"))?.as_any())?,
                 31
             );
             assert_eq!(
@@ -2241,7 +2272,8 @@ mod tests {
                 "value",
                 expected_float.to_vec(),
                 ForeachReadback::F32(&expected_float),
-            )?;
+            )
+            .into_result()?;
 
             let int_data = data_class.call1(([0_i32, 0_i32],))?;
             let expected_int = [-4_i32, 9_i32];
@@ -2251,7 +2283,8 @@ mod tests {
                 "value",
                 expected_int.to_vec(),
                 ForeachReadback::I32(&expected_int),
-            )?;
+            )
+            .into_result()?;
 
             let bool_data = data_class.call1(([false, false],))?;
             let expected_bool = [true, false];
@@ -2261,7 +2294,8 @@ mod tests {
                 "value",
                 expected_bool.to_vec(),
                 ForeachReadback::Bool(&expected_bool),
-            )?;
+            )
+            .into_result()?;
 
             let mismatch_data = data_class.call1(([0.0_f32],))?;
             mismatch_data.setattr(intern!(py, "mismatch"), true)?;
@@ -2274,7 +2308,7 @@ mod tests {
                     *restore.borrow_mut() = true;
                     Ok(())
                 });
-                runner.non_restorable_step(|| {
+                runner.non_restorable_dispatch(|| {
                     write_foreach_data(
                         &mismatch_data,
                         py,

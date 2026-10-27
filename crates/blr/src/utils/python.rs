@@ -1,7 +1,10 @@
 //! Helpers for running `bpy` Python code and scripts from Rust.
-use crate::{BlError, result::Result, runtime::SessionAccess};
-use pyo3::{prelude::*, types::PyDict};
-use std::{ffi::CString, fs::read_to_string, path::Path};
+use crate::BlError;
+use crate::result::Result;
+use crate::runtime::SessionAccess;
+use pyo3::types::{PyDict, PyModule};
+use std::ffi::CString;
+use std::path::Path;
 
 /// Run Python code that uses the Python API of Blender (`bpy`).
 ///
@@ -10,38 +13,43 @@ use std::{ffi::CString, fs::read_to_string, path::Path};
 ///
 /// # Errors
 ///
-/// Returns [`BlError::ValueError`] when `code` contains an interior NUL byte, and
-/// [`BlError::PyError`] when `bpy` cannot be imported or the code raises a Python exception,
-/// including a `SyntaxError`.
+/// Returns [`BlError::ValueError`] when `code` contains an interior NUL byte or access is used
+/// off the owner thread, and [`BlError::DependencyError`] when the runtime has been invalidated.
+/// Returns [`BlError::PyError`] when `bpy` cannot be imported or set up, or the code raises a
+/// Python exception, including a `SyntaxError`. If code execution and the final liveness check
+/// both fail, returns [`BlError::PrimaryAndCleanup`] with both errors.
 ///
 /// # Examples
 ///
 /// ```no_run
 /// use blr::{utils::python::run_bpy_code, BlenderSession};
 ///
-/// let session = BlenderSession::initialize().unwrap();
-/// session
-///     .with_python(|access| {
+/// fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
+///     let session = BlenderSession::initialize()?;
+///     session.with_python(|access| {
 ///         run_bpy_code(access, "print(f'Blender version: {bpy.app.version}')")?;
 ///         Ok(())
-///     })
-///     .unwrap();
+///     })?;
+///     Ok(())
+/// }
 /// ```
 ///
 /// ```no_compile
 /// use blr::{utils::python::run_bpy_code, BlenderSession};
 ///
-/// let code = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/src/python/test.py"));
-///
-/// let session = BlenderSession::initialize().unwrap();
-/// session
-///     .with_python(|access| {
+/// fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
+///     let code = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/src/python/test.py"));
+///     let session = BlenderSession::initialize()?;
+///     session.with_python(|access| {
 ///         run_bpy_code(access, code)?;
 ///         Ok(())
-///     })
-///     .unwrap();
+///     })?;
+///     Ok(())
+/// }
 /// ```
 pub fn run_bpy_code(access: SessionAccess<'_, '_>, code: &str) -> Result<()> {
+    use pyo3::types::PyDictMethods;
+
     let py = access.checked_python()?;
     // Ensure that `bpy` module is in globals
     let globals = PyDict::new(py);
@@ -54,7 +62,7 @@ pub fn run_bpy_code(access: SessionAccess<'_, '_>, code: &str) -> Result<()> {
     let result = py
         .run(code.as_c_str(), Some(&globals), None)
         .map_err(BlError::from);
-    crate::utils::pyx::finish_with_cleanup(result, access.ensure_live())
+    crate::utils::python_helpers::finish_with_cleanup(result, access.ensure_live())
 }
 
 /// Run a Python script that uses the Python API of Blender (`bpy`).
@@ -63,8 +71,8 @@ pub fn run_bpy_code(access: SessionAccess<'_, '_>, code: &str) -> Result<()> {
 ///
 /// # Errors
 ///
-/// Returns [`BlError::ValueError`] when `filepath` is not an existing file and
-/// [`BlError::IoError`] when it cannot be read as UTF-8 text; otherwise returns the errors of
+/// Returns [`BlError::ValueError`] when `filepath` does not identify a file, and
+/// [`BlError::IoError`] when it cannot be read as UTF-8 text. Otherwise, returns any error from
 /// [`run_bpy_code`] for the script contents.
 ///
 /// # Examples
@@ -72,13 +80,14 @@ pub fn run_bpy_code(access: SessionAccess<'_, '_>, code: &str) -> Result<()> {
 /// ```no_run
 /// use blr::{utils::python::run_bpy_script, BlenderSession};
 ///
-/// let session = BlenderSession::initialize().unwrap();
-/// session
-///     .with_python(|access| {
+/// fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
+///     let session = BlenderSession::initialize()?;
+///     session.with_python(|access| {
 ///         run_bpy_script(access, "test.py")?;
 ///         Ok(())
-///     })
-///     .unwrap();
+///     })?;
+///     Ok(())
+/// }
 /// ```
 pub fn run_bpy_script(access: SessionAccess<'_, '_>, filepath: impl AsRef<Path>) -> Result<()> {
     let filepath = filepath.as_ref();
@@ -89,5 +98,5 @@ pub fn run_bpy_script(access: SessionAccess<'_, '_>, filepath: impl AsRef<Path>)
         )));
     }
 
-    run_bpy_code(access, &read_to_string(filepath)?)
+    run_bpy_code(access, &std::fs::read_to_string(filepath)?)
 }

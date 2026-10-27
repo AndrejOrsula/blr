@@ -15,19 +15,22 @@
 //! report). Every value read is PRINTED and ASSERTED.
 #![cfg(feature = "python")]
 
-use pyo3::prelude::*;
+use pyo3::PyResult;
+use pyo3::Python;
 
 // Crate-root infrastructure: the generic collection wrapper and the universal base
 // trait that carries `try_downcast`.
-use blr_sys::{PyCollection, PyObjectBase};
+use blr_sys::PyCollection;
 // Module-level free function `bpy::data` (mirrors `bpy.data`).
 use blr_sys::bpy;
 // Generated newtypes, supertrait accessor traits, and enum mirrors. The `*Methods`
 // traits must be in scope for their default-bodied accessors to be callable.
-use blr_sys::bpy::types::{
-    BlendData, BlendDataMethods, ID, IDMethods, Mesh, MeshMethods, Object, Object_mode,
-    Object_type, ObjectMethods,
-};
+use blr_sys::bpy::types::BlendData;
+use blr_sys::bpy::types::ID;
+use blr_sys::bpy::types::Mesh;
+use blr_sys::bpy::types::Object;
+use blr_sys::bpy::types::Object_mode;
+use blr_sys::bpy::types::Object_type;
 
 #[test]
 #[ignore = "requires a live bpy 5.2 runtime; run with `--ignored` inside the bpy container"]
@@ -47,6 +50,13 @@ fn runtime_bpy_typed_reads() {
     reason = "the factory-startup cube sits exactly at the origin, so exact equality holds"
 )]
 fn run(py: Python<'_>) -> PyResult<()> {
+    use blr_sys::PyObjectBase;
+    use blr_sys::bpy::types::BlendDataMethods;
+    use blr_sys::bpy::types::IDMethods;
+    use blr_sys::bpy::types::MeshMethods;
+    use blr_sys::bpy::types::ObjectMethods;
+    use pyo3::types::PyAnyMethods;
+
     println!("\n================ blr_sys RUNTIME PROOF (real bpy) ================");
 
     // --- 0. Cross-check (NOT through generated bindings): `bpy.app` is a special
@@ -125,11 +135,13 @@ fn run(py: Python<'_>) -> PyResult<()> {
     // FIXED: the generated `Object::type` / `Object::mode` accessors now read RNA enum
     // properties directly (string-first `FromPyObject` + Python-enum-instance fallback),
     // returning the typed enum mirror — no more AttributeError on `bpy.types.Object_type`.
-    let acc_type: Object_type = cube.r#type(py)?;
-    let acc_mode: Object_mode = cube.mode(py)?;
-    println!("[typed-enum] accessor: cube.type() = {acc_type:?}, cube.mode() = {acc_mode:?}");
-    assert_eq!(acc_type, Object_type::Mesh);
-    assert_eq!(acc_mode, Object_mode::Object);
+    let accessor_type: Object_type = cube.r#type(py)?;
+    let accessor_mode: Object_mode = cube.mode(py)?;
+    println!(
+        "[typed-enum] accessor: cube.type() = {accessor_type:?}, cube.mode() = {accessor_mode:?}"
+    );
+    assert_eq!(accessor_type, Object_type::Mesh);
+    assert_eq!(accessor_mode, Object_mode::Object);
 
     // --- 5. CHECKED DOWNCAST: `Object::data` returns the base `ID` newtype; the
     // generic `try_downcast::<Mesh>` (isinstance-checked) narrows it to the concrete
@@ -142,23 +154,26 @@ fn run(py: Python<'_>) -> PyResult<()> {
         .try_downcast::<Mesh>(py)?
         .expect("the Cube's data block must downcast to Mesh");
     let mesh_name: String = mesh.name(py)?;
-    let verts: usize = mesh.vertices(py)?.len(py)?; // PyCollection<MeshVertex>
-    let polys: usize = mesh.polygons(py)?.len(py)?; // PyCollection<MeshPolygon>
+    let vertices: usize = mesh.vertices(py)?.len(py)?; // PyCollection<MeshVertex>
+    let polygons: usize = mesh.polygons(py)?.len(py)?; // PyCollection<MeshPolygon>
     println!(
-        "[downcast] ID -> Mesh OK; mesh.name = {mesh_name:?}, vertices = {verts}, polygons = {polys}"
+        "[downcast] ID -> Mesh OK; mesh.name = {mesh_name:?}, vertices = {vertices}, polygons = {polygons}"
     );
     assert_eq!(mesh_name, "Cube");
-    assert_eq!(verts, 8, "a default cube mesh has 8 vertices");
-    assert_eq!(polys, 6, "a default cube mesh has 6 faces");
+    assert_eq!(vertices, 8, "a default cube mesh has 8 vertices");
+    assert_eq!(polygons, 6, "a default cube mesh has 6 faces");
 
     // Negative downcast: the mesh is NOT an Object, so the checked downcast must
     // cleanly return None (proves the isinstance gate, not a blind reinterpret).
-    let not_obj: Option<Object> = mesh.try_downcast::<Object>(py)?;
+    let not_object: Option<Object> = mesh.try_downcast::<Object>(py)?;
     println!(
         "[downcast] Mesh.try_downcast::<Object>() = {:?} (expected None)",
-        not_obj.is_some()
+        not_object.is_some()
     );
-    assert!(not_obj.is_none(), "a Mesh must not masquerade as an Object");
+    assert!(
+        not_object.is_none(),
+        "a Mesh must not masquerade as an Object"
+    );
 
     println!("================ ALL TYPED RUNTIME READS PASSED ================\n");
     Ok(())

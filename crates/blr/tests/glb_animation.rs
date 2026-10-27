@@ -1,6 +1,12 @@
 //! Native-process coverage for animated observed GLB export and import.
 
-use blr::{BlendProject, BlenderSession, gltf::GlbPreset, import::GltfImporter, pyo3::prelude::*};
+use blr::BlendProject;
+use blr::BlenderSession;
+use blr::gltf::GlbPreset;
+use blr::import::GltfImporter;
+use blr::pyo3::PyResult;
+use blr::pyo3::Python;
+use blr::pyo3::types::PyAnyMethods;
 
 const TRANSFORM_TOLERANCE: f64 = 1e-4;
 const GEOMETRY_TOLERANCE: f64 = 1e-4;
@@ -79,7 +85,11 @@ fn assert_mesh_close(actual: &EvaluatedMesh, expected: &EvaluatedMesh, frame: i3
     };
     let actual_vertices = unique_vertices(&actual.world_vertices);
     let expected_vertices = unique_vertices(&expected.world_vertices);
-    assert_eq!(actual_vertices.len(), expected_vertices.len());
+    assert_eq!(
+        actual_vertices.len(),
+        expected_vertices.len(),
+        "frame {frame} unique vertex count"
+    );
     for (row, (actual_row, expected_row)) in actual
         .matrix_world
         .iter()
@@ -198,26 +208,36 @@ bpy.context.view_layer.objects.active = obj
                 .coordinate_policy
                 .contains("export ignores scene scale_length")
         );
-        assert_eq!(exported.output_file.as_ref().unwrap().version, 2);
+        let output_file = exported
+            .output_file
+            .as_ref()
+            .expect("export reports output file");
+        assert_eq!(output_file.version, 2);
         assert_eq!(exported.output_path_exists, Some(true));
-        assert_eq!(exported.final_selection.as_ref().unwrap().len(), 1);
+        let export_selection = exported
+            .final_selection
+            .as_ref()
+            .expect("export reports final selection");
+        assert_eq!(export_selection.len(), 1);
         assert!(glb.is_file());
 
         let imported_project = BlendProject::empty(&session).expect("fresh import document");
         let imported = imported_project
             .import_glb_observed(&GltfImporter::default(), &glb)
             .expect("observed animated GLB import");
-        let created = imported.created_objects.as_ref().unwrap();
+        let Some(created) = &imported.created_objects else {
+            panic!("import missing objects")
+        };
         assert_eq!(created.len(), 1);
         assert_eq!(created[0].name, "E09Animated");
         assert_eq!(created[0].object_type, "MESH");
         assert_eq!(imported.scene_unit_scale_before, 1.0);
         assert_eq!(imported.scene_unit_scale_after, Some(1.0));
+        let Some(import_selection) = &imported.final_selection else {
+            panic!("import reports no final selection")
+        };
         assert!(
-            imported
-                .final_selection
-                .as_ref()
-                .unwrap()
+            import_selection
                 .iter()
                 .any(|object| object.name == "E09Animated")
         );

@@ -1,25 +1,20 @@
 //! Object construction, lookup, deletion, and typed data access.
 
-use blr_sys::{
-    PyCollection, PyObjectBase,
-    bpy::types::{
-        BlendDataMethods, Camera, Collection, IDMethods, Light, Light_type, Object, Object_type,
-        ObjectMethods,
-    },
-};
-use pyo3::{intern, prelude::*, types::PyDict};
+use blr_sys::bpy::types::{Camera, Collection, Light, Light_type, Object, Object_type};
+use blr_sys::{PyCollection, PyObjectBase};
+use pyo3::intern;
+use pyo3::prelude::*;
+use pyo3::types::PyDict;
 
+use crate::bpy;
+use crate::enums::Alignment;
+use crate::error::BlError;
+use crate::result::Result;
 use crate::runtime::SessionAccess;
-use crate::types::objects::creation::{
-    armature_object, collection_instance, operator_created_object,
-};
-use crate::{
-    bpy,
-    enums::Alignment,
-    error::BlError,
-    result::Result,
-    utils::{pyx::rna_pointer, transaction},
-};
+use crate::types::objects::creation;
+use crate::types::objects::physics;
+use crate::utils::python_helpers;
+use crate::utils::transaction;
 
 use super::context;
 
@@ -54,8 +49,10 @@ fn data_contains_object(
     requested_pointer: usize,
     requested_uid: i64,
 ) -> Result<bool> {
+    use blr_sys::bpy::types::IDMethods;
+
     for candidate in objects.iter(py)? {
-        if rna_pointer(candidate.bind(py).as_any())? == requested_pointer
+        if python_helpers::rna_pointer(candidate.bind(py).as_any())? == requested_pointer
             && candidate.session_uid(py)? == requested_uid
         {
             return Ok(true);
@@ -74,7 +71,7 @@ pub(super) fn new_camera(
         context::force_object_mode(access)?;
         let kwargs = transform_kwargs(py, location, rotation)?;
         kwargs.set_item(intern!(py, "enter_editmode"), false)?;
-        operator_created_object(access, "object", "camera_add", &kwargs)
+        creation::operator_created_object(access, "object", "camera_add", &kwargs)
     })
 }
 
@@ -89,7 +86,7 @@ pub(super) fn new_empty(
         let kwargs = transform_kwargs(py, location, rotation)?;
         kwargs.set_item(intern!(py, "type"), "PLAIN_AXES")?;
         kwargs.set_item(intern!(py, "radius"), 1.0_f64)?;
-        operator_created_object(access, "object", "empty_add", &kwargs)
+        creation::operator_created_object(access, "object", "empty_add", &kwargs)
     })
 }
 
@@ -105,7 +102,7 @@ pub(super) fn new_light(
         let kwargs = transform_kwargs(py, location, rotation)?;
         kwargs.set_item(intern!(py, "type"), r#type.as_py_name())?;
         kwargs.set_item(intern!(py, "radius"), 1.0_f64)?;
-        operator_created_object(access, "object", "light_add", &kwargs)
+        creation::operator_created_object(access, "object", "light_add", &kwargs)
     })
 }
 
@@ -121,7 +118,7 @@ pub(super) fn new_mesh(
         kwargs.set_item(intern!(py, "type"), Object_type::Mesh.as_py_name())?;
         kwargs.set_item(intern!(py, "radius"), 1.0_f64)?;
         kwargs.set_item(intern!(py, "enter_editmode"), false)?;
-        operator_created_object(access, "object", "add", &kwargs)
+        creation::operator_created_object(access, "object", "add", &kwargs)
     })
 }
 
@@ -135,7 +132,7 @@ pub(super) fn new_pointcloud(
         context::force_object_mode(access)?;
         let kwargs = transform_kwargs(py, location, rotation)?;
         // pointcloud_add is preference-gated; this operator is always present in Blender 5.2.
-        operator_created_object(access, "object", "pointcloud_random_add", &kwargs)
+        creation::operator_created_object(access, "object", "pointcloud_random_add", &kwargs)
     })
 }
 
@@ -150,7 +147,7 @@ pub(super) fn new_text(
         let kwargs = transform_kwargs(py, location, rotation)?;
         kwargs.set_item(intern!(py, "radius"), 1.0_f64)?;
         kwargs.set_item(intern!(py, "enter_editmode"), false)?;
-        operator_created_object(access, "object", "text_add", &kwargs)
+        creation::operator_created_object(access, "object", "text_add", &kwargs)
     })
 }
 
@@ -163,7 +160,7 @@ pub(super) fn new_volume(
     with_object_transform_preflight("volume_add", location, rotation, || {
         context::force_object_mode(access)?;
         let kwargs = transform_kwargs(py, location, rotation)?;
-        operator_created_object(access, "object", "volume_add", &kwargs)
+        creation::operator_created_object(access, "object", "volume_add", &kwargs)
     })
 }
 
@@ -176,6 +173,8 @@ fn get_object_by_name(
 }
 
 pub(super) fn try_from_name(access: SessionAccess<'_, '_>, name: &str) -> Result<Option<Object>> {
+    use blr_sys::bpy::types::BlendDataMethods;
+
     let py = access.checked_python()?;
     let objects = bpy::data(py)?.objects(py)?;
     get_object_by_name(&objects, py, name)
@@ -195,10 +194,12 @@ pub(super) fn try_from_active(access: SessionAccess<'_, '_>) -> Result<Option<Ob
     reason = "consumes the handle to mirror the public `ObjectExt::delete(self)` contract"
 )]
 pub(super) fn delete(object: Object, access: SessionAccess<'_, '_>) -> Result<()> {
+    use blr_sys::bpy::types::BlendDataMethods;
+
     let token = context::token_for_access(&object, access)?;
     let py = access.checked_python()?;
     let objects = bpy::data(py)?.objects(py)?;
-    let requested_pointer = rna_pointer(object.bind(py).as_any())?;
+    let requested_pointer = python_helpers::rna_pointer(object.bind(py).as_any())?;
     // Reject a stale/foreign wrapper before touching any deferred context or evaluated cache. The
     // collection scan uses RNA identity, not the mutable object name.
     if !data_contains_object(&objects, py, requested_pointer, token.session_uid)? {
@@ -209,17 +210,15 @@ pub(super) fn delete(object: Object, access: SessionAccess<'_, '_>) -> Result<()
     let kwargs = PyDict::new(py);
     kwargs.set_item(intern!(py, "do_unlink"), true)?;
     // `remove(do_unlink=True)` is irreversible. A Python error can arrive after Blender has
-    // removed the ID, so classify both dispatch and postcondition failures structurally.
+    // removed the ID, so classify attempted-dispatch and postcondition failures structurally.
     let removal = transaction::run("object.delete", |runner| {
-        runner.irreversible_step(|| {
-            let result = crate::types::objects::mesh_geometry::fenced(|| {
-                objects.bind(py).call_method(
-                    intern!(py, "remove"),
-                    (object.bind(py),),
-                    Some(&kwargs),
-                )
-            });
-            result.map(|_| ()).map_err(Into::into)
+        runner.irreversible_dispatch(|| {
+            crate::types::objects::mesh_geometry::fenced_outcome(|| {
+                objects
+                    .bind(py)
+                    .call_method(intern!(py, "remove"), (object.bind(py),), Some(&kwargs))
+                    .map(|_| ())
+            })
         })?;
         // Deletion is also used with an attached Session-owned document. Preserve the exact
         // epoch check while allowing either Ready ownership kind; `ensure_document_epoch` is
@@ -244,19 +243,24 @@ pub(super) fn delete(object: Object, access: SessionAccess<'_, '_>) -> Result<()
     // The removal dispatch was attempted after a successful membership proof. Consume every
     // snapshot referencing the deleted identity; evaluated reservations were poisoned immediately
     // after dispatch, before the postcondition readback above.
-    context::clear_mode_context_for_object(token);
-    crate::types::objects::physics::invalidate_surface_modifier_owner_for_object(
+    let context_cleanup = context::clear_mode_context_for_object(token);
+    let physics_cleanup = physics::invalidate_surface_modifier_owner_for_object(
         token.document_epoch,
         token.session_uid,
     );
-    removal
+    let cleanup = python_helpers::finish_with_cleanup(context_cleanup, physics_cleanup);
+    python_helpers::finish_with_cleanup(removal, cleanup)
 }
 
 pub(super) fn object_type(object: &Object, access: SessionAccess<'_, '_>) -> Result<Object_type> {
+    use blr_sys::bpy::types::ObjectMethods;
+
     Ok(object.r#type(access.checked_python()?)?)
 }
 
 pub(super) fn camera_data(object: &Object, access: SessionAccess<'_, '_>) -> Result<Camera> {
+    use blr_sys::bpy::types::ObjectMethods;
+
     let py = access.checked_python()?;
     Ok(object
         .data(py)?
@@ -267,6 +271,8 @@ pub(super) fn camera_data(object: &Object, access: SessionAccess<'_, '_>) -> Res
 }
 
 pub(super) fn light_data(object: &Object, access: SessionAccess<'_, '_>) -> Result<Light> {
+    use blr_sys::bpy::types::ObjectMethods;
+
     let py = access.checked_python()?;
     Ok(object
         .data(py)?
@@ -281,7 +287,7 @@ pub(super) fn new_collection_instance(
     collection: &Collection,
     location: [f64; 3],
 ) -> Result<Object> {
-    collection_instance(access, collection, location)
+    creation::collection_instance(access, collection, location)
 }
 
 pub(super) fn new_armature(
@@ -289,15 +295,18 @@ pub(super) fn new_armature(
     location: [f64; 3],
     rotation: [f64; 3],
 ) -> Result<Object> {
-    armature_object(access, location, rotation)
+    creation::armature_object(access, location, rotation)
 }
 
 #[cfg(test)]
 mod tests {
     use super::{get_object_by_name, with_object_transform_preflight};
     use crate::error::BlError;
-    use blr_sys::{PyCollection, bpy::types::Object};
-    use pyo3::{ffi::c_str, prelude::*, types::PyDict};
+    use blr_sys::PyCollection;
+    use blr_sys::bpy::types::Object;
+    use pyo3::ffi::c_str;
+    use pyo3::prelude::*;
+    use pyo3::types::PyDict;
     use std::cell::Cell;
     use std::process::Command;
 
@@ -314,7 +323,10 @@ mod tests {
                 Ok(())
             })
             .expect_err("invalid transform must fail preflight");
-            assert!(matches!(error, BlError::ValueError(_)));
+            assert!(
+                matches!(error, BlError::ValueError(_)),
+                "invalid transform {invalid:?} should fail with ValueError"
+            );
             assert!(
                 !called.get(),
                 "invalid input reached the side-effect closure"
@@ -327,7 +339,10 @@ mod tests {
             Ok(())
         })
         .expect("finite in-range transform should reach the constructor");
-        assert!(called.get());
+        assert!(
+            called.get(),
+            "valid transform should reach the constructor closure"
+        );
     }
 
     #[test]
@@ -342,19 +357,23 @@ mod tests {
                     c_str!("lookup_import_guard.py"),
                     c_str!("lookup_import_guard"),
                 )
-                .unwrap();
+                .expect("create the import-audit module");
                 py.import("sys")
-                    .unwrap()
-                    .call_method1("addaudithook", (audit.getattr("hook").unwrap(),))
-                    .unwrap();
+                    .expect("import sys for the import audit")
+                    .call_method1(
+                        "addaudithook",
+                        (audit.getattr("hook").expect("get the import-audit hook"),),
+                    )
+                    .expect("install the import-audit hook");
 
                 let values = PyDict::new(py);
                 let objects =
                     PyCollection::<Object>::__from_obj(values.clone().unbind().into_any());
                 assert!(
                     get_object_by_name(&objects, py, "missing")
-                        .unwrap()
-                        .is_none()
+                        .expect("missing object lookup should succeed")
+                        .is_none(),
+                    "missing name should produce no object"
                 );
 
                 let failing_lookup = PyModule::from_code(
@@ -363,23 +382,34 @@ mod tests {
                     c_str!("lookup_failure.py"),
                     c_str!("lookup_failure"),
                 )
-                .unwrap()
+                .expect("create the failing lookup module")
                 .getattr("BrokenLookup")
-                .unwrap()
+                .expect("get the failing lookup type")
                 .call0()
-                .unwrap();
+                .expect("construct the failing lookup mapping");
                 let objects =
                     PyCollection::<Object>::__from_obj(failing_lookup.unbind().into_any());
                 let error = get_object_by_name(&objects, py, "broken")
                     .expect_err("Python lookup failure must propagate");
-                assert!(matches!(error, BlError::PyError(_)));
-                assert_eq!(audit.getattr("attempts").unwrap().len().unwrap(), 0);
+                assert!(
+                    matches!(error, BlError::PyError(_)),
+                    "Python lookup failure should remain a PyError"
+                );
+                assert_eq!(
+                    audit
+                        .getattr("attempts")
+                        .expect("read audited bpy import attempts")
+                        .len()
+                        .expect("count audited bpy import attempts"),
+                    0,
+                    "object lookup should not attempt to import bpy"
+                );
                 println!("BLR_LOOKUP_NO_BPY_IMPORT");
             });
             return;
         }
 
-        let executable = std::env::current_exe().unwrap();
+        let executable = std::env::current_exe().expect("resolve the test executable");
         let ordinary = Command::new(&executable)
             .args(["--exact", "types::objects::object::lifecycle::tests::object_name_lookup_errors_and_absence_do_not_import_bpy", "--nocapture"])
             .env(CHILD, "ordinary")
@@ -387,9 +417,12 @@ mod tests {
             .expect("lookup probe child should run");
         assert!(
             ordinary.status.success(),
-            "{}",
+            "lookup probe subprocess failed: {}",
             String::from_utf8_lossy(&ordinary.stderr)
         );
-        assert!(String::from_utf8_lossy(&ordinary.stdout).contains("BLR_LOOKUP_NO_BPY_IMPORT"));
+        assert!(
+            String::from_utf8_lossy(&ordinary.stdout).contains("BLR_LOOKUP_NO_BPY_IMPORT"),
+            "lookup probe subprocess did not report that bpy stayed unloaded"
+        );
     }
 }

@@ -7,16 +7,20 @@ use blr_sys::bpy::types::{
     Node, NodeLink, NodeMethods, NodeSocket, NodeSocketMethods, NodeTreeInterface, NodeTreeMethods,
 };
 use blr_sys::{PyObjectBase, PyTypeMarker};
-use pyo3::{intern, prelude::*, types::PyDict};
+use pyo3::intern;
+use pyo3::prelude::{Bound, Py, PyAny, PyResult, Python};
+use pyo3::types::{PyAnyMethods, PyDict, PyDictMethods};
 use std::cell::Cell;
 use std::collections::HashMap;
-use std::rc::Rc;
 
-use super::group::{reject_recursive_assignment, verify_group_assignment};
-use super::items::{invalidate_node_generations, node_identity_for_tree};
-use crate::types::nodes::{NodeExt, NodeGroupInstance, bl_idname};
-use crate::utils::{pyx::finish_with_cleanup, transaction};
-use crate::{error::BlError, result::Result, runtime::SessionAccess};
+use super::group;
+use super::items;
+use crate::error::BlError;
+use crate::result::Result;
+use crate::runtime::SessionAccess;
+use crate::types::nodes::{NodeExt, NodeGroupInstance};
+use crate::utils::python_helpers::finish_with_cleanup;
+use crate::utils::transaction;
 
 /// Standalone node-group creation in `bpy.data.node_groups` for the concrete tree newtypes.
 ///
@@ -29,8 +33,10 @@ pub trait NodeTreeNewExt: Sized {
     ///
     /// Propagates Python exceptions from reading `bpy.data.node_groups`. Once `node_groups.new` is
     /// dispatched, a Python error, a result that is not the sole new node group, or a wrong RNA
-    /// type is reported as [`BlError::PartialMutation`]; the created group is removed again, and a
-    /// failed removal is reported alongside the error.
+    /// type is reported as [`BlError::PartialMutation`]. If the call returns a handle, later
+    /// validation failures trigger an exact-identity removal attempt; a failed removal is reported
+    /// alongside the error. If the call raises after mutating Blender without returning a handle,
+    /// the created group cannot be identified safely and may remain.
     fn new(access: SessionAccess<'_, '_>, name: &str) -> Result<Self>;
 }
 
@@ -145,16 +151,20 @@ macro_rules! impl_node_tree_new {
                     .import(intern!(py, "bpy"))?
                     .getattr(intern!(py, "data"))?
                     .getattr(intern!(py, "node_groups"))?;
-                let expected_identifier = bl_idname::<$tree>();
+                let expected_identifier = crate::types::nodes::bl_idname::<$tree>();
                 let before = tree_collection_identities(&node_groups)?;
                 transaction::run("create node tree", |runner| {
-                    let created = runner.irreversible_step(|| {
-                        let result = crate::types::objects::mesh_geometry::fenced(|| node_groups.call_method1(
-                            intern!(py, "new"),
-                            (name, expected_identifier),
-                        ));
-                        let primary = result.map(|created| created.unbind()).map_err(Into::into);
-                        finish_with_cleanup(primary, access.ensure_live())
+                    let created = runner.irreversible_dispatch(|| {
+                        crate::types::objects::mesh_geometry::fenced_outcome(|| {
+                            node_groups.call_method1(
+                                intern!(py, "new"),
+                                (name, expected_identifier),
+                            )
+                        })
+                        .map_attempted(|result| {
+                            let primary = result.map(|created| created.unbind()).map_err(Into::into);
+                            finish_with_cleanup(primary, access.ensure_live())
+                        })
                     })?;
 
                     // Register the guarded inverse before any pointer, collection, RNA, or
@@ -211,10 +221,12 @@ pub trait NodeTreeExt: NodeTreeMethods {
     ///
     /// Propagates Python exceptions from the node-collection snapshot. Once `nodes.new` is
     /// dispatched, a Python error (including an unknown or wrong-family node type), a result that
-    /// is not the sole new node, or a wrong RNA type is reported as [`BlError::PartialMutation`];
-    /// the created node is removed again, and a failed removal is reported alongside the error.
-    /// As in [`remove_node`](Self::remove_node), item collections and keys issued for the created
-    /// node, for example by a Python callback during the call, are retired before its removal.
+    /// is not the sole new node, or a wrong RNA type is reported as [`BlError::PartialMutation`].
+    /// If the call returns a node handle, later validation failures trigger exact-identity cleanup;
+    /// a failed removal is reported alongside the error. If the call raises after mutating Blender
+    /// without returning a handle, the node cannot be identified safely and may remain. As in
+    /// [`remove_node`](Self::remove_node), item collections and keys issued for a returned node,
+    /// for example by a Python callback during the call, are retired before its removal.
     ///
     /// ```compile_fail
     /// use blr::types::nodes::{NodeExt, NodeTreeExt};
@@ -231,9 +243,9 @@ pub trait NodeTreeExt: NodeTreeMethods {
         transaction::run("add node", |runner| {
             // Keep the raw return value before any generated-wrapper extraction. `nodes.new` can
             // have inserted a node even when converting that return value or downcasting it fails.
-            let raw = runner.irreversible_step(|| {
-                let primary = add_node_raw(tree, bl_idname::<T>());
-                finish_with_cleanup(primary, access.ensure_live())
+            let raw = runner.irreversible_dispatch(|| {
+                add_node_raw(tree, crate::types::nodes::bl_idname::<T>())
+                    .map_attempted(|primary| finish_with_cleanup(primary, access.ensure_live()))
             })?;
             // Register the guarded inverse before any pointer, collection, RNA, or wrapper
             // readback can fail. The cleanup helper repeats the exact sole-addition proof.
@@ -254,7 +266,9 @@ pub trait NodeTreeExt: NodeTreeMethods {
             runner.non_restorable_step(|| {
                 validate_node_creation(&before, &after, returned_pointer)
             })?;
-            runner.non_restorable_step(|| validate_node_rna(raw.bind(py), bl_idname::<T>()))?;
+            runner.non_restorable_step(|| {
+                validate_node_rna(raw.bind(py), crate::types::nodes::bl_idname::<T>())
+            })?;
 
             let node = runner.non_restorable_step(|| Ok(raw.bind(py).extract::<Node>()?))?;
             runner.non_restorable_step(|| Ok(node.downcast::<T>(py)?))
@@ -267,9 +281,11 @@ pub trait NodeTreeExt: NodeTreeMethods {
     /// Propagates Python exceptions from the node-collection snapshot. Once `nodes.new` is
     /// dispatched, a Python error (including an unknown `bl_idname`), a result that is not the sole
     /// new node, or an RNA identifier other than `bl_idname` is reported as
-    /// [`BlError::PartialMutation`]; the created node is removed again, and a failed removal is
-    /// reported alongside the error. Item collections and keys issued for the created node are
-    /// retired before its removal, as in [`remove_node`](Self::remove_node).
+    /// [`BlError::PartialMutation`]. If the call returns a node handle, later validation failures
+    /// trigger exact-identity cleanup; a failed removal is reported alongside the error. If the
+    /// call raises after mutating Blender without returning a handle, the node cannot be identified
+    /// safely and may remain. Item collections and keys issued for a returned node are retired
+    /// before its removal, as in [`remove_node`](Self::remove_node).
     fn add_node_by_name(&self, access: SessionAccess<'_, '_>, bl_idname: &str) -> Result<Node> {
         let py = access.checked_python()?;
         let tree = self.__pyo3_obj().bind(py);
@@ -277,9 +293,9 @@ pub trait NodeTreeExt: NodeTreeMethods {
         transaction::run("add node", |runner| {
             // As in `add_node`, retain the exact raw object before extracting the generated Node
             // wrapper so an insertion followed by extraction failure cannot orphan a node.
-            let raw = runner.irreversible_step(|| {
-                let primary = add_node_raw(tree, bl_idname);
-                finish_with_cleanup(primary, access.ensure_live())
+            let raw = runner.irreversible_dispatch(|| {
+                add_node_raw(tree, bl_idname)
+                    .map_attempted(|primary| finish_with_cleanup(primary, access.ensure_live()))
             })?;
             // Register the guarded inverse before any pointer, collection, RNA, or wrapper
             // readback can fail. The cleanup helper repeats the exact sole-addition proof.
@@ -323,19 +339,20 @@ pub trait NodeTreeExt: NodeTreeMethods {
         let py = access.checked_python()?;
         let tree = self.__pyo3_obj().bind(py);
         let node = node.bind(py);
-        let identity = node_identity_for_tree(tree, node)?;
+        let identity = items::node_identity_for_tree(tree, node)?;
         let removed_pointer: u64 = node.call_method0(intern!(py, "as_pointer"))?.extract()?;
         let before = node_collection_pointers(tree)?;
+        let nodes = tree.getattr(intern!(py, "nodes"))?;
         // Invalidate and retire every collection generation before Blender can free or reuse the
         // node's RNA storage. A failed Python removal remains conservatively retired.
-        invalidate_node_generations(&identity)?;
-        let nodes = tree.getattr(intern!(py, "nodes"))?;
+        crate::types::objects::mesh_geometry::ensure_evaluated_mesh_registry_healthy()?;
+        items::invalidate_node_generations(&identity)?;
         transaction::run("remove node", |runner| {
-            runner.irreversible_step(|| {
-                let result = crate::types::objects::mesh_geometry::fenced(|| {
+            runner.irreversible_dispatch(|| {
+                crate::types::objects::mesh_geometry::fenced_outcome(|| {
                     nodes.call_method1(intern!(py, "remove"), (node,))
-                });
-                finish_with_cleanup(result.map_err(Into::into), access.ensure_live())
+                })
+                .map_attempted(|result| finish_with_cleanup(result, access.ensure_live()))
             })?;
             runner.non_restorable_step(|| {
                 let after = node_collection_pointers(tree)?;
@@ -378,8 +395,10 @@ pub trait NodeTreeExt: NodeTreeMethods {
     /// socket, has the wrong direction, does not belong to a node of this tree, or would exceed a
     /// socket link limit; Python exceptions from these readbacks are propagated. An already-present
     /// link is returned unchanged. Once `links.new` is dispatched, a Python error or any unexpected
-    /// link-set change is reported as [`BlError::PartialMutation`] after new links are removed and
-    /// changed link metadata is restored; a failed restore is reported alongside the error.
+    /// link-set change is reported as [`BlError::PartialMutation`]. Cleanup removes a new link only
+    /// when its exact returned identity is available and proven to be the sole addition, then
+    /// restores changed link metadata. If the call raises after adding a link without returning its
+    /// handle, cleanup refuses uncertain removal and reports that failure alongside the error.
     fn link_sockets(
         &self,
         access: SessionAccess<'_, '_>,
@@ -429,35 +448,37 @@ pub trait NodeTreeExt: NodeTreeMethods {
         // Blender 5.2 made `verify_limits` / `handle_dynamic_sockets` keyword-only on
         // `NodeLinks.new(input, output, ...)`, so they must be passed as kwargs (the
         // collection itself is duck-typed — `isinstance(links, bpy.types.NodeLinks)` is False).
+        let rollback_pointer = Cell::new(None);
         transaction::run("link node sockets", |runner| {
             let rollback_snapshots = &snapshots;
-            let rollback_pointer = Rc::new(Cell::new(None));
-            let rollback_pointer_for_cleanup = Rc::clone(&rollback_pointer);
-            runner.register_rollback(move || {
-                remove_new_links(
-                    links,
-                    rollback_snapshots,
-                    rollback_pointer_for_cleanup.get(),
-                )
-            });
+            let rollback_pointer_for_cleanup = &rollback_pointer;
 
             let kwargs = PyDict::new(py);
             kwargs.set_item(intern!(py, "verify_limits"), false)?;
             kwargs.set_item(intern!(py, "handle_dynamic_sockets"), true)?;
             // Blender's API is `new(input, output, ...)`, despite the hand-layer names `from`
             // and `to`; passing the sockets in this order is part of the postcondition below.
-            let link = runner.irreversible_step(|| {
-                // Link insertion can retag existing links before returning an error. Fence the
-                // dispatch boundary against evaluated meshes, including uncertain failures.
-                let result = crate::types::objects::mesh_geometry::fenced(|| {
-                    links.call_method(
-                        intern!(py, "new"),
-                        (to.bind(py), from.bind(py)),
-                        Some(&kwargs),
+            let link = runner.non_restorable_dispatch_with_rollback(
+                || {
+                    // Link insertion can retag existing links before returning an error. Fence the
+                    // dispatch boundary against evaluated meshes, including uncertain failures.
+                    crate::types::objects::mesh_geometry::fenced_outcome(|| {
+                        links.call_method(
+                            intern!(py, "new"),
+                            (to.bind(py), from.bind(py)),
+                            Some(&kwargs),
+                        )
+                    })
+                    .map_attempted(|result| finish_with_cleanup(result, access.ensure_live()))
+                },
+                move || {
+                    remove_new_links(
+                        links,
+                        rollback_snapshots,
+                        rollback_pointer_for_cleanup.get(),
                     )
-                });
-                finish_with_cleanup(result.map_err(Into::into), access.ensure_live())
-            })?;
+                },
+            )?;
             let (returned_pointer, actual) =
                 runner.non_restorable_step(|| capture_returned_link(&link, &rollback_pointer))?;
             if !link_endpoints_match_request(&link, from.bind(py), to.bind(py), requested, actual)?
@@ -638,18 +659,19 @@ pub trait NodeTreeExt: NodeTreeMethods {
     /// use blr::{GeometryNodeTree, ShaderNodeTree};
     /// use blr::blr_sys::bpy::types::GeometryNodeGroup;
     ///
-    /// let session = BlenderSession::initialize().unwrap();
-    /// let _blend = BlendProject::empty(&session).unwrap();
-    /// session
-    ///     .with_python(|access| {
+    /// fn main() -> Result<(), Box<dyn std::error::Error>> {
+    ///     let session = BlenderSession::initialize()?;
+    ///     let _blend = BlendProject::empty(&session)?;
+    ///     session.with_python(|access| {
     ///         let shader = ShaderNodeTree::new(access, "shader")?;
     ///         let main = GeometryNodeTree::new(access, "main")?;
     ///         // A GeometryNodeGroup requires a &GeometryNodeTree sub-group — passing a
     ///         // &ShaderNodeTree is a compile error.
     ///         let _ = main.add_group::<GeometryNodeGroup>(access, &shader)?;
     ///         Ok(())
-    ///     })
-    ///     .unwrap();
+    ///     })?;
+    ///     Ok(())
+    /// }
     /// ```
     ///
     /// ```no_run
@@ -657,10 +679,10 @@ pub trait NodeTreeExt: NodeTreeMethods {
     /// use blr::{CompositorNodeTree, GeometryNodeTree, ShaderNodeTree};
     /// use blr::blr_sys::bpy::types::{CompositorNodeGroup, GeometryNodeGroup, ShaderNodeGroup};
     ///
-    /// let session = BlenderSession::initialize().unwrap();
-    /// let _blend = BlendProject::empty(&session).unwrap();
-    /// session
-    ///     .with_python(|access| {
+    /// fn main() -> Result<(), Box<dyn std::error::Error>> {
+    ///     let session = BlenderSession::initialize()?;
+    ///     let _blend = BlendProject::empty(&session)?;
+    ///     session.with_python(|access| {
     ///         let geo = GeometryNodeTree::new(access, "geo")?;
     ///         let geo_sub = GeometryNodeTree::new(access, "geo_sub")?;
     ///         let _ = geo.add_group::<GeometryNodeGroup>(access, &geo_sub)?;
@@ -673,8 +695,9 @@ pub trait NodeTreeExt: NodeTreeMethods {
     ///         let comp_sub = CompositorNodeTree::new(access, "comp_sub")?;
     ///         let _ = comp.add_group::<CompositorNodeGroup>(access, &comp_sub)?;
     ///         Ok(())
-    ///     })
-    ///     .unwrap();
+    ///     })?;
+    ///     Ok(())
+    /// }
     /// ```
     fn add_group<G: NodeGroupInstance + NodeMethods>(
         &self,
@@ -688,7 +711,7 @@ pub trait NodeTreeExt: NodeTreeMethods {
         // Reject direct and transitive cycles before creating anything. A failed Blender setter
         // is still allowed to have created an orphan node, so the success path below also keeps
         // an exact RNA handle for rollback and verifies the assignment by tree identity.
-        reject_recursive_assignment(parent_tree, sub_tree)?;
+        group::reject_recursive_assignment(parent_tree, sub_tree)?;
         let before = node_collection_pointers(parent_tree)?;
 
         transaction::run("add node group", |runner| {
@@ -705,7 +728,7 @@ pub trait NodeTreeExt: NodeTreeMethods {
             });
 
             runner.non_restorable_step(|| group.assign_node_tree(access, sub))?;
-            runner.non_restorable_step(|| verify_group_assignment(&group, sub, py))?;
+            runner.non_restorable_step(|| group::verify_group_assignment(&group, sub, py))?;
             Ok(group)
         })
     }
@@ -715,7 +738,7 @@ fn validate_group_tree_family<G: NodeGroupInstance>(
     parent_tree: &Bound<'_, PyAny>,
     sub_tree: &Bound<'_, PyAny>,
 ) -> Result<()> {
-    let expected_identifier = bl_idname::<G::Tree>();
+    let expected_identifier = crate::types::nodes::bl_idname::<G::Tree>();
     for (role, tree) in [("parent", parent_tree), ("sub", sub_tree)] {
         let actual_identifier = tree
             .getattr(intern!(tree.py(), "bl_rna"))?
@@ -732,13 +755,21 @@ fn validate_group_tree_family<G: NodeGroupInstance>(
 
 /// Calls the live node collection while retaining the exact raw return object. The caller must
 /// register its inverse before attempting any generated-wrapper extraction or downcast.
-fn add_node_raw(tree: &Bound<'_, PyAny>, bl_idname: &str) -> Result<Py<PyAny>> {
+fn add_node_raw(
+    tree: &Bound<'_, PyAny>,
+    bl_idname: &str,
+) -> transaction::DispatchOutcome<Py<PyAny>> {
     let py = tree.py();
-    let nodes = tree.getattr(intern!(py, "nodes"))?;
-    let result = crate::types::objects::mesh_geometry::fenced(|| {
+    let nodes = match tree.getattr(intern!(py, "nodes")) {
+        Ok(nodes) => nodes,
+        Err(error) => {
+            return transaction::DispatchOutcome::Blocked(error.into());
+        }
+    };
+    crate::types::objects::mesh_geometry::fenced_outcome(|| {
         nodes.call_method1(intern!(py, "new"), (bl_idname,))
-    });
-    Ok(result?.unbind())
+    })
+    .map_attempted(|result| result.map(Bound::unbind))
 }
 
 /// Removes one exact raw node returned by [`add_node_raw`]. This deliberately avoids generated
@@ -773,9 +804,9 @@ fn remove_node_raw(
     }
     // Retire only after the sole-addition proof, so a refused rollback never retires handles of a
     // node it leaves in place. A failed Python removal remains conservatively retired.
-    let identity = node_identity_for_tree(tree, node.bind(py))?;
-    invalidate_node_generations(&identity)?;
+    let identity = items::node_identity_for_tree(tree, node.bind(py))?;
     let nodes = tree.getattr(intern!(py, "nodes"))?;
+    items::invalidate_node_generations(&identity)?;
     let result = crate::types::objects::mesh_geometry::fenced(|| {
         nodes.call_method1(intern!(py, "remove"), (node.bind(py),))
     });
@@ -929,7 +960,6 @@ where
 
         let paired = runner.non_restorable_step(|| {
             crate::types::objects::mesh_geometry::fenced(|| pair(py, &input, &output))
-                .map_err(Into::into)
         })?;
         if !paired {
             return Err(BlError::ValueError(declined.to_owned()));
@@ -1532,6 +1562,7 @@ fn reject_virtual_socket(socket: &Bound<'_, PyAny>, role: &str) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use pyo3::types::PyTupleMethods;
 
     #[test]
     fn link_set_oracle_rejects_unrelated_collateral() {
@@ -1660,11 +1691,15 @@ links = FakeLinks([FakeLink(11, FakeSocket(1), FakeSocket(10))])
 
             let rollback_links = links.clone();
             let rollback_snapshots = snapshots.clone();
-            let rollback_pointer = Rc::new(Cell::new(None));
-            let cleanup_pointer = Rc::clone(&rollback_pointer);
+            let rollback_pointer = Cell::new(None);
             let result = transaction::run("link node sockets", |runner| {
+                let rollback_pointer_for_cleanup = &rollback_pointer;
                 runner.register_rollback(move || {
-                    remove_new_links(&rollback_links, &rollback_snapshots, cleanup_pointer.get())
+                    remove_new_links(
+                        &rollback_links,
+                        &rollback_snapshots,
+                        rollback_pointer_for_cleanup.get(),
+                    )
                 });
                 let link = runner
                     .irreversible_step(|| Ok(links.call_method0(intern!(py, "new"))?.unbind()))?;
@@ -2065,28 +2100,22 @@ groups = FakeGroups()
     fn link_transaction_failure_at_each_step_is_partial_or_exactly_restored() {
         let requested = LinkEndpoint { from: 3, to: 30 };
         for fail_at in 0..2 {
-            let state = Rc::new(std::cell::RefCell::new(FakeLinks {
+            let state = std::cell::RefCell::new(FakeLinks {
                 links: vec![LinkEndpoint { from: 1, to: 10 }],
                 fail_at,
                 ..FakeLinks::default()
-            }));
+            });
             let before = state.borrow().links.clone();
-            let plan_state = Rc::clone(&state);
             let result = transaction::run("fake node links", |runner| {
-                let state_for_new = Rc::clone(&plan_state);
                 runner.irreversible_step(|| {
-                    fake_link_step(&mut state_for_new.borrow_mut(), Some(requested))
+                    fake_link_step(&mut state.borrow_mut(), Some(requested))
                 })?;
-                let rollback_state = Rc::clone(&plan_state);
                 let rollback_links = before.clone();
-                runner.register_rollback(move || {
-                    rollback_state.borrow_mut().links = rollback_links;
+                runner.register_rollback(|| {
+                    state.borrow_mut().links = rollback_links;
                     Ok(())
                 });
-                let state_for_verify = Rc::clone(&plan_state);
-                runner.non_restorable_step(|| {
-                    fake_link_step(&mut state_for_verify.borrow_mut(), None)
-                })?;
+                runner.non_restorable_step(|| fake_link_step(&mut state.borrow_mut(), None))?;
                 Ok(())
             });
 
@@ -2355,7 +2384,7 @@ tree = FakeTree()
                 .ok_or_else(|| BlError::ValueError("fake tree was not created".to_owned()))?;
             let result = transaction::run("add node", |runner| {
                 let rollback_expected = node_collection_pointers(&tree)?;
-                let raw = runner.irreversible_step(|| add_node_raw(&tree, "FakeNode"))?;
+                let raw = runner.irreversible_dispatch(|| add_node_raw(&tree, "FakeNode"))?;
                 let rollback_tree = tree.clone().unbind();
                 let rollback_node = raw.clone_ref(py);
                 runner.register_rollback(move || {
@@ -2398,7 +2427,7 @@ tree = FakeTree()
 
             let validation_result = transaction::run("add node", |runner| {
                 let rollback_expected = node_collection_pointers(&tree)?;
-                let raw = runner.irreversible_step(|| add_node_raw(&tree, "FakeNode"))?;
+                let raw = runner.irreversible_dispatch(|| add_node_raw(&tree, "FakeNode"))?;
                 let rollback_tree = tree.clone().unbind();
                 let rollback_node = raw.clone_ref(py);
                 let rollback_for_cleanup = rollback_expected.clone();
@@ -2441,7 +2470,7 @@ tree = FakeTree()
                 .setattr(intern!(py, "fail_remove"), true)?;
             let cleanup_result = transaction::run("add node", |runner| {
                 let rollback_expected = node_collection_pointers(&tree)?;
-                let raw = runner.irreversible_step(|| add_node_raw(&tree, "FakeNode"))?;
+                let raw = runner.irreversible_dispatch(|| add_node_raw(&tree, "FakeNode"))?;
                 let rollback_tree = tree.clone().unbind();
                 let rollback_node = raw.clone_ref(py);
                 runner.register_rollback(move || {
@@ -2476,7 +2505,7 @@ tree = FakeTree()
                 .setattr(intern!(py, "remove_mode"), "noop")?;
             let noop_result = transaction::run("add node", |runner| {
                 let rollback_expected = node_collection_pointers(&tree)?;
-                let raw = runner.irreversible_step(|| add_node_raw(&tree, "FakeNode"))?;
+                let raw = runner.irreversible_dispatch(|| add_node_raw(&tree, "FakeNode"))?;
                 let rollback_tree = tree.clone().unbind();
                 let rollback_node = raw.clone_ref(py);
                 runner.register_rollback(move || {
@@ -2511,7 +2540,7 @@ tree = FakeTree()
                 .setattr(intern!(py, "remove_mode"), "collateral")?;
             let mismatch_result = transaction::run("add node", |runner| {
                 let rollback_expected = node_collection_pointers(&tree)?;
-                let raw = runner.irreversible_step(|| add_node_raw(&tree, "FakeNode"))?;
+                let raw = runner.irreversible_dispatch(|| add_node_raw(&tree, "FakeNode"))?;
                 let rollback_tree = tree.clone().unbind();
                 let rollback_node = raw.clone_ref(py);
                 runner.register_rollback(move || {
@@ -2556,7 +2585,7 @@ tree = FakeTree()
         use blr_sys::bpy::types::GeometryNodeTree;
         use pyo3::types::{PyCFunction, PyDict, PyTuple};
         use std::ffi::CString;
-        use std::sync::{Arc, Mutex, PoisonError};
+        use std::sync::{Arc, Mutex};
 
         const CHILD: &str = "BLR_NODE_ROLLBACK_RETIREMENT_CHILD";
         if std::env::var_os(CHILD).is_none() {
@@ -2663,7 +2692,11 @@ tree = FakeTree()
                     let node = args.get_item(0)?;
                     let collection =
                         items_collection(&node, "bundle_items", ItemKind::NodeCombineBundle);
-                    *capture.lock().unwrap_or_else(PoisonError::into_inner) = Some(collection);
+                    *capture.lock().map_err(|_| {
+                        pyo3::exceptions::PyRuntimeError::new_err(
+                            "node rollback capture lock poisoned",
+                        )
+                    })? = Some(collection);
                     Ok(())
                 },
             )?;
@@ -2687,7 +2720,7 @@ tree = FakeTree()
             assert_eq!(nodes.len()?, 0, "rollback must remove the created node");
             let collection = captured
                 .lock()
-                .unwrap_or_else(PoisonError::into_inner)
+                .expect("node rollback capture lock poisoned")
                 .take()
                 .expect("the creation callback must run")?;
 

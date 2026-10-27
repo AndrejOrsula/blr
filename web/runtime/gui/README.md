@@ -35,7 +35,9 @@ build source `emsdk_env.sh` first, then explicitly select that SDK's `.emscripte
 `EM_CONFIG` and set `EM_CACHE` to the private cache. They assert that `em-config CACHE` resolves to
 that cache before compiler work. The pinned SDK remains read-only. Reconfigure in place only when
 the prior GUI configure receipt proves this recipe owns that same build and source path. The recipe
-does not clean or remove any directory.
+pins both cached CMake Node executable entries to the exact verified SDK Node on initial configure
+and reconfigure. The build checks those entries and puts the pinned Node first on `PATH` while
+compiling generated `#!/usr/bin/env node` recipes. The recipe does not clean or remove any directory.
 
 The input sequence is:
 

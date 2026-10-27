@@ -26,7 +26,11 @@ use blr_sys::bpy::types::{
     ParticleSystem, PointCloud, PoseBone, Property, Scene, SoftBodyModifier, Speaker, Strip,
     StripModifier, Text, Texture, TextureSlot, UIList, Volume, World,
 };
-use pyo3::{exceptions::PyAttributeError, intern, prelude::*, types::PyString};
+use pyo3::exceptions::PyAttributeError;
+use pyo3::intern;
+use pyo3::prelude::{Bound, PyAny, Python};
+use pyo3::types::PyAnyMethods;
+use pyo3::types::PyString;
 
 /// Resolves `bpy.context.<name>`, mapping both Python `None` and a missing attribute to `None`.
 ///

@@ -1,5 +1,8 @@
 //! Finite options shared by Blender's file import and export operators.
 
+use crate::domain::OperatorValue;
+use std::collections::HashSet;
+
 mod enums {
     mod alembic_quad_method {
         use crate::macros::string_enum;
@@ -290,8 +293,8 @@ impl_string_conversions!(
     UsdTextureExportMode,
 );
 
-impl From<std::collections::HashSet<FbxObjectType>> for crate::domain::OperatorValue {
-    fn from(values: std::collections::HashSet<FbxObjectType>) -> Self {
+impl From<HashSet<FbxObjectType>> for OperatorValue {
+    fn from(values: HashSet<FbxObjectType>) -> Self {
         Self::StringSet(values.into_iter().map(String::from).collect())
     }
 }
@@ -299,8 +302,6 @@ impl From<std::collections::HashSet<FbxObjectType>> for crate::domain::OperatorV
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::domain::OperatorValue;
-    use std::collections::HashSet;
 
     #[test]
     fn scalar_io_enum_conversions_preserve_canonical_tokens() {
@@ -308,11 +309,23 @@ mod tests {
             ($($value:expr => $token:literal),+ $(,)?) => {
                 $(
                     let value = $value;
-                    assert_eq!(String::from(value), $token);
-                    assert_eq!(String::from(&value), $token);
+                    assert_eq!(
+                        String::from(value),
+                        $token,
+                        "owned String conversion for {}",
+                        stringify!($value)
+                    );
+                    assert_eq!(
+                        String::from(&value),
+                        $token,
+                        "borrowed String conversion for {}",
+                        stringify!($value)
+                    );
                     assert_eq!(
                         OperatorValue::from(value),
-                        OperatorValue::String($token.to_owned())
+                        OperatorValue::String($token.to_owned()),
+                        "OperatorValue conversion for {}",
+                        stringify!($value)
                     );
                 )+
             };

@@ -8,43 +8,148 @@
   },
   "output": {
     "file": "libblr.rlib",
-    "bytes": 549088,
-    "sha256": "ccea498ca8af01a1424826bff8f1dd2ad181d873cb318e9b6c851e44010c6f4e"
+    "bytes": 550374,
+    "sha256": "14bd52a756d2e6b1f592e92a049c92dbd48418fe6e0cf93eddc3cd4dfab5fedb"
   },
   "inputs": [
     {
       "path": "web/guest/adapter.rs",
-      "size": 6563,
-      "sha256": "bee117909eab2ae278c0f784745232b7c5e7dca2d0fe55ee0f3dafde88cf08de"
+      "size": 6657,
+      "sha256": "4c113086df3a97910eb655cdc8007e0311deb1f3606cb6c700a6979518a59e2c"
     },
     {
       "path": "crates/blr/src/domain/primitives.rs",
-      "size": 6144,
-      "sha256": "2d2a7d7a89a7d735d8bfe6b1019b1f3da64b14c5c00968114fa74d9758a27398"
+      "size": 6160,
+      "sha256": "ccd85397a8dd4f6eb4007b7fc093c64a94ab22852587122b4dff4c74498dbe75"
     },
     {
       "path": "crates/blr/src/domain/scene.rs",
-      "size": 13117,
-      "sha256": "a76bd1a560cbeb4f742538fd2676687b6d13942e9561cea931ea7b3b8bb37c5a"
+      "size": 13308,
+      "sha256": "39cdbabebc5af1d2c69ab0fe6984319c316fab0994e88000515cf6800f55c592"
     },
     {
       "path": "web/guest/blr_demo.rs",
-      "size": 16462,
-      "sha256": "5314d50bf1d6b25e35aa91e46d427d8edcc82feab46e97ccc3b4dfbcf8952157"
+      "size": 16692,
+      "sha256": "3d76ed61a185ad6b6e3921c8b6b5c1580c0e041643a7d0628b9d13f66a49c91e"
     },
     {
       "path": "web/guest/tools/build_authoring_library.mjs",
-      "size": 29264,
-      "sha256": "14838a3114d61508769622464cc77c314cd73ac4087867ea2a0346322941223a"
+      "size": 30326,
+      "sha256": "45e32152bbf214806aaff11dc703d066f365a1a7a8a428a78e6e37b6629a30cb"
+    },
+    {
+      "path": "web/site/compiler-inputs.js",
+      "size": 28784,
+      "sha256": "f6354fb490f618e7348a5a80d193f40185b80399cb2f7a0b6a8febfe1cc4d11a"
+    },
+    {
+      "path": "web/site/compiler/cache-manifest.json",
+      "size": 670,
+      "sha256": "e5ff1d6050b7181acef21c773a35ed85049354769a2c928548a1022423327494"
+    },
+    {
+      "path": "web/site/compiler/asset-loading.js",
+      "size": 5259,
+      "sha256": "cadb882081883582321aae8a1389e0fc20633ba2dc35eb6ea7085f84f2b25c19"
+    },
+    {
+      "path": "web/site/compiler/decode-worker.js",
+      "size": 3156,
+      "sha256": "846dd54ab67f8679de4a959e891472327bbb03064d4e499843f1a92adc290831"
+    },
+    {
+      "path": "web/site/compiler/brotli-dec-wasm/pkg/brotli_dec_wasm.js",
+      "size": 18769,
+      "sha256": "5c51006e7bf046974a46f5da4f1dd4c81b2cace9ee93228a2207272bd7cee5f3"
+    },
+    {
+      "path": "web/site/compiler/direct-host/index.js",
+      "size": 27130,
+      "sha256": "f103b677eaa372b7504ab37186690127947da56ffc8e4527ed4c0379d73e90bc"
+    },
+    {
+      "path": "web/site/compiler/direct-host/worker.js",
+      "size": 5019,
+      "sha256": "12da1549e1b9a32e8fb81e842412366e2e5c715a86559d8dcc7d64b25799ae89"
+    },
+    {
+      "path": "web/site/compiler/guest/runner.js",
+      "size": 6254,
+      "sha256": "ab89559f71f0283aadab957e304f1ebf0478f994cd8b1c879a4a051db4b54e7a"
+    },
+    {
+      "path": "web/site/compiler/guest/wasm-policy.js",
+      "size": 5808,
+      "sha256": "b106f81fdeeea0df3fd58585a54a234243eb291aac750d70af16e6346e8a4273"
+    },
+    {
+      "path": "web/site/compiler/guest/worker.js",
+      "size": 5266,
+      "sha256": "21e37e64404ca233d0b6a42c711b8ee3eb7dbe9404ef94a7e475b5d4ff57f5e1"
+    },
+    {
+      "path": "web/site/compiler/browser-wasi-shim/dist/debug.js",
+      "size": 414,
+      "sha256": "a91848ee180529e2a60c05dfb9584cad19cd4e1c6f391fdb76a938bcae4c0328"
+    },
+    {
+      "path": "web/site/compiler/browser-wasi-shim/dist/fd.js",
+      "size": 1906,
+      "sha256": "9e82e1fc1bfd3e3573f64349dc42b4b624ed61d24e5c553f2bb4d041444f166c"
+    },
+    {
+      "path": "web/site/compiler/browser-wasi-shim/dist/fs_mem.js",
+      "size": 12206,
+      "sha256": "85dbc9e0ee784d9ff8b55452644e00bf7058e32355aab974f8b71d7d85772324"
+    },
+    {
+      "path": "web/site/compiler/browser-wasi-shim/dist/fs_opfs.js",
+      "size": 2280,
+      "sha256": "4b96aaeb5ac5986cf802cbf22b975c656682d22a38248160c96fc2ded5644869"
+    },
+    {
+      "path": "web/site/compiler/browser-wasi-shim/dist/index.js",
+      "size": 316,
+      "sha256": "7e2fd52ee3f728bb0b1d6e449724e0f13e3d586bb25bde6e02a66366175b5605"
+    },
+    {
+      "path": "web/site/compiler/browser-wasi-shim/dist/strace.js",
+      "size": 318,
+      "sha256": "ece435d3784d928d02bff4d015b7cb686f8c06de8536ff9f8ebc38a8f403a3be"
+    },
+    {
+      "path": "web/site/compiler/browser-wasi-shim/dist/wasi.js",
+      "size": 16429,
+      "sha256": "168eb977a826f75ab0c39f9322f78cc58dbd5b233019ad1d6a7e940af8a7c4aa"
+    },
+    {
+      "path": "web/site/compiler/browser-wasi-shim/dist/wasi_defs.js",
+      "size": 9027,
+      "sha256": "0db0f42ba330749a7b05095ea1fd0ff63fd2b30e84cead30fe4c28359d15f194"
+    },
+    {
+      "path": "compiler-cache/assets/rustc_opt.wasm.br",
+      "size": 19774341,
+      "sha256": "10f06919521c61f177b432ae7fd08cc3d4547efc3b13c2f547560fb53cf05ca6"
+    },
+    {
+      "path": "compiler-cache/assets/wasm32-wasip1.tar.br",
+      "size": 18933366,
+      "sha256": "bf29ba33cbf6267c10a1c1838edfff76d19750287159adfa08ab308db922bfdb"
+    },
+    {
+      "path": "compiler-cache/brotli-dec-wasm/pkg/brotli_dec_wasm_bg.wasm",
+      "size": 206243,
+      "sha256": "7cb4663fd0b11185b88177d0b3b3048136572faf49e81c4c78dccafe37bb68d7"
     }
   ],
-  "sourceDigest": "d25805f757a3e8442bc1b9e4472e67fae64cda39a0313b0e6bbf5b9d2e8190c1",
+  "sourceDigest": "07e85e6c4547477c4b4938debd774338250029eef8a51770d6e569341b109b23",
   "harness": {
     "files": [
       {
         "path": "web/assets.lock.json",
         "size": 73242,
-        "sha256": "720e081e17e8f43debe10229f6f96aef99bd830905dd381f7de8fe315facb16b"
+        "sha256": "b8f6c7b96d768e94c13e9919a747d073ee480b351fadbba65ec89b7eb1ce5a6c"
       },
       {
         "path": "web/site/compiler-inputs.js",

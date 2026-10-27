@@ -1,12 +1,16 @@
 //! Static guard for the mutation-plan and evaluated-mesh fencing seams.
 //!
-//! In the `session_coverage.rs` tradition, this test parses every production Rust source under
-//! `crates/blr/src` with `syn`, skipping `#[cfg(test)]` items, and inventories every identifier
-//! and string literal, including those inside macro bodies:
+//! In the `session_coverage.rs` tradition, this test parses production Rust sources under
+//! `crates/blr/src` with `syn`, skipping `#[cfg(test)]` items and external test-only module leaves.
+//! It inventories identifiers and string literals, including those inside macro bodies, while
+//! fence coverage itself counts ordinary call expressions and calls through wrappers whose bodies
+//! are verified to delegate to the canonical fence. One inspected macro invocation expands the
+//! same fenced constructor for four concrete tree types; it is inventoried separately below.
 //!
 //! - evaluated-mesh reservations are invalidated only through the fenced dispatch helper in
 //!   `types/objects/mesh_geometry.rs`, which invalidates before and after a call that can run
-//!   Python; an after-only (or before-only) invalidation outside that file is rejected;
+//!   Python; an after-only (or before-only) invalidation outside that file is rejected, and each
+//!   audited `dispatch_and_invalidate` wrapper must directly delegate to that fence;
 //! - `evaluated_depsgraph_get` is dispatched only by `crate::bpy::evaluated_depsgraph_get`, which
 //!   fences the call;
 //! - a `RollbackRunner` is built only inside `utils/transaction.rs`, so every mutation plan runs
@@ -15,6 +19,7 @@
 use std::{
     fs,
     path::{Path, PathBuf},
+    time::{SystemTime, UNIX_EPOCH},
 };
 
 use syn::{
@@ -27,6 +32,14 @@ use syn::{
 const FENCE_OWNER: &str = "types/objects/mesh_geometry.rs";
 const DEPSGRAPH_OWNER: &str = "bpy/context.rs";
 const TRANSACTION_OWNER: &str = "utils/transaction.rs";
+const FENCE_WRAPPER_OWNERS: &[(&str, usize)] = &[
+    ("types/collection.rs", 7),
+    ("types/curve.rs", 13),
+    ("types/scene/scene_ext.rs", 2),
+    ("types/shading_transaction.rs", 2),
+];
+const FENCE_MACRO_EXPANSIONS: &[(&str, &str, usize)] =
+    &[("types/nodes/tree.rs", "impl_node_tree_new", 4)];
 
 /// Unfenced evaluated-mesh invalidation entry points; only [`FENCE_OWNER`] may name them.
 const UNFENCED_INVALIDATIONS: &[&str] = &[
@@ -43,13 +56,37 @@ fn is_test_only(attributes: &[Attribute]) -> bool {
         if !attribute.path().is_ident("cfg") {
             return false;
         }
-        let mut test = false;
-        let _ = attribute.parse_nested_meta(|meta| {
-            test |= meta.path.is_ident("test");
-            Ok(())
-        });
-        test
+        let syn::Meta::List(list) = &attribute.meta else {
+            return false;
+        };
+        let predicates = syn::punctuated::Punctuated::<syn::Meta, syn::Token![,]>::parse_terminated
+            .parse2(list.tokens.clone())
+            .unwrap_or_default();
+        predicates.len() == 1 && cfg_requires_test(&predicates[0])
     })
+}
+
+/// Whether a cfg predicate can only enable the item when compiling tests.
+fn cfg_requires_test(meta: &syn::Meta) -> bool {
+    match meta {
+        syn::Meta::Path(path) => path.is_ident("test"),
+        syn::Meta::List(list) if list.path.is_ident("all") => {
+            let predicates =
+                syn::punctuated::Punctuated::<syn::Meta, syn::Token![,]>::parse_terminated
+                    .parse2(list.tokens.clone())
+                    .unwrap_or_default();
+            predicates.iter().any(cfg_requires_test)
+        }
+        syn::Meta::List(list) if list.path.is_ident("any") => {
+            let predicates =
+                syn::punctuated::Punctuated::<syn::Meta, syn::Token![,]>::parse_terminated
+                    .parse2(list.tokens.clone())
+                    .unwrap_or_default();
+            !predicates.is_empty() && predicates.iter().all(cfg_requires_test)
+        }
+        syn::Meta::List(list) if list.path.is_ident("not") => false,
+        _ => false,
+    }
 }
 
 fn item_attributes(item: &Item) -> &[Attribute] {
@@ -79,6 +116,12 @@ struct ProductionNames {
     identifiers: Vec<String>,
     strings: Vec<String>,
     method_calls: Vec<String>,
+    /// Callee paths of parsed function-call expressions, excluding mere identifiers/references.
+    call_paths: Vec<Vec<String>>,
+    /// Bare function paths supplied as arguments, such as a verified fence callback.
+    path_arguments: Vec<Vec<String>>,
+    /// Fence/helper identifiers appearing inside macro token bodies; AST call counting excludes them.
+    macro_fence_identifiers: Vec<String>,
     /// `RollbackRunner::new` path calls, counted from parsed syntax and macro tokens alike.
     runner_constructions: usize,
 }
@@ -103,6 +146,12 @@ impl ProductionNames {
             } else {
                 if input.peek(syn::Ident::peek_any) {
                     let ident = syn::Ident::parse_any(input)?.unraw().to_string();
+                    if matches!(
+                        ident.as_str(),
+                        "fenced" | "fenced_outcome" | "dispatch_and_invalidate"
+                    ) {
+                        self.macro_fence_identifiers.push(ident.clone());
+                    }
                     if ident == "new"
                         && let [.., runner, first, second] = previous.as_slice()
                         && runner == "RollbackRunner"
@@ -171,6 +220,32 @@ impl<'ast> Visit<'ast> for ProductionNames {
         visit::visit_expr_method_call(self, node);
     }
 
+    fn visit_expr_call(&mut self, node: &'ast syn::ExprCall) {
+        if let syn::Expr::Path(path) = &*node.func {
+            self.call_paths.push(
+                path.path
+                    .segments
+                    .iter()
+                    .map(|segment| segment.ident.unraw().to_string())
+                    .collect(),
+            );
+        }
+        self.path_arguments
+            .extend(node.args.iter().filter_map(|argument| {
+                let syn::Expr::Path(path) = argument else {
+                    return None;
+                };
+                Some(
+                    path.path
+                        .segments
+                        .iter()
+                        .map(|segment| segment.ident.unraw().to_string())
+                        .collect(),
+                )
+            }));
+        visit::visit_expr_call(self, node);
+    }
+
     fn visit_expr_path(&mut self, node: &'ast syn::ExprPath) {
         let segments: Vec<_> = node
             .path
@@ -225,14 +300,109 @@ fn rust_sources(root: &Path) -> Vec<PathBuf> {
     output
 }
 
+fn module_directory(module_file: &Path) -> PathBuf {
+    let parent = module_file.parent().expect("module file has a parent");
+    let file_name = module_file.file_name().and_then(|name| name.to_str());
+    if file_name == Some("mod.rs") || matches!(file_name, Some("lib.rs" | "main.rs")) {
+        parent.to_owned()
+    } else {
+        parent.join(
+            module_file
+                .file_stem()
+                .expect("Rust module file has a stem"),
+        )
+    }
+}
+
+fn external_module_path(directory: &Path, module: &syn::ItemMod) -> Option<PathBuf> {
+    let explicit_path = module.attrs.iter().find_map(|attribute| {
+        if !attribute.path().is_ident("path") {
+            return None;
+        }
+        match &attribute.meta {
+            syn::Meta::NameValue(value) => match &value.value {
+                syn::Expr::Lit(expression) => match &expression.lit {
+                    syn::Lit::Str(path) => Some(path.value()),
+                    _ => None,
+                },
+                _ => None,
+            },
+            _ => None,
+        }
+    });
+    if let Some(path) = explicit_path {
+        let path = directory.join(path);
+        return path.is_file().then_some(path);
+    }
+    let name = module.ident.to_string();
+    [
+        directory.join(format!("{name}.rs")),
+        directory.join(&name).join("mod.rs"),
+    ]
+    .into_iter()
+    .find(|path| path.is_file())
+}
+
+fn collect_test_only_modules(
+    items: &[Item],
+    directory: &Path,
+    inherited_test_only: bool,
+    excluded: &mut Vec<PathBuf>,
+) {
+    for item in items {
+        let Item::Mod(module) = item else {
+            continue;
+        };
+        let test_only = inherited_test_only || is_test_only(&module.attrs);
+        if test_only
+            && module.content.is_none()
+            && let Some(path) = external_module_path(directory, module)
+        {
+            excluded.push(path);
+        }
+        if let Some((_, children)) = &module.content {
+            collect_test_only_modules(
+                children,
+                &directory.join(module.ident.to_string()),
+                test_only,
+                excluded,
+            );
+        }
+    }
+}
+
+fn test_only_module_files(root: &Path, sources: &[PathBuf]) -> Vec<PathBuf> {
+    let mut excluded = Vec::new();
+    for source in sources {
+        let contents = fs::read_to_string(source)
+            .unwrap_or_else(|error| panic!("failed to read {}: {error}", source.display()));
+        let syntax = syn::parse_file(&contents).expect("source must parse");
+        collect_test_only_modules(
+            &syntax.items,
+            &module_directory(source),
+            false,
+            &mut excluded,
+        );
+    }
+    excluded
+        .into_iter()
+        .map(|path| {
+            path.strip_prefix(root)
+                .expect("module below source root")
+                .to_owned()
+        })
+        .collect()
+}
+
 /// Every production source file, as a `/`-separated path below `src` and its names.
-fn production_sources() -> Vec<(String, ProductionNames)> {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
-    rust_sources(&root)
+fn production_sources_from(root: &Path) -> Vec<(String, ProductionNames)> {
+    let paths = rust_sources(root);
+    let test_only = test_only_module_files(root, &paths);
+    paths
         .into_iter()
         .map(|path| {
             let relative = path
-                .strip_prefix(&root)
+                .strip_prefix(root)
                 .expect("source below root")
                 .components()
                 .map(|component| component.as_os_str().to_string_lossy().into_owned())
@@ -242,7 +412,197 @@ fn production_sources() -> Vec<(String, ProductionNames)> {
                 .unwrap_or_else(|error| panic!("failed to read {}: {error}", path.display()));
             (relative, production_names(&source))
         })
+        .filter(|(relative, _)| !test_only.iter().any(|path| path == Path::new(relative)))
         .collect()
+}
+
+fn production_sources() -> Vec<(String, ProductionNames)> {
+    production_sources_from(&Path::new(env!("CARGO_MANIFEST_DIR")).join("src"))
+}
+
+fn use_tree_imports_mesh_geometry(tree: &syn::UseTree, prefix: &mut Vec<String>) -> bool {
+    match tree {
+        syn::UseTree::Path(path) => {
+            prefix.push(path.ident.to_string());
+            let imports = use_tree_imports_mesh_geometry(&path.tree, prefix);
+            prefix.pop();
+            imports
+        }
+        syn::UseTree::Name(name) => {
+            prefix.push(name.ident.to_string());
+            let imports = prefix.len() == 4
+                && prefix[0] == "crate"
+                && prefix[1] == "types"
+                && prefix[2] == "objects"
+                && prefix[3] == "mesh_geometry";
+            prefix.pop();
+            imports
+        }
+        syn::UseTree::Rename(rename) => {
+            prefix.push(rename.ident.to_string());
+            let imports = prefix.len() == 4
+                && prefix[0] == "crate"
+                && prefix[1] == "types"
+                && prefix[2] == "objects"
+                && prefix[3] == "mesh_geometry"
+                && rename.rename == "mesh_geometry";
+            prefix.pop();
+            imports
+        }
+        syn::UseTree::Group(group) => group
+            .items
+            .iter()
+            .any(|item| use_tree_imports_mesh_geometry(item, prefix)),
+        syn::UseTree::Glob(_) => false,
+    }
+}
+
+fn imports_mesh_geometry_module(syntax: &syn::File) -> bool {
+    syntax.items.iter().any(|item| {
+        let Item::Use(item) = item else {
+            return false;
+        };
+        use_tree_imports_mesh_geometry(&item.tree, &mut Vec::new())
+    })
+}
+
+fn canonical_fence_path(relative: &str, path: &[String], mesh_geometry_alias: bool) -> bool {
+    let Some(fence) = path.last().map(String::as_str) else {
+        return false;
+    };
+    if !matches!(fence, "fenced" | "fenced_outcome") {
+        return false;
+    }
+    (path.len() == 5
+        && path[0] == "crate"
+        && path[1] == "types"
+        && path[2] == "objects"
+        && path[3] == "mesh_geometry"
+        && path[4] == fence)
+        || (mesh_geometry_alias
+            && matches!(relative, "project/object_edit.rs" | "types/curve.rs")
+            && path.len() == 2
+            && path[0] == "mesh_geometry"
+            && path[1] == fence)
+}
+
+fn canonical_fence_wrapper(
+    relative: &str,
+    function: &syn::ItemFn,
+    mesh_geometry_alias: bool,
+) -> bool {
+    let [statement] = function.block.stmts.as_slice() else {
+        return false;
+    };
+    let syn::Stmt::Expr(syn::Expr::Call(call), None) = statement else {
+        return false;
+    };
+    let syn::Expr::Path(path) = &*call.func else {
+        return false;
+    };
+    let segments: Vec<_> = path
+        .path
+        .segments
+        .iter()
+        .map(|segment| segment.ident.to_string())
+        .collect();
+    canonical_fence_path(relative, &segments, mesh_geometry_alias)
+        && call.args.len() == 1
+        && matches!(call.args.first(), Some(syn::Expr::Path(argument))
+            if argument.path.is_ident("dispatch"))
+}
+
+fn fencing_site_count(
+    relative: &str,
+    names: &ProductionNames,
+    source: &str,
+) -> (usize, usize, usize) {
+    let syntax = syn::parse_file(source).expect("source must parse");
+    let mesh_geometry_alias = imports_mesh_geometry_module(&syntax);
+    let direct = names
+        .call_paths
+        .iter()
+        .filter(|path| canonical_fence_path(relative, path, mesh_geometry_alias))
+        .count();
+    let wrapper_names: Vec<_> = syntax
+        .items
+        .iter()
+        .filter_map(|item| match item {
+            Item::Fn(function)
+                if !is_test_only(&function.attrs)
+                    && function.sig.ident == "dispatch_and_invalidate"
+                    && canonical_fence_wrapper(relative, function, mesh_geometry_alias) =>
+            {
+                Some(function.sig.ident.to_string())
+            }
+            _ => None,
+        })
+        .collect();
+    let delegated = wrapper_names.len();
+    let wrapper_invocations = names
+        .call_paths
+        .iter()
+        .filter(|path| {
+            path.len() == 1
+                && path[0] == "dispatch_and_invalidate"
+                && wrapper_names
+                    .iter()
+                    .any(|wrapper| wrapper == "dispatch_and_invalidate")
+        })
+        .count();
+    let wrapper_callbacks = names
+        .path_arguments
+        .iter()
+        .filter(|path| {
+            path.len() == 1
+                && path[0] == "dispatch_and_invalidate"
+                && wrapper_names
+                    .iter()
+                    .any(|wrapper| wrapper == "dispatch_and_invalidate")
+        })
+        .count();
+    let wrapper_calls = wrapper_invocations + wrapper_callbacks;
+    (
+        direct.saturating_sub(delegated) + wrapper_calls,
+        delegated,
+        wrapper_calls,
+    )
+}
+
+fn fenced_macro_expansion_count(source: &str, macro_name: &str) -> usize {
+    let syntax = syn::parse_file(source).expect("source must parse");
+    syntax
+        .items
+        .iter()
+        .filter_map(|item| match item {
+            Item::Macro(item) if item.ident.is_none() && item.mac.path.is_ident(macro_name) => {
+                Some(
+                    syn::punctuated::Punctuated::<syn::Path, syn::Token![,]>::parse_terminated
+                        .parse2(item.mac.tokens.clone())
+                        .expect("the inventoried macro arguments must remain paths")
+                        .len(),
+                )
+            }
+            _ => None,
+        })
+        .sum()
+}
+
+/// The inventoried node-tree macro must place its mutation call inside both dispatch closures.
+/// Keep this proof deliberately specific to the one supported production macro shape.
+fn macro_wraps_node_tree_mutation(item: &syn::ItemMacro) -> bool {
+    let tokens = item.mac.tokens.to_string();
+    tokens.matches("fenced_outcome").count() == 1
+        && tokens.contains(
+            "runner . irreversible_dispatch (|| { crate :: types :: objects :: mesh_geometry :: fenced_outcome (|| { node_groups . call_method1",
+        )
+}
+
+fn macro_wraps_named_node_tree_mutation(source: &str, macro_name: &str) -> bool {
+    let syntax = syn::parse_file(source).expect("source must parse");
+    syntax.items.iter().any(|item| {
+        matches!(item, Item::Macro(item) if item.ident.as_ref().is_some_and(|ident| ident == macro_name) && macro_wraps_node_tree_mutation(item))
+    })
 }
 
 fn fencing_violations(relative: &str, names: &ProductionNames) -> Vec<String> {
@@ -287,14 +647,63 @@ fn fencing_violations(relative: &str, names: &ProductionNames) -> Vec<String> {
 #[test]
 fn evaluated_mesh_invalidation_is_fenced_at_every_dispatch() {
     let mut violations = Vec::new();
-    let mut fenced_calls = 0;
-    for (relative, names) in production_sources() {
-        fenced_calls += names
-            .identifiers
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let sources = production_sources_from(&root);
+    let mut fenced_sites = 0;
+    let mut verified_wrappers = 0;
+    let mut wrapper_calls = 0;
+    let mut macro_expansions = 0;
+    let mut unexpected_macro_fences = Vec::new();
+    let mut missing_wrappers: Vec<_> = FENCE_WRAPPER_OWNERS
+        .iter()
+        .map(|(owner, _)| *owner)
+        .collect();
+    for (relative, names) in &sources {
+        let source = fs::read_to_string(root.join(relative))
+            .unwrap_or_else(|error| panic!("failed to read {relative}: {error}"));
+        let (sites, wrappers, calls) = fencing_site_count(relative, names, &source);
+        fenced_sites += sites;
+        verified_wrappers += wrappers;
+        wrapper_calls += calls;
+        let expected_macro = FENCE_MACRO_EXPANSIONS
             .iter()
-            .filter(|ident| *ident == "fenced")
-            .count();
-        violations.extend(fencing_violations(&relative, &names));
+            .find(|(owner, _, _)| *owner == relative.as_str());
+        if let Some((_, macro_name, expected_expansions)) = expected_macro {
+            assert_eq!(
+                names.macro_fence_identifiers,
+                ["fenced_outcome"],
+                "{relative} must retain only the inventoried fenced macro body"
+            );
+            assert!(
+                macro_wraps_named_node_tree_mutation(&source, macro_name),
+                "{relative} must wrap the node_groups.call_method1 mutation in the fenced dispatch closures"
+            );
+            let expansions = fenced_macro_expansion_count(&source, macro_name);
+            assert_eq!(expansions, *expected_expansions);
+            macro_expansions += expansions;
+        } else {
+            unexpected_macro_fences.extend(
+                names
+                    .macro_fence_identifiers
+                    .iter()
+                    .map(|name| format!("{relative}: `{name}`")),
+            );
+        }
+        if let Some((_, expected_calls)) = FENCE_WRAPPER_OWNERS
+            .iter()
+            .find(|(owner, _)| *owner == relative.as_str())
+        {
+            assert_eq!(
+                wrappers, 1,
+                "{relative} must retain one dispatch_and_invalidate wrapper that delegates directly to mesh_geometry::fenced or fenced_outcome"
+            );
+            assert_eq!(
+                calls, *expected_calls,
+                "{relative} must retain the audited direct and callback uses of its verified fence wrapper"
+            );
+            missing_wrappers.retain(|owner| *owner != relative.as_str());
+        }
+        violations.extend(fencing_violations(relative, names));
     }
     assert!(
         violations.is_empty(),
@@ -302,8 +711,31 @@ fn evaluated_mesh_invalidation_is_fenced_at_every_dispatch() {
         violations.join("\n")
     );
     assert!(
-        fenced_calls >= 100,
-        "the fenced helper must cover the dispatch sites; found only {fenced_calls} uses"
+        verified_wrappers == FENCE_WRAPPER_OWNERS.len(),
+        "the four audited dispatch wrappers must delegate directly to mesh_geometry::fenced or fenced_outcome; found {verified_wrappers} verified wrappers"
+    );
+    assert!(
+        missing_wrappers.is_empty(),
+        "missing canonical dispatch wrappers in: {}",
+        missing_wrappers.join(", ")
+    );
+    assert!(
+        unexpected_macro_fences.is_empty(),
+        "fence identifiers in unreviewed macro bodies: {}",
+        unexpected_macro_fences.join(", ")
+    );
+    assert!(
+        wrapper_calls
+            == FENCE_WRAPPER_OWNERS
+                .iter()
+                .map(|(_, expected_calls)| expected_calls)
+                .sum::<usize>(),
+        "verified fence wrappers must account for the audited 7 collection, 13 curve, 2 scene callback/dispatch, and 2 shader dispatch uses; found {wrapper_calls}"
+    );
+    assert!(
+        fenced_sites + macro_expansions >= 100,
+        "fenced dispatch coverage counts direct call expressions, verified wrapper uses, and {macro_expansions} audited node-tree macro expansions; found {} sites",
+        fenced_sites + macro_expansions
     );
 }
 
@@ -385,4 +817,181 @@ mod tests {
     assert!(violations[1].contains("directly 2 time(s)"));
     let owner = fencing_violations(FENCE_OWNER, &production_names("fn f() { fenced(|| ()); }"));
     assert_eq!(owner, Vec::<String>::new());
+}
+
+#[test]
+fn fencing_coverage_counts_calls_and_only_verified_wrappers() {
+    let valid = r"
+fn dispatch_and_invalidate(dispatch: impl FnOnce() -> Result<(), ()>) -> Result<(), ()> {
+    crate::types::objects::mesh_geometry::fenced(dispatch)
+}
+fn run() {
+    dispatch_and_invalidate(|| Ok(()));
+}
+";
+    let names = production_names(valid);
+    assert_eq!(
+        fencing_site_count("types/curve.rs", &names, valid),
+        (1, 1, 1)
+    );
+
+    let outcome_wrapper = valid.replace("mesh_geometry::fenced(", "mesh_geometry::fenced_outcome(");
+    let names = production_names(&outcome_wrapper);
+    assert_eq!(
+        fencing_site_count("types/collection.rs", &names, &outcome_wrapper),
+        (1, 1, 1),
+        "the outcome-preserving fence seam must count through the same verified wrapper"
+    );
+
+    let missing_fence = r"
+fn dispatch_and_invalidate(dispatch: impl FnOnce() -> Result<(), ()>) -> Result<(), ()> {
+    dispatch()
+}
+fn run() {
+    dispatch_and_invalidate(|| Ok(()));
+}
+";
+    let names = production_names(missing_fence);
+    assert_eq!(
+        fencing_site_count("types/curve.rs", &names, missing_fence),
+        (0, 0, 0),
+        "an unfenced wrapper must not contribute coverage"
+    );
+
+    let unrelated_names = r"
+fn dispatch_and_invalidate(dispatch: impl FnOnce() -> Result<(), ()>) -> Result<(), ()> {
+    other::mesh_geometry::fenced(dispatch)
+}
+fn run() {
+    other::dispatch_and_invalidate(|| Ok(()));
+}
+";
+    let names = production_names(unrelated_names);
+    assert_eq!(
+        fencing_site_count("types/curve.rs", &names, unrelated_names),
+        (0, 0, 0),
+        "unrelated namespace suffixes must not satisfy either canonical path"
+    );
+
+    let qualified_wrapper_use = valid.replace(
+        "dispatch_and_invalidate(|| Ok(()))",
+        "other::dispatch_and_invalidate(|| Ok(()))",
+    );
+    let names = production_names(&qualified_wrapper_use);
+    assert_eq!(
+        fencing_site_count("types/curve.rs", &names, &qualified_wrapper_use),
+        (0, 1, 0),
+        "a qualified lookalike must not count as a call through the local wrapper"
+    );
+
+    let test_only_wrapper = r"
+#[cfg(test)]
+fn dispatch_and_invalidate(dispatch: impl FnOnce() -> Result<(), ()>) -> Result<(), ()> {
+    crate::types::objects::mesh_geometry::fenced(dispatch)
+}
+#[cfg(not(test))]
+fn dispatch_and_invalidate(dispatch: impl FnOnce() -> Result<(), ()>) -> Result<(), ()> {
+    dispatch()
+}
+fn run() { dispatch_and_invalidate(|| Ok(())); }
+";
+    let names = production_names(test_only_wrapper);
+    assert_eq!(
+        fencing_site_count("types/curve.rs", &names, test_only_wrapper),
+        (0, 0, 0),
+        "a cfg(test) fence wrapper must not verify its production counterpart"
+    );
+}
+
+#[test]
+fn fenced_macro_oracle_requires_the_fence_to_wrap_the_mutation_call() {
+    let valid = r#"
+macro_rules! impl_node_tree_new {
+    () => { runner.irreversible_dispatch(|| {
+        crate::types::objects::mesh_geometry::fenced_outcome(|| {
+            node_groups.call_method1(intern!(py, "new"), (name,))
+        })
+    }) };
+}
+"#;
+    assert!(macro_wraps_named_node_tree_mutation(
+        valid,
+        "impl_node_tree_new"
+    ));
+
+    let unrelated_reference = r#"
+macro_rules! impl_node_tree_new {
+    () => {{
+        let _fence = crate::types::objects::mesh_geometry::fenced_outcome;
+        node_groups.call_method1(intern!(py, "new"), (name,))
+    }};
+}
+"#;
+    assert!(!macro_wraps_named_node_tree_mutation(
+        unrelated_reference,
+        "impl_node_tree_new"
+    ));
+}
+
+#[test]
+fn external_cfg_test_modules_are_excluded_from_production_sources() {
+    let nonce = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .expect("clock must be after the Unix epoch")
+        .as_nanos();
+    let root = std::env::temp_dir().join(format!(
+        "blr-mutation-fencing-{}-{nonce}",
+        std::process::id()
+    ));
+    fs::create_dir_all(&root).expect("fixture source root must be created");
+    fs::write(
+        root.join("lib.rs"),
+        "#[cfg(all(test, feature = \"fixture\"))] mod tests;\nmod production;\nmod inline { #[cfg(test)] mod nested_tests; }\n#[cfg(test)] mod test_parent { mod support; }\n",
+    )
+    .expect("fixture crate root must be written");
+    fs::write(
+        root.join("tests.rs"),
+        "fn test_only() { crate::types::objects::mesh_geometry::fenced(|| Ok(())); }\n",
+    )
+    .expect("external test module must be written");
+    fs::write(
+        root.join("production.rs"),
+        "fn production() { crate::types::objects::mesh_geometry::fenced(|| Ok(())); }\n",
+    )
+    .expect("production module must be written");
+    fs::create_dir_all(root.join("inline")).expect("inline module directory must be created");
+    fs::write(
+        root.join("inline/nested_tests.rs"),
+        "fn test_only() { crate::types::objects::mesh_geometry::fenced(|| Ok(())); }\n",
+    )
+    .expect("nested external test module must be written");
+    fs::create_dir_all(root.join("test_parent"))
+        .expect("inherited test module directory must be created");
+    fs::write(
+        root.join("test_parent/support.rs"),
+        "fn test_only() { crate::types::objects::mesh_geometry::fenced(|| Ok(())); }\n",
+    )
+    .expect("inherited external test module must be written");
+
+    let sources = production_sources_from(&root);
+    let paths: Vec<_> = sources.iter().map(|(path, _)| path.as_str()).collect();
+    assert!(paths.contains(&"production.rs"));
+    assert!(!paths.contains(&"tests.rs"));
+    assert!(!paths.contains(&"inline/nested_tests.rs"));
+    assert!(!paths.contains(&"test_parent/support.rs"));
+    let production = sources
+        .iter()
+        .find(|(path, _)| path == "production.rs")
+        .expect("production module must remain in the scan");
+    assert_eq!(
+        production
+            .1
+            .call_paths
+            .iter()
+            .filter(|path| path.ends_with(&["mesh_geometry".to_owned(), "fenced".to_owned()]))
+            .count(),
+        1
+    );
+
+    fs::remove_dir_all(&root).expect("fixture source root must be removed");
 }

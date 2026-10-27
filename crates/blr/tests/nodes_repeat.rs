@@ -7,15 +7,30 @@
 
 #[cfg(test)]
 mod tests {
-    use blr::GeometryNodeTree;
     use blr::blr_sys::bpy::types::GeometryNodeSetPosition;
-    use blr::prelude::*;
-    use blr::types::{GeometryNodeRepeatOutput, NodeGroupInput, NodeGroupOutput};
-    use pyo3::prelude::*;
+    use blr::bpy;
+    use blr::project::BlendProject;
+    use blr::result::BlResult;
+    use blr::runtime::BlenderSession;
+    use blr::types::GeometryNodeRepeatOutput;
+    use blr::types::GeometryNodeTree;
+    use blr::types::NodeGroupInput;
+    use blr::types::NodeGroupOutput;
+    use blr::types::Object;
+    use blr::types::SocketItemType;
+    use pyo3::Python;
 
     #[test]
     #[ignore = "requires a live bpy runtime; run with `--ignored` inside the bpy container"]
     fn repeat_zone_items() -> BlResult<()> {
+        use blr::blr_sys::bpy::types::NodeTreeMethods;
+        use blr::bpy::NodeMethods;
+        use blr::types::GeometryNodeRepeatInputExt;
+        use blr::types::GeometryNodeRepeatOutputExt;
+        use blr::types::NodeExt;
+        use blr::types::NodeTreeNewExt;
+        use blr::types::NodeTreeRepeatExt;
+
         Python::initialize();
         Python::attach(|py| -> BlResult<()> {
             let session = BlenderSession::from_attached(py)?;
@@ -36,15 +51,15 @@ mod tests {
             // (probe-verified on 5.2.0 final) — adding another "Geometry" would dedup to
             // "Geometry.001". Read the default back through the shared vocabulary instead.
             assert_eq!(repeat_out.repeat_items(access)?.len(access)?, 1);
-            let geo = repeat_out
+            let geometry_item = repeat_out
                 .repeat_items(access)?
                 .get(access, 0)?
                 .expect("default repeat item present after zone creation");
-            assert_eq!(geo.socket_type(access)?, SocketItemType::Geometry);
-            assert_eq!(geo.name(access)?, "Geometry");
+            assert_eq!(geometry_item.socket_type(access)?, SocketItemType::Geometry);
+            assert_eq!(geometry_item.name(access)?, "Geometry");
 
-            // Item-handle validity: `geo` must not be read past this mutation; `fac` is read
-            // IMMEDIATELY after its add.
+            // Item-handle validity: `geometry_item` must not be read past this mutation; `fac` is
+            // read IMMEDIATELY after its add.
             let fac = repeat_out.add_repeat_item(access, SocketItemType::Float, "Fac")?;
             assert_eq!(fac.socket_type(access)?, SocketItemType::Float);
 
@@ -93,6 +108,14 @@ mod tests {
     #[test]
     #[ignore = "requires a live bpy runtime; run alone in an isolated Blender process"]
     fn stale_repeat_item_keys_are_rejected_before_item_access() -> BlResult<()> {
+        use blr::blr_sys::PyObjectBase;
+        use blr::bpy::NodeMethods;
+
+        use blr::types::GeometryNodeRepeatOutputExt;
+        use blr::types::NodeTreeExt;
+        use blr::types::NodeTreeNewExt;
+        use blr::types::NodeTreeRepeatExt;
+
         Python::initialize();
         Python::attach(|py| -> BlResult<()> {
             let session = BlenderSession::from_attached(py)?;
@@ -108,24 +131,36 @@ mod tests {
                 .find_node(access, &repeat_name)?
                 .downcast::<GeometryNodeRepeatOutput>(access.raw_python())?;
             fresh_repeat.add_repeat_item(access, SocketItemType::Float, "fresh")?;
-            assert!(cross_wrapper.name(access).is_err());
+            assert!(
+                cross_wrapper.name(access).is_err(),
+                "an item handle from another wrapper must be rejected after mutation"
+            );
 
             let stale_after_add =
                 repeat_out.add_repeat_item(access, SocketItemType::Float, "first")?;
             repeat_out.add_repeat_item(access, SocketItemType::Float, "second")?;
-            assert!(stale_after_add.name(access).is_err());
+            assert!(
+                stale_after_add.name(access).is_err(),
+                "adding another item must invalidate the previously fetched handle"
+            );
 
             let before_remove = repeat_out
                 .repeat_items(access)?
                 .get(access, 0)?
                 .expect("item exists before remove");
             repeat_out.remove_repeat_item_at(access, 0)?;
-            assert!(before_remove.name(access).is_err());
+            assert!(
+                before_remove.name(access).is_err(),
+                "removing an item must invalidate its previously fetched handle"
+            );
 
             let before_clear =
                 repeat_out.add_repeat_item(access, SocketItemType::Boolean, "clear")?;
             repeat_out.clear_repeat_items(access)?;
-            assert!(before_clear.name(access).is_err());
+            assert!(
+                before_clear.name(access).is_err(),
+                "clearing items must invalidate previously fetched handles"
+            );
 
             repeat_out.add_repeat_item(access, SocketItemType::Float, "left")?;
             repeat_out.add_repeat_item(access, SocketItemType::Float, "right")?;
@@ -134,7 +169,10 @@ mod tests {
                 .get(access, 0)?
                 .expect("item exists before move");
             repeat_out.move_repeat_item(access, 0, 1)?;
-            assert!(before_move.name(access).is_err());
+            assert!(
+                before_move.name(access).is_err(),
+                "moving an item must invalidate its previously fetched handle"
+            );
 
             let (_, independent_out) = tree.add_repeat_zone(access)?;
             let current = repeat_out
@@ -142,7 +180,10 @@ mod tests {
                 .get(access, 0)?
                 .expect("repeat item exists");
             independent_out.add_repeat_item(access, SocketItemType::Vector, "other")?;
-            assert!(current.name(access).is_ok());
+            assert!(
+                current.name(access).is_ok(),
+                "mutating an independent repeat zone must preserve this item's handle"
+            );
             Ok(())
         })
     }
@@ -150,6 +191,16 @@ mod tests {
     #[test]
     #[ignore = "requires a live bpy runtime; run with `--ignored` inside the bpy container"]
     fn repeat_zone_end_to_end() -> BlResult<()> {
+        use blr::blr_sys::bpy::types::NodeTreeMethods;
+        use blr::types::MeshGeometryExt;
+        use blr::types::NodeExt;
+        use blr::types::NodeTreeExt;
+        use blr::types::NodeTreeInterfaceExt;
+        use blr::types::NodeTreeNewExt;
+        use blr::types::NodeTreeRepeatExt;
+        use blr::types::ObjectExt;
+        use blr::types::ObjectPrimitivesExt;
+
         Python::initialize();
         Python::attach(|py| -> BlResult<()> {
             let session = BlenderSession::from_attached(py)?;
@@ -176,8 +227,8 @@ mod tests {
                 })?;
 
             let tree = GeometryNodeTree::new(access, "RepeatZoneE2E")?;
-            let iface = tree.interface(py)?.expect("node tree interface");
-            iface.add_geometry_io(access)?;
+            let interface = tree.interface(py)?.expect("node tree interface");
+            interface.add_geometry_io(access)?;
             let group_in = tree.add_node::<NodeGroupInput>(access)?;
             let group_out = tree.add_node::<NodeGroupOutput>(access)?;
 

@@ -194,9 +194,19 @@ python3 web/guest/tools/build_examples_manifest.py
 
 The builder runs the exact pinned WASI compiler, remaps private source paths, disables debug
 information and proves that a separate guest links and executes with the compiled library alone.
-`libblr.build.json` records source and compiler identities and output hashes; it is private.
-`--check` needs no browser and rejects drift in any recorded source or binary. Refresh the explicit
-asset-lock pins after generation. Only exact `libblr.rlib` receives the binary allowlist exception;
+`libblr.build.json` privately records the Rust inputs, builder, complete executed browser compiler
+and guest harness source closure, effective compiler-cache asset pins, and output hashes. Its
+`inputs` entries name source files by repository path and compiler assets as
+`compiler-cache/<cache path>`; these entries record the three asset sizes and hashes used by this
+toolchain. The separate harness closure includes the complete asset lock, which is read by the
+browser compiler. A build hashes each cached compiler asset before
+launching the browser and serves those same verified bytes to it. The receipt does not include
+itself, the rlib does not include the receipt, and the public `examples.json` binds the rlib and
+compiler identities rather than the receipt digest. `--check` needs no browser or compiler cache
+and rejects drift in any recorded source or effective asset pin. Regenerate `examples.json` with
+the command above after the build; refresh explicit asset-lock pins only when generated public bytes
+changed. After changing those pins, rebuild once more to bind the private receipt to the final lock
+and verify that the library bytes remain identical. Only exact `libblr.rlib` receives the binary allowlist exception;
 other Rust build products and the adapter/shared implementation sources remain prohibited. A
 compiled rlib contains Rust metadata and machine code, so source omission is not an obfuscation
 guarantee. The public example bodies necessarily remain editable/readable.
@@ -233,7 +243,8 @@ RUSTUP_TOOLCHAIN=1.92.0 node web/check.mjs
 ```
 
 This checks maintained JavaScript syntax, generated protocol limits, the source lock, guest
-examples and protocol fixtures,
+examples, all five host-compiled Rust adapter tests and protocol fixtures. A deliberately failing
+adapter-test fixture verifies that the runner detects failures. The gate also checks
 the private authoring-library receipt, offline runtime recipe fixtures, web tests,
 bridge format/check/test/strict Clippy, and
 dependency-deny gates. The exact-pinned parsers in `build/package-lock.json` are build tools and

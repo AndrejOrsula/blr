@@ -1,7 +1,6 @@
-use std::{
-    env, fs,
-    path::{Path, PathBuf},
-};
+use std::env;
+use std::fs;
+use std::path::{Path, PathBuf};
 
 const GENERATED_DIR: &str = "generated";
 const BINDINGS: &str = "blr.rs";
@@ -161,7 +160,10 @@ mod tests {
         assert_eq!(parse_embed_nopie(None), Ok(false));
         assert_eq!(parse_embed_nopie(Some("0")), Ok(false));
         assert_eq!(parse_embed_nopie(Some("1")), Ok(true));
-        assert!(parse_embed_nopie(Some("true")).is_err());
+        assert!(
+            parse_embed_nopie(Some("true")).is_err(),
+            "BLR_SYS_EMBED_NOPIE must reject unsupported value `true`"
+        );
     }
 
     #[test]

@@ -40,14 +40,19 @@ fn main() {
 #[cfg(blr_perf_probe)]
 mod probe {
     use blr::Mesh;
+    use blr::bpy;
     use blr::bpy::perf_probe as perf05_probe;
-    use blr::domain::OperatorOutcome;
-    use blr::perf::{perf01, perf02, perf04, perf06, perf07, rss_hwm_kb};
-    use blr::prelude::*;
-    use pyo3::{
-        intern,
-        prelude::*,
-        types::{PyDict, PyList, PySet},
+    use blr::domain::{OperatorArguments, OperatorId, OperatorOutcome, OperatorRequest};
+    use blr::perf::{self, perf01, perf02, perf04, perf06, perf07};
+    use blr::prelude::{
+        Attribute_domain, BMesh, BlError, BlResult, BlendProject, BlenderOperatorExecutor,
+        BlenderSession, BmGeom, Image, ImageExt, MeshAttributeExt, MeshExt, MeshGeometryExt,
+        Object, OperatorExecutor, PyObjectBase, PyTypeMarker, SessionAccess,
+    };
+    use blr::pyo3::intern;
+    use blr::pyo3::prelude::{Bound, Py, PyAny, PyErr, PyResult, Python};
+    use blr::pyo3::types::{
+        PyAnyMethods, PyDict, PyDictMethods, PyList, PyModule, PySet, PySetMethods,
     };
     use std::time::Instant;
 
@@ -598,6 +603,22 @@ mod probe {
     const PERF07_ORDERINGS: &[&str] = &["all-missing", "tail-hit", "front-hit"];
     const PERF06_ENTRIES: &[usize] = &[0, 1, 32, 256, 2048, 16384];
     const PERF06_THREADS: &[usize] = &[1, 2, 4, 8];
+    const PERF06_CONTENTION_ACQUISITIONS_PER_THREAD: usize = 1_000;
+
+    fn perf06_contention_checksum(
+        threads: usize,
+        successful_acquisitions: usize,
+    ) -> Result<usize, String> {
+        let expected_acquisitions = threads
+            .checked_mul(PERF06_CONTENTION_ACQUISITIONS_PER_THREAD)
+            .ok_or_else(|| "PERF-06 expected acquisition count overflowed".to_owned())?;
+        if successful_acquisitions != expected_acquisitions {
+            return Err(format!(
+                "PERF-06 contention completed {successful_acquisitions} acquisitions; expected {expected_acquisitions}"
+            ));
+        }
+        Ok(threads)
+    }
     const PERF06_SCANS: &[usize] = &[1, 8, 64, 512, 4096];
 
     const WARMUPS: usize = 3;
@@ -671,12 +692,12 @@ mod probe {
         cell: &str,
         repetition: usize,
         setup_ns: u128,
-        op_ns: u128,
+        operation_ns: u128,
         checksum: usize,
     ) {
-        let (rss, hwm) = rss_hwm_kb().map_or((None, None), |(r, h)| (Some(r), Some(h)));
+        let (rss, hwm) = perf::rss_hwm_kb().map_or((None, None), |(r, h)| (Some(r), Some(h)));
         println!(
-            "{{\"row\":\"{row}\",\"variant\":\"{variant}\",\"cell\":\"{cell}\",\"repetition\":{repetition},\"setup_ns\":{setup_ns},\"op_ns\":{op_ns},\"checksum\":{checksum},\"vm_rss_kb\":{},\"vm_hwm_kb\":{},\"revision\":\"{}\",\"dirty\":\"{}\"}}",
+            "{{\"row\":\"{row}\",\"variant\":\"{variant}\",\"cell\":\"{cell}\",\"repetition\":{repetition},\"setup_ns\":{setup_ns},\"op_ns\":{operation_ns},\"checksum\":{checksum},\"vm_rss_kb\":{},\"vm_hwm_kb\":{},\"revision\":\"{}\",\"dirty\":\"{}\"}}",
             rss.map_or("null".to_owned(), |value| value.to_string()),
             hwm.map_or("null".to_owned(), |value| value.to_string()),
             context.revision,
@@ -871,7 +892,7 @@ mod probe {
                         } else {
                             perf07::prior_nested_scan(&requested_refs, &available)
                         };
-                        let op_ns = start.elapsed().as_nanos();
+                        let operation_ns = start.elapsed().as_nanos();
                         perf07_assert_matches(&expected, &out, &cell, variant)?;
                         let checksum = std::hint::black_box(&out);
                         let checksum = perf07_content_checksum(checksum);
@@ -883,7 +904,7 @@ mod probe {
                             &cell,
                             repetition,
                             setup_ns,
-                            op_ns,
+                            operation_ns,
                             checksum,
                         );
                     }
@@ -1227,7 +1248,7 @@ mod probe {
             .and_then(|data| data.getattr(intern!(py, "meshes")))
             .map_err(|error| error.to_string())?;
         let before = meshes.len().map_err(|error| error.to_string())?;
-        let rss_before_kb = rss_hwm_kb().map(|(rss, _)| rss);
+        let rss_before_kb = perf::rss_hwm_kb().map(|(rss, _)| rss);
         let setup_start = Instant::now();
         let mut mesh = None;
         let mut retention_observation = None;
@@ -1321,12 +1342,12 @@ mod probe {
                 result_capacity_bytes: perf01_retained_bytes(&retained),
                 retained_result_count: retained.len(),
                 rss_before_kb,
-                rss_held_kb: rss_hwm_kb().map(|(rss, _)| rss),
+                rss_held_kb: perf::rss_hwm_kb().map(|(rss, _)| rss),
                 rss_after_release_kb: None,
             };
             perf01_release_retained(&mut retained, expected.len(), &cell)?;
             retention_observation = Some(Perf01RetentionObservation {
-                rss_after_release_kb: rss_hwm_kb().map(|(rss, _)| rss),
+                rss_after_release_kb: perf::rss_hwm_kb().map(|(rss, _)| rss),
                 ..observation
             });
 
@@ -1363,7 +1384,7 @@ mod probe {
                         variant,
                         count,
                     )?;
-                    let op_ns = start.elapsed().as_nanos();
+                    let operation_ns = start.elapsed().as_nanos();
                     std::hint::black_box(&raw);
                     let out = perf01_flatten_mesh_output(raw);
                     if out != expected {
@@ -1379,7 +1400,7 @@ mod probe {
                         &cell,
                         repetition,
                         setup_ns,
-                        op_ns,
+                        operation_ns,
                         checksum,
                     );
                 }
@@ -1404,7 +1425,7 @@ mod probe {
                 observation.rss_before_kb,
                 observation.rss_held_kb,
                 observation.rss_after_release_kb,
-                rss_hwm_kb().map(|(rss, _)| rss),
+                perf::rss_hwm_kb().map(|(rss, _)| rss),
                 before,
                 before,
             );
@@ -1435,7 +1456,7 @@ mod probe {
                 .and_then(|data| data.getattr(intern!(py, "images")))
                 .map_err(|error| error.to_string())?;
             let before = images.len().map_err(|error| error.to_string())?;
-            let rss_before_kb = rss_hwm_kb().map(|(rss, _)| rss);
+            let rss_before_kb = perf::rss_hwm_kb().map(|(rss, _)| rss);
             let setup_start = Instant::now();
             let count = size as usize * size as usize * 4;
             let pixels = perf01_expected_image(count);
@@ -1479,12 +1500,12 @@ mod probe {
                     result_capacity_bytes: perf01_retained_bytes(&retained),
                     retained_result_count: retained.len(),
                     rss_before_kb,
-                    rss_held_kb: rss_hwm_kb().map(|(rss, _)| rss),
+                    rss_held_kb: perf::rss_hwm_kb().map(|(rss, _)| rss),
                     rss_after_release_kb: None,
                 };
                 perf01_release_retained(&mut retained, pixels.len(), &cell)?;
                 retention_observation = Some(Perf01RetentionObservation {
-                    rss_after_release_kb: rss_hwm_kb().map(|(rss, _)| rss),
+                    rss_after_release_kb: perf::rss_hwm_kb().map(|(rss, _)| rss),
                     ..observation
                 });
 
@@ -1533,7 +1554,7 @@ mod probe {
                                 .map_err(|error| error.to_string())?;
                             perf01_list_read(&values, py, None, count)?
                         };
-                        let op_ns = start.elapsed().as_nanos();
+                        let operation_ns = start.elapsed().as_nanos();
                         if out != pixels {
                             return Err(format!(
                                 "{variant} changed PERF-01 image read repetition values for {cell}"
@@ -1547,7 +1568,7 @@ mod probe {
                             &cell,
                             repetition,
                             setup_ns,
-                            op_ns,
+                            operation_ns,
                             checksum,
                         );
                     }
@@ -1572,7 +1593,7 @@ mod probe {
                     observation.rss_before_kb,
                     observation.rss_held_kb,
                     observation.rss_after_release_kb,
-                    rss_hwm_kb().map(|(rss, _)| rss),
+                    perf::rss_hwm_kb().map(|(rss, _)| rss),
                     before,
                     before,
                 );
@@ -1638,7 +1659,7 @@ mod probe {
                 .and_then(|data| data.getattr(intern!(py, "images")))
                 .map_err(|error| error.to_string())?;
             let before = images.len().map_err(|error| error.to_string())?;
-            let rss_before_kb = rss_hwm_kb().map(|(rss, _)| rss);
+            let rss_before_kb = perf::rss_hwm_kb().map(|(rss, _)| rss);
             let setup_start = Instant::now();
             let count = size as usize * size as usize * 4;
             let pixels = perf01_expected_image(count);
@@ -1688,12 +1709,12 @@ mod probe {
                     result_capacity_bytes: perf01_retained_bytes(&retained),
                     retained_result_count: retained.len(),
                     rss_before_kb,
-                    rss_held_kb: rss_hwm_kb().map(|(rss, _)| rss),
+                    rss_held_kb: perf::rss_hwm_kb().map(|(rss, _)| rss),
                     rss_after_release_kb: None,
                 };
                 perf01_release_retained(&mut retained, pixels.len(), &cell)?;
                 retention_observation = Some(Perf01RetentionObservation {
-                    rss_after_release_kb: rss_hwm_kb().map(|(rss, _)| rss),
+                    rss_after_release_kb: perf::rss_hwm_kb().map(|(rss, _)| rss),
                     ..observation
                 });
 
@@ -1752,7 +1773,7 @@ mod probe {
                             )
                         }
                         .map_err(|error| error.to_string())?;
-                        let op_ns = start.elapsed().as_nanos();
+                        let operation_ns = start.elapsed().as_nanos();
                         let out = image
                             .as_ref()
                             .expect("PERF-01 image exists during write validation")
@@ -1770,7 +1791,7 @@ mod probe {
                             &cell,
                             repetition,
                             setup_ns,
-                            op_ns,
+                            operation_ns,
                             count,
                         );
                     }
@@ -1795,7 +1816,7 @@ mod probe {
                     observation.rss_before_kb,
                     observation.rss_held_kb,
                     observation.rss_after_release_kb,
-                    rss_hwm_kb().map(|(rss, _)| rss),
+                    perf::rss_hwm_kb().map(|(rss, _)| rss),
                     before,
                     before,
                 );
@@ -2168,7 +2189,7 @@ mod probe {
                                 _ => perf02::bulk_polygon_indices_bytes(&mesh, access),
                             }
                             .map_err(|error| error.to_string())?;
-                            let op_ns = start.elapsed().as_nanos();
+                            let operation_ns = start.elapsed().as_nanos();
                             perf02_assert_matches(
                                 &expected,
                                 &out,
@@ -2186,7 +2207,7 @@ mod probe {
                                 cell,
                                 repetition,
                                 setup_ns,
-                                op_ns,
+                                operation_ns,
                                 checksum,
                             );
                         }
@@ -2214,6 +2235,13 @@ mod probe {
     const PERF03_GRIDS: &[usize] = &[64, 256, 512];
     const PERF03_RETAINED: &[usize] = &[0, 1, 4, 8];
 
+    #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+    struct Perf03Counts {
+        vertices: usize,
+        edges: usize,
+        faces: usize,
+    }
+
     #[derive(Clone, Copy, Debug, Eq, PartialEq)]
     enum Perf03Kind {
         Verts,
@@ -2240,21 +2268,30 @@ mod probe {
             }
         }
 
-        fn expected_snapshot(self, n: usize) -> (usize, usize, usize) {
+        fn expected_snapshot(self, n: usize) -> Perf03Counts {
             match self {
-                Self::Verts => (self.expected_count(n), 0, 0),
-                Self::Edges => (0, self.expected_count(n), 0),
-                Self::Faces => (0, 0, self.expected_count(n)),
+                Self::Verts => Perf03Counts {
+                    vertices: self.expected_count(n),
+                    ..Perf03Counts::default()
+                },
+                Self::Edges => Perf03Counts {
+                    edges: self.expected_count(n),
+                    ..Perf03Counts::default()
+                },
+                Self::Faces => Perf03Counts {
+                    faces: self.expected_count(n),
+                    ..Perf03Counts::default()
+                },
             }
         }
     }
 
-    fn perf03_expected_grid_counts(n: usize) -> (usize, usize, usize) {
-        (
-            Perf03Kind::Verts.expected_count(n),
-            Perf03Kind::Edges.expected_count(n),
-            Perf03Kind::Faces.expected_count(n),
-        )
+    fn perf03_expected_grid_counts(n: usize) -> Perf03Counts {
+        Perf03Counts {
+            vertices: Perf03Kind::Verts.expected_count(n),
+            edges: Perf03Kind::Edges.expected_count(n),
+            faces: Perf03Kind::Faces.expected_count(n),
+        }
     }
 
     fn perf03_assert_counts(
@@ -2263,6 +2300,11 @@ mod probe {
         actual: (usize, usize, usize),
         context: &str,
     ) -> Result<(), String> {
+        let actual = Perf03Counts {
+            vertices: actual.0,
+            edges: actual.1,
+            faces: actual.2,
+        };
         let expected = kind.expected_snapshot(n);
         if actual != expected {
             return Err(format!(
@@ -2343,15 +2385,15 @@ mod probe {
                     BMesh::from_mesh(access, &mesh).map_err(|error| error.to_string())?;
                 let setup_ns = setup_start.elapsed().as_nanos();
 
-                let mut initial_counts = (0, 0, 0);
+                let mut initial_counts = Perf03Counts::default();
                 for kind in Perf03Kind::ALL {
                     let snapshot =
                         perf03_snapshot(&bmesh, access, kind).map_err(|error| error.to_string())?;
                     let counts = snapshot.counts();
                     perf03_assert_counts(n, kind, counts, "initial snapshot")?;
-                    initial_counts.0 += counts.0;
-                    initial_counts.1 += counts.1;
-                    initial_counts.2 += counts.2;
+                    initial_counts.vertices += counts.0;
+                    initial_counts.edges += counts.1;
+                    initial_counts.faces += counts.2;
                     drop(snapshot);
                 }
                 let expected = perf03_expected_grid_counts(n);
@@ -2376,7 +2418,7 @@ mod probe {
                             let start = Instant::now();
                             let snapshot = perf03_snapshot(&bmesh, access, kind)
                                 .map_err(|error| error.to_string())?;
-                            let op_ns = start.elapsed().as_nanos();
+                            let operation_ns = start.elapsed().as_nanos();
                             perf03_assert_counts(n, kind, snapshot.counts(), "snapshot")?;
                             emit(
                                 context,
@@ -2385,7 +2427,7 @@ mod probe {
                                 &format!("grid={n}"),
                                 repetition,
                                 setup_ns,
-                                op_ns,
+                                operation_ns,
                                 kind.expected_count(n),
                             );
                             drop(snapshot);
@@ -2405,7 +2447,7 @@ mod probe {
                         for repetition in 0..REPETITIONS {
                             let start = Instant::now();
                             let subset = perf03_subset(&full, access, kind);
-                            let op_ns = start.elapsed().as_nanos();
+                            let operation_ns = start.elapsed().as_nanos();
                             perf03_assert_counts(n, kind, subset.counts(), "subset")?;
                             emit(
                                 context,
@@ -2414,7 +2456,7 @@ mod probe {
                                 &format!("grid={n}"),
                                 repetition,
                                 setup_ns,
-                                op_ns,
+                                operation_ns,
                                 kind.expected_count(n),
                             );
                             drop(subset);
@@ -2438,11 +2480,11 @@ mod probe {
                         if !selected_fixture(selection, "perf03", "bmesh", &dimensions) {
                             continue;
                         }
-                        let before = rss_hwm_kb().map(|(rss, _)| rss);
+                        let before = perf::rss_hwm_kb().map(|(rss, _)| rss);
                         let held: Vec<_> = (0..retained)
                             .map(|_| perf03_subset(&full, access, kind))
                             .collect();
-                        let peak = rss_hwm_kb();
+                        let peak = perf::rss_hwm_kb();
                         let mut elements = 0;
                         for set in &held {
                             perf03_assert_counts(n, kind, set.counts(), "retention aggregate")?;
@@ -2457,7 +2499,7 @@ mod probe {
                             ));
                         }
                         drop(held);
-                        let after = rss_hwm_kb().map(|(rss, _)| rss);
+                        let after = perf::rss_hwm_kb().map(|(rss, _)| rss);
                         let (peak_rss, peak_hwm) =
                             peak.map_or((None, None), |(rss, hwm)| (Some(rss), Some(hwm)));
                         println!(
@@ -2558,6 +2600,8 @@ mod probe {
         py: Python<'_>,
         collection: &Bound<'_, PyAny>,
     ) -> Result<Vec<i64>, String> {
+        use blr::bpy::IDMethods;
+
         let objects = collection.try_iter().map_err(|error| error.to_string())?;
         let mut uids = Vec::new();
         for object in objects {
@@ -2574,6 +2618,8 @@ mod probe {
         py: Python<'_>,
         view_layer: &Bound<'_, PyAny>,
     ) -> Result<Perf04ContextState, String> {
+        use blr::bpy::IDMethods;
+
         let selected = bpy::context_manifest::selected_objects(py)
             .map_err(|error| error.to_string())?
             .iter()
@@ -2695,6 +2741,8 @@ mod probe {
         cell: &str,
         variant: &str,
     ) -> Result<Perf04Fixture<'py>, String> {
+        use blr::bpy::IDMethods;
+
         let plan = perf04_fixture_plan(object_count, selected_count, scenario)?;
         let bpy = py
             .import(intern!(py, "bpy"))
@@ -2937,7 +2985,7 @@ mod probe {
                 for repetition in 0..REPETITIONS {
                     let start = Instant::now();
                     let result = perf04::isolate_and_restore(&fixture.receiver, access);
-                    let op_ns = start.elapsed().as_nanos();
+                    let operation_ns = start.elapsed().as_nanos();
                     perf04_validate_operation(
                         scenario,
                         result,
@@ -2959,7 +3007,7 @@ mod probe {
                         cell.dimensions,
                         repetition,
                         setup_ns,
-                        op_ns,
+                        operation_ns,
                         perf04_state_checksum(&actual),
                     );
                 }
@@ -3080,9 +3128,9 @@ mod probe {
     fn perf05_assert_resolved(
         function: &Bound<'_, PyAny>,
         label: &str,
-        real: bool,
+        backend: Perf05Backend,
     ) -> Result<(), String> {
-        let identity = if real {
+        let identity = if backend == Perf05Backend::Real {
             function
                 .call_method0(intern!(function.py(), "idname"))
                 .map_err(|error| error.to_string())?
@@ -3095,7 +3143,7 @@ mod probe {
                 .extract::<String>()
                 .map_err(|error| error.to_string())?
         };
-        let expected = if real {
+        let expected = if backend == Perf05Backend::Real {
             "OBJECT_OT_select_all"
         } else {
             "select_all"
@@ -3248,7 +3296,9 @@ mod probe {
                 Perf05Stage::Resolve => measured_resolved
                     .as_ref()
                     .ok_or_else(|| "PERF-05 resolve result is missing".to_owned())
-                    .and_then(|function| perf05_assert_resolved(function, "resolve", true)),
+                    .and_then(|function| {
+                        perf05_assert_resolved(function, "resolve", Perf05Backend::Real)
+                    }),
                 Perf05Stage::Kwargs => measured_kwargs
                     .as_ref()
                     .ok_or_else(|| "PERF-05 kwargs result is missing".to_owned())
@@ -3327,7 +3377,7 @@ mod probe {
             )?;
         }
         for repetition in 0..plan.repetitions() {
-            let (op_ns, checksum) = perf05_real_operation(
+            let (operation_ns, checksum) = perf05_real_operation(
                 py,
                 access,
                 fixture,
@@ -3345,7 +3395,7 @@ mod probe {
                 "operator=object.select_all",
                 repetition,
                 setup_ns,
-                op_ns,
+                operation_ns,
                 checksum,
             );
         }
@@ -3665,7 +3715,9 @@ mod probe {
                 Perf05Stage::Resolve => measured_resolved
                     .as_ref()
                     .ok_or_else(|| "PERF-05 fake resolve result is missing".to_owned())
-                    .and_then(|function| perf05_assert_resolved(function, "fake-resolve", false)),
+                    .and_then(|function| {
+                        perf05_assert_resolved(function, "fake-resolve", Perf05Backend::Fake)
+                    }),
                 Perf05Stage::Kwargs => measured_kwargs
                     .as_ref()
                     .ok_or_else(|| "PERF-05 fake kwargs result is missing".to_owned())
@@ -3765,7 +3817,7 @@ mod probe {
             }
         }
         for repetition in 0..plan.repetitions() {
-            let (op_ns, checksum) = perf05_fake_operation(
+            let (operation_ns, checksum) = perf05_fake_operation(
                 access,
                 &fake,
                 plan,
@@ -3786,7 +3838,7 @@ mod probe {
                 "operator=object.select_all",
                 repetition,
                 setup_ns,
-                op_ns,
+                operation_ns,
                 checksum,
             );
         }
@@ -3868,7 +3920,7 @@ mod probe {
 
                 let function = perf05_probe::resolve_only(access, "object", "select_all")
                     .map_err(|error| error.to_string())?;
-                perf05_assert_resolved(&function, "semantic-resolve", false)?;
+                perf05_assert_resolved(&function, "semantic-resolve", Perf05Backend::Fake)?;
                 assert_eq!(perf05_fake_call_count(&fake)?, 0);
 
                 let arguments = perf05_arguments();
@@ -3913,6 +3965,32 @@ mod probe {
         exit_code == Some(0) && stdout.trim() == PERF06_RUNTIME_MARKER
     }
 
+    fn perf06_acquire_held(
+        epoch: u64,
+        uid: i64,
+        pointer: u64,
+        attribute: usize,
+    ) -> Result<perf06::ProbeHandle, String> {
+        perf06::acquire_held(epoch, uid, pointer, attribute).map_err(|error| error.to_string())
+    }
+
+    fn perf06_acquire_transient(
+        epoch: u64,
+        uid: i64,
+        pointer: u64,
+        attribute: usize,
+    ) -> Result<u64, String> {
+        perf06::acquire_transient(epoch, uid, pointer, attribute).map_err(|error| error.to_string())
+    }
+
+    fn perf06_map_len() -> Result<usize, String> {
+        perf06::map_len().map_err(|error| error.to_string())
+    }
+
+    fn perf06_clear() -> Result<(), String> {
+        perf06::clear().map_err(|error| error.to_string())
+    }
+
     #[expect(
         clippy::too_many_lines,
         reason = "one measurement matrix reads clearest as a single sequence"
@@ -3941,11 +4019,11 @@ mod probe {
             stdout.trim(),
         );
         for &entries in PERF06_ENTRIES {
-            perf06::clear();
+            perf06_clear()?;
             let setup_start = Instant::now();
             let mut live = Vec::new();
             for index in 0..entries {
-                live.push(perf06::acquire_held(1, 7, index as u64, index));
+                live.push(perf06_acquire_held(1, 7, index as u64, index)?);
             }
             let setup_ns = setup_start.elapsed().as_nanos();
             let cell = format!("entries={entries}");
@@ -3955,7 +4033,7 @@ mod probe {
             // held identity contract before entering any timed region.
             if entries == 0 {
                 assert_eq!(
-                    perf06::map_len(),
+                    perf06_map_len()?,
                     0,
                     "the empty PERF-06 setup must not contain a held generation entry"
                 );
@@ -3964,14 +4042,14 @@ mod probe {
                     live.first()
                         .expect("non-empty PERF-06 setup must retain its first key"),
                 );
-                let reused = perf06::acquire_held(1, 7, 0, 0);
+                let reused = perf06_acquire_held(1, 7, 0, 0)?;
                 assert_eq!(
                     perf06::generation_of(&reused),
                     held_generation,
                     "reacquiring a held PERF-06 identity must reuse its generation cell"
                 );
                 assert_eq!(
-                    perf06::map_len(),
+                    perf06_map_len()?,
                     entries,
                     "a held identity hit must not add a generation-map entry"
                 );
@@ -3981,8 +4059,8 @@ mod probe {
 
             for repetition in 0..REPETITIONS {
                 let start = Instant::now();
-                let generation = perf06::acquire_transient(1, 7, 0, 0);
-                let op_ns = start.elapsed().as_nanos();
+                let generation = perf06_acquire_transient(1, 7, 0, 0)?;
+                let operation_ns = start.elapsed().as_nanos();
                 emit(
                     context,
                     "BLR-PERF-06",
@@ -3994,7 +4072,7 @@ mod probe {
                     &cell,
                     repetition,
                     setup_ns,
-                    op_ns,
+                    operation_ns,
                     generation as usize,
                 );
             }
@@ -4011,8 +4089,8 @@ mod probe {
             for repetition in 0..REPETITIONS {
                 let key = 1_000_000 + repetition as u64;
                 let start = Instant::now();
-                let generation = perf06::acquire_transient(1, 7, key, 0);
-                let op_ns = start.elapsed().as_nanos();
+                let generation = perf06_acquire_transient(1, 7, key, 0)?;
+                let operation_ns = start.elapsed().as_nanos();
                 emit(
                     context,
                     "BLR-PERF-06",
@@ -4020,7 +4098,7 @@ mod probe {
                     &cell,
                     repetition,
                     setup_ns,
-                    op_ns,
+                    operation_ns,
                     generation as usize,
                 );
             }
@@ -4035,7 +4113,7 @@ mod probe {
                 );
             }
             drop(live);
-            let map_len = perf06::map_len();
+            let map_len = perf06_map_len()?;
             assert_eq!(
                 map_len,
                 entries + 1,
@@ -4051,27 +4129,27 @@ mod probe {
                 0,
                 map_len,
             );
-            let cleanup = perf06::acquire_held(1, 7, 2_000_000, 0);
+            let cleanup = perf06_acquire_held(1, 7, 2_000_000, 0)?;
             assert_eq!(
-                perf06::map_len(),
+                perf06_map_len()?,
                 1,
                 "a post-cell miss must sweep every dead PERF-06 entry"
             );
             drop(cleanup);
-            perf06::clear();
+            perf06_clear()?;
             assert_eq!(
-                perf06::map_len(),
+                perf06_map_len()?,
                 0,
                 "PERF-06 cell cleanup must leave no generation-map entries"
             );
         }
 
         for &scan in PERF06_SCANS {
-            perf06::clear();
+            perf06_clear()?;
             let setup_start = Instant::now();
             let mut live = Vec::new();
             for index in 0..scan {
-                live.push(perf06::acquire_held(1, 7, index as u64, 0));
+                live.push(perf06_acquire_held(1, 7, index as u64, 0)?);
             }
             let setup_ns = setup_start.elapsed().as_nanos();
             for (position, pointer) in [("first", 0u64), ("last", scan.saturating_sub(1) as u64)] {
@@ -4079,11 +4157,8 @@ mod probe {
                 for repetition in 0..REPETITIONS {
                     let start = Instant::now();
                     let result = perf06::invalidate_node(1, 7, pointer);
-                    let op_ns = start.elapsed().as_nanos();
-                    assert!(
-                        result.is_ok(),
-                        "invalidation must not fail during measurement"
-                    );
+                    let operation_ns = start.elapsed().as_nanos();
+                    result.map_err(|error| error.to_string())?;
                     emit(
                         context,
                         "BLR-PERF-06",
@@ -4091,7 +4166,7 @@ mod probe {
                         &format!("scan={scan}"),
                         repetition,
                         setup_ns,
-                        op_ns,
+                        operation_ns,
                         scan,
                     );
                 }
@@ -4116,27 +4191,38 @@ mod probe {
         // Mutex-only contention. This phase makes no Python or Blender call, which is the only
         // reason it may use Rust threads at all.
         for &threads in PERF06_THREADS {
-            perf06::clear();
-            let held = perf06::acquire_held(1, 7, 0, 0);
+            perf06_clear()?;
+            let held = perf06_acquire_held(1, 7, 0, 0)?;
             for repetition in 0..REPETITIONS {
                 let start = Instant::now();
-                std::thread::scope(|scope| {
+                let successes = std::thread::scope(|scope| -> Result<usize, String> {
+                    let mut workers = Vec::with_capacity(threads);
                     for thread in 0..threads {
-                        scope.spawn(move || {
-                            for iteration in 0..1_000u64 {
+                        workers.push(scope.spawn(move || -> Result<usize, String> {
+                            let mut successes = 0;
+                            for iteration in 0..PERF06_CONTENTION_ACQUISITIONS_PER_THREAD as u64 {
                                 let pointer = if thread == 0 {
                                     0
                                 } else {
                                     thread as u64 * 1_000_000 + iteration
                                 };
-                                std::hint::black_box(perf06::acquire_transient(1, 7, pointer, 0));
+                                std::hint::black_box(perf06_acquire_transient(1, 7, pointer, 0)?);
+                                successes += 1;
                             }
-                        });
+                            Ok(successes)
+                        }));
                     }
-                });
-                let op_ns = start.elapsed().as_nanos();
+                    workers.into_iter().try_fold(0usize, |total, worker| {
+                        let worker_successes = worker
+                            .join()
+                            .map_err(|_| "PERF-06 worker panicked".to_owned())??;
+                        Ok(total + worker_successes)
+                    })
+                })?;
+                let operation_ns = start.elapsed().as_nanos();
+                let checksum = perf06_contention_checksum(threads, successes)?;
                 assert_eq!(perf06::generation_of(&held), 0);
-                let reused = perf06::acquire_held(1, 7, 0, 0);
+                let reused = perf06_acquire_held(1, 7, 0, 0)?;
                 assert_eq!(perf06::generation_of(&reused), 0);
                 drop(reused);
                 emit(
@@ -4146,18 +4232,18 @@ mod probe {
                     &format!("threads={threads}"),
                     repetition,
                     0,
-                    op_ns,
-                    threads,
+                    operation_ns,
+                    checksum,
                 );
             }
             drop(held);
-            let cleanup = perf06::acquire_held(1, 7, u64::MAX, 0);
-            assert_eq!(perf06::map_len(), 1);
+            let cleanup = perf06_acquire_held(1, 7, u64::MAX, 0)?;
+            assert_eq!(perf06_map_len()?, 1);
             drop(cleanup);
-            perf06::clear();
-            assert_eq!(perf06::map_len(), 0);
+            perf06_clear()?;
+            assert_eq!(perf06_map_len()?, 0);
         }
-        perf06::clear();
+        perf06_clear()?;
         Ok(())
     }
 
@@ -4165,6 +4251,18 @@ mod probe {
     mod oracle_tests {
         use super::*;
         use std::collections::HashSet;
+
+        #[test]
+        fn contention_checksum_matches_validator_dimension_after_success_check() {
+            for threads in PERF06_THREADS {
+                let successful_acquisitions = *threads * PERF06_CONTENTION_ACQUISITIONS_PER_THREAD;
+                assert_eq!(
+                    perf06_contention_checksum(*threads, successful_acquisitions),
+                    Ok(*threads)
+                );
+                assert!(perf06_contention_checksum(*threads, successful_acquisitions - 1).is_err());
+            }
+        }
 
         #[test]
         fn native_catalog_is_complete_for_implemented_workloads() {
@@ -4605,9 +4703,30 @@ mod probe {
         #[test]
         fn perf03_oracle_accepts_exact_kind_counts_and_retained_aggregates() {
             for (n, expected) in [
-                (64, (4096, 8064, 3969)),
-                (256, (65536, 130560, 65025)),
-                (512, (262144, 523264, 261121)),
+                (
+                    64,
+                    Perf03Counts {
+                        vertices: 4096,
+                        edges: 8064,
+                        faces: 3969,
+                    },
+                ),
+                (
+                    256,
+                    Perf03Counts {
+                        vertices: 65536,
+                        edges: 130560,
+                        faces: 65025,
+                    },
+                ),
+                (
+                    512,
+                    Perf03Counts {
+                        vertices: 262144,
+                        edges: 523264,
+                        faces: 261121,
+                    },
+                ),
             ] {
                 assert_eq!(perf03_expected_grid_counts(n), expected);
                 for kind in Perf03Kind::ALL {
@@ -4617,7 +4736,7 @@ mod probe {
                     for &retained in PERF03_RETAINED {
                         assert_eq!(
                             retained * kind.expected_count(n),
-                            retained * (counts.0 + counts.1 + counts.2),
+                            retained * (counts.vertices + counts.edges + counts.faces),
                             "retention checksum must stay within one element kind"
                         );
                     }
@@ -4635,7 +4754,7 @@ mod probe {
             );
 
             let mut wrong_count = vertex_counts;
-            wrong_count.0 -= 1;
+            wrong_count.vertices -= 1;
             assert!(
                 perf03_assert_counts(n, Perf03Kind::Verts, wrong_count, "wrong-count").is_err(),
                 "a one-element count mismatch must fail the exact oracle"
@@ -4656,7 +4775,9 @@ mod probe {
                 return true;
             }
 
-            let output = std::process::Command::new(std::env::current_exe().unwrap())
+            let test_executable =
+                std::env::current_exe().expect("test executable path must be available");
+            let output = std::process::Command::new(test_executable)
                 .args(["--exact", test_name, "--nocapture"])
                 .env(child_marker, "1")
                 .output()
@@ -4683,10 +4804,15 @@ mod probe {
                 return;
             }
 
-            perf06::clear();
-            let first = perf06::acquire_held(11, 22, 33, 0);
-            let second = perf06::acquire_held(11, 22, 33, 0);
-            assert_eq!(perf06::map_len(), 1);
+            perf06::clear().expect("PERF-06 cache clear must succeed");
+            let first = perf06::acquire_held(11, 22, 33, 0)
+                .expect("first held PERF-06 acquisition must succeed");
+            let second = perf06::acquire_held(11, 22, 33, 0)
+                .expect("second held PERF-06 acquisition must succeed");
+            assert_eq!(
+                perf06::map_len().expect("PERF-06 map length must be readable"),
+                1
+            );
             assert_eq!(perf06::generation_of(&first), 0);
             assert_eq!(
                 perf06::generation_of(&second),
@@ -4699,15 +4825,22 @@ mod probe {
             assert_eq!(perf06::generation_of(&second), 1);
             // Node invalidation also retires the cell, because Blender may hand the removed node's
             // address to a replacement: reacquisition replaces the entry with a fresh cell.
-            let after_invalidation = perf06::acquire_held(11, 22, 33, 0);
+            let after_invalidation = perf06::acquire_held(11, 22, 33, 0)
+                .expect("reacquisition after invalidation must succeed");
             assert_eq!(perf06::generation_of(&after_invalidation), 0);
             assert_eq!(perf06::generation_of(&first), 1);
-            assert_eq!(perf06::map_len(), 1);
+            assert_eq!(
+                perf06::map_len().expect("PERF-06 map length must be readable"),
+                1
+            );
             drop(after_invalidation);
             drop(second);
             drop(first);
-            perf06::clear();
-            assert_eq!(perf06::map_len(), 0);
+            perf06::clear().expect("PERF-06 cache clear must succeed");
+            assert_eq!(
+                perf06::map_len().expect("PERF-06 map length must be readable"),
+                0
+            );
         }
 
         #[test]
@@ -4719,13 +4852,21 @@ mod probe {
                 return;
             }
 
-            perf06::clear();
-            let target_bundle = perf06::acquire_held(41, 42, 43, 0);
-            let target_input = perf06::acquire_held(41, 42, 43, 1);
-            let different_epoch = perf06::acquire_held(44, 42, 43, 0);
-            let different_owner = perf06::acquire_held(41, 45, 43, 0);
-            let different_pointer = perf06::acquire_held(41, 42, 46, 0);
-            assert_eq!(perf06::map_len(), 5);
+            perf06::clear().expect("PERF-06 cache clear must succeed");
+            let target_bundle = perf06::acquire_held(41, 42, 43, 0)
+                .expect("target bundle acquisition must succeed");
+            let target_input =
+                perf06::acquire_held(41, 42, 43, 1).expect("target input acquisition must succeed");
+            let different_epoch = perf06::acquire_held(44, 42, 43, 0)
+                .expect("different epoch acquisition must succeed");
+            let different_owner = perf06::acquire_held(41, 45, 43, 0)
+                .expect("different owner acquisition must succeed");
+            let different_pointer = perf06::acquire_held(41, 42, 46, 0)
+                .expect("different pointer acquisition must succeed");
+            assert_eq!(
+                perf06::map_len().expect("PERF-06 map length must be readable"),
+                5
+            );
             for handle in [
                 &target_bundle,
                 &target_input,
@@ -4742,15 +4883,21 @@ mod probe {
             assert_eq!(perf06::generation_of(&different_epoch), 0);
             assert_eq!(perf06::generation_of(&different_owner), 0);
             assert_eq!(perf06::generation_of(&different_pointer), 0);
-            assert_eq!(perf06::map_len(), 5);
+            assert_eq!(
+                perf06::map_len().expect("PERF-06 map length must be readable"),
+                5
+            );
 
             drop(different_pointer);
             drop(different_owner);
             drop(different_epoch);
             drop(target_input);
             drop(target_bundle);
-            perf06::clear();
-            assert_eq!(perf06::map_len(), 0);
+            perf06::clear().expect("PERF-06 cache clear must succeed");
+            assert_eq!(
+                perf06::map_len().expect("PERF-06 map length must be readable"),
+                0
+            );
         }
 
         #[test]
@@ -4762,18 +4909,25 @@ mod probe {
                 return;
             }
 
-            perf06::clear();
-            let target_a = perf06::acquire_held(51, 52, 53, 0);
-            let target_b = perf06::acquire_held(51, 52, 53, 5);
-            let unrelated = perf06::acquire_held(51, 52, 54, 0);
-            let different_document = perf06::acquire_held(55, 52, 53, 0);
+            perf06::clear().expect("PERF-06 cache clear must succeed");
+            let target_a = perf06::acquire_held(51, 52, 53, 0)
+                .expect("target collection acquisition must succeed");
+            let target_b = perf06::acquire_held(51, 52, 53, 5)
+                .expect("second target collection acquisition must succeed");
+            let unrelated = perf06::acquire_held(51, 52, 54, 0)
+                .expect("unrelated collection acquisition must succeed");
+            let different_document = perf06::acquire_held(55, 52, 53, 0)
+                .expect("different document acquisition must succeed");
 
             perf06::invalidate_node(51, 52, 53).expect("target invalidation must succeed");
             assert_eq!(perf06::generation_of(&target_a), 1);
             assert_eq!(perf06::generation_of(&target_b), 1);
             assert_eq!(perf06::generation_of(&unrelated), 0);
             assert_eq!(perf06::generation_of(&different_document), 0);
-            assert_eq!(perf06::map_len(), 4);
+            assert_eq!(
+                perf06::map_len().expect("PERF-06 map length must be readable"),
+                4
+            );
 
             perf06::invalidate_node(51, 52, 53).expect("repeated target invalidation must succeed");
             assert_eq!(perf06::generation_of(&target_a), 2);
@@ -4785,8 +4939,11 @@ mod probe {
             drop(unrelated);
             drop(target_b);
             drop(target_a);
-            perf06::clear();
-            assert_eq!(perf06::map_len(), 0);
+            perf06::clear().expect("PERF-06 cache clear must succeed");
+            assert_eq!(
+                perf06::map_len().expect("PERF-06 map length must be readable"),
+                0
+            );
         }
 
         #[test]
@@ -4798,46 +4955,68 @@ mod probe {
                 return;
             }
 
-            perf06::clear();
-            let live = perf06::acquire_held(61, 62, 63, 0);
+            perf06::clear().expect("PERF-06 cache clear must succeed");
+            let live = perf06::acquire_held(61, 62, 63, 0)
+                .expect("live collection acquisition must succeed");
             let mut dead = Vec::new();
             for pointer in 100..104 {
-                dead.push(perf06::acquire_held(61, 62, pointer, 0));
+                dead.push(
+                    perf06::acquire_held(61, 62, pointer, 0)
+                        .expect("dead collection acquisition must succeed"),
+                );
             }
-            assert_eq!(perf06::map_len(), 5);
+            assert_eq!(
+                perf06::map_len().expect("PERF-06 map length must be readable"),
+                5
+            );
             drop(dead);
 
             // Removal is lazy: dropping the last strong references does not mutate the map.
-            assert_eq!(perf06::map_len(), 5);
-            let sweep_entry = perf06::acquire_held(61, 62, 200, 0);
+            assert_eq!(
+                perf06::map_len().expect("PERF-06 map length must be readable"),
+                5
+            );
+            let sweep_entry = perf06::acquire_held(61, 62, 200, 0)
+                .expect("sweep collection acquisition must succeed");
             assert_eq!(perf06::generation_of(&live), 0);
             assert_eq!(perf06::generation_of(&sweep_entry), 0);
             assert_eq!(
-                perf06::map_len(),
+                perf06::map_len().expect("PERF-06 map length must be readable"),
                 2,
                 "one miss must remove all four dead entries and retain live plus new entry"
             );
 
             // Reusing an identity removed by that sweep creates a fresh generation cell rather
             // than recovering a hidden stale entry.
-            let revived = perf06::acquire_held(61, 62, 100, 0);
+            let revived = perf06::acquire_held(61, 62, 100, 0)
+                .expect("revived collection acquisition must succeed");
             assert_eq!(perf06::generation_of(&revived), 0);
-            assert_eq!(perf06::map_len(), 3);
+            assert_eq!(
+                perf06::map_len().expect("PERF-06 map length must be readable"),
+                3
+            );
             drop(sweep_entry);
-            assert_eq!(perf06::map_len(), 3);
+            assert_eq!(
+                perf06::map_len().expect("PERF-06 map length must be readable"),
+                3
+            );
 
             drop(revived);
             drop(live);
-            let final_entry = perf06::acquire_held(61, 62, 201, 0);
+            let final_entry = perf06::acquire_held(61, 62, 201, 0)
+                .expect("final collection acquisition must succeed");
             assert_eq!(perf06::generation_of(&final_entry), 0);
             assert_eq!(
-                perf06::map_len(),
+                perf06::map_len().expect("PERF-06 map length must be readable"),
                 1,
                 "the next miss must remove every dead entry left after the first sweep"
             );
             drop(final_entry);
-            perf06::clear();
-            assert_eq!(perf06::map_len(), 0);
+            perf06::clear().expect("PERF-06 cache clear must succeed");
+            assert_eq!(
+                perf06::map_len().expect("PERF-06 map length must be readable"),
+                0
+            );
         }
 
         #[test]

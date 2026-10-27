@@ -1,21 +1,22 @@
 //! RAII wrapper around `bpy.context.temp_override(**overrides)`.
-use crate::{
-    bpy, error::BlError, result::Result, runtime::SessionAccess, utils::pyx::finish_with_cleanup,
-};
-use pyo3::{intern, prelude::*, types::PyDict};
-use std::{
-    cell::RefCell,
-    marker::PhantomData,
-    panic::{AssertUnwindSafe, catch_unwind},
-    rc::Rc,
-    sync::{
-        Arc,
-        atomic::{AtomicU8, Ordering},
-    },
-    thread::{self, ThreadId},
-};
+use crate::bpy;
+use crate::error::BlError;
+use crate::result::Result;
+use crate::runtime::SessionAccess;
+use crate::utils::python_helpers::finish_with_cleanup;
+use pyo3::intern;
+use pyo3::types::{PyAnyMethods, PyDict, PyDictMethods};
+use pyo3::{Bound, Py, PyAny, Python};
+use std::cell::RefCell;
+use std::marker::PhantomData;
+use std::panic::AssertUnwindSafe;
+use std::rc::Rc;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU8, Ordering};
+use std::thread::{self, ThreadId};
 
-type OverrideToken = u64;
+#[derive(Clone, Copy, Default, Eq, PartialEq)]
+struct OverrideToken(u64);
 type ContextPoisoner = Arc<dyn Fn() + Send + Sync + 'static>;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -166,10 +167,12 @@ impl OverrideRegistry {
                 "temporary context override entry is already in progress".to_owned(),
             ));
         }
-        let token = self
-            .next_token
-            .checked_add(1)
-            .ok_or_else(|| registry_error("temporary context override token overflowed"))?;
+        let token = OverrideToken(
+            self.next_token
+                .0
+                .checked_add(1)
+                .ok_or_else(|| registry_error("temporary context override token overflowed"))?,
+        );
         self.next_token = token;
         let status = OverrideStatus::new(OverrideState::Entering);
         let manager = manager
@@ -461,7 +464,7 @@ fn panic_error(payload: &(dyn std::any::Any + Send)) -> BlError {
 }
 
 fn call_exit(py: Python<'_>, manager: &Py<PyAny>) -> Result<()> {
-    match catch_unwind(AssertUnwindSafe(|| {
+    match std::panic::catch_unwind(AssertUnwindSafe(|| {
         manager
             .bind(py)
             .call_method1(intern!(py, "__exit__"), (py.None(), py.None(), py.None()))
@@ -477,7 +480,7 @@ fn call_exit_attached(manager: &Py<PyAny>) -> Option<Result<()>> {
     if let Err(error) = crate::runtime::ensure_live_if_initialized() {
         return Some(Err(error));
     }
-    match catch_unwind(AssertUnwindSafe(|| {
+    match std::panic::catch_unwind(AssertUnwindSafe(|| {
         Python::try_attach(|py| call_exit(py, manager))
     })) {
         Ok(Some(result)) => Some(result),
@@ -724,7 +727,7 @@ impl TempOverride {
                 return Err(claim_error(&claim));
             }
         };
-        let enter_result = catch_unwind(AssertUnwindSafe(|| {
+        let enter_result = std::panic::catch_unwind(AssertUnwindSafe(|| {
             manager
                 .bind(py)
                 .call_method0(intern!(py, "__enter__"))
@@ -876,7 +879,7 @@ impl Drop for TempOverride {
     fn drop(&mut self) {
         // Include owner checks, cleanup, and diagnostics in one unwind boundary: even a panicking
         // tracing subscriber must not turn resource teardown into a destructor panic.
-        let _ = catch_unwind(AssertUnwindSafe(|| {
+        let _ = std::panic::catch_unwind(AssertUnwindSafe(|| {
             let Some(token) = self.token.take() else {
                 return;
             };
@@ -991,11 +994,12 @@ mod tests {
         assert!(error.to_string().contains(secret_path));
     }
     use crate::runtime::BlenderSession;
-    use pyo3::{
-        exceptions::PyRuntimeError,
-        types::{PyCFunction, PyTuple},
-    };
-    use std::{ffi::CString, sync::atomic::AtomicUsize};
+    use pyo3::PyResult;
+    use pyo3::exceptions::PyRuntimeError;
+    use pyo3::types::PyCFunction;
+    use pyo3::types::PyTuple;
+    use std::ffi::CString;
+    use std::sync::atomic::AtomicUsize;
 
     struct PanicSubscriber {
         events: Arc<AtomicUsize>,
@@ -1267,7 +1271,7 @@ sys.modules['bpy'] = fake_bpy
             let access = session.access(py)?;
             let context = py.import("bpy")?.getattr("context")?;
             let panic_overrides = PyDict::new(py);
-            let panic = catch_unwind(AssertUnwindSafe(|| {
+            let panic = std::panic::catch_unwind(AssertUnwindSafe(|| {
                 TempOverride::with(access, &panic_overrides, |_| -> Result<()> {
                     panic!("injected scoped body panic");
                 })
@@ -1319,7 +1323,11 @@ sys.modules['bpy'] = fake_bpy
                     events,
                     panic_on: 2,
                 },
-                || catch_unwind(AssertUnwindSafe(|| TempOverride::new(access, &overrides))),
+                || {
+                    std::panic::catch_unwind(AssertUnwindSafe(|| {
+                        TempOverride::new(access, &overrides)
+                    }))
+                },
             );
             assert!(result.is_err(), "the second enter event must panic");
             assert!(!has_active_overrides());
@@ -1361,7 +1369,7 @@ sys.modules['bpy'] = fake_bpy
                     events: Arc::new(AtomicUsize::new(0)),
                     panic_on: 1,
                 },
-                || catch_unwind(AssertUnwindSafe(|| inner.close(access))),
+                || std::panic::catch_unwind(AssertUnwindSafe(|| inner.close(access))),
             );
             assert!(result.is_err(), "the close event must panic");
             assert!(!has_active_overrides());
@@ -1595,9 +1603,11 @@ sys.modules['bpy'] = fake_bpy
                 session.access(py),
                 Err(BlError::DependencyError(message)) if message.contains("invalidated")
             ));
-            guard
-                .close(access)
-                .expect_err("terminal load must reject cleanup");
+            drop(
+                guard
+                    .close(access)
+                    .expect_err("terminal load must reject cleanup"),
+            );
             Ok(())
         })
         .expect("external-load child must complete");

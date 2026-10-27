@@ -3,6 +3,7 @@
 
 #[cfg(test)]
 mod tests {
+    // Exercise the public prelude as downstream integration tests commonly import it.
     use blr::prelude::*;
     use pyo3::prelude::*;
 
@@ -173,7 +174,10 @@ mod tests {
                     ..Default::default()
                 }],
             );
-            assert!(matches!(bad, Err(BlError::ValueError(_))));
+            assert!(
+                matches!(&bad, Err(BlError::ValueError(_))),
+                "unknown parent must fail before mutation: {bad:?}"
+            );
             assert_eq!(
                 armature
                     .bones(access)

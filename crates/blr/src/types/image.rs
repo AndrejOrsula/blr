@@ -19,21 +19,27 @@
 //! ```no_run
 //! use blr::prelude::*;
 //!
-//! let session = BlenderSession::initialize().unwrap();
-//! let _blend = BlendProject::empty(&session).unwrap();
-//! session
-//!     .with_python(|access| {
+//! fn main() -> BlResult<()> {
+//!     let session = BlenderSession::initialize()?;
+//!     let _blend = BlendProject::empty(&session)?;
+//!     session.with_python(|access| {
 //!         let image = Image::new(access, "Tex", 4, 4)?;
-//!         image.write_pixels(access, &vec![0.5_f32; 4 * 4 * 4])?; // flat RGBA
+//!         let mut pixels = image.read_pixels(access)?;
+//!         pixels.fill(0.5);
+//!         image.write_pixels(access, &pixels)?;
 //!         let _pixels = image.read_pixels(access)?;
 //!         Ok(())
-//!     })
-//!     .unwrap();
+//!     })?;
+//!     Ok(())
+//! }
 //! ```
-use crate::utils::pyx::get_opt;
-use crate::{error::BlError, result::Result, runtime::SessionAccess};
+use crate::error::BlError;
+use crate::result::Result;
+use crate::runtime::SessionAccess;
 use blr_sys::PyObjectBase;
-use pyo3::{intern, prelude::*, types::PyDict};
+use pyo3::intern;
+use pyo3::types::PyAnyMethods;
+use pyo3::types::PyDict;
 use std::path::Path;
 
 // Re-exported (publicly) so callers can name the type via `blr::types::Image`; the `pub use` also
@@ -166,7 +172,7 @@ pub mod perf_probe {
     use super::{BlError, Image, ImageExt, Result, SessionAccess};
     use blr_sys::PyObjectBase;
     use pyo3::intern;
-    use pyo3::prelude::*;
+    use pyo3::types::PyAnyMethods;
 
     /// The production write, reached through its real entry point.
     pub fn production_write_pixels(
@@ -183,8 +189,6 @@ pub mod perf_probe {
     /// differs, so a measured difference is attributable to that shape alone.
     /// The list-argument shape production used before the 2026-09-03 baseline replaced it.
     ///
-    /// The length precondition and error text are the production ones; only the argument shape
-    /// differs, so a measured difference is attributable to that shape alone.
     pub fn prior_list_write_pixels(
         image: &Image,
         access: SessionAccess<'_, '_>,
@@ -206,6 +210,8 @@ pub mod perf_probe {
 
 impl ImageExt for Image {
     fn new(access: SessionAccess<'_, '_>, name: &str, width: u32, height: u32) -> Result<Image> {
+        use pyo3::types::PyDictMethods;
+
         let py = access.checked_python()?;
         // Blender 5.2 made `alpha` / `float_buffer` keyword-only on `BlendDataImages.new`.
         // `float_buffer=True` gives a 32-bit-float buffer so `foreach_set`/`foreach_get` round-trip
@@ -227,6 +233,8 @@ impl ImageExt for Image {
     }
 
     fn load(access: SessionAccess<'_, '_>, filepath: impl AsRef<Path>) -> Result<Image> {
+        use pyo3::types::PyDictMethods;
+
         let py = access.checked_python()?;
         // Blender 5.2 made `check_existing` keyword-only on `BlendDataImages.load()`.
         let kwargs = PyDict::new(py);
@@ -249,14 +257,14 @@ impl ImageExt for Image {
             .import(intern!(py, "bpy"))?
             .getattr(intern!(py, "data"))?
             .getattr(intern!(py, "images"))?;
-        get_opt(&images, py, name)
+        crate::utils::python_helpers::get_opt(&images, py, name)
     }
 
     fn read_pixels(&self, access: SessionAccess<'_, '_>) -> Result<Vec<f32>> {
         let py = access.checked_python()?;
         let pixels = self.bind(py).getattr(intern!(py, "pixels"))?;
         let n = pixels.len()?;
-        crate::utils::pyx::foreach_get_f32(&pixels, py, None, n)
+        crate::utils::python_helpers::foreach_get_f32(&pixels, py, None, n)
     }
 
     fn write_pixels(&self, access: SessionAccess<'_, '_>, pixels: &[f32]) -> Result<()> {
@@ -269,12 +277,14 @@ impl ImageExt for Image {
                 pixels.len()
             )));
         }
-        let values = crate::utils::pyx::native_f32_array(py, pixels)?;
+        let values = crate::utils::python_helpers::native_f32_array(py, pixels)?;
         pixel_array.call_method1(intern!(py, "foreach_set"), (values,))?;
         Ok(())
     }
 
     fn save_as(&self, access: SessionAccess<'_, '_>, filepath: impl AsRef<Path>) -> Result<()> {
+        use pyo3::types::PyDictMethods;
+
         let py = access.checked_python()?;
         // Blender 5.2 made `filepath` keyword-only on `Image.save()`. `save_copy=True` writes a
         // copy to `filepath` WITHOUT re-pointing this image's own source at the saved file — the

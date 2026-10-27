@@ -1,7 +1,8 @@
 //! Host and Blender runtime coverage for `bpy.utils` helpers.
 //!
-//! `#[ignore]`d because they need a live embedded `bpy`; run with
-//! `bash scripts/run_live_tests.sh --only bpy_utils` in the bpy container.
+//! Host seam tests run normally. Live Blender cases require an embedded `bpy` and are ignored
+//! in ordinary host runs; run them with `bash scripts/run_live_tests.sh --only bpy_utils` in the
+//! bpy container.
 
 #[cfg(test)]
 #[path = "test_support/native_child.rs"]
@@ -9,25 +10,33 @@ mod native_child;
 
 #[cfg(test)]
 mod tests {
-    use blr::prelude::*;
-    use pyo3::{intern, prelude::*, types::PyDict};
+    use blr::bpy;
+    use blr::error::BlError;
+    use blr::project::BlendProject;
+    use blr::result::BlResult;
+    use blr::runtime::BlenderSession;
+    use pyo3::Py;
+    use pyo3::PyAny;
+    use pyo3::Python;
+    use pyo3::intern;
+    use pyo3::types::PyAnyMethods;
+    use pyo3::types::PyDict;
+    use pyo3::types::PyDictMethods;
     use std::ffi::CString;
-    use std::path::Path;
-    use std::sync::{Mutex, MutexGuard};
-    use tempfile::tempdir;
+    use std::path::{Path, PathBuf};
+    use std::sync::Mutex;
+    use std::sync::MutexGuard;
 
     fn python_test_lock() -> MutexGuard<'static, ()> {
         static LOCK: Mutex<()> = Mutex::new(());
-        match LOCK.lock() {
-            Ok(guard) => guard,
-            Err(poisoned) => poisoned.into_inner(),
-        }
+        LOCK.lock()
+            .expect("Python test lock poisoned; embedded Python state may be unreliable")
     }
 
     #[test]
     fn execfile_passes_mod_as_a_keyword_and_executes_the_module() -> BlResult<()> {
         let _python = python_test_lock();
-        let directory = tempdir()?;
+        let directory = tempfile::tempdir()?;
         let script = directory.path().join("blr_execfile_probe.py");
         std::fs::write(&script, b"exported_value = 42\n")?;
 
@@ -142,7 +151,7 @@ fake_bpy.utils = Utils()
     fn bpy_utils_load_scripts_loads_fixture_and_reloads_in_order() -> BlResult<()> {
         const CHILD: &str = "BLR_TEST_LOAD_SCRIPTS_CHILD";
         if std::env::var_os(CHILD).is_none() {
-            let directory = tempdir()?;
+            let directory = tempfile::tempdir()?;
             let startup = directory.path().join("startup");
             std::fs::create_dir(&startup)?;
             let events = directory.path().join("load_scripts_events.log");
@@ -184,10 +193,10 @@ def unregister():
             .unwrap_or_else(|error| panic!("{error}"));
             return Ok(());
         }
-        let directory = std::path::PathBuf::from(
+        let directory = PathBuf::from(
             std::env::var_os("BLENDER_SYSTEM_SCRIPTS").expect("child script directory"),
         );
-        let events = std::path::PathBuf::from(
+        let events = PathBuf::from(
             std::env::var_os("BLR_BPY_UTILS_LOAD_SCRIPTS_EVENTS").expect("child events path"),
         );
 
@@ -266,7 +275,7 @@ def unregister():
     #[test]
     #[ignore = "requires a live bpy runtime; run with --ignored inside the bpy container"]
     fn bpy_utils_execfile_executes_a_temporary_module() -> BlResult<()> {
-        let directory = tempdir()?;
+        let directory = tempfile::tempdir()?;
         let script = directory.path().join("blr_live_execfile_probe.py");
         std::fs::write(&script, b"exported_value = 42\n")?;
 
@@ -284,7 +293,7 @@ def unregister():
     #[test]
     #[ignore = "requires a live bpy runtime; run with --ignored inside the bpy container"]
     fn bpy_utils_blend_paths_reports_relative_external_file_paths() -> BlResult<()> {
-        let directory = tempdir()?;
+        let directory = tempfile::tempdir()?;
         let image_file = directory.path().join("blr_blend_paths_source.png");
         std::fs::write(
             &image_file,
@@ -325,7 +334,7 @@ def unregister():
     #[test]
     #[ignore = "requires a live bpy runtime; run with --ignored inside the bpy container"]
     fn bpy_utils_modules_from_path_imports_modules_and_tracks_names() -> BlResult<()> {
-        let directory = tempdir()?;
+        let directory = tempfile::tempdir()?;
         let module_path = directory.path().join("blr_live_module_probe.py");
         std::fs::write(&module_path, b"exported_value = 17\n")?;
 
@@ -394,17 +403,29 @@ classes = (BlrQaOperator,)
             let registered_type_name = intern!(py, "WM_OT_blr_qa_operator");
 
             bpy::utils::register_class(py, &operator)?;
-            assert!(types.getattr(registered_type_name).is_ok());
+            assert!(
+                types.getattr(registered_type_name).is_ok(),
+                "registered class should appear in bpy.types",
+            );
             bpy::utils::unregister_class(py, &operator)?;
-            assert!(types.getattr(registered_type_name).is_err());
+            assert!(
+                types.getattr(registered_type_name).is_err(),
+                "unregistered class should be absent from bpy.types",
+            );
 
             let factory = bpy::utils::register_classes_factory(py, &classes)?;
             let register = factory.get_item(0)?;
             let unregister = factory.get_item(1)?;
             register.call0()?;
-            assert!(types.getattr(registered_type_name).is_ok());
+            assert!(
+                types.getattr(registered_type_name).is_ok(),
+                "registered class should appear in bpy.types",
+            );
             unregister.call0()?;
-            assert!(types.getattr(registered_type_name).is_err());
+            assert!(
+                types.getattr(registered_type_name).is_err(),
+                "unregistered class should be absent from bpy.types",
+            );
             Ok(())
         })
     }
@@ -412,7 +433,7 @@ classes = (BlrQaOperator,)
     #[test]
     #[ignore = "requires a live bpy runtime; run with --ignored inside the bpy container"]
     fn bpy_utils_submodule_factory_registers_in_order_and_cleans_modules() -> BlResult<()> {
-        let directory = tempdir()?;
+        let directory = tempfile::tempdir()?;
         let package_name = "blr_live_submodule_probe";
         let package = directory.path().join(package_name);
         std::fs::create_dir(&package)?;
@@ -615,11 +636,17 @@ def tool_tail_shape():
                     .extract::<(bool, bool, usize, String)>()?,
                 (true, true, 1, "blr_qa.utility_tool".to_owned())
             );
-            assert!(tool.getattr(intern!(py, "_bl_tool")).is_ok());
+            assert!(
+                tool.getattr(intern!(py, "_bl_tool")).is_ok(),
+                "registered tool should have its Blender tool marker",
+            );
 
             bpy::utils::unregister_tool(py, &tool)?;
             assert_eq!(tool_ids.call0()?.extract::<Vec<String>>()?, before);
-            assert!(tool.getattr(intern!(py, "_bl_tool")).is_err());
+            assert!(
+                tool.getattr(intern!(py, "_bl_tool")).is_err(),
+                "unregistered tool should not have its Blender tool marker",
+            );
             Ok(())
         })
     }

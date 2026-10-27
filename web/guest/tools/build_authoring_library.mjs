@@ -18,12 +18,36 @@ const receiptName = "libblr.build.json";
 const libraryName = "libblr.rlib";
 const maxLibraryBytes = 16 * 1024 * 1024;
 const maxDiagnosticBytes = 64 * 1024;
+const compilerSourcePaths = [
+  "web/guest/adapter.rs",
+  "crates/blr/src/domain/primitives.rs",
+  "crates/blr/src/domain/scene.rs",
+  "web/guest/blr_demo.rs",
+];
 const sourcePaths = [
   "web/guest/adapter.rs",
   "crates/blr/src/domain/primitives.rs",
   "crates/blr/src/domain/scene.rs",
   "web/guest/blr_demo.rs",
   "web/guest/tools/build_authoring_library.mjs",
+  "web/site/compiler-inputs.js",
+  "web/site/compiler/cache-manifest.json",
+  "web/site/compiler/asset-loading.js",
+  "web/site/compiler/decode-worker.js",
+  "web/site/compiler/brotli-dec-wasm/pkg/brotli_dec_wasm.js",
+  "web/site/compiler/direct-host/index.js",
+  "web/site/compiler/direct-host/worker.js",
+  "web/site/compiler/guest/runner.js",
+  "web/site/compiler/guest/wasm-policy.js",
+  "web/site/compiler/guest/worker.js",
+  "web/site/compiler/browser-wasi-shim/dist/debug.js",
+  "web/site/compiler/browser-wasi-shim/dist/fd.js",
+  "web/site/compiler/browser-wasi-shim/dist/fs_mem.js",
+  "web/site/compiler/browser-wasi-shim/dist/fs_opfs.js",
+  "web/site/compiler/browser-wasi-shim/dist/index.js",
+  "web/site/compiler/browser-wasi-shim/dist/strace.js",
+  "web/site/compiler/browser-wasi-shim/dist/wasi.js",
+  "web/site/compiler/browser-wasi-shim/dist/wasi_defs.js",
 ];
 const harnessPaths = [
   "web/site/compiler/cache-manifest.json",
@@ -107,13 +131,16 @@ async function compilerPins() {
   return { manifest, pins };
 }
 
-async function currentInputs() {
+async function currentInputs(pins) {
   const result = [];
   const bytesByPath = new Map();
   for (const relativePath of sourcePaths) {
     const bytes = await fs.readFile(path.join(repoRoot, relativePath));
     bytesByPath.set(relativePath, bytes);
     result.push({ path: relativePath, size: bytes.byteLength, sha256: sha256(bytes) });
+  }
+  for (const [relativePath, pin] of pins) {
+    result.push({ path: `compiler-cache/${relativePath}`, size: pin.bytes, sha256: pin.sha256 });
   }
   return { inputs: result, bytesByPath };
 }
@@ -122,8 +149,7 @@ async function currentHarnessInputs(compilerCache) {
   const buffers = await harnessModuleClosure();
   const files = [];
   for (const relativePath of harnessPaths.filter((name) => !name.endsWith(".js"))) {
-    const bytes = await fs.readFile(path.join(repoRoot, relativePath));
-    buffers.set(relativePath, bytes);
+    buffers.set(relativePath, await fs.readFile(path.join(repoRoot, relativePath)));
   }
   for (const relativePath of [...buffers.keys()].sort()) {
     const bytes = buffers.get(relativePath);
@@ -165,8 +191,6 @@ async function harnessModuleClosure() {
     const source = bytes.toString("utf8");
     discovered.set(relativePath, bytes);
     const references = [
-      // A statement starts a line or follows `;`, `}` or a block comment; minified modules omit the whitespace
-      // around `from` (`}from"./fd.js"`).
       ...source.matchAll(/(?:^|[;}]|\*\/)[ \t]*(?:import|export)\b\s*(?:[^'\";]*?\bfrom\s*)?['\"]([^'\"]+)['\"]/gm),
       ...source.matchAll(/\bimport\s*\(\s*['\"]([^'\"]+)['\"]\s*\)/g),
       ...source.matchAll(/\b(?:new\s+Worker|importScripts)\s*\(\s*(?:new\s+URL\s*\(\s*)?['\"]([^'\"]+\.js)['\"]/g),
@@ -194,7 +218,7 @@ async function verifyReceipt(outDir, compilerCache) {
   const receiptPath = path.join(outDir, receiptName);
   const libraryPath = path.join(outDir, libraryName);
   const receipt = JSON.parse(await fs.readFile(receiptPath, "utf8"));
-  const { inputs } = await currentInputs();
+  const { inputs } = await currentInputs(pins);
   const harness = (await currentHarnessInputs(compilerCache)).receipt;
   if (receipt.schema !== receiptSchema
     || receipt.compiler?.version !== toolchainVersion || receipt.compiler?.target !== target
@@ -273,12 +297,12 @@ function safeSiteFile(pathname) {
   return filename === siteRoot || filename.startsWith(`${siteRoot}${path.sep}`) ? filename : undefined;
 }
 
-async function compileAndProbe(options, pinInfo, cacheAssets, inputs, sourceBytes, harnessInputs) {
+async function compileAndProbe(options, pinInfo, cacheAssets, sourceBytes, harnessInputs) {
   const helperBytes = sourceBytes.get("web/guest/blr_demo.rs");
   const dummyLibrary = Uint8Array.of(0);
   const dummyLibraryDigest = sha256(dummyLibrary);
   const helperDigest = sha256(helperBytes);
-  const serializedFiles = Object.fromEntries([...sourceBytes].map(([name, bytes]) => [name, bytes.toString("base64")]));
+  const serializedFiles = Object.fromEntries(compilerSourcePaths.map((name) => [name, sourceBytes.get(name).toString("base64")]));
   const bootstrap = {
     manifest: {
       schema: "blr-rust-demo-examples-v2",
@@ -310,7 +334,7 @@ async function compileAndProbe(options, pinInfo, cacheAssets, inputs, sourceByte
     "use blr::domain::{MeshPrimitive, MeshRecipe, SceneRecipe};",
     "fn main() {",
     "    let mut scene = SceneRecipe::new();",
-    "    scene.add(MeshRecipe::new(\"BLR_PRIVATE_API_RLIB_MARKER\", MeshPrimitive::Cube { size: 2.0, calc_uvs: true })).unwrap();",
+    "    scene.add(MeshRecipe::new(\"BLR_PRIVATE_API_RLIB_MARKER\", MeshPrimitive::Cube { size: 2.0, calc_uvs: true })).expect(\"recipe insertion should succeed\");",
     "    blr::browser::submit(&scene).unwrap();",
     "}",
   ].join("\n");
@@ -340,12 +364,12 @@ async function compileAndProbe(options, pinInfo, cacheAssets, inputs, sourceByte
     if (pathname === "/favicon.ico") return response.writeHead(204).end();
     const filename = safeSiteFile(pathname);
     if (!filename) return response.writeHead(404).end("not found");
-    const siteRelative = path.relative(siteRoot, filename).split(path.sep).join("/");
     const cacheNames = {
       "/compiler/assets/rustc_opt.wasm.br": "assets/rustc_opt.wasm.br",
       "/compiler/assets/wasm32-wasip1.tar.br": "assets/wasm32-wasip1.tar.br",
       "/compiler/brotli-dec-wasm/pkg/brotli_dec_wasm_bg.wasm": "brotli-dec-wasm/pkg/brotli_dec_wasm_bg.wasm",
     };
+    const siteRelative = path.relative(siteRoot, filename).split(path.sep).join("/");
     const bytes = cacheNames[pathname]
       ? cacheAssets.get(cacheNames[pathname])
       : harnessInputs.buffers.get(`web/site/${siteRelative}`);
@@ -450,7 +474,7 @@ async function compileAndProbe(options, pinInfo, cacheAssets, inputs, sourceByte
       } catch (error) { window.buildResult = { stage: "failed", failedAt: stage, error: error.stack || String(error) }; }
     </script>`;
     await page.goto(`${origin}/__blr_library_builder__`, { waitUntil: "load", timeout: 30_000 });
-    await page.waitForFunction(() => window.buildResult?.stage === "complete" || window.buildResult?.stage === "failed", { timeout: 300_000, polling: 500 });
+    await page.waitForFunction(() => window.buildResult?.stage === "complete" || window.buildResult?.stage === "failed", undefined, { timeout: 300_000, polling: 500 });
     const result = await page.evaluate(() => window.buildResult);
     if (result?.stage === "failed") fail(`pinned guest build failed at ${result.failedAt}:\n${result.error}`);
     assert.equal(result.stage, "complete", JSON.stringify(result));
@@ -480,10 +504,10 @@ async function main() {
   const cacheAssets = await validateCompilerCache(options.compiler_cache, pinInfo.pins);
   const nodeModules = options.node_modules;
   if (!process.env.PLAYWRIGHT_MODULE && !nodeModules) fail("build requires --node-modules DIR or PLAYWRIGHT_MODULE");
-  const capturedInputs = await currentInputs();
+  const capturedInputs = await currentInputs(pinInfo.pins);
   const harnessInputs = await currentHarnessInputs(options.compiler_cache);
   const inputs = capturedInputs.inputs;
-  const { result, browserErrors } = await compileAndProbe(options, pinInfo, cacheAssets, inputs, capturedInputs.bytesByPath, harnessInputs);
+  const { result, browserErrors } = await compileAndProbe(options, pinInfo, cacheAssets, capturedInputs.bytesByPath, harnessInputs);
   const library = Buffer.from(result.library);
   if (library.byteLength === 0 || library.byteLength > maxLibraryBytes) fail(`built rlib has invalid size; maximum is ${maxLibraryBytes} bytes`);
   const receipt = {

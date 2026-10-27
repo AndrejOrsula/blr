@@ -1,7 +1,8 @@
 //! Wire-neutral operator execution contract.
 
 use crate::domain::{OperatorOutcome, OperatorOutcomeError, OperatorRequest};
-use std::{error::Error, fmt};
+use std::error::Error;
+use std::fmt::{self, Display, Formatter};
 
 /// Internal phase of the production operator adapter.
 ///
@@ -35,8 +36,8 @@ impl PhasedAdapterError {
     }
 }
 
-impl fmt::Display for PhasedAdapterError {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+impl Display for PhasedAdapterError {
+    fn fmt(&self, formatter: &mut Formatter<'_>) -> fmt::Result {
         self.source.fmt(formatter)
     }
 }
@@ -53,6 +54,7 @@ impl Error for PhasedAdapterError {
 /// `pyo3::PyErr` adapter errors retain their concrete types; other adapter errors are rendered
 /// into `BlError::DependencyError`, preserving their diagnostic text but not their concrete type.
 /// Outcome failures remain in the wire-neutral domain model.
+#[must_use]
 #[derive(Debug)]
 pub enum OperatorExecutionError {
     /// An adapter or runtime failure that is not part of the domain outcome model.
@@ -116,8 +118,8 @@ impl OperatorExecutionError {
 /// Result returned by the object-safe operator execution seam.
 pub type OperatorResult<T> = Result<T, OperatorExecutionError>;
 
-impl fmt::Display for OperatorExecutionError {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+impl Display for OperatorExecutionError {
+    fn fmt(&self, formatter: &mut Formatter<'_>) -> fmt::Result {
         match self {
             Self::Adapter(error) => write!(formatter, "operator adapter failed: {error}"),
             Self::Outcome(error) => error.fmt(formatter),

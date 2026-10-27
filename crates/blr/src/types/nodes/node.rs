@@ -7,10 +7,13 @@
 //! A dispatched unlinked-default write invalidates outstanding evaluated-mesh reservations;
 //! socket lookup and other preflight failures preserve them.
 use blr_sys::bpy::types::{NodeMethods, NodeSocket, NodeSocketMethods};
-use blr_sys::{PyCollection, PyObjectBase, PyTypeMarker};
-use pyo3::{conversion::IntoPyObjectExt, intern, prelude::*};
+use blr_sys::{PyCollection, PyTypeMarker};
+use pyo3::intern;
+use pyo3::prelude::{IntoPyObject, Python};
 
-use crate::{error::BlError, result::Result, runtime::SessionAccess};
+use crate::error::BlError;
+use crate::result::Result;
+use crate::runtime::SessionAccess;
 
 /// Finds a socket by name in a typed `inputs`/`outputs` collection (first match, like bpy);
 /// unknown names produce a `ValueError` listing the available socket names.
@@ -57,7 +60,7 @@ fn set_socket_default_value<'py, V: IntoPyObject<'py>>(
     socket: &NodeSocket,
     value: V,
 ) -> Result<()> {
-    let result = dispatch_socket_default_value(py, socket, value);
+    let result = dispatch_socket_default_value(py, socket, value)?;
     finish_socket_default_dispatch(result, access.ensure_live())
 }
 
@@ -65,26 +68,43 @@ fn dispatch_socket_default_value<'py, V: IntoPyObject<'py>>(
     py: Python<'py>,
     socket: &NodeSocket,
     value: V,
-) -> Result<()> {
+) -> Result<crate::utils::transaction::DispatchOutcome<()>> {
+    use blr_sys::PyObjectBase;
+    use pyo3::conversion::IntoPyObjectExt;
+    use pyo3::types::PyAnyMethods;
+
     let value = value.into_bound_py_any(py)?;
-    let result = crate::types::objects::mesh_geometry::fenced(|| {
+    Ok(crate::types::objects::mesh_geometry::fenced_outcome(|| {
         socket.bind(py).setattr(intern!(py, "default_value"), value)
-    });
-    result.map_err(|source| BlError::PartialMutation {
-        operation: "set node input default",
-        completed_steps: 0,
-        source: Box::new(source.into()),
-    })
+    }))
 }
 
-fn finish_socket_default_dispatch(dispatch: Result<()>, liveness: Result<()>) -> Result<()> {
+fn finish_socket_default_dispatch(
+    dispatch: crate::utils::transaction::DispatchOutcome<()>,
+    liveness: Result<()>,
+) -> Result<()> {
     match dispatch {
-        Ok(()) => liveness.map_err(|source| BlError::PartialMutation {
-            operation: "set node input default",
-            completed_steps: 1,
-            source: Box::new(source),
-        }),
-        Err(primary) => crate::utils::pyx::finish_with_cleanup(Err(primary), liveness),
+        crate::utils::transaction::DispatchOutcome::Blocked(primary) => {
+            crate::utils::python_helpers::finish_with_cleanup(Err(primary), liveness)
+        }
+        crate::utils::transaction::DispatchOutcome::Attempted(Ok(())) => {
+            liveness.map_err(|source| BlError::PartialMutation {
+                operation: "set node input default",
+                completed_steps: 1,
+                source: Box::new(source),
+            })
+        }
+        crate::utils::transaction::DispatchOutcome::Attempted(Err(source)) => {
+            let primary = match source {
+                BlError::PrimaryAndCleanup { .. } | BlError::PartialMutation { .. } => source,
+                source => BlError::PartialMutation {
+                    operation: "set node input default",
+                    completed_steps: 0,
+                    source: Box::new(source),
+                },
+            };
+            crate::utils::python_helpers::finish_with_cleanup(Err(primary), liveness)
+        }
     }
 }
 
@@ -152,13 +172,16 @@ pub trait NodeExt: NodeMethods {
         access: SessionAccess<'_, '_>,
         name: &str,
     ) -> Result<S> {
+        use blr_sys::PyObjectBase;
+
         let py = access.checked_python()?;
         Ok(self.input(access, name)?.downcast::<S>(py)?)
     }
     /// Returns the input socket at positional `index` downcast to the concrete socket newtype
     /// `S` (e.g. `NodeSocketFloat`) for typed `default_value` access; wrong socket types error.
     /// This disambiguates duplicate socket names while retaining the same lookup and downcast
-    /// errors as [`NodeExt::input_at`] followed by [`NodeSocket::downcast`].
+    /// errors as [`NodeExt::input_at`] followed by
+    /// [`PyObjectBase::downcast`](blr_sys::PyObjectBase::downcast).
     ///
     /// # Errors
     ///
@@ -178,6 +201,8 @@ pub trait NodeExt: NodeMethods {
         access: SessionAccess<'_, '_>,
         index: usize,
     ) -> Result<S> {
+        use blr_sys::PyObjectBase;
+
         let py = access.checked_python()?;
         Ok(self.input_at(access, index)?.downcast::<S>(py)?)
     }
@@ -226,12 +251,13 @@ impl<T: NodeMethods> NodeExt for T {}
 #[cfg(test)]
 mod tests {
     use super::{dispatch_socket_default_value, finish_socket_default_dispatch};
-    use crate::{
-        error::BlError,
-        types::{nodes::NodeSocket, objects::mesh_geometry::EvaluatedMeshReservation},
-    };
+    use crate::error::BlError;
+    use crate::types::nodes::NodeSocket;
+    use crate::types::objects::mesh_geometry::EvaluatedMeshReservation;
     use blr_sys::{PyObjectBase, PyTypeMarker};
-    use pyo3::{exceptions::PyValueError, prelude::*, types::PyDict};
+    use pyo3::exceptions::PyValueError;
+    use pyo3::prelude::{Bound, IntoPyObject, PyAny, PyErr, PyResult, Python};
+    use pyo3::types::{PyAnyMethods, PyDict, PyDictMethods};
     use std::ffi::CString;
 
     struct FailingPyConversion;
@@ -288,7 +314,10 @@ socket = FakeSocket()
             );
             let reservation = reserve_slot(usize::MAX - 2);
             let result = dispatch_socket_default_value(py, &socket, 17_i64);
-            let result = finish_socket_default_dispatch(result, Ok(()));
+            let result = finish_socket_default_dispatch(
+                result.expect("convert input before dispatch"),
+                Ok(()),
+            );
             assert!(matches!(
                 &result,
                 Err(BlError::PartialMutation {
@@ -382,7 +411,7 @@ socket = FakeSocket()
             );
             let dispatch = dispatch_socket_default_value(py, &socket, 17_i64);
             let result = finish_socket_default_dispatch(
-                dispatch,
+                dispatch.expect("convert input before dispatch"),
                 Err(BlError::DependencyError("runtime invalidated".to_owned())),
             );
             assert!(matches!(
@@ -406,13 +435,27 @@ socket = FakeSocket()
     }
 
     #[test]
+    fn blocked_leading_fence_is_not_partial_mutation() {
+        let result = finish_socket_default_dispatch(
+            crate::utils::transaction::DispatchOutcome::Blocked(BlError::DependencyError(
+                "leading fence failed".to_owned(),
+            )),
+            Ok(()),
+        );
+        assert!(matches!(
+            result,
+            Err(BlError::DependencyError(message)) if message == "leading fence failed"
+        ));
+    }
+
+    #[test]
     fn dispatch_and_liveness_failures_preserve_both_errors() {
         let result = finish_socket_default_dispatch(
-            Err(BlError::PartialMutation {
+            crate::utils::transaction::DispatchOutcome::Attempted(Err(BlError::PartialMutation {
                 operation: "set node input default",
                 completed_steps: 0,
                 source: Box::new(BlError::ValueError("dispatch failed".to_owned())),
-            }),
+            })),
             Err(BlError::DependencyError("runtime invalidated".to_owned())),
         );
         assert!(matches!(

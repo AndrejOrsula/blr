@@ -11,23 +11,43 @@
 //! prior assignment cannot be proved unchanged; guarded restoration preserves the prior raw RNA
 //! value when it is still safe to do so.
 use blr_sys::bpy::types::{
-    CompositorNodeGroup, CompositorNodeGroupMethods, GeometryNodeGroup, GeometryNodeGroupMethods,
-    NodeTree, ShaderNodeGroup, ShaderNodeGroupMethods,
+    CompositorNodeGroup, CompositorNodeGroupMethods, CompositorNodeTree, GeometryNodeGroup,
+    GeometryNodeGroupMethods, GeometryNodeTree, NodeTree, ShaderNodeGroup, ShaderNodeGroupMethods,
+    ShaderNodeTree,
 };
 use blr_sys::{PyObjectBase, PyTypeMarker};
-use pyo3::{intern, prelude::*, types::PyIterator};
+use pyo3::intern;
+use pyo3::prelude::{Bound, Py, PyAny, Python};
+use pyo3::types::{PyAnyMethods, PyIterator};
 use std::collections::HashSet;
+use std::fmt::{self, Debug, Formatter};
 
-use crate::{
-    error::BlError,
-    result::Result,
-    runtime::SessionAccess,
-    utils::{pyx::finish_with_cleanup, transaction},
-};
+use crate::error::BlError;
+use crate::result::Result;
+use crate::runtime::SessionAccess;
+use crate::utils::python_helpers::finish_with_cleanup;
+use crate::utils::transaction;
 
 const GROUP_ASSIGNMENT_OPERATION: &str = "assign node tree";
 
-type TreeIdentity = (u64, i64, String);
+#[derive(PartialEq, Eq)]
+struct TreeIdentity {
+    pointer: u64,
+    session_uid: i64,
+    rna_identifier: String,
+}
+
+// Rollback errors expose this private value's tuple-shaped Debug output; preserve that text.
+impl Debug for TreeIdentity {
+    fn fmt(&self, formatter: &mut Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_tuple("")
+            .field(&self.pointer)
+            .field(&self.session_uid)
+            .field(&self.rna_identifier)
+            .finish()
+    }
+}
 
 fn rna_identifier(value: &Bound<'_, PyAny>) -> Result<String> {
     let py = value.py();
@@ -39,13 +59,14 @@ fn rna_identifier(value: &Bound<'_, PyAny>) -> Result<String> {
 
 fn tree_identity(tree: &Bound<'_, PyAny>) -> Result<TreeIdentity> {
     let py = tree.py();
-    Ok((
-        tree.call_method0(intern!(py, "as_pointer"))?.extract()?,
-        tree.getattr(intern!(py, "session_uid"))?.extract()?,
-        tree.getattr(intern!(py, "bl_rna"))?
+    Ok(TreeIdentity {
+        pointer: tree.call_method0(intern!(py, "as_pointer"))?.extract()?,
+        session_uid: tree.getattr(intern!(py, "session_uid"))?.extract()?,
+        rna_identifier: tree
+            .getattr(intern!(py, "bl_rna"))?
             .getattr(intern!(py, "identifier"))?
             .extract()?,
-    ))
+    })
 }
 
 fn group_assignment_identity(group: &Bound<'_, PyAny>) -> Result<Option<TreeIdentity>> {
@@ -97,11 +118,11 @@ fn restore_group_assignment(
         )));
     }
 
-    let result = match previous {
+    crate::types::objects::mesh_geometry::ensure_evaluated_mesh_registry_healthy()?;
+    let primary = crate::types::objects::mesh_geometry::fenced(|| match previous {
         Some(previous) => group.setattr(intern!(py, "node_tree"), previous.bind(py)),
         None => group.setattr(intern!(py, "node_tree"), py.None()),
-    };
-    let primary = crate::types::objects::mesh_geometry::fenced(|| result.map_err(Into::into));
+    });
     finish_with_cleanup(primary, integrity())?;
     if verify_group_assignment_identity(group, previous_identity)? {
         Ok(())
@@ -133,18 +154,18 @@ fn validate_group_assignment_preflight(
         ));
     }
     let parent_identity = tree_identity(&parent)?;
-    if parent_identity.2 != expected_tree_identifier {
+    if parent_identity.rna_identifier != expected_tree_identifier {
         return Err(BlError::TypeError(format!(
             "group parent tree has RNA '{}', expected '{expected_tree_identifier}'",
-            parent_identity.2
+            parent_identity.rna_identifier
         )));
     }
 
     let requested_identity = tree_identity(sub)?;
-    if requested_identity.2 != expected_tree_identifier {
+    if requested_identity.rna_identifier != expected_tree_identifier {
         return Err(BlError::TypeError(format!(
             "group sub tree has RNA '{}', expected '{expected_tree_identifier}'",
-            requested_identity.2
+            requested_identity.rna_identifier
         )));
     }
     reject_recursive_assignment(&parent, sub)?;
@@ -278,7 +299,8 @@ fn tree_references(root: &Bound<'_, PyAny>, target_identity: (u64, i64)) -> Resu
         if nested.is_none() {
             continue;
         }
-        let (nested_pointer, nested_uid, _) = tree_identity(&nested)?;
+        let nested_identity = tree_identity(&nested)?;
+        let (nested_pointer, nested_uid) = (nested_identity.pointer, nested_identity.session_uid);
         if (nested_pointer, nested_uid) == target_identity {
             return Ok(true);
         }
@@ -293,7 +315,8 @@ fn enter_tree<'py>(
     visited: &mut HashSet<(u64, i64)>,
     frames: &mut Vec<Bound<'py, PyIterator>>,
 ) -> Result<()> {
-    let (pointer, session_uid, _) = tree_identity(tree)?;
+    let identity = tree_identity(tree)?;
+    let (pointer, session_uid) = (identity.pointer, identity.session_uid);
     if visited.insert((pointer, session_uid)) {
         frames.push(tree.getattr(intern!(tree.py(), "nodes"))?.try_iter()?);
     }
@@ -304,8 +327,10 @@ pub(crate) fn reject_recursive_assignment(
     parent: &Bound<'_, PyAny>,
     sub: &Bound<'_, PyAny>,
 ) -> Result<()> {
-    let (parent_pointer, parent_uid, _) = tree_identity(parent)?;
-    let (sub_pointer, sub_uid, _) = tree_identity(sub)?;
+    let parent_identity = tree_identity(parent)?;
+    let (parent_pointer, parent_uid) = (parent_identity.pointer, parent_identity.session_uid);
+    let sub_identity = tree_identity(sub)?;
+    let (sub_pointer, sub_uid) = (sub_identity.pointer, sub_identity.session_uid);
     if (parent_pointer, parent_uid) == (sub_pointer, sub_uid) {
         return Err(BlError::ValueError(
             "cannot assign a node tree to itself".to_string(),
@@ -339,12 +364,12 @@ pub(crate) fn verify_group_assignment<G: NodeGroupInstance>(
     if actual_identity != expected_identity {
         return Err(BlError::ValueError(format!(
             "group node assignment changed tree identity (expected pointer {} / session_uid {} / {}, got pointer {} / session_uid {} / {})",
-            expected_identity.0,
-            expected_identity.1,
-            expected_identity.2,
-            actual_identity.0,
-            actual_identity.1,
-            actual_identity.2
+            expected_identity.pointer,
+            expected_identity.session_uid,
+            expected_identity.rna_identifier,
+            actual_identity.pointer,
+            actual_identity.session_uid,
+            actual_identity.rna_identifier
         )));
     }
     Ok(())
@@ -377,7 +402,7 @@ pub trait NodeGroupInstance: PyTypeMarker {
 }
 
 impl NodeGroupInstance for GeometryNodeGroup {
-    type Tree = blr_sys::bpy::types::GeometryNodeTree;
+    type Tree = GeometryNodeTree;
     fn assign_node_tree(&self, access: SessionAccess<'_, '_>, tree: &Self::Tree) -> Result<()> {
         let py = access.checked_python()?;
         // `node_tree` is a nullable pointer, so the generated setter takes `Option` (None
@@ -398,7 +423,7 @@ impl NodeGroupInstance for GeometryNodeGroup {
 }
 
 impl NodeGroupInstance for ShaderNodeGroup {
-    type Tree = blr_sys::bpy::types::ShaderNodeTree;
+    type Tree = ShaderNodeTree;
     fn assign_node_tree(&self, access: SessionAccess<'_, '_>, tree: &Self::Tree) -> Result<()> {
         let py = access.checked_python()?;
         let tree: &NodeTree = tree.as_ref();
@@ -417,7 +442,7 @@ impl NodeGroupInstance for ShaderNodeGroup {
 }
 
 impl NodeGroupInstance for CompositorNodeGroup {
-    type Tree = blr_sys::bpy::types::CompositorNodeTree;
+    type Tree = CompositorNodeTree;
     fn assign_node_tree(&self, access: SessionAccess<'_, '_>, tree: &Self::Tree) -> Result<()> {
         let py = access.checked_python()?;
         let tree: &NodeTree = tree.as_ref();
@@ -438,7 +463,55 @@ impl NodeGroupInstance for CompositorNodeGroup {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use pyo3::types::PyDictMethods;
+    use pyo3::types::PyModule;
     use std::{cell::RefCell, rc::Rc};
+
+    #[test]
+    fn tree_identity_debug_and_equality_preserve_all_fields() {
+        let identity = TreeIdentity {
+            pointer: 42,
+            session_uid: -7,
+            rna_identifier: "ShaderNodeTree\n\"quoted\"".to_owned(),
+        };
+        assert_eq!(
+            format!("{identity:?}"),
+            r#"(42, -7, "ShaderNodeTree\n\"quoted\"")"#
+        );
+
+        assert_eq!(
+            identity,
+            TreeIdentity {
+                pointer: identity.pointer,
+                session_uid: identity.session_uid,
+                rna_identifier: identity.rna_identifier.clone(),
+            }
+        );
+        assert_ne!(
+            identity,
+            TreeIdentity {
+                pointer: 43,
+                session_uid: -7,
+                rna_identifier: "ShaderNodeTree\n\"quoted\"".to_owned(),
+            }
+        );
+        assert_ne!(
+            identity,
+            TreeIdentity {
+                pointer: 42,
+                session_uid: -8,
+                rna_identifier: "ShaderNodeTree\n\"quoted\"".to_owned(),
+            }
+        );
+        assert_ne!(
+            identity,
+            TreeIdentity {
+                pointer: 42,
+                session_uid: -7,
+                rna_identifier: "OtherTree".to_owned(),
+            }
+        );
+    }
 
     #[derive(Debug, Default, PartialEq, Eq)]
     struct FakeGroupState {

@@ -11,10 +11,12 @@
 
 #[cfg(test)]
 mod tests {
-    use blr::prelude::*;
-    use pyo3::{intern, prelude::*};
+    use blr::prelude::{BlResult, BlendProject, BlenderSession};
+    use blr::{BlError, Object};
+    use pyo3::Python;
+    use pyo3::intern;
+    use pyo3::types::PyAnyMethods;
     use std::cell::{Cell, RefCell};
-    use tempfile::tempdir;
 
     /// A name conversion that replaces the current document before returning the name.
     struct ReentrantName<'session> {
@@ -45,9 +47,12 @@ mod tests {
     #[test]
     #[ignore = "requires a live bpy runtime; run with `--ignored` inside the bpy container"]
     fn reentrant_name_conversion_cannot_append_into_the_replacement_document() -> BlResult<()> {
+        use blr::ObjectExt;
+        use blr::prelude::PyObjectBase;
+
         Python::initialize();
         Python::attach(|py| -> BlResult<()> {
-            let dir = tempdir()?;
+            let dir = tempfile::tempdir()?;
             let src = dir.path().join("reentrant-assets.blend");
             let session = BlenderSession::from_attached(py)?;
             {

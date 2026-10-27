@@ -4,6 +4,7 @@ umask 077
 
 TOOLS_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$TOOLS_DIR/../../.." && pwd)"
+# shellcheck source=web/runtime/path_guard.sh
 source "$TOOLS_DIR/../path_guard.sh"
 source_dir="" build_dir="" emsdk="" em_cache="" sysroot="" dependencies_root="" rust_root="" reuse_build_dir=0 source_draft_receipt="" source_freeze_receipt="" source_acquisition_receipt="" python_native_receipt=""
 python_native="" rust_staticlib="" bridge_receipt="" runtime_assets="" host_shader_tool=""
@@ -201,6 +202,9 @@ export EM_CACHE="$em_cache"
 [[ "$(realpath -e -- "$(em-config CACHE)")" = "$em_cache" ]] || { echo 'effective Emscripten cache is not the isolated GUI cache' >&2; exit 1; }
 expected_emcc="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["emscripten"]["emcc_version"])' "$TOOLS_DIR/../pins.json")"
 [[ "$(emcc --version | head -n 1)" = "emcc (Emscripten gcc/clang-like replacement + linker emulating GNU ld) $expected_emcc" ]] || { echo "expected pinned Emscripten $expected_emcc" >&2; exit 1; }
+node_install_path="$(python3 -c 'import json,sys; version=json.load(open(sys.argv[1]))["emscripten"]["node_version"]; print("node/" + version.removeprefix(chr(118)) + "_64bit")' "$TOOLS_DIR/../pins.json")"
+node="$emsdk/$node_install_path/bin/node"
+[[ -x "$node" ]] || { echo 'pinned Emscripten Node is missing' >&2; exit 1; }
 port_version="$(python3 -c 'import runpy,sys; print(runpy.run_path(sys.argv[1])["_VERSION"])' "$emsdk/upstream/emscripten/tools/ports/emdawnwebgpu.py")"
 [[ "$port_version" = v20260423.175430 ]] || { echo "unexpected emdawnwebgpu port pin: $port_version" >&2; exit 1; }
 port_package_sha512="$(python3 -c 'import runpy,sys; print(runpy.run_path(sys.argv[1])["SHA512"])' "$emsdk/upstream/emscripten/tools/ports/emdawnwebgpu.py")"
@@ -216,10 +220,12 @@ shader_path_remap_flag() {
 SHADER_PATH_REMAP_FLAG="$(shader_path_remap_flag)"
 c_flags="-pthread -fexceptions -msimd128 -msse4.2 --use-port=emdawnwebgpu $SHADER_PATH_REMAP_FLAG"
 link_flags='-pthread -fexceptions -msimd128 -msse4.2 --use-port=emdawnwebgpu -sERROR_ON_UNDEFINED_SYMBOLS=1 -sEXIT_RUNTIME=0 -sDEFAULT_TO_CXX -sINCOMING_MODULE_JS_API=arguments,canvas,locateFile,onAbort,onExit,onRuntimeInitialized,preRun,printErr,wasmBinary'
-if cmake \
+if PATH="$(dirname -- "$node"):$PATH" cmake \
   -S "$source_dir" -B "$build_dir" -G 'Unix Makefiles' \
   -C "$TOOLS_DIR/blender-wasm-gui.cmake" \
   -DCMAKE_TOOLCHAIN_FILE="$emsdk/upstream/emscripten/cmake/Modules/Platform/Emscripten.cmake" \
+  -DCMAKE_CROSSCOMPILING_EMULATOR:FILEPATH="$node" \
+  -DNODE_JS_EXECUTABLE:FILEPATH="$node" \
   -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="$sysroot" -DCMAKE_FIND_ROOT_PATH="$sysroot" \
   -DCMAKE_FIND_ROOT_PATH_MODE_LIBRARY=ONLY -DCMAKE_FIND_ROOT_PATH_MODE_INCLUDE=ONLY -DCMAKE_FIND_ROOT_PATH_MODE_PACKAGE=ONLY \
   -DCMAKE_C_FLAGS="$c_flags" -DCMAKE_CXX_FLAGS="$c_flags" -DCMAKE_EXE_LINKER_FLAGS="$link_flags" \

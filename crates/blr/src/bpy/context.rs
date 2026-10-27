@@ -12,7 +12,8 @@ use blr_sys::bpy::types::{
     LayerCollection, Preferences, Region, RegionView3D, Scene, Screen, Space, ToolSettings,
     ViewLayer, Window, WindowManager, WorkSpace,
 };
-use pyo3::{intern, prelude::*};
+use pyo3::intern;
+use pyo3::prelude::{Bound, PyAny, Python};
 
 // Re-exported so its inherited accessors are available to callers (and to the wrappers below).
 pub use blr_sys::bpy::types::ContextMethods;
@@ -85,12 +86,17 @@ tier1!(mode, Context_mode);
 /// # Errors
 ///
 /// Propagates Python exceptions from reading `bpy.context` or from calling
-/// `bpy.context.evaluated_depsgraph_get()`.
+/// `bpy.context.evaluated_depsgraph_get()`. Also returns
+/// [`crate::BlError::DependencyError`] if evaluated-mesh reservation invalidation fails. If the
+/// reservation-registry mutex is poisoned, the runtime is marked terminal. Pre-dispatch
+/// invalidation failure prevents the Blender call. Final invalidation always runs. If the prior
+/// step (pre-dispatch invalidation or the Blender call) and final invalidation both fail, returns
+/// [`crate::BlError::PrimaryAndCleanup`] with the prior error as `primary` and final invalidation
+/// error as `cleanup`. If the prior step succeeds and only final invalidation fails, returns that
+/// invalidation error.
 pub fn evaluated_depsgraph_get(py: Python<'_>) -> Result<Depsgraph> {
     let context = blr_sys::bpy::context(py)?;
-    Ok(crate::types::objects::mesh_geometry::fenced(|| {
-        context.evaluated_depsgraph_get(py)
-    })?)
+    crate::types::objects::mesh_geometry::fenced(|| context.evaluated_depsgraph_get(py))
 }
 
 /// Returns the bound `bpy.context.temp_override` callable (a Python method, not an RNA property).
@@ -98,6 +104,8 @@ pub fn evaluated_depsgraph_get(py: Python<'_>) -> Result<Depsgraph> {
 /// Call it with the override keyword dict and drive `__enter__`/`__exit__` — see
 /// [`crate::types::temp_override::TempOverride`].
 pub(crate) fn fn_temp_override(py: Python<'_>) -> Result<Bound<'_, PyAny>> {
+    use pyo3::types::PyAnyMethods;
+
     Ok(py
         .import(intern!(py, "bpy"))?
         .getattr(intern!(py, "context"))?

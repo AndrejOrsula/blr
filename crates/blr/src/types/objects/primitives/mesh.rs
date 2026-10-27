@@ -1,21 +1,22 @@
 //! Mesh primitive constructors (ergonomics over `bpy.ops.mesh.primitive_*_add`).
 use super::inputs::{MeshPrimitive, PrimitiveFill, PrimitivePlacement, TorusRadii};
+use crate::bpy;
+use crate::enums::Alignment;
+use crate::error::BlError;
+use crate::result::Result;
 use crate::runtime::SessionAccess;
-use crate::types::objects::creation::operator_created_object;
-use crate::{
-    bpy,
-    enums::Alignment,
-    error::BlError,
-    result::Result,
-    types::objects::{mesh::MeshExt, object::ObjectExt},
-    utils::pyx::finish_with_cleanup,
-};
-use blr_sys::bpy::types::{IDMethods, Mesh, Object, Object_mode};
-use pyo3::{intern, prelude::*, types::PyDict};
+use crate::types::objects::creation;
+use crate::types::objects::object::ObjectExt;
+use crate::utils::python_helpers;
+use blr_sys::bpy::types::{Mesh, Object, Object_mode};
+use pyo3::types::PyDict;
+use pyo3::{Bound, intern};
 
 /// Builds a keyword dict from string-literal keys.
 macro_rules! kw {
     ($py:ident { $($key:literal : $value:expr_2021),* $(,)? }) => {{
+        use pyo3::types::PyDictMethods;
+
         let dict = PyDict::new($py);
         $( dict.set_item(intern!($py, $key), $value)?; )*
         dict
@@ -510,7 +511,7 @@ fn finish_primitive_edit_entry<T>(
 ) -> Result<T> {
     match entry {
         Err(error) if contains_partial_mutation(&error) => {
-            finish_with_cleanup(Err(partial_primitive_failure(error, 0)), cleanup())
+            python_helpers::finish_with_cleanup(Err(partial_primitive_failure(error, 0)), cleanup())
         }
         result => result,
     }
@@ -520,7 +521,7 @@ fn finish_primitive_edit_mode<T>(operator: Result<T>, exit: Result<()>) -> Resul
     let operator = operator.map_err(|error| partial_primitive_failure(error, 1));
     match (operator, exit) {
         (Ok(_), Err(error)) => Err(partial_primitive_failure(error, 1)),
-        (operator, exit) => finish_with_cleanup(operator, exit),
+        (operator, exit) => python_helpers::finish_with_cleanup(operator, exit),
     }
 }
 
@@ -893,7 +894,7 @@ impl ObjectPrimitivesExt for Object {
             "calc_uvs": calc_uvs, "enter_editmode": false, "align": Alignment::World,
             "location": location, "rotation": rotation, "scale": scale,
         });
-        operator_created_object(access, "mesh", "primitive_circle_add", &kwargs)
+        creation::operator_created_object(access, "mesh", "primitive_circle_add", &kwargs)
     }
 
     fn new_mesh_primitive_cone(
@@ -925,7 +926,7 @@ impl ObjectPrimitivesExt for Object {
             "end_fill_type": end_fill_type.as_rna_value(), "calc_uvs": calc_uvs, "enter_editmode": false,
             "align": Alignment::World, "location": location, "rotation": rotation, "scale": scale,
         });
-        operator_created_object(access, "mesh", "primitive_cone_add", &kwargs)
+        creation::operator_created_object(access, "mesh", "primitive_cone_add", &kwargs)
     }
 
     fn new_mesh_primitive_cube(
@@ -943,7 +944,7 @@ impl ObjectPrimitivesExt for Object {
             "size": size, "calc_uvs": calc_uvs, "enter_editmode": false,
             "align": Alignment::World, "location": location, "rotation": rotation, "scale": scale,
         });
-        operator_created_object(access, "mesh", "primitive_cube_add", &kwargs)
+        creation::operator_created_object(access, "mesh", "primitive_cube_add", &kwargs)
     }
 
     fn new_mesh_primitive_cylinder(
@@ -973,7 +974,7 @@ impl ObjectPrimitivesExt for Object {
             "calc_uvs": calc_uvs, "enter_editmode": false, "align": Alignment::World,
             "location": location, "rotation": rotation, "scale": scale,
         });
-        operator_created_object(access, "mesh", "primitive_cylinder_add", &kwargs)
+        creation::operator_created_object(access, "mesh", "primitive_cylinder_add", &kwargs)
     }
 
     fn new_mesh_primitive_grid(
@@ -1001,7 +1002,7 @@ impl ObjectPrimitivesExt for Object {
             "calc_uvs": calc_uvs, "enter_editmode": false, "align": Alignment::World,
             "location": location, "rotation": rotation, "scale": scale,
         });
-        operator_created_object(access, "mesh", "primitive_grid_add", &kwargs)
+        creation::operator_created_object(access, "mesh", "primitive_grid_add", &kwargs)
     }
 
     fn new_mesh_primitive_ico_sphere(
@@ -1021,7 +1022,7 @@ impl ObjectPrimitivesExt for Object {
             "enter_editmode": false, "align": Alignment::World,
             "location": location, "rotation": rotation, "scale": scale,
         });
-        operator_created_object(access, "mesh", "primitive_ico_sphere_add", &kwargs)
+        creation::operator_created_object(access, "mesh", "primitive_ico_sphere_add", &kwargs)
     }
 
     fn new_mesh_primitive_monkey(
@@ -1039,7 +1040,7 @@ impl ObjectPrimitivesExt for Object {
             "size": size, "calc_uvs": calc_uvs, "enter_editmode": false,
             "align": Alignment::World, "location": location, "rotation": rotation, "scale": scale,
         });
-        operator_created_object(access, "mesh", "primitive_monkey_add", &kwargs)
+        creation::operator_created_object(access, "mesh", "primitive_monkey_add", &kwargs)
     }
 
     fn new_mesh_primitive_plane(
@@ -1057,7 +1058,7 @@ impl ObjectPrimitivesExt for Object {
             "size": size, "calc_uvs": calc_uvs, "enter_editmode": false,
             "align": Alignment::World, "location": location, "rotation": rotation, "scale": scale,
         });
-        operator_created_object(access, "mesh", "primitive_plane_add", &kwargs)
+        creation::operator_created_object(access, "mesh", "primitive_plane_add", &kwargs)
     }
 
     fn new_mesh_primitive_torus(
@@ -1081,7 +1082,7 @@ impl ObjectPrimitivesExt for Object {
             "abso_major_rad": abso_major_rad, "abso_minor_rad": abso_minor_rad,
             "generate_uvs": generate_uvs,
         });
-        operator_created_object(access, "mesh", "primitive_torus_add", &kwargs)
+        creation::operator_created_object(access, "mesh", "primitive_torus_add", &kwargs)
     }
 
     fn new_mesh_primitive_uv_sphere(
@@ -1102,7 +1103,7 @@ impl ObjectPrimitivesExt for Object {
             "enter_editmode": false, "align": Alignment::World,
             "location": location, "rotation": rotation, "scale": scale,
         });
-        operator_created_object(access, "mesh", "primitive_uv_sphere_add", &kwargs)
+        creation::operator_created_object(access, "mesh", "primitive_uv_sphere_add", &kwargs)
     }
 }
 
@@ -1115,6 +1116,9 @@ fn add_primitive_in_edit_mode<'py>(
     op: &str,
     kwargs: &Bound<'py, PyDict>,
 ) -> Result<()> {
+    use crate::types::objects::mesh::MeshExt;
+    use blr_sys::bpy::types::IDMethods;
+
     let py = access.checked_python()?;
     let document_epoch = access.temp_override_epoch()?;
     // Resolve the parent object before entering edit mode so we can exit it unconditionally.
@@ -1128,9 +1132,10 @@ fn add_primitive_in_edit_mode<'py>(
     if let Err(integrity) = access.ensure_document_epoch(document_epoch) {
         return match entry {
             Ok(()) => Err(partial_primitive_failure(integrity, 0)),
-            Err(primary) => {
-                finish_with_cleanup(Err(partial_primitive_failure(primary, 0)), Err(integrity))
-            }
+            Err(primary) => python_helpers::finish_with_cleanup(
+                Err(partial_primitive_failure(primary, 0)),
+                Err(integrity),
+            ),
         };
     }
     if let Err(error) = entry {
@@ -1142,9 +1147,10 @@ fn add_primitive_in_edit_mode<'py>(
     if let Err(integrity) = access.ensure_document_epoch(document_epoch) {
         return match result {
             Ok(()) => Err(partial_primitive_failure(integrity, 1)),
-            Err(primary) => {
-                finish_with_cleanup(Err(partial_primitive_failure(primary, 1)), Err(integrity))
-            }
+            Err(primary) => python_helpers::finish_with_cleanup(
+                Err(partial_primitive_failure(primary, 1)),
+                Err(integrity),
+            ),
         };
     }
     // Always return to Object mode (commits bmesh edits). Once Edit mode has been entered, both

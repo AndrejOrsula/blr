@@ -17,18 +17,16 @@
 //!   types, standard containers and scalars, `PhantomData`, or `pyo3::Py<T>`, whose `Debug`
 //!   prints only the object pointer (pyo3 0.29). Any other call, macro or type fails closed.
 
-use std::{
-    collections::{BTreeMap, BTreeSet},
-    fmt::Debug,
-    fs,
-    path::{Path, PathBuf},
-};
+use std::collections::BTreeMap;
+use std::collections::BTreeSet;
+use std::fs;
+use std::path::Path;
+use std::path::PathBuf;
 
 use blr::raw::pyo3::Python;
-use syn::{
-    Attribute, Expr, ImplItem, ImplItemFn, ItemEnum, ItemImpl, ItemMod, ItemStruct, Type,
-    visit::{self, Visit},
-};
+use syn::visit;
+use syn::visit::Visit;
+use syn::{Attribute, Expr, ImplItem, ImplItemFn, ItemEnum, ItemImpl, ItemMod, ItemStruct, Type};
 
 /// The types the changelog names, in its order.
 const CLAIMED_TYPES: &[&str] = &[
@@ -107,6 +105,8 @@ fn python_was_never_initialized() -> bool {
 
 #[test]
 fn claimed_types_implement_debug() {
+    use std::fmt::Debug;
+
     fn assert_debug<T: Debug + ?Sized>() {}
 
     assert_debug::<blr::BMesh>();
@@ -395,15 +395,15 @@ fn self_field(expression: &Expr) -> Option<String> {
     }
 }
 
-struct Checker<'a> {
-    sources: &'a Sources,
+struct Checker<'sources> {
+    sources: &'sources Sources,
     checked: BTreeSet<String>,
     problems: Vec<String>,
 }
 
-impl<'a> Checker<'a> {
-    fn field_type(&self, owner: &str, field: &str) -> Option<&'a Type> {
-        let sources: &'a Sources = self.sources;
+impl<'sources> Checker<'sources> {
+    fn field_type(&self, owner: &str, field: &str) -> Option<&'sources Type> {
+        let sources: &'sources Sources = self.sources;
         sources
             .definitions
             .get(owner)?
@@ -417,7 +417,7 @@ impl<'a> Checker<'a> {
         if !self.checked.insert(name.to_owned()) {
             return;
         }
-        let sources: &'a Sources = self.sources;
+        let sources: &'sources Sources = self.sources;
         let manual = sources.manual.get(name);
         for function in manual.into_iter().flatten() {
             self.check_manual(name, function);
@@ -447,7 +447,7 @@ impl<'a> Checker<'a> {
         }
     }
 
-    fn check_manual(&mut self, owner: &str, function: &'a ImplItemFn) {
+    fn check_manual(&mut self, owner: &str, function: &'sources ImplItemFn) {
         let mut body = FmtBody::default();
         body.visit_block(&function.block);
         for problem in body.disallowed {

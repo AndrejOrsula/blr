@@ -33,6 +33,23 @@ change increments the minor version.
 
 ### Changed
 
+- Hand-layer implementation modules now sit behind the existing public facades. Public import
+  paths remain available; explicit imports and resource-use diagnostics clarify ownership.
+- The private Python helper module is named `python_helpers`. Its cleanup warnings keep implicit
+  module targets; application filters for `blr::utils::pyx` should use
+  `blr::utils::python_helpers`.
+- Operator and BMesh warnings also follow their moved implementation modules. Application filters
+  for `blr::bpy` and `blr::bmesh` should use `blr::bpy::operator` and `blr::bmesh::owned`,
+  respectively; explicit operator span names remain unchanged.
+- Fluid domain, flow and effector setup rejects non-finite or overflowing Blender floats and
+  integers outside the signed 32-bit range with `BlError::ValueError`, after session validation
+  and before inspecting modifiers or changing Blender state. Property-specific ranges remain
+  Blender's responsibility.
+- Safe code that encounters a poisoned runtime or ownership-cache mutex terminally invalidates
+  safe access instead of recovering potentially inconsistent contents. Fallible mutation and cleanup
+  boundaries return cache failures; infallible callbacks and destructors still invalidate uncertain
+  runtime state. Later safe calls require a new process. Process-thread ownership uses
+  `OnceLock` and retains first-claim semantics.
 - **Breaking:** `blr` targets Blender 5.2.2 and its activation guard accepts exactly `bpy` 5.2.2
   (was 5.2.0). The accepted version is now `blr_sys::BLENDER_VERSION`, the release the bindings
   were generated from, so the guard, the generated provenance and the pinned RNA schema can no
@@ -131,8 +148,8 @@ change increments the minor version.
   signatures are unchanged.
 - Operator `StringSet` arguments convert to Python by borrow instead of cloning each set, and
   observed glTF export validates its exporter once instead of twice; error order is unchanged.
-- Pure getters and consuming builders are marked `#[must_use]`. This is additive: discarding
-  such a result now warns, and no signature changes.
+- Pure getters, consuming builders, standalone error types, and selection and projection result
+  types are marked `#[must_use]`. Discarding such a value now warns; signatures are unchanged.
 - Exporter and importer configurations generate `T::builder()`, `T::configure(self)` and
   `From<T> for TBuilder` through a crate-local declarative macro instead of the
   `builder_derive_more::IntoBuilder` derive, so the `builder_derive_more` dependency is removed.
@@ -644,6 +661,11 @@ worktree, not release benchmarks.
 
 ### Added
 
+- `NodeItemCollection::is_empty` uses the same session and liveness checks as `len`.
+
+- `NurbsOptions::default()` supplies Blender's new-spline defaults: order 4, non-cyclic, without
+  endpoint clamping. Public fields still support explicit construction and struct update syntax.
+
 - `MeshRecipe::with_location`, `with_rotation` and `with_scale` consuming setters change one
   placement component, and `SceneRecipe::try_extend` adds many recipes with `add`'s checks,
   reserving from the iterator's lower size bound. The first invalid recipe restores the original
@@ -783,40 +805,71 @@ worktree, not release benchmarks.
 
 ### Fixed
 
+- With `BLR_SYS_EMBED_NOPIE=1`, the Linux native bridge adds non-PIE linking and dynamic Python C
+  API exports to its executable targets. This fixes live bridge imports that failed
+  because `libusd_ms.so` could not resolve `PyExc_RuntimeError`. The bridge build script is now
+  part of the production source closure, so changes to it invalidate existing build receipts.
+
+- The runtime dependency verifier sorts directory traversal before hashing a tree, making its
+  digest independent of filesystem traversal order. LLVM/LLD version checks read identity from
+  stdout while leaving stderr visible, so Clang warnings do not cause false mismatches; command
+  failures and wrong versions still fail. The `emcc --version` check runs sanity checks with a
+  temporary cache and the selected `EM_CONFIG` in its child environment, clearing an inherited
+  `EMCC_SKIP_SANITY_CHECK` without changing the caller's environment or SDK cache. Regression
+  fixtures cover directory ordering and the tool-version checks.
+
+- Runtime Node recipes explicitly select the pinned SDK Node.js 24.19.0 for
+  `CMAKE_CROSSCOMPILING_EMULATOR` and `NODE_JS_EXECUTABLE`, and put it on `PATH` for generated
+  shebang helpers. SDK activation otherwise preserves an ambient Node.js 12, which can break the
+  build.
+
+- Project-transition completion and explicit load-failure handling retain primary and cache-cleanup
+  failures together as `BlError::PrimaryAndCleanup`, including callback ambiguity and epoch overflow.
+
+- PERF-06 contention samples retain the thread-count checksum required by their validator while
+  checking successful acquisitions separately.
+
 - `blr::bpy::evaluated_depsgraph_get` now invalidates held evaluated-mesh reservations before and
   after it evaluates the graph, as the hand-layer `frame_set`, `view_layer.update` and
   `depsgraph.update` dispatches do. Evaluating a dirty graph can free evaluated data and run
   depsgraph handlers, so a temporary held across the call previously kept reading a reservation
   the evaluation could have invalidated. Acquire evaluated meshes after obtaining the graph.
+
 - The browser authoring helper (`web/guest/blr_demo.rs`) and the example checker now bound colour
   channels after float32 rounding, as the protocol spec, the browser validator and the bridge do,
   so a channel such as `1.00000001`, which rounds to `1.0`, is accepted everywhere and
   `1.0000001` is rejected everywhere. Shared protocol fixtures cover both sides of the bound, and
   the authoring library, its receipt and the examples manifest are rebuilt.
+
 - `Scene::set_frame`, evaluated and original object snapshots, and the camera, curve, collection,
   object-creation and bake-sync updates now invalidate evaluated-mesh reservations before
   dispatching `frame_set`, `view_layer.update` or `depsgraph.update`, as well as after. A
   frame-change or depsgraph handler that read a held `EvaluatedMesh` during the call previously
   saw a reservation the call was about to make stale; it now gets the invalidation error.
+
 - `BlendProject::import_glb_observed` compares the source file's length and content hash before
   and after the import, successful or not, and reports a replacement still in place as an
   `Observation` failure, or keeps it alongside an `Operation` failure. Both observed GLB methods
   now document that Blender opens the file by path and that callers must keep it free of other
   writers for the call.
+
 - `Object::parent_to` rejects a parent that is the object itself or one of its descendants
   before mutation (Blender silently cleared it), reports a parent Blender did not keep as
   `PartialMutation`, and with `keep_transform` evaluates the view layer before copying and before
   restoring the world matrix, so a child or parent moved without an evaluation keeps its world
   placement (it previously jumped by the unevaluated move).
+
 - Surface force-field ownership records the modifier's address and name, and the facade names
   the Surface modifier it creates `Surface (blr)` (was Blender's default `Surface`). A user-added
   Surface modifier that Blender allocated at the address of a removed owned modifier, including
   one under the default name, is now rejected as foreign; a field-type transition previously
   adopted and deleted it. A replacement deliberately given the reserved name at a reused address
   cannot be told apart, because Blender exposes no other per-modifier mark.
+
 - The `new` methods of closure, simulation, bundle and repeat items and `MaterialExt::new` now
   state that a failure after `new` returned an item removes it, and that nothing is removed when
   `new` raises or returns no item, because Blender may already have added one.
+
 - The source-built, `blr_sys` toolchain and wheel images no longer trust the
   `emSign ECC Root CA - G3` root, which Ubuntu and Debian distrusted on 2026-10-20 after eight
   eMudhra intermediate keys were compromised (LP #2171507). The Ubuntu stages install
@@ -827,21 +880,25 @@ worktree, not release benchmarks.
   (GHSA-6q48-6c7w-9gw2), and every Python `certifi` bundle in the source-built and wheel images,
   including Blender's bundled `certifi` 2025.4.26 and pip's vendored copies, is replaced with the
   checked system bundle.
+
 - A panic in a multi-step mutation plan, in one of its rollback actions, or in a tracing
   subscriber during rollback no longer skips the remaining rollback. Every registered inverse still
   runs in reverse order, a panicking inverse is reported as a failed rollback action, the runtime
   is terminally invalidated once the outermost plan exits, and the original panic then resumes.
   Returned errors are unchanged when nothing panics. A `panic = "abort"` build, or a second panic
   escaping a destructor during the unwind, still aborts the process.
+
 - `BlendProject::append_*` and `link_*` convert the requested names before the project's
   document check. A name conversion that replaced the document previously ran inside the entered
   body, so the load went into the replacement document; the call now returns
   `BlError::StaleDocument` and loads nothing. A panicking conversion now panics before any `blr`
   check.
+
 - Rollback of a failed node creation (`add_node`, `add_node_by_name`, `add_group`) now retires
   every item collection and key issued for the new node, as `remove_node` does, so a handle kept
   from the failed call cannot address a node later created at the same address. The rollback
   refuses the removal, and reports a cleanup failure, when it cannot capture the node's identity.
+
 - A `SessionAccess` kept after the runtime was terminally invalidated, for example by a failed
   temporary-override exit, no longer reaches Python through safe operations; they return
   `BlError::DependencyError`. Operations that cross Python callbacks, user closures or cleanup check
@@ -852,6 +909,7 @@ worktree, not release benchmarks.
   that replaced the importing one. Once the runtime is no longer live, rollback skips its remaining
   actions and reports them in a `BlError::DependencyError` instead of calling Python. `raw_python()`
   remains the explicit raw tier.
+
 - The browser authoring library's receipt now records the compiler harness the build runs: the
   compiler cache manifest, the asset lock, the pinned decoder, the Playwright version and every
   module the served harness imports or starts as a worker. A changed harness input now fails
@@ -859,50 +917,61 @@ worktree, not release benchmarks.
   harness. The committed receipt is regenerated with these inputs (`libblr.rlib` is unchanged), and
   `--check` no longer accepts a receipt without them, so the offline check catches a stale receipt
   before the `guest-compiler` job's byte comparison does.
+
 - The source-built image and the `blr_sys` toolchain image bootstrap their CA bundle from
   Ubuntu's frozen `noble` release pocket (`ca-certificates` 20240203). They previously pinned a
   version in the mutable update pockets, which Ubuntu replaced on 2026-10-21, so every image build
   failed. The fixed apt snapshot still installs `ca-certificates` 20260601~24.04.1 and now also
   pins `openssl`, so the bootstrap's release `openssl` does not stay in the image.
+
 - `BMesh::new` and `BMesh::from_mesh` now return `BlError::ValueError` once the process-wide
   BMesh identity space is exhausted, before creating a Blender BMesh. The 64-bit counter
   previously wrapped, so a later BMesh could reuse the identity a live `BmGeom` or `BmVert` from
   another BMesh still carries, and its owner check would accept that handle.
+
 - `ViewLayerExt::new`, `new_copy` and `new_empty` now register removal of every layer the
   operator added before rejecting a delta of more than one layer. Previously every added layer
   stayed in the scene and only the active layer was restored, behind a paired count/order cleanup
   error; successful removal now leaves a plain `BlError::PartialMutation`. An unreadable delta
   still restores the active layer and pairs the unverified count/order as a cleanup failure.
+
 - `NodeTreeExt::remove_node` now retires every `NodeItemCollection` and `NodeItemKey` issued for
   the node before calling Blender. Blender 5.2 reuses a removed node's address for the next node of
   the same type in the same tree, so a retained collection previously re-acquired the replacement
   and issued fresh keys for its items. Retired handles return `BlError::ValueError` before Python
   access, including after a failed removal; fetch the collection again from a live node. Removal
   outside the safe facade remains outside this guarantee.
+
 - `MaterialExt::set_pbr` and `WorldExt::set_background` now invalidate outstanding
   evaluated-mesh reservations after every attempted socket write and restoration, before its
   readback, matching `set_base_color`. Previously a held `EvaluatedMesh` stayed usable across a
   PBR or world-background mutation and its rollback. The material and world shader setters now
   build their socket writes through one helper that performs this invalidation, so it cannot be
   omitted per socket; `NodeExt::set_input` keeps its own, already invalidating, dispatch path.
+
 - glTF export now validates Blender 5.2's exact `export_format` tokens ("GLB" and
   "GLTF_SEPARATE") at every dispatch seam instead of guessing an extension for invalid input.
+
 - ABC, FBX, OBJ, PLY, and STL exporters now reject unknown or case-mismatched public
   string-backed enum tokens before request dispatch. Validation covers ABC triangulation/evaluation,
   FBX scale/object/smoothing/color/armature/path/batch, OBJ evaluation/path, PLY color, and STL
   evaluation options; accepted values follow the pinned Blender 5.2 RNA.
+
 - Mesh primitive constructors and Edit-mode adders now prevalidate Blender 5.2 per-operator bounds
   and enums, including the rounded f32 object-add cap and torus `FloatVectorProperty` range;
   Edit-mode adders report uncertain post-entry operator failures as `BlError::PartialMutation`
   while preserving Object-mode cleanup diagnostics.
+
 - Mesh attribute and UV bulk setters now reject every non-finite float component before touching
   Blender. Color and view-layer rollback checks now verify exact RNA identity/order/index and
   collateral collection state instead of proving only counts and active pointers; unverifiable
   restoration remains structural `BlError::PartialMutation` evidence.
+
 - View-layer creation now requires a coherent active scene, view layer, and window; identifies the
   sole new layer by RNA identity; and restores the exact prior active layer, count, and order on
   rollback. Direct collection and armature linking synchronizes the active view layer, with a
   post-link synchronization failure reported as `BlError::PartialMutation`.
+
 - Physics getters now distinguish active force-field and collision roles from Blender's retained
   shared `Object.pd` settings, while soft-body access stays tied to its modifier and separate
   `Object.soft` settings; retained field allocations are reused without changing caller context,
@@ -912,34 +981,42 @@ worktree, not release benchmarks.
   Surface removal preflight, and reject `ForceFieldSpec::kind(None)` in favor of `clear_force_field`.
   Direct raw field/modifier mutation remains outside the same-epoch ownership guarantee; callers
   must reattach after a document transition before returning to the safe facade.
+
 - Force-field rollback no longer panics when Blender removes the facade-owned `Surface` modifier
   and the restore does not recreate it. `set_force_field` and `clear_force_field` return the
   primary error paired with the cleanup error reporting that the owned modifier was not restored.
+
 - Direct `NodeGroupInstance::assign_node_tree` calls now prevalidate owner, family, and recursion;
   snapshot the prior assignment; invalidate evaluated-mesh reservations at dispatch; and require
   exact RNA-identity readback. Failed, unreadable, or mismatched post-dispatch assignments receive a
   guarded exact restore and structural partial-mutation diagnostics, with restore failures paired.
+
 - Replaced invalidatable node-item handles with keys carrying document epoch, owning node-tree
   `session_uid`, a validated node-pointer locator and type/membership witness, collection
   attribute, generation, and index. Stale keys reject before Python item access; address reuse
   caused through raw Python or undo remains outside the safe guarantee.
+
 - Node-item property setters now snapshot the old value, invalidate evaluated-mesh reservations at
   dispatch, verify the requested readback, and restore exactly after a failed or mismatched write.
   A changed or unreadable post-dispatch observation is structural `BlError::PartialMutation`;
   restore failures preserve paired `BlError::PrimaryAndCleanup` diagnostics.
+
 - Made BMesh, temporary context overrides, and evaluated meshes owner-aware, explicitly closable,
   and non-panicking during best-effort drop. Explicit cleanup releases cached handles, attempts
   teardown at most once, and never retries an uncertain free; `BlError::PrimaryAndCleanup`
   preserves paired failures. Evaluated-mesh clear failures poison the temporary slot until a
   lifecycle invalidation, while stale epochs, wrong owners, unavailable Python, and already
   terminal slots do not claim a teardown attempt.
+
 - Enforced RNA-pointer ownership for modifier/particle removal and modifier creation, requiring an
   exact ordered identity delta plus RNA type readback before a modifier is returned; malformed
   post-dispatch deltas are structural partial mutations and never clean an unproven identity.
   Receiver-scoped object operators remain isolated from unrelated selection while restoring caller
   context.
+
 - Preserved exact world transforms during reparenting, exposed per-channel keyframe outcomes, and
   prevalidated complete armature graphs before mutation.
+
 - Narrowed Python exception suppression, checked geometry/index arithmetic, rejected invalid
   axis-angle inputs, and preserved primary plus cleanup/partial-mutation failures structurally.
 

@@ -1,23 +1,25 @@
 //! Private transactional texture-graph construction shared by materials and worlds.
 
-use std::{collections::BTreeMap, path::Path};
+use std::collections::BTreeMap;
+use std::path::Path;
 
-use blr_sys::{
-    PyObjectBase, PyTypeMarker,
-    bpy::types::{
-        Image, Node, NodeSocketColor, NodeSocketColorMethods, NodeSocketFloat,
-        NodeSocketFloatFactor, NodeSocketFloatFactorMethods, NodeSocketFloatMethods,
-        ShaderNodeNormalMap, ShaderNodeTexEnvironment, ShaderNodeTexImage, ShaderNodeTree,
-    },
+use blr_sys::PyObjectBase;
+use blr_sys::PyTypeMarker;
+use blr_sys::bpy::types::{
+    Image, Node, NodeSocketColor, NodeSocketColorMethods, NodeSocketFloat, NodeSocketFloatFactor,
+    NodeSocketFloatFactorMethods, NodeSocketFloatMethods, ShaderNodeNormalMap,
+    ShaderNodeTexEnvironment, ShaderNodeTexImage, ShaderNodeTree,
 };
-use pyo3::{intern, prelude::*, types::PyDict};
+use pyo3::intern;
+use pyo3::prelude::{Bound, Py, PyAny, PyResult, Python};
+use pyo3::types::{PyAnyMethods, PyDict, PyDictMethods};
 
-use crate::{
-    result::Result,
-    runtime::SessionAccess,
-    types::nodes::{NodeExt, NodeTreeExt},
-    utils::{pyx::rna_pointer, transaction},
-};
+use crate::result::Result;
+use crate::runtime::SessionAccess;
+use crate::types::nodes::NodeExt;
+use crate::types::nodes::NodeTreeExt;
+use crate::utils::python_helpers;
+use crate::utils::transaction;
 
 pub(crate) fn validate_shader_inputs(values: &[f64]) -> Result<()> {
     use crate::error::BlError;
@@ -94,7 +96,7 @@ fn snapshot_images(images: &Bound<'_, PyAny>) -> Result<BTreeMap<usize, Py<PyAny
     let mut snapshot = BTreeMap::new();
     for image in images.try_iter()? {
         let image = image?;
-        snapshot.insert(rna_pointer(&image)?, image.unbind());
+        snapshot.insert(python_helpers::rna_pointer(&image)?, image.unbind());
     }
     Ok(snapshot)
 }
@@ -137,7 +139,7 @@ fn unique_new_image(
 
 fn remove_raw_image(images: &Bound<'_, PyAny>, image: &Py<PyAny>) -> Result<()> {
     let py = images.py();
-    let pointer = rna_pointer(image.bind(py))?;
+    let pointer = python_helpers::rna_pointer(image.bind(py))?;
     let before = snapshot_images(images)?;
     if !before.contains_key(&pointer) {
         return Err(crate::error::BlError::ValueError(format!(
@@ -239,7 +241,7 @@ fn load_image_with_ownership<'py, I>(
         }
     };
 
-    let loaded_pointer = rna_pointer(loaded.bind(py));
+    let loaded_pointer = python_helpers::rna_pointer(loaded.bind(py));
     let (loaded_pointer, after) = match (loaded_pointer, after) {
         (Err(pointer_error), Err(snapshot_error)) => {
             return Err(partial_image_load(
@@ -433,13 +435,13 @@ fn set_image_non_color(image: &Bound<'_, PyAny>) -> Result<()> {
 
 fn bind_image_with_readback(node: &Bound<'_, PyAny>, image: &Bound<'_, PyAny>) -> Result<()> {
     let py = node.py();
-    let expected = rna_pointer(image)?;
+    let expected = python_helpers::rna_pointer(image)?;
     node.setattr(intern!(py, "image"), image)?;
     let assigned = node.getattr(intern!(py, "image"))?;
     let actual = if assigned.is_none() {
         None
     } else {
-        Some(rna_pointer(&assigned)?)
+        Some(python_helpers::rna_pointer(&assigned)?)
     };
     if actual != Some(expected) {
         return Err(crate::error::BlError::ValueError(format!(
@@ -549,8 +551,11 @@ impl TextureMutationBackend for BlenderTextureBackend<'_, '_, '_> {
 /// shader-socket write and restoration through this helper, so no shader setter can skip it.
 pub(crate) fn dispatch_and_invalidate<T, E>(
     dispatch: impl FnOnce() -> std::result::Result<T, E>,
-) -> std::result::Result<T, E> {
-    crate::types::objects::mesh_geometry::fenced(dispatch)
+) -> transaction::DispatchOutcome<T>
+where
+    crate::error::BlError: From<E>,
+{
+    crate::types::objects::mesh_geometry::fenced_outcome(dispatch)
 }
 
 /// A shader socket whose unlinked default value can be assigned and read back.
@@ -610,7 +615,7 @@ impl ShaderSocketDefault for NodeSocketFloat {
 /// restoration invalidates outstanding evaluated-mesh reservations before its result or readback is
 /// handled; a setter cannot opt out by constructing its closures differently.
 pub(crate) struct ShaderInputWrite<'a> {
-    apply: Box<dyn FnOnce() -> Result<()> + 'a>,
+    apply: Box<dyn FnOnce() -> transaction::DispatchOutcome<()> + 'a>,
     rollback: Box<dyn FnOnce() -> Result<()> + 'a>,
 }
 
@@ -628,11 +633,11 @@ impl<'a> ShaderInputWrite<'a> {
     ) -> Self {
         Self {
             apply: Box::new(move || {
-                dispatch_and_invalidate(write)?;
-                verify_write()
+                dispatch_and_invalidate(write)
+                    .map_attempted(|result| result.and_then(|()| verify_write()))
             }),
             rollback: Box::new(move || {
-                dispatch_and_invalidate(restore)?;
+                dispatch_and_invalidate(restore).into_result()?;
                 verify_restore()
             }),
         }
@@ -679,8 +684,8 @@ pub(crate) fn execute_shader_writes<'a>(
 ) -> Result<()> {
     transaction::run(operation, |runner| {
         for write in writes {
-            runner.register_rollback(write.rollback);
-            runner.non_restorable_step(write.apply)?;
+            let ShaderInputWrite { apply, rollback } = write;
+            runner.non_restorable_dispatch_with_rollback(apply, rollback)?;
         }
         Ok(())
     })
@@ -789,12 +794,38 @@ pub(crate) fn install_borrowed_base_color_image(
 
 #[cfg(test)]
 mod tests {
-    use std::{cell::RefCell, collections::BTreeSet};
+    use std::cell::Cell;
+    use std::cell::RefCell;
+    use std::collections::BTreeSet;
 
     use crate::error::BlError;
     use crate::types::objects::mesh_geometry::EvaluatedMeshReservation;
 
     use super::*;
+
+    #[test]
+    fn blocked_shader_write_discards_its_unneeded_inverse() {
+        let rollback_calls = Cell::new(0);
+        let calls = &rollback_calls;
+        let write = ShaderInputWrite {
+            apply: Box::new(|| {
+                transaction::DispatchOutcome::Blocked(BlError::DependencyError(
+                    "leading fence failed".to_owned(),
+                ))
+            }),
+            rollback: Box::new(move || {
+                calls.set(calls.get() + 1);
+                Ok(())
+            }),
+        };
+
+        let result = execute_shader_writes("blocked shader write", [write]);
+        assert!(matches!(
+            result,
+            Err(BlError::DependencyError(message)) if message == "leading fence failed"
+        ));
+        assert_eq!(rollback_calls.get(), 0);
+    }
 
     #[test]
     fn shader_input_preflight_rejects_every_nonfinite_component_only() {
@@ -1046,7 +1077,8 @@ mod tests {
     #[test]
     fn texture_plan_success_keeps_resources_without_rollback() {
         let backend = RecordingBackend::default();
-        execute_texture_plan(&backend, "texture.png", TexturePlan::Normal).unwrap();
+        execute_texture_plan(&backend, "texture.png", TexturePlan::Normal)
+            .expect("a valid normal texture plan should succeed");
         let state = backend.state.borrow();
         assert_eq!(state.images.len(), 1);
         assert_eq!(state.nodes.len(), 2);
@@ -1661,7 +1693,7 @@ class FloatFactorSocket:
             raise RuntimeError('apply setter failed')
 class FloatSocket(FloatFactorSocket):
     pass
-def make_sockets(fail_at, fail_restore=False, clamp=False, silent_restore=False):
+def make_sockets(fail_at, *, fail_restore=False, clamp=False, silent_restore=False):
     controller = Controller(fail_at, fail_restore, clamp, silent_restore)
     return (ColorSocket(controller), FloatFactorSocket(controller, 0.2),
             FloatFactorSocket(controller, 0.3), FloatSocket(controller, 1.0))
@@ -1719,14 +1751,37 @@ sys.modules['bpy.types'] = fake_types
         }
     }
 
+    fn make_sockets_with_options<'py>(
+        py: Python<'py>,
+        make_sockets: &Bound<'py, PyAny>,
+        fail_at: usize,
+        options: &[(&str, bool)],
+    ) -> PyResult<Bound<'py, PyAny>> {
+        let kwargs = PyDict::new(py);
+        for &(name, value) in options {
+            kwargs.set_item(name, value)?;
+        }
+        make_sockets.call((fail_at,), Some(&kwargs))
+    }
+
     /// Runs `test` with the fake socket module installed, then restores the previous modules,
     /// including when `test` panics.
     fn with_fake_shader_sockets(
         test: impl for<'py> FnOnce(Python<'py>, &Bound<'py, PyAny>) -> Result<()>,
     ) {
+        let _python = crate::utils::test_tracing::python_test_lock();
+        with_fake_shader_sockets_locked(test);
+    }
+
+    /// Runs the fixture while the caller holds `python_test_lock`.
+    ///
+    /// The lock-free worker path is used only when the parent test owns the guard across the
+    /// worker join and module-restoration checks.
+    fn with_fake_shader_sockets_locked(
+        test: impl for<'py> FnOnce(Python<'py>, &Bound<'py, PyAny>) -> Result<()>,
+    ) {
         use std::ffi::CString;
 
-        let _python = crate::utils::test_tracing::python_test_lock();
         Python::initialize();
         Python::attach(|py| -> Result<()> {
             let sys = py.import("sys")?;
@@ -1758,9 +1813,8 @@ sys.modules['bpy.types'] = fake_types
         .expect("fake Python socket transaction test must initialize Python");
     }
 
-    /// Identities of the `bpy` entries in `sys.modules`, compared across a fixture run.
-    fn bpy_module_identities() -> [Option<usize>; 2] {
-        let _python = crate::utils::test_tracing::python_test_lock();
+    /// Identities of the `bpy` entries in `sys.modules` while the caller holds the test lock.
+    fn bpy_module_identities_locked() -> [Option<usize>; 2] {
         Python::initialize();
         Python::attach(|py| {
             let modules = py
@@ -1778,16 +1832,32 @@ sys.modules['bpy.types'] = fake_types
 
     #[test]
     fn fake_socket_fixture_restores_modules_when_its_test_panics() {
-        let before = bpy_module_identities();
-        let caught = std::panic::catch_unwind(|| {
-            with_fake_shader_sockets(|_py, _make_sockets| panic!("injected fixture test panic"));
+        let python_guard = crate::utils::test_tracing::python_test_lock();
+        let before = bpy_module_identities_locked();
+        let worker = std::thread::spawn(|| {
+            with_fake_shader_sockets_locked(|_py, _make_sockets| {
+                panic!("injected fixture test panic")
+            });
         });
-        assert!(caught.is_err(), "the injected panic must propagate");
+        let panic = worker
+            .join()
+            .expect_err("the fixture worker must propagate the injected panic");
+        let panic_message = panic
+            .downcast_ref::<&str>()
+            .copied()
+            .or_else(|| panic.downcast_ref::<String>().map(String::as_str));
         assert_eq!(
-            bpy_module_identities(),
+            panic_message,
+            Some("injected fixture test panic"),
+            "the fixture worker must propagate the expected panic payload"
+        );
+        assert_eq!(
+            bpy_module_identities_locked(),
             before,
             "a panicking fixture test must not leak the fake bpy modules"
         );
+        drop(python_guard);
+        let _reacquired = crate::utils::test_tracing::python_test_lock();
     }
 
     #[test]
@@ -1803,7 +1873,7 @@ sys.modules['bpy.types'] = fake_types
         with_fake_shader_sockets(|py, make_sockets| {
             let material_color = [0.9, 0.8, 0.7, 1.0];
             for fail_at in 0_usize..3 {
-                let sockets = make_sockets.call1((fail_at, false))?;
+                let sockets = make_sockets.call1((fail_at,))?;
                 let color: NodeSocketColor = sockets.get_item(0)?.extract()?;
                 let metallic: NodeSocketFloatFactor = sockets.get_item(1)?.extract()?;
                 let roughness: NodeSocketFloatFactor = sockets.get_item(2)?.extract()?;
@@ -1857,7 +1927,7 @@ sys.modules['bpy.types'] = fake_types
             }
 
             for fail_at in 0_usize..2 {
-                let sockets = make_sockets.call1((fail_at, false))?;
+                let sockets = make_sockets.call1((fail_at,))?;
                 let color: NodeSocketColor = sockets.get_item(0)?.extract()?;
                 let strength: NodeSocketFloat = sockets.get_item(3)?.extract()?;
                 let color_previous = color.default_value(py)?;
@@ -1898,7 +1968,7 @@ sys.modules['bpy.types'] = fake_types
                 assert_eq!(strength.default_value(py)?, strength_previous);
             }
 
-            let sockets = make_sockets.call1((99_usize, false, true))?;
+            let sockets = make_sockets_with_options(py, make_sockets, 99, &[("clamp", true)])?;
             let metallic: NodeSocketFloatFactor = sockets.get_item(1)?.extract()?;
             let previous = metallic.default_value(py)?;
             let error = execute_shader_writes(
@@ -1924,7 +1994,8 @@ sys.modules['bpy.types'] = fake_types
             ));
             assert_eq!(metallic.default_value(py)?, previous);
 
-            let sockets = make_sockets.call1((99_usize, true))?;
+            let sockets =
+                make_sockets_with_options(py, make_sockets, 99, &[("fail_restore", true)])?;
             let color: NodeSocketColor = sockets.get_item(0)?.extract()?;
             let previous = color.default_value(py)?;
             let error = execute_shader_writes(
@@ -1960,7 +2031,8 @@ sys.modules['bpy.types'] = fake_types
                     && matches!(*cleanup, BlError::PyError(_))
             ));
 
-            let sockets = make_sockets.call1((99_usize, false, false, true))?;
+            let sockets =
+                make_sockets_with_options(py, make_sockets, 99, &[("silent_restore", true)])?;
             let color: NodeSocketColor = sockets.get_item(0)?.extract()?;
             let previous = color.default_value(py)?;
             let error = execute_shader_writes(
@@ -2004,7 +2076,9 @@ sys.modules['bpy.types'] = fake_types
         )
         .expect("fresh evaluated-mesh reservation");
         assert!(
-            reservation.is_active(),
+            reservation
+                .is_active()
+                .expect("fresh reservation health check must succeed"),
             "reservation {slot} must start outstanding"
         );
         reservation
@@ -2018,7 +2092,7 @@ sys.modules['bpy.types'] = fake_types
         use std::sync::{Arc, Mutex};
 
         with_fake_shader_sockets(|py, make_sockets| {
-            let sockets = make_sockets.call1((99_usize, false))?;
+            let sockets = make_sockets.call1((99_usize,))?;
             let color_socket = sockets.get_item(0)?;
             let color: NodeSocketColor = color_socket.extract()?;
             let reservation = Arc::new(outstanding_reservation(7));
@@ -2050,12 +2124,19 @@ sys.modules['bpy.types'] = fake_types
                     previous,
                 )],
             )?;
-            assert_eq!(
-                *observed.lock().expect("probe record lock"),
-                [false],
-                "the setter callback must run after the reservation was invalidated"
+            let observed = observed.lock().expect("probe record lock");
+            assert_eq!(observed.len(), 1, "the setter callback must run once");
+            assert!(
+                !*observed[0]
+                    .as_ref()
+                    .expect("reservation state must be readable inside the callback"),
+                "the setter callback must observe the reservation as invalidated"
             );
-            assert!(!reservation.is_active());
+            assert!(
+                !reservation
+                    .is_active()
+                    .expect("reservation state must be readable after the setter")
+            );
             Ok(())
         });
     }
@@ -2114,24 +2195,28 @@ sys.modules['bpy.types'] = fake_types
 
             // Successful set_pbr: reading previous values and building the writes are preflight
             // and keep the reservation; the committed writes invalidate it.
-            let sockets = make_sockets.call1((99_usize, false))?;
+            let sockets = make_sockets.call1((99_usize,))?;
             let color: NodeSocketColor = sockets.get_item(0)?.extract()?;
             let metallic: NodeSocketFloatFactor = sockets.get_item(1)?.extract()?;
             let roughness: NodeSocketFloatFactor = sockets.get_item(2)?.extract()?;
             let success = outstanding_reservation(0);
             let writes = fake_pbr_writes(py, &color, &metallic, &roughness, pbr_request)?;
             assert!(
-                success.is_active(),
+                success
+                    .is_active()
+                    .expect("preflight reservation health check must succeed"),
                 "write construction must not invalidate"
             );
             execute_shader_writes("set material PBR", writes)?;
             assert!(
-                !success.is_active(),
+                !success
+                    .is_active()
+                    .expect("successful write reservation health check must succeed"),
                 "a successful set_pbr must invalidate an outstanding reservation"
             );
 
             // A failing later write and the restorations of every earlier socket.
-            let sockets = make_sockets.call1((2_usize, false))?;
+            let sockets = make_sockets.call1((2_usize,))?;
             let color: NodeSocketColor = sockets.get_item(0)?.extract()?;
             let metallic: NodeSocketFloatFactor = sockets.get_item(1)?.extract()?;
             let roughness: NodeSocketFloatFactor = sockets.get_item(2)?.extract()?;
@@ -2163,7 +2248,9 @@ sys.modules['bpy.types'] = fake_types
                 previous
             );
             assert!(
-                !failure.is_active(),
+                !failure
+                    .is_active()
+                    .expect("failed set_pbr reservation health check must succeed"),
                 "a failing set_pbr must invalidate an outstanding reservation"
             );
 
@@ -2171,7 +2258,7 @@ sys.modules['bpy.types'] = fake_types
             // successful restoration, a write rejected by readback, a failing restoration and a
             // restoration rejected by readback each invalidate on their own.
             for (index, slot) in [(0_usize, 10_usize), (1, 20), (2, 30)] {
-                let sockets = make_sockets.call1((0_usize, false))?;
+                let sockets = make_sockets.call1((0_usize,))?;
                 let color: NodeSocketColor = sockets.get_item(0)?.extract()?;
                 let metallic: NodeSocketFloatFactor = sockets.get_item(1)?.extract()?;
                 let roughness: NodeSocketFloatFactor = sockets.get_item(2)?.extract()?;
@@ -2179,20 +2266,27 @@ sys.modules['bpy.types'] = fake_types
                 let ShaderInputWrite { apply, rollback } =
                     writes.into_iter().nth(index).expect("three PBR writes");
                 let failed_write = outstanding_reservation(slot);
-                assert!(matches!(apply(), Err(BlError::PyError(_))));
+                assert!(matches!(
+                    apply(),
+                    transaction::DispatchOutcome::Attempted(Err(BlError::PyError(_)))
+                ));
                 assert!(
-                    !failed_write.is_active(),
+                    !failed_write
+                        .is_active()
+                        .expect("failed write reservation health check must succeed"),
                     "failed write {index} must invalidate before its error is handled"
                 );
                 let restoration = outstanding_reservation(slot + 1);
                 rollback().expect("restoration after a failed write");
                 assert!(
-                    !restoration.is_active(),
+                    !restoration
+                        .is_active()
+                        .expect("restoration reservation health check must succeed"),
                     "restoration {index} must invalidate"
                 );
             }
 
-            let sockets = make_sockets.call1((99_usize, false, true))?;
+            let sockets = make_sockets_with_options(py, make_sockets, 99, &[("clamp", true)])?;
             let metallic: NodeSocketFloatFactor = sockets.get_item(1)?.extract()?;
             let previous = metallic.default_value(py)?;
             let ShaderInputWrite { apply, rollback } = ShaderInputWrite::socket(
@@ -2207,19 +2301,29 @@ sys.modules['bpy.types'] = fake_types
             let clamped = outstanding_reservation(40);
             assert!(matches!(
                 apply(),
-                Err(BlError::ValueError(message))
+                transaction::DispatchOutcome::Attempted(Err(
+                    BlError::ValueError(message)
+                ))
                     if message.contains("set material PBR Metallic readback mismatch")
             ));
             assert!(
-                !clamped.is_active(),
+                !clamped
+                    .is_active()
+                    .expect("clamped write reservation health check must succeed"),
                 "a write rejected by readback must still invalidate"
             );
             let restoration = outstanding_reservation(41);
             rollback().expect("restoration after a clamped write");
             assert_eq!(metallic.default_value(py)?, previous);
-            assert!(!restoration.is_active(), "restoration must invalidate");
+            assert!(
+                !restoration
+                    .is_active()
+                    .expect("clamped write restoration health check must succeed"),
+                "restoration must invalidate"
+            );
 
-            let sockets = make_sockets.call1((99_usize, true))?;
+            let sockets =
+                make_sockets_with_options(py, make_sockets, 99, &[("fail_restore", true)])?;
             let roughness: NodeSocketFloatFactor = sockets.get_item(2)?.extract()?;
             let previous = roughness.default_value(py)?;
             let ShaderInputWrite { apply, rollback } = ShaderInputWrite::socket(
@@ -2231,15 +2335,18 @@ sys.modules['bpy.types'] = fake_types
                 0.7,
                 previous,
             );
-            apply()?;
+            apply().into_result()?;
             let failed_restore = outstanding_reservation(50);
             assert!(matches!(rollback(), Err(BlError::PyError(_))));
             assert!(
-                !failed_restore.is_active(),
+                !failed_restore
+                    .is_active()
+                    .expect("failed restoration reservation health check must succeed"),
                 "a failing restoration must still invalidate"
             );
 
-            let sockets = make_sockets.call1((99_usize, false, false, true))?;
+            let sockets =
+                make_sockets_with_options(py, make_sockets, 99, &[("silent_restore", true)])?;
             let color: NodeSocketColor = sockets.get_item(0)?.extract()?;
             let previous = color.default_value(py)?;
             let ShaderInputWrite { apply, rollback } = ShaderInputWrite::socket(
@@ -2251,7 +2358,7 @@ sys.modules['bpy.types'] = fake_types
                 [0.6, 0.5, 0.4, 1.0],
                 previous,
             );
-            apply()?;
+            apply().into_result()?;
             let silent_restore = outstanding_reservation(60);
             assert!(matches!(
                 rollback(),
@@ -2259,22 +2366,25 @@ sys.modules['bpy.types'] = fake_types
                     if message.contains("restore material PBR Base Color readback mismatch")
             ));
             assert!(
-                !silent_restore.is_active(),
+                !silent_restore
+                    .is_active()
+                    .expect("silent restoration reservation health check must succeed"),
                 "a restoration rejected by readback must still invalidate"
             );
 
             // Invalidation precedes each readback postcondition in both directions: each verify
             // closure observes its own reservation, taken just before its dispatch, as invalid.
-            let sockets = make_sockets.call1((99_usize, false))?;
+            let sockets = make_sockets.call1((99_usize,))?;
             let color: NodeSocketColor = sockets.get_item(0)?.extract()?;
             let previous = color.default_value(py)?;
             let held = RefCell::new(None::<EvaluatedMeshReservation>);
             let observed = RefCell::new(Vec::new());
             let observe = || {
-                let invalidated = held
-                    .borrow()
-                    .as_ref()
-                    .is_some_and(|reservation| !reservation.is_active());
+                let invalidated = held.borrow().as_ref().is_some_and(|reservation| {
+                    !reservation
+                        .is_active()
+                        .expect("observed reservation health check must succeed")
+                });
                 observed.borrow_mut().push(invalidated);
                 Ok(())
             };
@@ -2285,7 +2395,7 @@ sys.modules['bpy.types'] = fake_types
                 observe,
             );
             held.replace(Some(outstanding_reservation(70)));
-            apply()?;
+            apply().into_result()?;
             held.replace(Some(outstanding_reservation(71)));
             rollback()?;
             assert_eq!(*observed.borrow(), [true, true]);

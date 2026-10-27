@@ -11,6 +11,7 @@ import shutil
 import stat
 import subprocess
 import sys
+import tempfile
 from collections.abc import Callable
 from pathlib import Path, PurePosixPath
 
@@ -114,6 +115,7 @@ def tree_sha256(
             for name in [name for name in dirs if name == "__pycache__"]:
                 require_bytecode_cache(base / name, root)
             dirs[:] = [name for name in dirs if name != "__pycache__"]
+        dirs.sort()
         entries = sorted(
             [*(base / name for name in dirs), *(base / name for name in files)]
         )
@@ -238,6 +240,7 @@ def production_source_closure_sha256() -> str:
         REPO_ROOT / "crates/blr_sys/generated/blr.rs",
         REPO_ROOT / "web/bridge/Cargo.toml",
         REPO_ROOT / "web/bridge/Cargo.lock",
+        REPO_ROOT / "web/bridge/build.rs",
     }
     for directory in (
         REPO_ROOT / "crates/blr/src",
@@ -262,6 +265,24 @@ def production_source_closure_sha256() -> str:
     return digest.hexdigest()
 
 
+def bridge_staticlib_receipt_inputs(rust: Path) -> dict[str, str]:
+    return {
+        "build_script_sha256": sha256(SCRIPT_DIR / "build-bridge-staticlib.sh"),
+        "bridge_cargo_toml_sha256": sha256(REPO_ROOT / "web/bridge/Cargo.toml"),
+        "bridge_cargo_lock_sha256": sha256(REPO_ROOT / "web/bridge/Cargo.lock"),
+        "bridge_lib_rs_sha256": sha256(REPO_ROOT / "web/bridge/src/lib.rs"),
+        "rust_library_cargo_lock_sha256": sha256(
+            rust / "lib/rustlib/src/rust/library/Cargo.lock"
+        ),
+        "workspace_production_sources_sha256": production_source_closure_sha256(),
+    }
+
+
+def verify_bridge_staticlib_receipt_inputs(receipt: dict, rust: Path) -> None:
+    if receipt.get("inputs") != bridge_staticlib_receipt_inputs(rust):
+        fail("bridge staticlib receipt source inputs mismatch")
+
+
 def run(
     *args: str,
     stderr_to_stdout: bool = True,
@@ -283,9 +304,32 @@ def require_emcc_version(
     )
     env = os.environ.copy()
     env["EM_CONFIG"] = str(em_config_path)
-    actual = run(str(emcc_path), "--version", stderr_to_stdout=False, env=env)
+    env.pop("EMCC_SKIP_SANITY_CHECK", None)
+    sdk_root = em_config_path.resolve(strict=True).parent
+    temp_parent = Path(tempfile.gettempdir()).resolve(strict=True)
+    try:
+        temp_parent.relative_to(sdk_root)
+    except ValueError:
+        pass
+    else:
+        fail("temporary Emscripten cache parent resolves inside pinned SDK")
+    with tempfile.TemporaryDirectory(
+        prefix="blr-emcc-version-cache-", dir=temp_parent
+    ) as cache:
+        env["EM_CACHE"] = cache
+        actual = run(str(emcc_path), "--version", stderr_to_stdout=False, env=env)
     if not actual.splitlines() or actual.splitlines()[0] != expected:
         fail("Emscripten compiler version mismatch")
+
+
+def require_llvm_tool_commit(tool_path: Path, pinned_commit: str, label: str) -> None:
+    actual = run(str(tool_path), "--version", stderr_to_stdout=False)
+    first_line = actual.splitlines()[0] if actual.splitlines() else ""
+    if pinned_commit not in first_line:
+        observed = first_line if first_line else "<empty stdout>"
+        fail(
+            f"Emscripten {label} version mismatch: expected {pinned_commit}, got {observed}"
+        )
 
 
 def canonical(path: str, label: str, *, directory: bool | None = None) -> Path:
@@ -539,15 +583,12 @@ def main() -> None:
         em["emcc_version"],
         emsdk / ".emscripten",
     )
-    clang_version = run(str(emsdk / "upstream/bin/clang"), "--version").splitlines()[0]
-    wasm_ld_version = run(
-        str(emsdk / "upstream/bin/wasm-ld"), "--version"
-    ).splitlines()[0]
-    if (
-        em["llvm_commit"] not in clang_version
-        or em["llvm_commit"] not in wasm_ld_version
-    ):
-        fail("Emscripten LLVM/LLD commit mismatch")
+    require_llvm_tool_commit(
+        emsdk / "upstream/bin/clang", em["llvm_commit"], "LLVM/clang"
+    )
+    require_llvm_tool_commit(
+        emsdk / "upstream/bin/wasm-ld", em["llvm_commit"], "LLD/wasm-ld"
+    )
     if (
         emsdk / "upstream/.emsdk_version"
     ).read_text().strip() != f"releases-{em['resolved_sdk_commit']}-64bit":
@@ -666,18 +707,7 @@ def main() -> None:
         )
         receipt = verify_receipt(receipt_path, "blr-bridge-staticlib-v1", archive, pins)
         verify_observed_bridge_toolchain(receipt, emsdk, rust, pins)
-        expected_inputs = {
-            "build_script_sha256": sha256(SCRIPT_DIR / "build-bridge-staticlib.sh"),
-            "bridge_cargo_toml_sha256": sha256(REPO_ROOT / "web/bridge/Cargo.toml"),
-            "bridge_cargo_lock_sha256": sha256(REPO_ROOT / "web/bridge/Cargo.lock"),
-            "bridge_lib_rs_sha256": sha256(REPO_ROOT / "web/bridge/src/lib.rs"),
-            "rust_library_cargo_lock_sha256": sha256(
-                rust / "lib/rustlib/src/rust/library/Cargo.lock"
-            ),
-            "workspace_production_sources_sha256": production_source_closure_sha256(),
-        }
-        if receipt.get("inputs") != expected_inputs:
-            fail("bridge staticlib receipt source inputs mismatch")
+        verify_bridge_staticlib_receipt_inputs(receipt, rust)
         tool = receipt.get("toolchain")
         expected_toolchain = {
             "rustc_commit": rust_pin["rustc_commit"],
