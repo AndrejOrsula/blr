@@ -138,7 +138,11 @@ fn collection_generation_sweeps_are_amortized() {
             .expect("generation cache available"),
         );
     }
-    let cache = COLLECTION_GENERATIONS.get().unwrap().lock().unwrap();
+    let cache = COLLECTION_GENERATIONS
+        .get()
+        .expect("prior collection lookups initialize the generation cache")
+        .lock()
+        .expect("the isolated sweep test keeps the generation cache unpoisoned");
     let scan_budget = SIZE * 13;
     assert!(
         cache.sweep_scans < scan_budget,

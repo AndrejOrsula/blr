@@ -2079,6 +2079,7 @@ mod tests {
 
     #[test]
     fn transition_finish_preserves_callback_failure_with_cleanup_failure() {
+        let _python = crate::utils::test_tracing::python_test_lock();
         let process = ProcessRuntime::active_for_test(thread::current().id());
         process
             .begin_project_transition()
@@ -2108,6 +2109,7 @@ mod tests {
 
     #[test]
     fn transition_epoch_overflow_preserves_cleanup_failure() {
+        let _python = crate::utils::test_tracing::python_test_lock();
         let process = ProcessRuntime::active_for_test(thread::current().id());
         process
             .begin_project_transition()
@@ -2530,6 +2532,7 @@ mod tests {
 
     #[test]
     fn independently_constructed_sessions_share_runtime_invalidation() {
+        let _python = crate::utils::test_tracing::python_test_lock();
         let first = active_test_session();
         let second = BlenderSession {
             runtime: Rc::new(SessionRuntime {
@@ -2547,6 +2550,7 @@ mod tests {
 
     #[test]
     fn stale_project_is_rejected_before_blender_access() {
+        let _python = crate::utils::test_tracing::python_test_lock();
         let session = active_test_session();
         let project = crate::project::BlendProject::from_session_epoch_for_test(&session, 1);
 
@@ -2672,6 +2676,7 @@ mod tests {
 
     #[test]
     fn document_callbacks_replace_the_generation_without_resurrecting_the_old_one() {
+        let _python = crate::utils::test_tracing::python_test_lock();
         let process = ProcessRuntime::active_for_test(thread::current().id());
         assert_eq!(
             process.document(),
@@ -2714,6 +2719,7 @@ mod tests {
 
     #[test]
     fn project_transition_accepts_only_one_callback_pair() {
+        let _python = crate::utils::test_tracing::python_test_lock();
         let process = ProcessRuntime::active_for_test(thread::current().id());
         process
             .begin_project_transition()
@@ -2740,6 +2746,7 @@ mod tests {
 
     #[test]
     fn nested_project_callbacks_make_the_outer_transition_ambiguous() {
+        let _python = crate::utils::test_tracing::python_test_lock();
         let process = ProcessRuntime::active_for_test(thread::current().id());
         process
             .begin_project_transition()
@@ -2760,6 +2767,7 @@ mod tests {
 
     #[test]
     fn callbacks_after_outer_post_make_the_transition_ambiguous() {
+        let _python = crate::utils::test_tracing::python_test_lock();
         let process = ProcessRuntime::active_for_test(thread::current().id());
         process
             .begin_project_transition()
@@ -2785,6 +2793,7 @@ mod tests {
 
     #[test]
     fn extra_project_callback_without_pre_is_rejected() {
+        let _python = crate::utils::test_tracing::python_test_lock();
         let process = ProcessRuntime::active_for_test(thread::current().id());
         process
             .begin_project_transition()
@@ -2802,6 +2811,7 @@ mod tests {
 
     #[test]
     fn project_callback_failure_stays_ambiguous_until_outer_finish() {
+        let _python = crate::utils::test_tracing::python_test_lock();
         let process = ProcessRuntime::active_for_test(thread::current().id());
         process
             .begin_project_transition()
@@ -2822,6 +2832,7 @@ mod tests {
 
     #[test]
     fn project_transition_epoch_overflow_is_terminal_at_finish() {
+        let _python = crate::utils::test_tracing::python_test_lock();
         let process = ProcessRuntime::active_for_test(thread::current().id());
         process.set_next_epoch_for_test(u64::MAX);
         process
@@ -2840,6 +2851,7 @@ mod tests {
 
     #[test]
     fn document_epoch_overflow_is_terminal_for_document_liveness() {
+        let _python = crate::utils::test_tracing::python_test_lock();
         let process = ProcessRuntime::active_for_test(thread::current().id());
         process.set_next_epoch_for_test(u64::MAX);
 
@@ -2852,6 +2864,7 @@ mod tests {
 
     #[test]
     fn foreign_thread_load_callback_terminally_invalidates_without_unwinding() {
+        let _python = crate::utils::test_tracing::python_test_lock();
         let process = Arc::new(ProcessRuntime::active_for_test(thread::current().id()));
         let foreign = Arc::clone(&process);
         let result = thread::spawn(move || foreign.load_pre()).join();
@@ -2864,6 +2877,7 @@ mod tests {
     #[test]
     fn concurrent_foreign_callbacks_leave_one_terminal_lifecycle_state() {
         use std::sync::Barrier;
+        let _python = crate::utils::test_tracing::python_test_lock();
 
         let process = Arc::new(ProcessRuntime::active_for_test(thread::current().id()));
         let barrier = Arc::new(Barrier::new(3));
@@ -2974,6 +2988,7 @@ mod tests {
 
     #[test]
     fn transition_completion_requires_a_load_post_callback() {
+        let _python = crate::utils::test_tracing::python_test_lock();
         let session = active_test_session();
         session
             .runtime
@@ -2992,6 +3007,7 @@ mod tests {
 
     #[test]
     fn transition_guard_invalidates_after_dispatch_unwinds() {
+        let _python = crate::utils::test_tracing::python_test_lock();
         // The fake session does not initialize Python; the unwind path must remain Rust-only.
         let session = active_test_session();
         let result = std::panic::catch_unwind(AssertUnwindSafe(|| {
@@ -3012,6 +3028,7 @@ mod tests {
 
     #[test]
     fn lifecycle_is_monotonic_after_invalidation() {
+        let _python = crate::utils::test_tracing::python_test_lock();
         let session = active_test_session();
         assert_eq!(session.runtime.process.state(), SessionState::Active);
         assert_eq!(session.owner_thread(), thread::current().id());
@@ -3030,6 +3047,7 @@ mod tests {
     fn invalidation_and_release_events_are_captured() {
         use crate::utils::test_tracing::with_capture;
         use tracing::Level;
+        let _python = crate::utils::test_tracing::python_test_lock();
 
         let ((), log) = with_capture(|| {
             let session = active_test_session();

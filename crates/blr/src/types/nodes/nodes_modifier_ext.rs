@@ -1648,6 +1648,7 @@ class Modifier:
 
     #[test]
     fn python_tag_failure_is_partial_and_rollback_retags() {
+        let _python = crate::utils::test_tracing::python_test_lock();
         Python::initialize();
         Python::attach(|py| -> Result<()> {
             let (item, modifier) = fake_input_and_modifier(py, &[0])?;
@@ -1798,6 +1799,7 @@ class Modifier:
 
     #[test]
     fn python_restore_and_retag_errors_are_all_preserved() {
+        let _python = crate::utils::test_tracing::python_test_lock();
         Python::initialize();
         Python::attach(|py| -> Result<()> {
             let (item, modifier) = fake_input_and_modifier(py, &[0])?;
@@ -1878,6 +1880,7 @@ class Modifier:
 
     #[test]
     fn value_plan_restores_field_and_reference_inputs_at_every_failure() {
+        let _python = crate::utils::test_tracing::python_test_lock();
         for (has_type, steps) in [(true, 3), (false, 2)] {
             for fail_at in 0..steps {
                 let before = RecordingInput {
@@ -1930,6 +1933,7 @@ class Modifier:
 
     #[test]
     fn attribute_plan_restores_exact_state_at_every_failure() {
+        let _python = crate::utils::test_tracing::python_test_lock();
         for fail_at in 0..3 {
             let before = RecordingInput {
                 input_type: Some("VALUE"),
@@ -1980,6 +1984,7 @@ class Modifier:
 
     #[test]
     fn input_plan_preserves_every_restore_error() {
+        let _python = crate::utils::test_tracing::python_test_lock();
         let error = run_input_mutation(
             "record input",
             || Ok(()),

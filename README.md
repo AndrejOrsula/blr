@@ -1,6 +1,9 @@
 # blr
 
-The experimental [browser demo](https://andrejorsula.github.io/blr/) runs editable Rust and Python examples with a precompiled Blender runtime. The intended release destinations remain [AndrejOrsula/blr](https://github.com/AndrejOrsula/blr) and crates.io. This checkout targets `blr` 0.2.0 and `blr_sys` 0.1.0; the earlier `blr` 0.1.0 API differs from this checkout.
+The experimental [browser demo](https://andrejorsula.github.io/blr/) runs editable Rust and Python
+examples with a precompiled Blender runtime. The intended release destinations remain
+[AndrejOrsula/blr](https://github.com/AndrejOrsula/blr) and crates.io. This checkout targets `blr`
+0.2.0 and `blr_sys` 0.1.0; the earlier `blr` 0.1.0 API differs from this checkout.
 
 Rust interface for the Python API of [Blender](https://www.blender.org), facilitated via [PyO3](https://pyo3.rs). The type layer is **generated** from Blender's own RNA schema with [`pyo3_bindgen`](https://github.com/AndrejOrsula/pyo3_bindgen), then wrapped in a hand-written idiomatic API. The bindings target **Blender 5.2 LTS**.
 
@@ -1189,7 +1192,7 @@ inputs and output. Normal host tests alone do not prove generated freshness.
 
 ## Status
 
-This project is in early development: the API is not yet stable. At the previously qualified revision, the reduced generated surface and hand layer passed 253 isolated live cases on Linux/amd64 against source-built Blender 5.2.2 with bundled CPython 3.13.13 and the official Blender 5.2.2 wheel on CPython 3.13.17 and Debian 12; `physics_fluid` was quarantined. The current integration candidate has not passed its full gates.
+This project is in early development: the API is not yet stable. Runtime qualification is limited to Linux/amd64: source-built Blender 5.2.2 with bundled CPython 3.13.13, and the official Blender 5.2.2 wheel on Debian 12 with CPython 3.13.17. `physics_fluid` remains quarantined. Other platforms, Python distributions and Blender versions are not qualified.
 
 The hand layer currently covers project lifecycle; import/export; `.blend` library linking and appending; dynamic context/app/utils access; BMesh editing; objects, meshes, curves/text, materials, images, scenes and collections; mesh-attribute discovery, typed reads and bulk writes; owned original/evaluated geometry snapshots; camera calibration and Cycles CPU observations; rotation-aware keyframing and observed GLB conversion; armatures, pose bones, shape keys and vertex groups; modifiers, constraints and physics settings; and typed geometry/shader/compositor/texture node graphs including bake, closure, simulation and repeat-zone helpers.
 
