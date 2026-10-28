@@ -3,6 +3,7 @@ use crate::domain::OperatorOutcomeError;
 use crate::runtime::{OperatorExecutionError, OperatorExecutionPhase};
 use derive_builder::UninitializedFieldError;
 use pyo3::PyErr;
+use std::fmt::{Display, Formatter, Result as FmtResult};
 use std::thread::ThreadId;
 use thiserror::Error;
 
@@ -38,6 +39,8 @@ pub enum BlErrorKind {
     PartialMutation,
     /// An operator returned a parsed outcome rejected by policy.
     OperatorOutcome,
+    /// An operator adapter failed with an error type `blr` does not recognise.
+    OperatorAdapter,
     /// An invalid value was provided or returned by `bpy`.
     ValueError,
 }
@@ -145,6 +148,14 @@ pub enum BlError {
     #[error("Value error: {0}")]
     OperatorOutcome(#[source] OperatorOutcomeError),
 
+    /// An operator adapter failed with an error type other than [`BlError`] or [`PyErr`].
+    ///
+    /// The adapter's diagnostic chain stays available through [`std::error::Error::source`]. The
+    /// display text matches the former `DependencyError` representation so existing diagnostics
+    /// remain stable.
+    #[error("Dependency error: Operator adapter failed: {0}")]
+    OperatorAdapter(#[source] OperatorAdapterError),
+
     /// An invalid value was provided or returned by `bpy`.
     #[error("Value error: {0}")]
     ValueError(String),
@@ -169,6 +180,7 @@ impl BlError {
             Self::PrimaryAndValidation { .. } => BlErrorKind::PrimaryAndValidation,
             Self::PartialMutation { .. } => BlErrorKind::PartialMutation,
             Self::OperatorOutcome(_) => BlErrorKind::OperatorOutcome,
+            Self::OperatorAdapter(_) => BlErrorKind::OperatorAdapter,
             Self::ValueError(_) => BlErrorKind::ValueError,
         }
     }
@@ -195,7 +207,8 @@ impl BlError {
     pub(crate) fn tracing_category(&self) -> &'static str {
         match self {
             Self::BuilderUninitializedFieldError(_) => "builder",
-            Self::DependencyError(_) => "dependency",
+            // Adapter failures keep the category they had before their typed variant existed.
+            Self::DependencyError(_) | Self::OperatorAdapter(_) => "dependency",
             Self::IoError(_) => "io",
             Self::PyError(_) => "python",
             Self::TypeError(_) => "type",
@@ -207,6 +220,64 @@ impl BlError {
             Self::PartialMutation { .. } => "partial_mutation",
             Self::OperatorOutcome(_) | Self::ValueError(_) => "value",
         }
+    }
+}
+
+/// Diagnostic snapshot of an operator adapter error whose concrete type `blr` does not recognise.
+///
+/// [`OperatorExecutionError::Adapter`] boxes errors that need not be `Send` or `Sync`, while
+/// [`BlError`] is both, so the facade cannot keep the adapter's value itself. The snapshot keeps
+/// the adapter error's display text and, through [`std::error::Error::source`], the display text
+/// of each error in its source chain, in order. Applications that need the concrete type should
+/// inspect [`OperatorExecutionError`] before converting it to [`BlError`].
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct OperatorAdapterError {
+    message: String,
+    source: Option<Box<Self>>,
+}
+
+impl OperatorAdapterError {
+    /// Bounds snapshotting of pathological or cyclic `source()` chains.
+    const MAX_CHAIN: usize = 64;
+
+    fn capture(error: &(dyn std::error::Error + 'static)) -> Self {
+        let mut messages = Vec::new();
+        let mut current = Some(error);
+        while let Some(error) = current {
+            if messages.len() == Self::MAX_CHAIN {
+                break;
+            }
+            messages.push(error.to_string());
+            current = error.source();
+        }
+        let mut snapshot = None;
+        while let Some(message) = messages.pop() {
+            snapshot = Some(Self {
+                message,
+                source: snapshot.map(Box::new),
+            });
+        }
+        snapshot.expect("an adapter error has at least its own message")
+    }
+
+    /// The adapter error's display text.
+    #[must_use]
+    pub fn message(&self) -> &str {
+        &self.message
+    }
+}
+
+impl Display for OperatorAdapterError {
+    fn fmt(&self, formatter: &mut Formatter<'_>) -> FmtResult {
+        formatter.write_str(&self.message)
+    }
+}
+
+impl std::error::Error for OperatorAdapterError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        self.source
+            .as_deref()
+            .map(|source| source as &(dyn std::error::Error + 'static))
     }
 }
 
@@ -235,7 +306,7 @@ fn push_bl_error_children<'a>(error: &'a BlError, pending: &mut Vec<&'a BlError>
 /// constructors. An adapter error created directly with [`OperatorExecutionError::Adapter`] has
 /// an unknown phase and is conservatively reported as a partial mutation. The original
 /// [`BlError`] or [`pyo3::PyErr`] remains the nested source instead of being flattened into a
-/// string.
+/// string; any other adapter error becomes [`BlError::OperatorAdapter`] with its source chain.
 pub(crate) fn operator_execution_error(
     operation: &'static str,
     error: OperatorExecutionError,
@@ -262,7 +333,7 @@ fn adapter_error(error: Box<dyn std::error::Error + 'static>) -> BlError {
         Ok(error) => *error,
         Err(error) => match error.downcast::<PyErr>() {
             Ok(error) => BlError::PyError(*error),
-            Err(error) => BlError::DependencyError(format!("Operator adapter failed: {error}")),
+            Err(error) => BlError::OperatorAdapter(OperatorAdapterError::capture(error.as_ref())),
         },
     }
 }
@@ -341,6 +412,9 @@ impl BlError {
                 nested_python_error(source),
             ),
             Self::OperatorOutcome(e) => pyo3::exceptions::PyValueError::new_err(e.to_string()),
+            Self::OperatorAdapter(e) => {
+                pyo3::exceptions::PyRuntimeError::new_err(format!("Operator adapter failed: {e}"))
+            }
             Self::ValueError(e) => pyo3::exceptions::PyValueError::new_err(e.clone()),
         }
     }

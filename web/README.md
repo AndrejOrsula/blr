@@ -349,6 +349,15 @@ node web/tests/browser/run.mjs \
 Inspect the generated report and desktop/mobile captures. Browser results qualify only the tested
 headless Chromium configuration and viewport.
 
+## Deployed playground
+
+The playground at <https://andrejorsula.github.io/blr/> is this assembled artifact, not the output of `.github/workflows/pages.yml`. A manual step commits a verified `assemble.mjs` output (with its `artifact-manifest.json`) as a standalone commit on the `demo-pages-20261012` branch of the public `AndrejOrsula/blr` repository; GitHub's managed branch publishing serves that branch. Its `showcase/` route is the hash-locked link back to the playground (`web/site/showcase/index.html`).
+
+`pages.yml` instead runs `scripts/build_docs.sh` (default `--showcase-only`), whose gallery showcase
+comes from `docs/site/showcase.html`; that page is the only gallery showcase. Both sites load the
+demo kit from `web/site/demo-kit`; `build_docs.sh` copies those bytes, mapping only the kit font URL
+as assembly does.
+
 ## Distribution boundary
 
 The deployed runtime statically combines modified GPL Blender with this private bridge. Notices and an artifact allowlist do not resolve that gap.

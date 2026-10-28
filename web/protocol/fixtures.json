@@ -250,6 +250,30 @@
       }
     },
     {
+      "id": "invalid-exponent-count",
+      "bridgeAccept": false,
+      "commandText": "{\"schema\":\"blr-scene-commands-v1\",\"objects\":[{\"kind\":\"uv_sphere\",\"name\":\"ExponentCount\",\"segments\":3e0}]}",
+      "helper": {
+        "constructible": false
+      }
+    },
+    {
+      "id": "invalid-negative-exponent-count",
+      "bridgeAccept": false,
+      "commandText": "{\"schema\":\"blr-scene-commands-v1\",\"objects\":[{\"kind\":\"uv_sphere\",\"name\":\"NegativeExponentCount\",\"segments\":30e-1}]}",
+      "helper": {
+        "constructible": false
+      }
+    },
+    {
+      "id": "invalid-string-count",
+      "bridgeAccept": false,
+      "commandText": "{\"schema\":\"blr-scene-commands-v1\",\"objects\":[{\"kind\":\"uv_sphere\",\"name\":\"StringCount\",\"segments\":\"3\"}]}",
+      "helper": {
+        "constructible": false
+      }
+    },
+    {
       "id": "invalid-effective-feature",
       "bridgeAccept": false,
       "commandText": "{\"schema\":\"blr-scene-commands-v1\",\"objects\":[{\"kind\":\"cube\",\"name\":\"Tiny\",\"size\":0.000099}]}",
@@ -555,6 +579,14 @@
       "id": "invalid-missing-kind",
       "bridgeAccept": false,
       "commandText": "{\"schema\":\"blr-scene-commands-v1\",\"objects\":[{\"name\":\"Anonymous\"}]}",
+      "helper": {
+        "constructible": false
+      }
+    },
+    {
+      "id": "invalid-json-depth-over-limit",
+      "bridgeAccept": false,
+      "commandText": "{\"schema\":\"blr-scene-commands-v1\",\"objects\":[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]}",
       "helper": {
         "constructible": false
       }

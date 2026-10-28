@@ -498,12 +498,12 @@ mod tests {
                 ))
                 .expect("valid first recipe");
             // Each count is inside Blender's own `1..=10_000_000` property range, but the grid
-            // would have (5_000_000 + 1) * (1 + 1) = 10,000,002 vertices, just above the budget.
+            // would have (524_288 + 1) * (1 + 1) = 1,048,578 vertices, just above the budget.
             recipe
                 .add(MeshRecipe::new(
                     "over-budget-grid",
                     MeshPrimitive::Grid {
-                        x_subdivisions: 5_000_000,
+                        x_subdivisions: 524_288,
                         y_subdivisions: 1,
                         size: 2.0,
                         calc_uvs: false,
@@ -518,8 +518,8 @@ mod tests {
                 matches!(
                     &error,
                     BlError::ValueError(message)
-                        if message.contains("would create 10000002 vertices")
-                            && message.contains("grid vertex budget of 10000000")
+                        if message.contains("would create 1048578 vertices")
+                            && message.contains("grid vertex budget of 1048576")
                 ),
                 "unexpected error: {error:?}"
             );

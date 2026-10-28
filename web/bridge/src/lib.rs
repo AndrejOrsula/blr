@@ -4423,6 +4423,13 @@ data = Data()
                     .is_ok()
         };
         let above = |value: f64| value + value.abs() * 1e-7;
+        // `rules.integerLexeme`, spelled out because the bridge has no regex dependency.
+        assert_eq!(rules["integerLexeme"], "^(?:0|[1-9][0-9]*)$");
+        let integer_lexeme = |lexeme: &str| {
+            !lexeme.is_empty()
+                && lexeme.bytes().all(|byte| byte.is_ascii_digit())
+                && (lexeme == "0" || !lexeme.starts_with('0'))
+        };
 
         let mut probes: Vec<(String, bool, String)> = Vec::new();
         let mut add = |id: String, accept: bool, text: String| probes.push((id, accept, text));
@@ -4656,14 +4663,20 @@ data = Data()
                         scene(vec![object(json!(value))]),
                     );
                 }
+                // Every lexeme here denotes the in-range minimum or names no number, so acceptance
+                // follows `rules.integerLexeme` alone.
                 for lexeme in [
+                    format!("{minimum}"),
                     format!("{minimum}.0"),
                     format!("{minimum}e0"),
+                    format!("{minimum}E0"),
+                    format!("{}e-1", minimum * 10),
                     format!("{minimum}.5"),
                     format!("\"{minimum}\""),
                 ] {
+                    let accept = integer_lexeme(&lexeme);
                     let text = raw(vec![object(json!("@raw@"))], &lexeme);
-                    add(format!("{key} lexeme {lexeme}"), false, text);
+                    add(format!("{key} lexeme {lexeme}"), accept, text);
                 }
                 continue;
             }
@@ -4727,6 +4740,28 @@ data = Data()
             ),
         ] {
             add(id.into(), accept, scene(vec![primitive("torus", extra)]));
+        }
+
+        // No accepted document nests deeper than the schema, so both sides of the depth limit
+        // reject; the browser test locates the limit itself through its error messages.
+        assert_eq!(
+            rules["nesting"],
+            json!({"rootDepth": 0, "maximumDepth": 128})
+        );
+        let depth = usize::try_from(
+            rules["nesting"]["maximumDepth"]
+                .as_u64()
+                .expect("JSON depth limit"),
+        )
+        .expect("JSON depth limit fits usize");
+        for (id, levels) in [("at", depth), ("over", depth + 1)] {
+            let nested = format!("{}{}", "[".repeat(levels), "]".repeat(levels));
+            let text = scene(Vec::new()).replacen("[]", &nested, 1);
+            add(
+                format!("objects nested {id} the JSON depth limit"),
+                false,
+                text,
+            );
         }
 
         assert!(probes.len() > 250, "{} spec probes", probes.len());

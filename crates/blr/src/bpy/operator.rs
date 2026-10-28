@@ -1,3 +1,14 @@
+//! Dynamic `bpy.ops` dispatch behind [`crate::runtime::BlenderOperatorExecutor`] and the crate's
+//! typed operator wrappers.
+//!
+//! # Security
+//!
+//! This dispatch layer is not a policy filter. It resolves and calls any `bpy.ops.<module>.<op>`
+//! named by the caller with arbitrary keyword arguments, including operators that read or write
+//! files, run scripts, change preferences, install add-ons or quit Blender. Its checks cover
+//! runtime liveness, cache health and status parsing only. Code that builds requests from untrusted
+//! input (a wire protocol, a browser page, a recipe file) must validate them against its own
+//! allowlist of operators and argument values before they reach this module.
 use crate::domain::{OperatorOutcome, OperatorOutcomeError, OperatorOutcomePolicy, OperatorStatus};
 use crate::error::BlError;
 use crate::result::Result;
@@ -76,6 +87,8 @@ pub(crate) fn ops_call<'py>(
 }
 
 /// Calls a Blender operator while keeping adapter and typed outcome failures wire-neutral.
+///
+/// Any `module`/`op` pair and any `kwargs` are dispatched; see the module-level security note.
 pub(crate) fn ops_call_neutral<'py>(
     py: Python<'py>,
     module: &str,

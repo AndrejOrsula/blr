@@ -190,6 +190,61 @@ fn raw_failed_load_invalidates_then_allows_attachment() -> BlResult<()> {
 
 #[test]
 #[ignore = "requires a live bpy runtime; run in the Blender 5.2 container"]
+fn open_never_auto_runs_embedded_scripts() -> BlResult<()> {
+    const CHILD: &str = "BLR_RUNTIME_DOCUMENT_NO_AUTORUN_CHILD";
+    if std::env::var_os(CHILD).is_none() {
+        run_isolated_live_test("open_never_auto_runs_embedded_scripts", CHILD);
+        return Ok(());
+    }
+
+    Python::initialize();
+    Python::attach(|py| {
+        let session = BlenderSession::from_attached(py)?;
+        let project = BlendProject::empty(&session)?;
+        // A registered text block runs on load whenever script auto-execution is enabled.
+        py.run(
+            c"import bpy
+text = bpy.data.texts.new('blr_b123_autorun.py')
+text.write('import sys\\nsys._blr_b123_autorun = True\\n')
+text.use_module = True
+",
+            None,
+            None,
+        )?;
+        let directory = tempdir()?;
+        let source = directory.path().join("autorun-source.blend");
+        project.save(&source)?;
+
+        let bpy = py.import("bpy")?;
+        bpy.getattr("context")?
+            .getattr("preferences")?
+            .getattr("filepaths")?
+            .setattr("use_scripts_auto_execute", true)?;
+        let _opened = BlendProject::open(&session, &source)?;
+
+        let sys = py.import("sys")?;
+        assert!(
+            !sys.hasattr("_blr_b123_autorun")?,
+            "BlendProject::open must not auto-run embedded scripts"
+        );
+        let text = bpy
+            .getattr("data")?
+            .getattr("texts")?
+            .get_item("blr_b123_autorun.py")?;
+        assert!(text.getattr("use_module")?.extract::<bool>()?);
+        let app = bpy.getattr("app")?;
+        assert!(app.getattr("autoexec_fail")?.extract::<bool>()?);
+        assert!(
+            app.getattr("autoexec_fail_message")?
+                .extract::<String>()?
+                .contains("blr_b123_autorun.py")
+        );
+        Ok(())
+    })
+}
+
+#[test]
+#[ignore = "requires a live bpy runtime; run in the Blender 5.2 container"]
 fn persistent_handler_marker_change_invalidates_safe_access() -> BlResult<()> {
     const CHILD: &str = "BLR_RUNTIME_DOCUMENT_HANDLER_MARKER_CHILD";
     if std::env::var_os(CHILD).is_none() {

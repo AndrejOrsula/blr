@@ -62,6 +62,7 @@
     "required": ["kind", "name"],
     "unknownFields": "reject",
     "duplicateKeys": "reject",
+    "nesting": { "rootDepth": 0, "maximumDepth": 128 },
     "types": {
       "kind": "kind",
       "name": "name",
@@ -72,6 +73,7 @@
       "dimension": "number",
       "count": "integer"
     },
+    "integerLexeme": "^(?:0|[1-9][0-9]*)$",
     "null": { "common": "reject", "parameters": "default" },
     "name": { "nonEmpty": true, "forbidNul": true, "maximumUtf8Bytes": "nameUtf8Bytes", "unique": true }
   }

@@ -8,6 +8,12 @@ use pyo3::prelude::{Bound, Python};
 use pyo3::types::PyDict;
 
 /// Production [`OperatorExecutor`] backed by Blender's embedded Python runtime.
+///
+/// # Security
+///
+/// Not a policy filter: it dispatches any `bpy.ops` operator the request names, with arbitrary
+/// keyword arguments. Validate requests built from untrusted input against your own allowlist
+/// first.
 #[derive(Debug)]
 pub struct BlenderOperatorExecutor<'session, 'py> {
     access: SessionAccess<'session, 'py>,

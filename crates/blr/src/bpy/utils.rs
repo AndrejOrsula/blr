@@ -289,6 +289,11 @@ pub fn refresh_script_paths(py: Python<'_>) -> Result<()> {
 
 /// `bpy.utils.execfile(filepath, *, mod)` — executes a Python source file in the context of `mod`.
 ///
+/// # Security
+///
+/// Only pass trusted files: the file runs unrestricted in the embedding process, and `blr`
+/// performs no sandboxing or filtering.
+///
 /// # Errors
 ///
 /// Returns `BlError::ValueError` if `filepath` is not valid UTF-8. Returns `BlError::PyError`

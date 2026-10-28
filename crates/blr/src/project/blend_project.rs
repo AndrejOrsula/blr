@@ -179,6 +179,16 @@ impl BlendProject {
     ///
     /// * `filepath` - The path to the Blender project file.
     ///
+    /// # Security
+    ///
+    /// The file is opened with `use_scripts=False`, so Python text blocks registered to run on load
+    /// (`use_module`) and scripted-expression drivers are never auto-executed, even when Blender's
+    /// `filepaths.use_scripts_auto_execute` preference is enabled; Blender reports the blocked
+    /// script through `bpy.app.autoexec_fail`. Auto-execution stays disabled for the opened
+    /// document, so scripted-expression drivers added to it afterwards do not evaluate either.
+    /// Opening a `.blend` still parses untrusted input in a native process; this does not sandbox
+    /// Blender itself.
+    ///
     /// # Errors
     ///
     /// Returns an error if the session is not valid, if the given `filepath` does not point to a
@@ -212,6 +222,9 @@ impl BlendProject {
                 let py = access.checked_python()?;
                 let kwargs = PyDict::new(py);
                 kwargs.set_item(intern!(py, "filepath"), bpy::filepath_arg(filepath)?)?;
+                // Explicit `False` overrides the auto-execute preference, so embedded scripts in
+                // the opened file never run.
+                kwargs.set_item(intern!(py, "use_scripts"), false)?;
                 access.ensure_live()?;
                 bpy::ops_call(py, "wm", "open_mainfile", &kwargs)?;
                 Ok(())

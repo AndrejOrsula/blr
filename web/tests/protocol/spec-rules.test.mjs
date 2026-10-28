@@ -22,6 +22,11 @@ function scene(objects, raw) {
   return text.replace(RAW, raw);
 }
 
+// `levels` nested arrays; inside a root object field the innermost array sits at depth `levels`.
+function nested(levels) {
+  return `${'['.repeat(levels)}${']'.repeat(levels)}`;
+}
+
 function primitive(kind, extra = {}) {
   return { kind, name: 'A', ...extra };
 }
@@ -139,8 +144,14 @@ function probes() {
         ['minimum', minimum, true], ['maximum', maximum, true],
         ['below minimum', minimum - 1, false], ['above maximum', maximum + 1, false],
       ]) add(`${parameter} ${id}`, accept, scene([object(value)]));
-      for (const lexeme of [`${minimum}.0`, `${minimum}e0`, `${minimum}.5`, JSON.stringify(String(minimum))]) {
-        add(`${parameter} lexeme ${lexeme}`, false, scene([object('\u0000raw\u0000')], lexeme));
+      // Every lexeme here denotes the in-range minimum or names no number, so acceptance follows
+      // `rules.integerLexeme` alone.
+      const integerLexeme = new RegExp(rules.integerLexeme);
+      for (const lexeme of [
+        `${minimum}`, `${minimum}.0`, `${minimum}e0`, `${minimum}E0`, `${minimum * 10}e-1`, `${minimum}.5`,
+        JSON.stringify(String(minimum)),
+      ]) {
+        add(`${parameter} lexeme ${lexeme}`, integerLexeme.test(lexeme), scene([object('\u0000raw\u0000')], lexeme));
       }
       continue;
     }
@@ -163,12 +174,20 @@ function probes() {
   add('torus minor equal to major', false, scene([primitive('torus', { major_radius: 2, minor_radius: 2 })]));
   add('torus minor just below major', true, scene([primitive('torus', { major_radius: 2, minor_radius: 1.999 })]));
   add('torus minor default against a smaller major', false, scene([primitive('torus', { major_radius: defaults['torus.minor_radius'] })]));
+
+  // No accepted document nests deeper than the schema, so both sides of the depth limit reject.
+  const depth = rules.nesting.maximumDepth;
+  for (const [id, levels] of [['at', depth], ['over', depth + 1]]) {
+    add(`objects nested ${id} the JSON depth limit`, false, scene([]).replace('[]', nested(levels)));
+  }
   return out;
 }
 
 test('spec rules name every field, parameter, default, count and bound exactly once', () => {
   assert.deepEqual(Object.keys(spec), ['schema', 'limits', 'defaults', 'fields', 'counts', 'bounds', 'constraints', 'rules']);
-  assert.deepEqual(Object.keys(rules), ['document', 'required', 'unknownFields', 'duplicateKeys', 'types', 'null', 'name']);
+  assert.deepEqual(Object.keys(rules), [
+    'document', 'required', 'unknownFields', 'duplicateKeys', 'nesting', 'types', 'integerLexeme', 'null', 'name',
+  ]);
   assert.deepEqual(rules.document, ['schema', 'objects']);
   assert.ok(rules.required.every(field => fields.common.includes(field)));
   assert.equal(rules.unknownFields, 'reject');
@@ -188,6 +207,24 @@ test('spec rules name every field, parameter, default, count and bound exactly o
   assert.ok(Number.isFinite(limits[bounds.vector3.maximumAbs]), 'bounds.vector3.maximumAbs names a limit');
   assert.ok(Number.isSafeInteger(limits[rules.name.maximumUtf8Bytes]), 'rules.name.maximumUtf8Bytes names a limit');
   assert.deepEqual(rules.name, { nonEmpty: true, forbidNul: true, maximumUtf8Bytes: 'nameUtf8Bytes', unique: true });
+  assert.deepEqual(rules.nesting, { rootDepth: 0, maximumDepth: 128 });
+  assert.equal(rules.integerLexeme, '^(?:0|[1-9][0-9]*)$');
+});
+
+// Acceptance alone cannot show where the depth limit sits, because the schema also rejects deep
+// documents. An unknown root field separates them: within the limit the scanner passes the text on
+// to field validation; one level deeper the scanner rejects it as invalid JSON.
+test('browser validator enforces the declared JSON nesting depth exactly', () => {
+  assert.equal(rules.nesting.rootDepth, 0);
+  const depth = rules.nesting.maximumDepth;
+  const document = levels => `{"schema":${JSON.stringify(spec.schema)},"objects":[],"extra":${nested(levels)}}`;
+  assert.throws(() => validateSceneCommands(document(depth)), /^Error: unsupported scene command field$/);
+  assert.throws(() => validateSceneCommands(document(depth + 1)), /^Error: scene commands are not valid JSON$/);
+  const object = levels => `${'{"a":'.repeat(levels)}0${'}'.repeat(levels)}`;
+  assert.throws(() => validateSceneCommands(`{"schema":${JSON.stringify(spec.schema)},"objects":[],"extra":${object(depth - 1)}}`),
+    /^Error: unsupported scene command field$/);
+  assert.throws(() => validateSceneCommands(`{"schema":${JSON.stringify(spec.schema)},"objects":[],"extra":${object(depth)}}`),
+    /^Error: scene commands are not valid JSON$/);
 });
 
 test('browser validator enforces every rule the spec declares', () => {
