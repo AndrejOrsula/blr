@@ -1,7 +1,8 @@
-use super::operator;
+use crate::domain::execution::{OperatorExecutionError, OperatorResult};
 use crate::domain::{OperatorArguments, OperatorOutcome, OperatorOutcomePolicy};
-use crate::result::Result;
-use crate::runtime::{OperatorExecutionError, OperatorResult, SessionAccess};
+use crate::foundation::result::Result;
+use crate::runtime::SessionAccess;
+use crate::runtime::operator;
 use pyo3::Python;
 use pyo3::prelude::{Bound, PyAny};
 use pyo3::types::PyDict;
@@ -57,7 +58,7 @@ pub fn kwargs_only<'py>(
     access: SessionAccess<'_, 'py>,
     arguments: &OperatorArguments,
 ) -> Result<Bound<'py, PyDict>> {
-    crate::runtime::arguments_to_kwargs(
+    crate::bpy::arguments_to_kwargs(
         access
             .checked_python()
             .map_err(OperatorExecutionError::preflight_adapter)?,

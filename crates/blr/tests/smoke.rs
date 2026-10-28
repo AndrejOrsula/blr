@@ -777,6 +777,12 @@ fn domain_operator_and_executor_compile_without_external_crates() {
             .join("src/domain/operator.rs")
             .to_string_lossy()
     );
+    let execution_path = format!(
+        "{:?}",
+        manifest_dir
+            .join("src/domain/execution.rs")
+            .to_string_lossy()
+    );
     let executor_path = format!(
         "{:?}",
         manifest_dir
@@ -792,6 +798,9 @@ mod operator;
 
 mod domain {{
     pub use super::operator::*;
+
+    #[path = {execution_path}]
+    pub(crate) mod execution;
 }}
 
 #[path = {executor_path}]
@@ -855,9 +864,12 @@ fn every_domain_module_and_the_executor_compile_without_external_crates() {
     let root = std::fs::read_to_string(domain.join("mod.rs")).unwrap();
     for module in &modules {
         assert!(
-            root.lines()
-                .any(|line| line.trim() == format!("mod {module};")),
-            "domain/mod.rs must declare `mod {module};` so the purity oracle compiles it"
+            root.lines().any(|line| {
+                let line = line.trim();
+                line == format!("mod {module};") || line == format!("pub(crate) mod {module};")
+            }),
+            "domain/mod.rs must declare `mod {module};` (or `pub(crate) mod {module};`) so the \
+             purity oracle compiles it"
         );
     }
 

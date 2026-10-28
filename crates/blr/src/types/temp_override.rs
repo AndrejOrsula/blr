@@ -3,6 +3,7 @@ use crate::bpy;
 use crate::error::BlError;
 use crate::result::Result;
 use crate::runtime::SessionAccess;
+use crate::runtime::invalidation;
 use crate::utils::python_helpers::finish_with_cleanup;
 use pyo3::intern;
 use pyo3::types::{PyAnyMethods, PyDict, PyDictMethods};
@@ -94,6 +95,12 @@ fn registry_error(message: &'static str) -> BlError {
 }
 
 fn with_registry<R>(f: impl FnOnce(&mut OverrideRegistry) -> R) -> Result<R> {
+    // Every mutation of the owner-thread registry passes here, so the runtime learns about it
+    // before any override can exist. Repeated registration keeps the first hooks.
+    invalidation::register_overrides(invalidation::OverrideHooks {
+        has_active: has_active_overrides,
+        invalidate_all,
+    });
     OVERRIDE_REGISTRY
         .try_with(|cell| {
             let mut registry = cell

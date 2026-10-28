@@ -1,8 +1,5 @@
 //! A complete procedural mesh, texture, save, GLB export and native CPU render workflow.
 
-use blr::bpy::CameraMethods;
-use blr::bpy::IDMethods;
-use blr::bpy::ImageMethods;
 use blr::gltf::{GlbConversionError, GlbExportReport, GlbPreset};
 use blr::prelude::PyObjectBase;
 use blr::prelude::{
@@ -12,6 +9,9 @@ use blr::prelude::{
 };
 use blr::pyo3::prelude::{Bound, PyAnyMethods, PyDictMethods, PyListMethods, Python};
 use blr::pyo3::types::{PyBytes, PyDict, PyList};
+use blr::raw::blr_sys::bpy::types::CameraMethods;
+use blr::raw::blr_sys::bpy::types::IDMethods;
+use blr::raw::blr_sys::bpy::types::ImageMethods;
 use blr::{Material, Mesh, Scene};
 use std::collections::HashSet;
 use std::ffi::OsString;

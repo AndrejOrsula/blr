@@ -31,8 +31,8 @@ pub(crate) fn run_with_checkpoint(
     options: &Options,
     mut before_render: impl FnMut(&Path, i32) -> BlResult<()>,
 ) -> BlResult<()> {
-    use blr::bpy::{ImageMethods, ObjectMethods};
     use blr::prelude::PyObjectBase;
+    use blr::raw::blr_sys::bpy::types::{ImageMethods, ObjectMethods};
     use blr::types::{ObjectExt, SceneExt};
     use pyo3::types::{PyAnyMethods, PyDict, PyDictMethods, PyListMethods};
 

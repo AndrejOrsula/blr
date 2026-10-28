@@ -864,7 +864,7 @@ mod tests {
     #[test]
     #[ignore = "requires a live bpy interpreter; run in the bpy container"]
     fn typed_attribute_collection_get_by_key_matches_remove() {
-        use blr::bpy::MeshMethods;
+        use blr::raw::blr_sys::bpy::types::MeshMethods;
         use blr::{MeshAttributeExt, MeshExt, ObjectPrimitivesExt};
 
         // Typed read surface: Mesh.attributes as PyCollection<Attribute> — len, indexed get, and

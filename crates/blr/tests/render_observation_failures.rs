@@ -6,13 +6,13 @@
 
 use blr::SceneExt;
 use blr::ViewLayerExt;
-use blr::bpy::SceneMethods;
-use blr::bpy::ViewLayerMethods;
 use blr::observation::{ObservationPasses, RenderObservationOptions};
 use blr::prelude::PyObjectBase;
 use blr::prelude::{BlError, BlendProject, BlenderSession, Object, bpy};
 use blr::pyo3::intern;
 use blr::pyo3::prelude::{Bound, PyAny, PyAnyMethods, PyModule, PyResult, Python};
+use blr::raw::blr_sys::bpy::types::SceneMethods;
+use blr::raw::blr_sys::bpy::types::ViewLayerMethods;
 use blr::types::{Scene, ViewLayer};
 use std::collections::HashSet;
 

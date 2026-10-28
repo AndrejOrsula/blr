@@ -85,6 +85,7 @@ pub mod bpy;
 pub mod domain;
 pub mod enums;
 pub mod export;
+mod foundation;
 pub mod gltf;
 pub mod import;
 pub mod library;

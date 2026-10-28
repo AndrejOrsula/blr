@@ -9,13 +9,13 @@
 mod tests {
     use blr::GeometryNodeTree;
     use blr::blr_sys::bpy::types::GeometryNodeSetPosition;
-    use blr::bpy::NodeMethods;
     use blr::prelude::{
         BlResult, BlendProject, BlenderSession, GeometryNodeClosureToListExt, NodeClosureOutputExt,
         NodeCombineBundleExt, NodeEvaluateClosureExt, NodeExt, NodeSeparateBundleExt,
         NodeTreeClosureExt, NodeTreeExt, NodeTreeNewExt, Object, SocketItemType, StructureType,
         bpy,
     };
+    use blr::raw::blr_sys::bpy::types::NodeMethods;
     use blr::types::{
         GeometryNodeClosureToList, NodeClosureOutput, NodeCombineBundle, NodeEvaluateClosure,
         NodeGroupInput, NodeGroupOutput, NodeSeparateBundle,
@@ -234,7 +234,7 @@ mod tests {
     #[ignore = "requires a live bpy runtime; run with `--ignored` inside the bpy container"]
     fn closure_zone_pairing() -> BlResult<()> {
         use blr::NodeClosureInputExt;
-        use blr::bpy::NodeTreeMethods;
+        use blr::raw::blr_sys::bpy::types::NodeTreeMethods;
 
         Python::initialize();
         Python::attach(|py| -> BlResult<()> {
@@ -364,8 +364,8 @@ mod tests {
     fn bundle_closure_end_to_end() -> BlResult<()> {
         use blr::MeshGeometryExt;
         use blr::NodeTreeInterfaceExt;
-        use blr::bpy::NodeTreeMethods;
         use blr::prelude::{ObjectExt, ObjectPrimitivesExt};
+        use blr::raw::blr_sys::bpy::types::NodeTreeMethods;
 
         Python::initialize();
         Python::attach(|py| -> BlResult<()> {

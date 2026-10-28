@@ -19,12 +19,12 @@ mod tests {
         NodeSocketColor, NodeSocketFloat, NodeSocketFloatFactor, ShaderNodeBackground,
         ShaderNodeBsdfPrincipled,
     };
-    use blr::bpy::NodeSocketColorMethods;
     use blr::prelude::PyObjectBase;
     use blr::prelude::{
         Attribute_domain, BMesh, BlError, BlResult, BlendProject, BlenderSession, Modifier_type,
         Object, PrimitiveFill, SessionAccess, TorusRadii, bpy,
     };
+    use blr::raw::blr_sys::bpy::types::NodeSocketColorMethods;
     use blr::{EvaluatedMesh, Material, Mesh};
     use pyo3::intern;
     use pyo3::prelude::{Bound, PyResult, Python};
@@ -182,7 +182,7 @@ mod tests {
     #[ignore = "requires a live bpy interpreter; run in the bpy container"]
     fn evaluated_geometry_round_trip() {
         use blr::ModifierExt;
-        use blr::bpy::SubsurfModifierMethods;
+        use blr::raw::blr_sys::bpy::types::SubsurfModifierMethods;
 
         Python::initialize();
         Python::attach(|py| {
@@ -433,7 +433,7 @@ mod tests {
     #[test]
     #[ignore = "requires a live bpy interpreter; run in the bpy container"]
     fn find_parent_object_uses_identity_not_substring() {
-        use blr::bpy::IDMethods;
+        use blr::raw::blr_sys::bpy::types::IDMethods;
 
         Python::initialize();
         Python::attach(|py| {
@@ -790,7 +790,7 @@ mod tests {
     )]
     fn held_evaluated_mesh_is_invalidated_by_material_pbr_writes() {
         use blr::MaterialExt;
-        use blr::bpy::NodeSocketFloatFactorMethods;
+        use blr::raw::blr_sys::bpy::types::NodeSocketFloatFactorMethods;
 
         Python::initialize();
         Python::attach(|py| {
@@ -884,7 +884,7 @@ mod tests {
     )]
     fn held_evaluated_mesh_is_invalidated_by_world_background_writes() {
         use blr::WorldExt;
-        use blr::bpy::NodeSocketFloatMethods;
+        use blr::raw::blr_sys::bpy::types::NodeSocketFloatMethods;
 
         Python::initialize();
         Python::attach(|py| {

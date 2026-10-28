@@ -181,7 +181,7 @@ fn runtime_policy_call_allowed(relative_file: &Path, call: RuntimePolicyCall) ->
     match call {
         RuntimePolicyCall::PythonAttach => {
             file.starts_with("bpy/")
-                || matches!(file.as_ref(), "runtime/session.rs" | "utils/error.rs")
+                || matches!(file.as_ref(), "runtime/session.rs" | "foundation/error.rs")
         }
         RuntimePolicyCall::PythonInitialize => {
             file.starts_with("bpy/") || file == "runtime/session.rs"
@@ -199,7 +199,7 @@ fn runtime_policy_call_allowed(relative_file: &Path, call: RuntimePolicyCall) ->
         RuntimePolicyCall::ClaimOwner => {
             matches!(
                 file.as_ref(),
-                "runtime/session.rs" | "utils/thread_safety.rs"
+                "runtime/session.rs" | "foundation/thread_safety.rs"
             )
         }
         RuntimePolicyCall::AttachedCompatibilityCheck => false,

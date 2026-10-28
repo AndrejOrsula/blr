@@ -84,7 +84,7 @@ const fn row(
 const CONTRACT: &[ContractRow] = &[
     // --- dynamic bpy operator dispatch (failure owner: operator failures) ---
     row(
-        "bpy/operator.rs",
+        "runtime/operator.rs",
         Kind::Span,
         "debug",
         "blr.bpy.operator",
@@ -92,7 +92,7 @@ const CONTRACT: &[ContractRow] = &[
         1,
     ),
     row(
-        "bpy/operator.rs",
+        "runtime/operator.rs",
         Kind::Event,
         "debug",
         "dispatching bpy operator",
@@ -100,7 +100,7 @@ const CONTRACT: &[ContractRow] = &[
         1,
     ),
     row(
-        "bpy/operator.rs",
+        "runtime/operator.rs",
         Kind::Event,
         "warn",
         "bpy operator failed",
@@ -108,7 +108,7 @@ const CONTRACT: &[ContractRow] = &[
         1,
     ),
     row(
-        "bpy/operator.rs",
+        "runtime/operator.rs",
         Kind::Event,
         "warn",
         "bpy operator returned malformed status",
@@ -116,7 +116,7 @@ const CONTRACT: &[ContractRow] = &[
         1,
     ),
     row(
-        "bpy/operator.rs",
+        "runtime/operator.rs",
         Kind::Event,
         "debug",
         "bpy operator returned parsed status",
@@ -124,7 +124,7 @@ const CONTRACT: &[ContractRow] = &[
         1,
     ),
     row(
-        "bpy/operator.rs",
+        "runtime/operator.rs",
         Kind::Event,
         "warn",
         "bpy operator status rejected",
@@ -132,7 +132,7 @@ const CONTRACT: &[ContractRow] = &[
         1,
     ),
     row(
-        "bpy/operator.rs",
+        "runtime/operator.rs",
         Kind::Event,
         "debug",
         "bpy operator completed",
@@ -259,7 +259,7 @@ const CONTRACT: &[ContractRow] = &[
         ],
         1,
     ),
-    // --- library loading (bpy::ops-free load path; cleanup warnings owned by utils/python_helpers.rs) ---
+    // --- library loading (bpy::ops-free load path; cleanup warnings owned by foundation/python_helpers.rs) ---
     row(
         "library.rs",
         Kind::Span,
@@ -453,7 +453,7 @@ const CONTRACT: &[ContractRow] = &[
         &["resource=temp_override", "operation=drop"],
         1,
     ),
-    // --- production operator executor (failures owned by bpy::ops_call_neutral) ---
+    // --- production operator executor (failures owned by runtime::ops_call_neutral) ---
     row(
         "runtime/blender_operator_executor.rs",
         Kind::Span,
@@ -518,7 +518,7 @@ const CONTRACT: &[ContractRow] = &[
     ),
     // --- guarded-cleanup combinator (failure owner: cleanup diagnostics) ---
     row(
-        "utils/python_helpers.rs",
+        "foundation/python_helpers.rs",
         Kind::Event,
         "warn",
         "cleanup failed after primary operation failed; preserving both errors",
@@ -526,7 +526,7 @@ const CONTRACT: &[ContractRow] = &[
         1,
     ),
     row(
-        "utils/python_helpers.rs",
+        "foundation/python_helpers.rs",
         Kind::Event,
         "warn",
         "cleanup failed; cleanup error returned",
@@ -656,7 +656,10 @@ const CONTRACT: &[ContractRow] = &[
 /// seam emits the single warning (`project/blend_project.rs`/`library.rs` therefore log outcomes at
 /// debug/info only).
 const FAILURE_OWNERS: &[(&str, &str)] = &[
-    ("bpy/operator.rs", "dynamic bpy operator dispatch failures"),
+    (
+        "runtime/operator.rs",
+        "dynamic bpy operator dispatch failures",
+    ),
     (
         "bmesh/owned.rs",
         "bmesh operator failures and bmesh cleanup",
@@ -683,7 +686,7 @@ const FAILURE_OWNERS: &[(&str, &str)] = &[
     ),
     ("runtime/session.rs", "permanent session invalidation"),
     (
-        "utils/python_helpers.rs",
+        "foundation/python_helpers.rs",
         "combined primary/cleanup diagnostics",
     ),
     ("utils/transaction.rs", "rollback-action failures"),
@@ -2052,7 +2055,7 @@ fn tracing_macro_aliases_and_hidden_calls_are_rejected() {
 #[test]
 fn validation_pair_tracing_category_is_stable_and_redacted() {
     let source_root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
-    let error_source = fs::read_to_string(source_root.join("utils/error.rs"))
+    let error_source = fs::read_to_string(source_root.join("foundation/error.rs"))
         .expect("error implementation must be readable");
     let syntax = syn::parse_file(&error_source).expect("error implementation must parse");
 

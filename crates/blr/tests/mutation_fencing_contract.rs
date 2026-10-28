@@ -8,8 +8,9 @@
 //! same fenced constructor for four concrete tree types; it is inventoried separately below.
 //!
 //! - evaluated-mesh reservations are invalidated only through the fenced dispatch helper in
-//!   `types/objects/mesh_geometry.rs`, which invalidates before and after a call that can run
-//!   Python; an after-only (or before-only) invalidation outside that file is rejected, and each
+//!   `runtime/invalidation.rs` (re-exported by `types/objects/mesh_geometry.rs`, which owns the
+//!   reservation registry), which invalidates before and after a call that can run Python; an
+//!   after-only (or before-only) invalidation outside those two files is rejected, and each
 //!   audited `dispatch_and_invalidate` wrapper must directly delegate to that fence;
 //! - `evaluated_depsgraph_get` is dispatched only by `crate::bpy::evaluated_depsgraph_get`, which
 //!   fences the call;
@@ -29,7 +30,8 @@ use syn::{
     visit::{self, Visit},
 };
 
-const FENCE_OWNER: &str = "types/objects/mesh_geometry.rs";
+/// The runtime fence and the evaluated-mesh registry it invalidates through a registered hook.
+const FENCE_OWNERS: &[&str] = &["runtime/invalidation.rs", "types/objects/mesh_geometry.rs"];
 const DEPSGRAPH_OWNER: &str = "bpy/context.rs";
 const TRANSACTION_OWNER: &str = "utils/transaction.rs";
 const FENCE_WRAPPER_OWNERS: &[(&str, usize)] = &[
@@ -41,7 +43,7 @@ const FENCE_WRAPPER_OWNERS: &[(&str, usize)] = &[
 const FENCE_MACRO_EXPANSIONS: &[(&str, &str, usize)] =
     &[("types/nodes/tree.rs", "impl_node_tree_new", 4)];
 
-/// Unfenced evaluated-mesh invalidation entry points; only [`FENCE_OWNER`] may name them.
+/// Unfenced evaluated-mesh invalidation entry points; only [`FENCE_OWNERS`] may name them.
 const UNFENCED_INVALIDATIONS: &[&str] = &[
     "invalidate_after_dispatch",
     "invalidate_before_dispatch",
@@ -473,12 +475,13 @@ fn canonical_fence_path(relative: &str, path: &[String], mesh_geometry_alias: bo
     if !matches!(fence, "fenced" | "fenced_outcome") {
         return false;
     }
-    (path.len() == 5
-        && path[0] == "crate"
-        && path[1] == "types"
-        && path[2] == "objects"
-        && path[3] == "mesh_geometry"
-        && path[4] == fence)
+    (path.len() == 3 && path[0] == "crate" && path[1] == "runtime" && path[2] == fence)
+        || (path.len() == 5
+            && path[0] == "crate"
+            && path[1] == "types"
+            && path[2] == "objects"
+            && path[3] == "mesh_geometry"
+            && path[4] == fence)
         || (mesh_geometry_alias
             && matches!(relative, "project/object_edit.rs" | "types/curve.rs")
             && path.len() == 2
@@ -607,7 +610,7 @@ fn macro_wraps_named_node_tree_mutation(source: &str, macro_name: &str) -> bool 
 
 fn fencing_violations(relative: &str, names: &ProductionNames) -> Vec<String> {
     let mut violations = Vec::new();
-    if relative != FENCE_OWNER {
+    if !FENCE_OWNERS.contains(&relative) {
         for name in UNFENCED_INVALIDATIONS {
             let count = names
                 .identifiers
@@ -617,7 +620,8 @@ fn fencing_violations(relative: &str, names: &ProductionNames) -> Vec<String> {
             if count > 0 {
                 violations.push(format!(
                     "{relative} names `{name}` {count} time(s); route the dispatch through \
-                     `mesh_geometry::fenced`, which invalidates before and after the call"
+                     `crate::runtime::fenced` (or its `mesh_geometry::fenced` re-export), which \
+                     invalidates before and after the call"
                 ));
             }
         }
@@ -815,8 +819,13 @@ mod tests {
     assert_eq!(violations.len(), 2, "{violations:?}");
     assert!(violations[0].contains("`invalidate_after_dispatch` 1 time(s)"));
     assert!(violations[1].contains("directly 2 time(s)"));
-    let owner = fencing_violations(FENCE_OWNER, &production_names("fn f() { fenced(|| ()); }"));
-    assert_eq!(owner, Vec::<String>::new());
+    for owner in FENCE_OWNERS {
+        let violations = fencing_violations(
+            owner,
+            &production_names("fn f() { invalidate_after_dispatch(fenced(|| ())); }"),
+        );
+        assert_eq!(violations, Vec::<String>::new());
+    }
 }
 
 #[test]

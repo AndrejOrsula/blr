@@ -1,11 +1,10 @@
 //! Selective, owned render observations for the current Blender scene.
+//!
+//! Capture is implemented beside the scene types it reads and starts from
+//! [`SceneExt::render_observation`](crate::types::SceneExt::render_observation).
 
-mod exr;
-mod render_observation;
-
-pub use self::render_observation::ObjectIndexMappingEntry;
-pub use self::render_observation::ObservationPasses;
-pub use self::render_observation::ObservationRenderSettings;
-pub use self::render_observation::RenderObservation;
-pub use self::render_observation::RenderObservationOptions;
-pub(crate) use self::render_observation::capture_scene;
+pub use crate::types::observation::ObjectIndexMappingEntry;
+pub use crate::types::observation::ObservationPasses;
+pub use crate::types::observation::ObservationRenderSettings;
+pub use crate::types::observation::RenderObservation;
+pub use crate::types::observation::RenderObservationOptions;

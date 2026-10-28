@@ -45,9 +45,9 @@ change increments the minor version.
   paths remain available; explicit imports and resource-use diagnostics clarify ownership.
 - The private Python helper module is named `python_helpers`. Its cleanup warnings keep implicit
   module targets; application filters for `blr::utils::pyx` should use
-  `blr::utils::python_helpers`.
+  `blr::foundation::python_helpers`.
 - Operator and BMesh warnings also follow their moved implementation modules. Application filters
-  for `blr::bpy` and `blr::bmesh` should use `blr::bpy::operator` and `blr::bmesh::owned`,
+  for `blr::bpy` and `blr::bmesh` should use `blr::runtime::operator` and `blr::bmesh::owned`,
   respectively; explicit operator span names remain unchanged.
 - Fluid domain, flow and effector setup rejects non-finite or overflowing Blender floats and
   integers outside the signed 32-bit range with `BlError::ValueError`, after session validation
@@ -94,6 +94,23 @@ change increments the minor version.
   `curve`, `id`, `image`, `material`, `nodes`, `objects`, `scene` and `temp_override`. Replace
   `blr::objects::…` with `blr::types::objects::…` and `blr::io::…` with `blr::enums::io::…`. A new
   facade contract test pins the root namespace.
+- **Breaking:** `blr::bpy` no longer glob re-exports `blr_sys::bpy::types::*`; the generated
+  newtypes, enums and `*Methods` traits are reachable through `blr::raw::blr_sys::bpy::types` (or
+  the root `blr::blr_sys` alias), and the hand-layer aliases in `blr::types`, the crate root and
+  `blr::prelude` are unchanged. Replace `blr::bpy::IDMethods` with
+  `blr::raw::blr_sys::bpy::types::IDMethods`. `blr::bpy` keeps its dynamic helper modules, `data`
+  and `evaluated_depsgraph_get`. `NodeItemKey::attribute_domain` and
+  `NodeItemKey::set_attribute_domain` now spell their enum as the hand-layer alias
+  `blr::types::SimulationStateItem_attribute_domain`, the same type as before.
+- The runtime owns a crate-private invalidation registry: document caches and the evaluated-mesh
+  dispatch fence register their hooks with it, so the runtime no longer reaches into `types`, and
+  the clearing order is unchanged. `OperatorExecutionError` and `OperatorResult` are defined in
+  the PyO3-free domain model, and `BlenderOperatorExecutor` beside the runtime-owned dynamic
+  operator dispatch; all three keep their `blr::runtime` paths. Low-level error, result,
+  thread-ownership and Python helpers sit in a crate-private foundation layer below the runtime,
+  and render-observation capture sits beside the scene types, which `blr::observation`
+  re-exports. The top-level modules no longer form a dependency cycle; public paths are unchanged
+ .
 - **Breaking:** `BlError` is `#[non_exhaustive]`, matching `BlErrorKind`. Its variants grew
   throughout 0.2.0, and later failure shapes no longer break downstream matches; a `match` outside
   `blr` needs a wildcard arm, or can branch on `BlError::kind`.

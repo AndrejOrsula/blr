@@ -14,9 +14,9 @@ mod tests {
         ShaderNodeTexImageMethods, World,
     };
     use blr::bpy;
-    use blr::bpy::NodeSocketMethods;
     use blr::error::BlError;
     use blr::project::BlendProject;
+    use blr::raw::blr_sys::bpy::types::NodeSocketMethods;
     use blr::result::BlResult;
     use blr::runtime::{BlenderSession, SessionAccess};
     use blr::types::{MaterialExt, NodeExt, NodeTreeExt, Object};

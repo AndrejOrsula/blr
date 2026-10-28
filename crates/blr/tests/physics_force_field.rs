@@ -1,6 +1,6 @@
 //! Live force-field round-trip (`#[ignore]`: needs a bpy runtime).
 use blr::CollisionSettingsMethods;
-use blr::bpy::ObjectMethods;
+use blr::raw::blr_sys::bpy::types::ObjectMethods;
 mod common;
 
 use blr::blr_sys::bpy::types::Modifier;
@@ -829,7 +829,7 @@ fn force_field_rejects_surface_removal_and_preserves_pointer() {
 #[test]
 #[ignore = "requires a Blender runtime"]
 fn force_field_preserves_selected_and_active_objects() {
-    use blr::bpy::ViewLayerMethods;
+    use blr::raw::blr_sys::bpy::types::ViewLayerMethods;
 
     Python::initialize();
     Python::attach(|py| {
@@ -913,7 +913,7 @@ fn force_field_preserves_selected_and_active_objects() {
 #[test]
 #[ignore = "requires a Blender runtime"]
 fn force_field_operator_failure_preserves_selected_and_active_objects() {
-    use blr::bpy::ViewLayerMethods;
+    use blr::raw::blr_sys::bpy::types::ViewLayerMethods;
 
     Python::initialize();
     Python::attach(|py| -> BlResult<()> {

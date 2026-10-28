@@ -22,37 +22,10 @@ use std::{
     panic::{AssertUnwindSafe, resume_unwind},
 };
 
+pub(crate) use crate::runtime::DispatchOutcome;
+
 type RollbackAction<'a> = Box<dyn FnOnce() -> Result<()> + 'a>;
 type PanicPayload = Box<dyn Any + Send>;
-
-/// Distinguishes a fence which stopped before calling Blender from a call that was attempted.
-///
-/// A dispatched operation can still have changed Blender when it returns an error, and its
-/// trailing fence can fail after a successful call. Both belong to `Attempted`.
-#[must_use = "dispatch outcome must be classified or converted to a result"]
-pub(crate) enum DispatchOutcome<T> {
-    Blocked(BlError),
-    Attempted(Result<T>),
-}
-
-impl<T> DispatchOutcome<T> {
-    pub(crate) fn into_result(self) -> Result<T> {
-        match self {
-            Self::Blocked(error) => Err(error),
-            Self::Attempted(result) => result,
-        }
-    }
-
-    pub(crate) fn map_attempted<U>(
-        self,
-        map: impl FnOnce(Result<T>) -> Result<U>,
-    ) -> DispatchOutcome<U> {
-        match self {
-            Self::Blocked(error) => DispatchOutcome::Blocked(error),
-            Self::Attempted(result) => DispatchOutcome::Attempted(map(result)),
-        }
-    }
-}
 
 /// Why a plan stopped before it committed.
 enum Abort {

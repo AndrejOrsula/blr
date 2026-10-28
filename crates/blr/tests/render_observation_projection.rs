@@ -46,7 +46,7 @@ fn add_projection_target(
     scene: &Scene,
     camera_type: &str,
 ) -> BlResult<()> {
-    use blr::bpy::SceneMethods;
+    use blr::raw::blr_sys::bpy::types::SceneMethods;
     use blr::types::ObjectExt;
     use blr::types::ObjectPrimitivesExt;
 
@@ -176,7 +176,7 @@ fn shifted_orthographic_projection_matches_rendered_index_and_depth_pixels() -> 
     reason = "Blender fills empty-scene passes with exact documented background constants"
 )]
 fn empty_scene_returns_documented_background_pass_values() -> BlResult<()> {
-    use blr::bpy::SceneMethods;
+    use blr::raw::blr_sys::bpy::types::SceneMethods;
     use blr::types::ObjectExt;
     use blr::types::SceneExt;
 

@@ -6,9 +6,9 @@ mod tests {
     use blr::BlError;
     use blr::ModeAwareKeyframeTransformOutcome;
     use blr::ObjectExt;
-    use blr::bpy::ObjectMethods;
     use blr::prelude::PyObjectBase;
     use blr::prelude::{BlResult, BlendProject, BlenderSession, Object, Object_rotation_mode, bpy};
+    use blr::raw::blr_sys::bpy::types::ObjectMethods;
     use pyo3::prelude::{PyAnyMethods, PyModule, Python};
 
     type CurveKey = (f64, f64);
@@ -97,7 +97,7 @@ mod tests {
     )]
     fn keys_the_active_rotation_path_at_the_explicit_frame_for_every_mode() -> BlResult<()> {
         use blr::SceneExt;
-        use blr::bpy::SceneMethods;
+        use blr::raw::blr_sys::bpy::types::SceneMethods;
 
         Python::initialize();
         Python::attach(|py| -> BlResult<()> {

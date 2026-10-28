@@ -1,10 +1,10 @@
 //! Live cloth/collision/soft-body round-trip (`#[ignore]`: needs a bpy runtime).
-use blr::bpy::ObjectMethods;
 use blr::prelude::{
     BlError, BlResult, BlenderSession, ClothSettingsMethods, ClothSpec, CollisionSettingsMethods,
     CollisionSpec, Modifier_type, Object, ObjectExt, ObjectPhysicsExt, ObjectPrimitivesExt,
     SoftBodySettingsMethods, SoftBodySpec,
 };
+use blr::raw::blr_sys::bpy::types::ObjectMethods;
 use pyo3::intern;
 use pyo3::prelude::*;
 use pyo3::types::PyDict;

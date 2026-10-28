@@ -73,7 +73,7 @@ pub trait BlendExport: Sized {
     /// Python dictionary raises.
     fn to_kwargs_raw<'py>(&self, py: Python<'py>) -> Result<Bound<'py, PyDict>> {
         self.validate()?;
-        crate::runtime::arguments_to_kwargs(py, &self.operator_arguments())
+        crate::bpy::arguments_to_kwargs(py, &self.operator_arguments())
     }
 
     /// Validates and normalizes `filepath`, returning its effective path and an inspectable,

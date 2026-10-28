@@ -75,7 +75,6 @@ pub use item_types::{SocketItemType, StructureType};
 pub use key::NodeItemKey;
 
 pub(crate) use collection::items_collection;
-pub(crate) use identity::clear_document_cache;
 #[cfg(test)]
 pub(crate) use identity::document_cache_probe_for_test;
 pub(crate) use key::{items_clear, items_move, items_new, items_remove, items_remove_at};

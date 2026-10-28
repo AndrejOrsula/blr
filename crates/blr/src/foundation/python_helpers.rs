@@ -4,7 +4,7 @@ use pyo3::intern;
 use pyo3::prelude::{Bound, FromPyObject, PyAny, PyErr, Python};
 use pyo3::types::{PyAnyMethods, PyBytes, PyDict, PyDictMethods};
 
-use crate::{error::BlError, result::Result};
+use crate::foundation::{error::BlError, result::Result};
 
 /// Runs a guarded operation whose cleanup must always execute.
 ///
@@ -241,7 +241,7 @@ mod tests {
         array_to_i32_vec, finish_with_cleanup, flatten, foreach_get_f32, native_f32_array,
         new_zeroed_array, new_zeroed_i8_array, new_zeroed_i32_array, try_result_vec,
     };
-    use crate::BlError;
+    use crate::foundation::error::BlError;
     use pyo3::intern;
     use pyo3::prelude::{Bound, PyAny, Python};
     use pyo3::types::{PyAnyMethods, PyDict, PyDictMethods};
@@ -250,7 +250,7 @@ mod tests {
     #[test]
     fn foreach_buffers_preserve_native_values_and_empty_lengths() {
         Python::initialize();
-        Python::attach(|py| -> crate::result::Result<()> {
+        Python::attach(|py| -> crate::foundation::result::Result<()> {
             let floats = fake_collection(py, "out.extend([1.25, -2.5])");
             assert_eq!(foreach_get_f32(&floats, py, Some("co"), 2)?, [1.25, -2.5]);
             let empty = fake_collection(py, "pass");
@@ -290,7 +290,7 @@ mod tests {
     #[test]
     fn native_f32_staging_preserves_bytes_and_reports_capacity_failure() {
         Python::initialize();
-        Python::attach(|py| -> crate::result::Result<()> {
+        Python::attach(|py| -> crate::foundation::result::Result<()> {
             let values = [1.25_f32, -2.5, -0.0];
             let array = native_f32_array(py, &values)?;
             let actual: Vec<u8> = array.call_method0(intern!(py, "tobytes"))?.extract()?;
@@ -337,7 +337,7 @@ mod tests {
     #[test]
     fn foreach_readback_rejects_mutated_length_and_wrong_itemsize() {
         Python::initialize();
-        Python::attach(|py| -> crate::result::Result<()> {
+        Python::attach(|py| -> crate::foundation::result::Result<()> {
             let extra_float = fake_collection(py, "out.extend([1.0, 2.0, 3.0])");
             assert!(matches!(
                 foreach_get_f32(&extra_float, py, Some("co"), 2),
@@ -361,7 +361,7 @@ mod tests {
     #[test]
     fn i32_readback_rejects_trailing_bytes_and_huge_counts() {
         Python::initialize();
-        Python::attach(|py| -> crate::result::Result<()> {
+        Python::attach(|py| -> crate::foundation::result::Result<()> {
             let malformed = PyDict::new(py);
             py.run(
                 CString::new(

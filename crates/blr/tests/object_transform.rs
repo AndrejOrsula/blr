@@ -7,12 +7,12 @@
 
 #[cfg(test)]
 mod tests {
-    use blr::bpy::ObjectMethods;
     use blr::nalgebra::{Quaternion, UnitQuaternion};
     use blr::prelude::PyObjectBase;
     use blr::prelude::{
         BlendProject, BlenderSession, Light_type, Object, Object_mode, ObjectExt, bpy,
     };
+    use blr::raw::blr_sys::bpy::types::ObjectMethods;
     use blr::{BlError, BlResult};
     use pyo3::Python;
     use pyo3::intern;

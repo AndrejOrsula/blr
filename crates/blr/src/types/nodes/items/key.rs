@@ -12,6 +12,7 @@ use crate::error::BlError;
 use crate::result::Result;
 use crate::runtime;
 use crate::runtime::SessionAccess;
+use crate::types::SimulationStateItem_attribute_domain;
 use crate::utils::python_helpers;
 use crate::utils::transaction;
 use pyo3::intern;
@@ -449,7 +450,7 @@ impl NodeItemKey {
     pub fn attribute_domain(
         &self,
         access: SessionAccess<'_, '_>,
-    ) -> Result<blr_sys::bpy::types::SimulationStateItem_attribute_domain> {
+    ) -> Result<SimulationStateItem_attribute_domain> {
         let py = access.checked_python()?;
         Ok(self
             .item(py, ItemCapability::AttributeDomain)?
@@ -473,7 +474,7 @@ impl NodeItemKey {
     pub fn set_attribute_domain(
         &self,
         access: SessionAccess<'_, '_>,
-        domain: &blr_sys::bpy::types::SimulationStateItem_attribute_domain,
+        domain: &SimulationStateItem_attribute_domain,
     ) -> Result<()> {
         let py = access.checked_python()?;
         let item = self.item(py, ItemCapability::AttributeDomain)?;

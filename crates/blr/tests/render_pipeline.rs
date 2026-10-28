@@ -58,8 +58,8 @@ mod tests {
         reason = "linear live-Blender render scenario reads clearest as one sequence"
     )]
     fn render_pipeline() -> BlResult<()> {
-        use blr::bpy::WorldMethods;
         use blr::prelude::{CameraMethods, LightMethods, SceneMethods};
+        use blr::raw::blr_sys::bpy::types::WorldMethods;
         use blr::{CameraExt, LightExt, MaterialExt, ObjectPrimitivesExt, ViewLayerExt, WorldExt};
         use pyo3::types::PyDict;
 
