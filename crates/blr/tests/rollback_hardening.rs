@@ -13,12 +13,12 @@ mod common;
 #[cfg(test)]
 mod tests {
     use crate::common;
-    use blr::bpy::NodeTreeMethods;
     use blr::prelude::PyObjectBase;
     use blr::prelude::{
         BlError, BlResult, BlendProject, BlenderSession, NodeTreeExt, NodeTreeNewExt,
         SocketItemType, bpy,
     };
+    use blr::raw::blr_sys::bpy::types::NodeTreeMethods;
     use blr::types::{GeometryNodeTree, Node, NodeCombineBundle, ViewLayer};
     use pyo3::prelude::*;
 
@@ -208,7 +208,7 @@ def view_layer_add(**kwargs):
     #[test]
     #[ignore = "requires a live bpy runtime; run alone in an isolated Blender process"]
     fn node_factory_errors_precede_insertion() -> BlResult<()> {
-        use blr::bpy::NodeMethods;
+        use blr::raw::blr_sys::bpy::types::NodeMethods;
         Python::initialize();
         Python::attach(|py| -> BlResult<()> {
             let session = BlenderSession::from_attached(py)?;

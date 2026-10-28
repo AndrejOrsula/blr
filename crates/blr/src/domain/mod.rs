@@ -4,6 +4,7 @@
 //! extraction-ready slice for a future domain crate; runtime adapters consume these values at the
 //! Python boundary.
 
+pub(crate) mod execution;
 mod operator;
 mod primitives;
 mod scene;

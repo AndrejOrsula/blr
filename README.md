@@ -38,6 +38,9 @@ The public facade has three deliberate tiers:
   namespace. Submodules of `blr::types` and `blr::enums` are reachable only through those paths.
 - **Raw:** `blr::raw::{blr_sys, pyo3, bpy}` for generated RNA, PyO3, or dynamic Blender access.
   The older root-level `blr_sys` and `pyo3` aliases remain available for compatibility.
+  `blr::bpy` holds only the dynamic helpers and the generated `bpy.data` entry point; it does not
+  re-export generated `bpy.types` items, so name those through `blr::raw::blr_sys::bpy::types`
+  or through the hand-layer aliases in `blr::types` and the prelude.
 
 Documentation map: this README owns application-facing runtime and API contracts. Consult the [`blr_sys` generation guide](crates/blr_sys/generated/README.md) and [schema tools guide](crates/blr_sys/tools/README.md) for generated bindings, [asset tooling](scripts/asset_tools/README.md) for gallery validation, and [quarantine procedures](scripts/quarantine/README.md) for unsupported live reproductions. The private [`web/`](web) consumer maintains the browser frontend, bounded scene protocol, standalone Blender bridge, pinned runtime recipes and artifact-only assembly. Its wire format is demo-local; it does not add a browser backend or wire contract to the native crates.
 
@@ -49,8 +52,11 @@ private boundaries preserve existing public paths; sibling implementation access
 visibility needed. Node-item collection identity and its generation cache stay together so their
 invalidation rules remain one responsibility. The authored Blender version constant lives separately
 from generated bindings and remains available through the `blr_sys` root.
-Shared low-level Python operations belong to the crate-private `utils::python_helpers` module;
-the public `utils::python` module remains the script-execution facade.
+Shared low-level Python operations belong to the crate-private `foundation::python_helpers` module,
+beside the error, result and thread-ownership types that `utils` re-exports at their public paths;
+the public `utils::python` module remains the script-execution facade. The foundation sits below
+the runtime, which owns dynamic `bpy.ops` dispatch; render-observation capture sits beside the scene
+types and `observation` re-exports it, so the top-level modules form no dependency cycle.
 
 Substantial tests and optional probes live in separate, conditionally compiled modules. Probe
 facades preserve their existing paths and gates. Source-based session, tracing and probe contracts
@@ -894,7 +900,11 @@ epoch is session-owned, and `attach_current` rejects it as an ordinary ready doc
 
 Document caches are cleared through an explicit ordered fan-out: temporary override state,
 deferred object-mode contexts, evaluated-mesh slots, node-item generation lookups, then tracked
-Surface-modifier ownership. The process runtime, owner thread and unique reservation counters
+Surface-modifier ownership. The runtime owns that order; each feature cache registers its clear
+hook with the runtime when its storage is first created, so the runtime does not depend on the
+feature modules, and a cache that never registered has nothing to clear. The evaluated-mesh
+dispatch fence around operator calls reaches the reservation registry the same way. The process
+runtime, owner thread and unique reservation counters
 survive document transitions. Clearing a lookup does not itself free Blender resources or revoke
 an independently retained node-generation value; epoch checks reject old document handles.
 Before override managers are released, uncertain context cleanup makes the runtime terminal.
@@ -930,6 +940,10 @@ Failure events use bounded status and category fields instead of formatting Pyth
 cleanup or panic diagnostics. Unknown operator status tokens appear as `<unknown>` in traces.
 Returned errors preserve their detailed diagnostics; applications control any subsequent logging.
 
+The executor seam's `OperatorExecutionError` and `OperatorResult` are wire-neutral domain types
+that `blr::runtime` re-exports; the production `BlenderOperatorExecutor` is implemented in the
+runtime beside the dynamic `bpy.ops` dispatch it calls, so its `blr.operator.execute` span's target
+is `blr::runtime::blender_operator_executor`.
 Operator adapters retain boxed concrete errors at the `OperatorExecutionError` seam. Conversion to
 the `BlError` facade preserves `BlError` and `pyo3::PyErr` types; other adapter errors become
 `BlError::OperatorAdapter`, whose `OperatorAdapterError` keeps a text snapshot of the adapter's

@@ -194,7 +194,13 @@ type SurfaceModifierOwners = HashMap<SurfaceModifierOwnerKey, SurfaceModifierOwn
 static SURFACE_MODIFIER_OWNERS: OnceLock<Mutex<SurfaceModifierOwners>> = OnceLock::new();
 
 fn surface_modifier_owners() -> &'static Mutex<SurfaceModifierOwners> {
-    SURFACE_MODIFIER_OWNERS.get_or_init(|| Mutex::new(HashMap::new()))
+    SURFACE_MODIFIER_OWNERS.get_or_init(|| {
+        crate::runtime::invalidation::register_document_cache(
+            crate::runtime::invalidation::DocumentCache::Physics,
+            clear_document_cache,
+        );
+        Mutex::new(HashMap::new())
+    })
 }
 
 fn lock_surface_modifier_owners() -> Result<MutexGuard<'static, SurfaceModifierOwners>> {

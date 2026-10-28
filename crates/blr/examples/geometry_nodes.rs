@@ -68,8 +68,8 @@ pub(crate) fn run_with_checkpoint(
     options: &Options,
     mut before_render: impl FnMut(&Path) -> BlResult<()>,
 ) -> BlResult<()> {
-    use blr::bpy::ImageMethods;
     use blr::pyo3::prelude::{PyAnyMethods, PyDictMethods};
+    use blr::raw::blr_sys::bpy::types::ImageMethods;
     use blr::{
         NodeExt, NodeTreeExt, NodeTreeInterfaceExt, NodeTreeNewExt, NodesModifierExt, ObjectExt,
         SceneExt,

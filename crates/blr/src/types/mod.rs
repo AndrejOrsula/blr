@@ -11,6 +11,7 @@ pub mod image;
 pub mod material;
 pub mod nodes;
 pub mod objects;
+pub(crate) mod observation;
 pub mod scene;
 pub(crate) mod shading_transaction;
 pub mod temp_override;

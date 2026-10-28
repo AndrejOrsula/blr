@@ -451,3 +451,30 @@ fn every_public_enums_and_types_name_is_classified() {
         );
     }
 }
+
+/// `blr::bpy` is the dynamic helper module. Generated `bpy.types` items are reachable only through
+/// the explicit `blr::raw::blr_sys` escape hatch and the reviewed hand-layer aliases, so the module
+/// must not glob re-export them (or anything else) again.
+#[test]
+fn bpy_module_does_not_glob_reexport_generated_items() {
+    let namespace = public_namespace("src/bpy/mod.rs");
+    assert!(
+        namespace.globs.is_empty(),
+        "`bpy` must not glob re-export {:?}; name generated items through \
+         `blr::raw::blr_sys::bpy::types` and record the facade change in CHANGELOG.md",
+        namespace.globs
+    );
+    let reexports: BTreeSet<String> = namespace
+        .reexports
+        .iter()
+        .map(|(source, name)| format!("{source}::{name}"))
+        .collect();
+    let reviewed: BTreeSet<String> = ["blr_sys::bpy::data", "context::evaluated_depsgraph_get"]
+        .into_iter()
+        .map(str::to_owned)
+        .collect();
+    assert_eq!(
+        reexports, reviewed,
+        "`bpy` re-exports changed; review them and record the facade change in CHANGELOG.md"
+    );
+}

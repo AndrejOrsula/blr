@@ -5,12 +5,12 @@
 //! files in a few typed calls, e.g. for capturing renders as observations.
 use crate::bpy;
 use crate::error::BlError;
-use crate::observation::{RenderObservation, RenderObservationOptions};
 use crate::result::Result;
 use crate::runtime::SessionAccess;
 use crate::types::TempOverride;
 use crate::types::nodes::CompositorNodeTree;
 use crate::types::nodes::bl_idname;
+use crate::types::observation::{RenderObservation, RenderObservationOptions};
 use crate::utils::python_helpers;
 use crate::utils::transaction;
 use blr_sys::PyObjectBase;
@@ -750,7 +750,7 @@ impl SceneExt for Scene {
         access: SessionAccess<'_, '_>,
         options: &RenderObservationOptions,
     ) -> Result<RenderObservation> {
-        crate::observation::capture_scene(self, access, options)
+        crate::types::observation::capture_scene(self, access, options)
     }
 
     fn render_to_file(&self, access: SessionAccess<'_, '_>, filepath: &Path) -> Result<()> {

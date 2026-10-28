@@ -221,8 +221,13 @@ pub(super) static COLLECTION_GENERATIONS: OnceLock<Mutex<CollectionGenerationCac
 pub(super) fn collection_generation(
     identity: &CollectionIdentity,
 ) -> Result<Arc<CollectionGeneration>> {
-    let cache =
-        COLLECTION_GENERATIONS.get_or_init(|| Mutex::new(CollectionGenerationCache::default()));
+    let cache = COLLECTION_GENERATIONS.get_or_init(|| {
+        runtime::invalidation::register_document_cache(
+            runtime::invalidation::DocumentCache::NodeItems,
+            clear_document_cache,
+        );
+        Mutex::new(CollectionGenerationCache::default())
+    });
     let mut cache = match cache.lock() {
         Ok(generations) => generations,
         Err(poisoned) => {

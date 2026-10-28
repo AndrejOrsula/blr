@@ -2600,7 +2600,7 @@ mod probe {
         py: Python<'_>,
         collection: &Bound<'_, PyAny>,
     ) -> Result<Vec<i64>, String> {
-        use blr::bpy::IDMethods;
+        use blr::raw::blr_sys::bpy::types::IDMethods;
 
         let objects = collection.try_iter().map_err(|error| error.to_string())?;
         let mut uids = Vec::new();
@@ -2618,7 +2618,7 @@ mod probe {
         py: Python<'_>,
         view_layer: &Bound<'_, PyAny>,
     ) -> Result<Perf04ContextState, String> {
-        use blr::bpy::IDMethods;
+        use blr::raw::blr_sys::bpy::types::IDMethods;
 
         let selected = bpy::context_manifest::selected_objects(py)
             .map_err(|error| error.to_string())?
@@ -2741,7 +2741,7 @@ mod probe {
         cell: &str,
         variant: &str,
     ) -> Result<Perf04Fixture<'py>, String> {
-        use blr::bpy::IDMethods;
+        use blr::raw::blr_sys::bpy::types::IDMethods;
 
         let plan = perf04_fixture_plan(object_count, selected_count, scenario)?;
         let bpy = py

@@ -66,7 +66,8 @@ use super::mesh_attributes::{MeshAttributeExt, MeshAttributeSnapshot};
 use crate::error::BlError;
 use crate::result::Result;
 use crate::runtime::SessionAccess;
-use crate::utils::transaction::DispatchOutcome;
+use crate::runtime::invalidation::{self, DocumentCache};
+pub(crate) use crate::runtime::{fenced, fenced_outcome};
 
 fn log_evaluated_mesh_drop_cleanup_failure(_error: &PyErr) {
     tracing::warn!(
@@ -228,7 +229,19 @@ static EVALUATED_MESH_SLOTS: OnceLock<
 static NEXT_EVALUATED_MESH_RESERVATION: AtomicU64 = AtomicU64::new(1);
 
 fn evaluated_mesh_slots() -> &'static Mutex<HashMap<EvaluatedMeshSlotKey, EvaluatedMeshSlotState>> {
-    EVALUATED_MESH_SLOTS.get_or_init(|| Mutex::new(HashMap::new()))
+    EVALUATED_MESH_SLOTS.get_or_init(|| {
+        // Object document clearing covers these slots after mode snapshots; the dispatch fence
+        // reaches them through the runtime registry.
+        invalidation::register_document_cache(
+            DocumentCache::Objects,
+            super::object::clear_mode_contexts,
+        );
+        invalidation::register_evaluated_meshes(invalidation::EvaluatedMeshHooks {
+            ensure_healthy: ensure_evaluated_mesh_registry_healthy,
+            invalidate_all: invalidate_all_evaluated_mesh_slots,
+        });
+        Mutex::new(HashMap::new())
+    })
 }
 
 fn lock_evaluated_mesh_slots()
@@ -440,49 +453,6 @@ pub(crate) fn invalidate_all_evaluated_mesh_slots() -> Result<()> {
         }
     }
     Ok(())
-}
-
-/// Invalidates reservations after a dispatch and pairs that failure with the dispatch error.
-pub(crate) fn invalidate_after_dispatch<T>(result: Result<T>) -> Result<T> {
-    crate::utils::python_helpers::finish_with_cleanup(result, invalidate_all_evaluated_mesh_slots())
-}
-
-struct TrailingFence(bool);
-
-impl Drop for TrailingFence {
-    fn drop(&mut self) {
-        if self.0 {
-            let _ = invalidate_all_evaluated_mesh_slots();
-        }
-    }
-}
-
-/// Runs a Python dispatch with evaluated-mesh invalidation before and after it.
-///
-/// The leading fence prevents handlers from observing reservations made stale by the dispatch;
-/// the trailing fence poisons reservations created by handlers during it. The trailing fence also
-/// runs during unwinding. Invalidation failures are returned, paired with a dispatch error when
-/// both fail, before callers perform post-dispatch readback.
-pub(crate) fn fenced_outcome<T, E>(
-    dispatch: impl FnOnce() -> std::result::Result<T, E>,
-) -> DispatchOutcome<T>
-where
-    BlError: From<E>,
-{
-    if let Err(error) = invalidate_all_evaluated_mesh_slots() {
-        return DispatchOutcome::Blocked(error);
-    }
-    let mut trailing_fence = TrailingFence(true);
-    let result = dispatch().map_err(BlError::from);
-    trailing_fence.0 = false;
-    DispatchOutcome::Attempted(invalidate_after_dispatch(result))
-}
-
-pub(crate) fn fenced<T, E>(dispatch: impl FnOnce() -> std::result::Result<T, E>) -> Result<T>
-where
-    BlError: From<E>,
-{
-    fenced_outcome(dispatch).into_result()
 }
 
 /// An owned evaluated mesh temporary.
@@ -2033,6 +2003,8 @@ impl MeshGeometryExt for EvaluatedMesh {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::runtime::invalidation::invalidate_after_dispatch;
+    use crate::utils::transaction::DispatchOutcome;
     use pyo3::types::PyDictMethods;
     use std::ffi::CString;
     use std::panic::catch_unwind;

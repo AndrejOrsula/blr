@@ -6,7 +6,7 @@
 //! `Ok(None)` when the member is unset (e.g. `window`/`screen` under `--background`), matching
 //! the tier-2 accessors. Tier 2: the ~98 members populated dynamically per editor area / mode
 //! that are absent from the RNA `Context` live in [`super::context_manifest`].
-use crate::result::Result;
+use crate::foundation::result::Result;
 use blr_sys::bpy::types::{
     Area, AssetRepresentation, BlendData, Collection, Context, Context_mode, Depsgraph, GizmoGroup,
     LayerCollection, Preferences, Region, RegionView3D, Scene, Screen, Space, ToolSettings,
@@ -96,7 +96,7 @@ tier1!(mode, Context_mode);
 /// invalidation error.
 pub fn evaluated_depsgraph_get(py: Python<'_>) -> Result<Depsgraph> {
     let context = blr_sys::bpy::context(py)?;
-    crate::types::objects::mesh_geometry::fenced(|| context.evaluated_depsgraph_get(py))
+    crate::runtime::fenced(|| context.evaluated_depsgraph_get(py))
 }
 
 /// Returns the bound `bpy.context.temp_override` callable (a Python method, not an RNA property).

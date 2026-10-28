@@ -1,6 +1,6 @@
 //! Error type for `blr` operations.
 use crate::domain::OperatorOutcomeError;
-use crate::runtime::{OperatorExecutionError, OperatorExecutionPhase};
+use crate::domain::execution::{OperatorExecutionError, OperatorExecutionPhase};
 use derive_builder::UninitializedFieldError;
 use pyo3::PyErr;
 use std::fmt::{Display, Formatter, Result as FmtResult};

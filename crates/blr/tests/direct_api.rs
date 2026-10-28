@@ -9,11 +9,11 @@ mod common;
 #[cfg(test)]
 mod tests {
     use crate::common::rna_pointer;
-    use blr::bpy::{ObjectMethods, RenderSettingsMethods, SceneMethods};
     use blr::prelude::{
         BlError, BlResult, BlendProject, BlenderSession, ImageFormatSettings_file_format, Object,
         ObjectExt, PyObjectBase, PyTypeMarker, SceneExt, ViewLayerExt, ViewLayerMethods, bpy,
     };
+    use blr::raw::blr_sys::bpy::types::{ObjectMethods, RenderSettingsMethods, SceneMethods};
     use blr::{Object_type, ViewLayer};
     use pyo3::intern;
     use pyo3::prelude::{PyAnyMethods, Python};

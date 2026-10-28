@@ -17,7 +17,7 @@ mod tests {
     use std::collections::HashSet;
 
     fn context_state(py: Python<'_>) -> BlResult<(Option<i64>, HashSet<i64>, Option<String>)> {
-        use blr::bpy::IDMethods;
+        use blr::raw::blr_sys::bpy::types::IDMethods;
 
         let active_object = bpy::context_manifest::active_object(py)?;
         let active = active_object
@@ -148,7 +148,7 @@ mod tests {
         reason = "the requested coordinates are exact in f32, so Blender stores them unchanged"
     )]
     fn valid_data_constructor_transforms_still_create_named_objects() -> BlResult<()> {
-        use blr::bpy::IDMethods;
+        use blr::raw::blr_sys::bpy::types::IDMethods;
         use blr::types::ObjectExt;
 
         Python::initialize();

@@ -5,13 +5,14 @@
 //! local to the process: it never finalizes or resets Python, and a fresh runtime must be started in
 //! a fresh process. This is why live tests run one runtime per subprocess.
 
-use crate::error::BlError;
-use crate::result::BlResult;
-use crate::utils::python_helpers;
-use crate::utils::thread_safety;
+use crate::foundation::error::BlError;
+use crate::foundation::python_helpers;
+use crate::foundation::result::BlResult;
+use crate::foundation::thread_safety;
 #[cfg(test)]
 use pyo3::PyErr;
 use pyo3::exceptions::PyAttributeError;
+use pyo3::intern;
 use pyo3::prelude::{Bound, PyAny, PyModule, Python};
 use pyo3::pyfunction;
 use pyo3::types::{PyAnyMethods, PyDict, PyDictMethods, PyTuple};
@@ -435,7 +436,7 @@ impl ProcessRuntime {
 
     fn begin_project_transition(&self) -> BlResult<()> {
         self.ensure_not_terminal()?;
-        if crate::types::temp_override::has_active_overrides() {
+        if super::invalidation::has_active_overrides() {
             return Err(BlError::ValueError(
                 "document transitions require all temporary context overrides to be closed"
                     .to_owned(),
@@ -558,7 +559,7 @@ impl ProcessRuntime {
         // arbitrary Python and reenter safe APIs while the registry borrow is released.
         // Terminal invalidation also happens after clearing when an override was registered during
         // the clear, so no document boundary can make that state safe again.
-        let mut had_overrides = crate::types::temp_override::has_active_overrides();
+        let mut had_overrides = super::invalidation::has_active_overrides();
         if had_overrides {
             self.terminally_invalidate();
         }
@@ -581,20 +582,17 @@ impl ProcessRuntime {
 }
 
 // Document-owned caches clear at the runtime boundary before Blender replaces its data. Keep the
-// hook narrow: feature modules own their registries, while the process runtime owns transition
-// ordering. Invalidate override state first; its manager destructors can reenter. The caller
-// terminally invalidates the runtime before releasing those managers when any override is live.
-// Object clearing includes mode snapshots followed by evaluated slots; nodes and physics follow.
-// The remaining caches contain Rust identities only. PROCESS_RUNTIME and unique ID counters are
-// process-owned and must not be registered here. Keep this fan-out explicit and test each lookup.
+// hook narrow: feature modules own their registries and register them with
+// `runtime::invalidation`, while the process runtime owns transition ordering. Invalidate override
+// state first; its manager destructors can reenter. The caller terminally invalidates the runtime
+// before releasing those managers when any override is live. `DocumentCache::ORDER` then clears
+// object caches (mode snapshots followed by evaluated slots), nodes and physics. The remaining
+// caches contain Rust identities only. PROCESS_RUNTIME and unique ID counters are process-owned and
+// must not be registered. Keep this fan-out explicit and test each lookup.
 fn clear_document_caches() -> BlResult<bool> {
-    let had_overrides = crate::types::temp_override::invalidate_all();
+    let had_overrides = super::invalidation::invalidate_overrides();
     let mut failure = None;
-    for result in [
-        crate::types::objects::object::clear_mode_contexts(),
-        crate::types::nodes::clear_document_cache(),
-        crate::types::objects::physics::clear_document_cache(),
-    ] {
+    for result in super::invalidation::clear_document_caches() {
         if let Err(error) = result {
             mark_runtime_poisoned();
             retain_cache_clear_error(&mut failure, error);
@@ -1891,6 +1889,23 @@ pub(crate) fn ensure_live_if_initialized() -> BlResult<()> {
     }
 }
 
+/// Reads `bpy.app.version` as a semantic version without an owner check.
+///
+/// The runtime reads it directly, rather than through [`crate::bpy::app::version`], so it does not
+/// depend on the dynamic `bpy` helper layer that is built on it.
+pub(crate) fn bpy_version_raw(py: Python<'_>) -> BlResult<Version> {
+    let [major, minor, patch]: [u8; 3] = py
+        .import(intern!(py, "bpy"))?
+        .getattr(intern!(py, "app"))?
+        .getattr(intern!(py, "version"))?
+        .extract()?;
+    Ok(Version::new(
+        u64::from(major),
+        u64::from(minor),
+        u64::from(patch),
+    ))
+}
+
 fn verify_runtime_compatibility(py: Python<'_>) -> BlResult<()> {
     let min_python = Version::new(3, 10, 0);
     let (major, minor, patch) = blr_sys::BLENDER_VERSION;
@@ -1914,7 +1929,7 @@ fn verify_runtime_compatibility(py: Python<'_>) -> BlResult<()> {
         ))
     })?;
 
-    let actual_bpy = crate::utils::version::bpy_version_raw(py)?;
+    let actual_bpy = bpy_version_raw(py)?;
     if actual_bpy != required_bpy {
         return Err(BlError::DependencyError(format!(
             "The required version of the Python module of Blender (`bpy`) is exactly \"{required_bpy}\" but the current version is \"{actual_bpy}\""

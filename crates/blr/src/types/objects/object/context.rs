@@ -17,6 +17,7 @@ use crate::enums::OriginType;
 use crate::error::BlError;
 use crate::result::Result;
 use crate::runtime::SessionAccess;
+use crate::runtime::invalidation::{self, DocumentCache};
 use crate::types::temp_override::TempOverride;
 use crate::utils::python_helpers;
 use crate::utils::transaction;
@@ -40,7 +41,10 @@ static MODE_CONTEXT_SNAPSHOTS: OnceLock<Mutex<HashMap<ObjectToken, ObjectContext
     OnceLock::new();
 
 fn mode_context_snapshots() -> &'static Mutex<HashMap<ObjectToken, ObjectContextSnapshot>> {
-    MODE_CONTEXT_SNAPSHOTS.get_or_init(|| Mutex::new(HashMap::new()))
+    MODE_CONTEXT_SNAPSHOTS.get_or_init(|| {
+        invalidation::register_document_cache(DocumentCache::Objects, super::clear_mode_contexts);
+        Mutex::new(HashMap::new())
+    })
 }
 
 fn lock_mode_context_snapshots()

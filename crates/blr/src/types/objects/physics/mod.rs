@@ -48,7 +48,6 @@ pub use sim::{ClothSpec, CollisionSpec, SoftBodySpec};
 #[cfg(test)]
 pub(crate) use force_field::document_cache_probe_for_test;
 
-pub(crate) use force_field::clear_document_cache;
 pub(crate) use force_field::invalidate_surface_modifier_owner;
 pub(crate) use force_field::invalidate_surface_modifier_owner_for_object;
 

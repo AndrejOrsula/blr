@@ -523,7 +523,7 @@ mod tests {
         reason = "linear live-Blender scenario builds a linked library before checking rejection"
     )]
     fn from_data_linked_receiver_rejects_library_override() -> BlResult<()> {
-        use blr::bpy::IDMethods;
+        use blr::raw::blr_sys::bpy::types::IDMethods;
         use pyo3::types::PyDictMethods;
 
         let session = BlenderSession::initialize()?;
@@ -1070,7 +1070,7 @@ def load_linked_mesh(path, name):
     #[test]
     #[ignore = "requires a live bpy runtime; run alone inside the bpy container"]
     fn set_edit_mode_restores_context_and_does_not_activate_an_unlinked_parent() -> BlResult<()> {
-        use blr::bpy::ViewLayerMethods;
+        use blr::raw::blr_sys::bpy::types::ViewLayerMethods;
 
         let (session, mesh) = setup()?;
         session.with_python(|access| {

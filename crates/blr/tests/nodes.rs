@@ -17,7 +17,6 @@ mod tests {
         ShaderNodeTexImage, ShaderNodeTree,
     };
     use blr::blr_sys::{PyObjectBase, PyTypeMarker};
-    use blr::bpy::IDMethods;
     use blr::prelude::{
         BlError, BlResult, BlendProject, BlenderSession, GeometryNodeClosureToListExt,
         GeometryNodeRepeatOutputExt, GeometryNodeSimulationOutputExt, MeshGeometryExt,
@@ -29,6 +28,7 @@ mod tests {
         NodesModifier_bake_target, NodesModifierExt, Object, ObjectExt, ObjectPrimitivesExt,
         SceneExt, SessionAccess, SocketItemType, bpy,
     };
+    use blr::raw::blr_sys::bpy::types::IDMethods;
     use blr::{
         GeometryNodeClosureToList, GeometryNodeTree, NodeSocketBool, NodeSocketFloat,
         NodeSocketGeometry, NodeSocketVector, NodeTreeInterface,
@@ -767,7 +767,7 @@ mod tests {
     #[test]
     #[ignore = "requires a live bpy runtime; run alone (one test per process) inside the bpy container"]
     fn modifier_static_bake() -> BlResult<()> {
-        use blr::bpy::NodesModifierBakeMethods;
+        use blr::raw::blr_sys::bpy::types::NodesModifierBakeMethods;
 
         Python::initialize();
         Python::attach(|py| -> BlResult<()> {

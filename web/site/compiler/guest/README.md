@@ -36,7 +36,8 @@ The package is dual MIT/Apache-2.0; its exact license texts are adjacent as `LIC
 prebuilt test guests and browser-independent policy tests live in [../../../tests/guest/](../../../tests/guest/).
 
 Run these modules only in a browser Worker. A native WASI process is not browser-isolation
-evidence. The browser acceptance harness should import `runGuest` directly for guest-boundary
-cases and verify that the Worker script was created and terminated. The `tests/` directory has
+evidence. The browser acceptance harness imports `runGuest` directly for guest-boundary cases
+(`web/tests/browser/acceptance.mjs`) and verifies that the Worker script was created and
+terminated. The `tests/` directory has
 native WASI fixture sources and browser-independent policy tests; native fixture execution proves
 the test binary only, never browser execution.

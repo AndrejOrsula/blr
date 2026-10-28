@@ -24,7 +24,7 @@ mod tests {
     #[ignore = "requires a live bpy runtime; run with `--ignored` inside the bpy container"]
     fn repeat_zone_items() -> BlResult<()> {
         use blr::blr_sys::bpy::types::NodeTreeMethods;
-        use blr::bpy::NodeMethods;
+        use blr::raw::blr_sys::bpy::types::NodeMethods;
         use blr::types::GeometryNodeRepeatInputExt;
         use blr::types::GeometryNodeRepeatOutputExt;
         use blr::types::NodeExt;
@@ -109,7 +109,7 @@ mod tests {
     #[ignore = "requires a live bpy runtime; run alone in an isolated Blender process"]
     fn stale_repeat_item_keys_are_rejected_before_item_access() -> BlResult<()> {
         use blr::blr_sys::PyObjectBase;
-        use blr::bpy::NodeMethods;
+        use blr::raw::blr_sys::bpy::types::NodeMethods;
 
         use blr::types::GeometryNodeRepeatOutputExt;
         use blr::types::NodeTreeExt;

@@ -1,12 +1,12 @@
 //! Isolated live-Blender coverage for project-owned object inventory and checked local edits.
 
 use blr::bpy;
-use blr::bpy::IDMethods;
 use blr::prelude::{BlError, BlResult, BlenderSession, Object, Object_rotation_mode, TempOverride};
 use blr::project::{
     BlendProject, ObjectEditState, ObjectInventoryScope, ObjectNameSelection, ObjectRotation,
     ObjectTransform, ObjectTransformEdit,
 };
+use blr::raw::blr_sys::bpy::types::IDMethods;
 use blr_sys::PyObjectBase;
 use blr_sys::bpy::types::Scene;
 use pyo3::intern;
@@ -107,7 +107,7 @@ fn assert_edit_partial(error: BlError, completed_steps: usize, message: &str) {
 #[ignore = "requires live Blender; run this case in its own native test process"]
 fn inventories_are_owned_scoped_bounded_and_names_do_not_prove_truncated_uniqueness() -> BlResult<()>
 {
-    use blr::bpy::BlendDataMethods;
+    use blr::raw::blr_sys::bpy::types::BlendDataMethods;
 
     Python::initialize();
     Python::attach(|py| -> BlResult<()> {
@@ -184,7 +184,7 @@ fn inventories_are_owned_scoped_bounded_and_names_do_not_prove_truncated_uniquen
 #[ignore = "requires live Blender; run this case in its own native test process"]
 fn rename_preserves_selector_but_delete_recreate_and_scene_change_do_not_rebind() -> BlResult<()> {
     use blr::ObjectExt;
-    use blr::bpy::BlendDataMethods;
+    use blr::raw::blr_sys::bpy::types::BlendDataMethods;
     use pyo3::types::PyDictMethods;
 
     Python::initialize();

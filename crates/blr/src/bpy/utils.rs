@@ -1,5 +1,5 @@
 //! Bindings for [`bpy.utils`](https://docs.blender.org/api/latest/bpy.utils.html).
-use crate::result::Result;
+use crate::foundation::result::Result;
 use pyo3::intern;
 use pyo3::prelude::{Bound, PyAny, Python};
 use pyo3::types::PyAnyMethods;

@@ -105,11 +105,6 @@ pub use items::{NodeItemCollection, NodeItemKey, SocketItemType, StructureType};
 #[cfg(test)]
 pub(crate) use items::document_cache_probe_for_test;
 
-/// Clears process-wide node-item identity state before Blender replaces its current document.
-pub(crate) fn clear_document_cache() -> crate::result::Result<()> {
-    items::clear_document_cache()
-}
-
 pub use modifier::{
     NodesModifier_bake_target, NodesModifierBake_bake_mode, NodesModifierBake_bake_target,
     NodesModifierExt,

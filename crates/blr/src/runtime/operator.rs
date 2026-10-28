@@ -9,10 +9,10 @@
 //! runtime liveness, cache health and status parsing only. Code that builds requests from untrusted
 //! input (a wire protocol, a browser page, a recipe file) must validate them against its own
 //! allowlist of operators and argument values before they reach this module.
+use crate::domain::execution::{OperatorExecutionError, OperatorResult};
 use crate::domain::{OperatorOutcome, OperatorOutcomeError, OperatorOutcomePolicy, OperatorStatus};
-use crate::error::BlError;
-use crate::result::Result;
-use crate::runtime::{OperatorExecutionError, OperatorResult};
+use crate::foundation::error::BlError;
+use crate::foundation::result::Result;
 use pyo3::intern;
 use pyo3::prelude::{Bound, PyAny, Python};
 use pyo3::types::PyAnyMethods;
@@ -107,7 +107,7 @@ pub(crate) fn ops_call_neutral<'py>(
     // is a proven preflight rejection and must leave those reservations untouched.
     crate::runtime::ensure_live_if_initialized()
         .map_err(OperatorExecutionError::preflight_adapter)?;
-    crate::types::objects::mesh_geometry::ensure_evaluated_mesh_registry_healthy()
+    crate::runtime::ensure_evaluated_mesh_registry_healthy()
         .map_err(OperatorExecutionError::preflight_adapter)?;
 
     // Resolve before announcing dispatch. Attribute lookup does not enter the operator body, so
@@ -153,7 +153,7 @@ pub(crate) fn ops_call_neutral<'py>(
     Ok(outcome)
 }
 
-pub(super) fn call_resolved_operator<'py>(
+pub(crate) fn call_resolved_operator<'py>(
     function: &Bound<'py, PyAny>,
     kwargs: &Bound<'py, PyDict>,
 ) -> OperatorResult<Bound<'py, PyAny>> {
@@ -161,11 +161,11 @@ pub(super) fn call_resolved_operator<'py>(
     // callbacks cannot observe evaluated-mesh reservations whose dependency-graph stability is no
     // longer guaranteed, and so a reservation such a callback creates is poisoned on return. This
     // also covers calls that raise before returning a status.
-    crate::types::objects::mesh_geometry::fenced(|| function.call((), Some(kwargs)))
+    crate::runtime::fenced(|| function.call((), Some(kwargs)))
         .map_err(OperatorExecutionError::dispatched_adapter)
 }
 
-pub(super) fn resolve_operator<'py>(
+pub(crate) fn resolve_operator<'py>(
     py: Python<'py>,
     module: &str,
     op: &str,
@@ -180,7 +180,7 @@ pub(super) fn resolve_operator<'py>(
         .map_err(OperatorExecutionError::preflight_adapter)
 }
 
-pub(super) fn parse_operator_outcome(
+pub(crate) fn parse_operator_outcome(
     value: &Bound<'_, PyAny>,
 ) -> std::result::Result<OperatorOutcome, OperatorOutcomeError> {
     use pyo3::types::PySetMethods;
@@ -394,7 +394,7 @@ fake_bpy.ops.test.failed = failed\n",
         const CHILD: &str = "BLR_BPY_OPERATOR_PHASE_CHILD";
         if std::env::var_os(CHILD).is_none() {
             crate::utils::test_child::run_exact_child(
-                "bpy::operator::tests::ops_call_distinguishes_preflight_from_invoked_failures",
+                "runtime::operator::tests::ops_call_distinguishes_preflight_from_invoked_failures",
                 CHILD,
                 "1",
             );
@@ -709,7 +709,7 @@ fake_bpy.ops.test.failed = failed\n",
         const CHILD: &str = "BLR_BPY_PERF05_DECOMPOSITION_CHILD";
         if std::env::var_os(CHILD).is_none() {
             crate::utils::test_child::run_exact_child(
-                "bpy::operator::tests::perf05_decomposition_and_executor_preserve_domain_arguments",
+                "runtime::operator::tests::perf05_decomposition_and_executor_preserve_domain_arguments",
                 CHILD,
                 "1",
             );

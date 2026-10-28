@@ -12,7 +12,12 @@ mod common;
 #[cfg(test)]
 mod tests {
     use crate::common;
-    use blr::bpy::{
+    use blr::prelude::{
+        BlError, BlResult, BlendProject, BlenderSession, Constraint_type, ConstraintExt,
+        Modifier_type, ModifierExt, Object, Object_mode, ObjectExt, ObjectPrimitivesExt,
+        OriginCenter, OriginType, PyObjectBase, PyTypeMarker, bpy,
+    };
+    use blr::raw::blr_sys::bpy::types::{
         ActionConstraintMethods, BooleanModifierMethods, CameraSolverConstraintMethods,
         ConstraintMethods, CopyScaleConstraintMethods, DecimateModifierMethods,
         FloorConstraintMethods, FollowTrackConstraintMethods, GeometryAttributeConstraintMethods,
@@ -20,11 +25,6 @@ mod tests {
         ObjectMethods, ObjectSolverConstraintMethods, ShrinkwrapConstraintMethods,
         StretchToConstraintMethods, SubsurfModifierMethods, TrackToConstraintMethods,
         TransformConstraintMethods, ViewLayerMethods,
-    };
-    use blr::prelude::{
-        BlError, BlResult, BlendProject, BlenderSession, Constraint_type, ConstraintExt,
-        Modifier_type, ModifierExt, Object, Object_mode, ObjectExt, ObjectPrimitivesExt,
-        OriginCenter, OriginType, PyObjectBase, PyTypeMarker, bpy,
     };
     use blr::{TrackToConstraint_track_axis, TrackToConstraint_up_axis, ViewLayer};
     use pyo3::intern;

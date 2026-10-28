@@ -12,7 +12,7 @@ mod tests {
     #[test]
     #[ignore = "requires a live bpy interpreter; run in the bpy container"]
     fn image_handling_round_trip() {
-        use blr::bpy::ImageMethods;
+        use blr::raw::blr_sys::bpy::types::ImageMethods;
         use blr::types::ImageExt;
 
         Python::initialize();
