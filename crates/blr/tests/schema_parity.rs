@@ -525,7 +525,7 @@ fn trait_impl_types(rel: &str, trait_name: &str) -> BTreeSet<String> {
         let syn::Item::Impl(item_impl) = item else {
             continue;
         };
-        let Some((_, path, _)) = &item_impl.trait_ else {
+        let Some((path, _)) = &item_impl.trait_ else {
             continue;
         };
         if path
