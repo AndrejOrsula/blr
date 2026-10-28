@@ -1,7 +1,7 @@
 # Private browser consumer
 
 `web/` is a private, experimental consumer of `blr`. It keeps browser authoring bounded and uses the
-existing native runtime and typed geometry APIs behind a small demo bridge. The scene protocol
+existing native runtime and typed geometry APIs behind a bounded demo bridge. The scene protocol
 belongs to this consumer; it does not add a browser backend or public wire API to `blr`. This guide
 describes the maintained source and repeatable workflows.
 

@@ -2246,6 +2246,7 @@ mod tests {
 
     #[test]
     fn typed_foreach_readback_accepts_float_storage_and_exact_integer_values() -> Result<()> {
+        let _python = crate::utils::test_tracing::python_test_lock();
         Python::initialize();
         Python::attach(|py| -> Result<()> {
             let module = PyModule::from_code(

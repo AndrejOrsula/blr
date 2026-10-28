@@ -854,6 +854,7 @@ mod tests {
         reason = "the embedded Python fake interface and its checks read clearest as one scenario"
     )]
     fn production_socket_creation_rolls_back_when_returned_pointer_read_fails() {
+        let _python = crate::utils::test_tracing::python_test_lock();
         Python::initialize();
         Python::attach(|py| {
             let source = std::ffi::CString::new(
@@ -1065,6 +1066,7 @@ fake_interface = FakeInterface(fail_on_call, behavior, fail_remove)
 
     #[test]
     fn production_creation_errors_use_only_unambiguous_socket_deltas() {
+        let _python = crate::utils::test_tracing::python_test_lock();
         Python::initialize();
         Python::attach(|py| {
             for (behavior, expected_pointers, expect_cleanup_error) in [
@@ -1110,6 +1112,7 @@ fake_interface = FakeInterface(fail_on_call, behavior, fail_remove)
 
     #[test]
     fn production_rollback_refuses_ambiguous_or_foreign_socket_identity() {
+        let _python = crate::utils::test_tracing::python_test_lock();
         Python::initialize();
         Python::attach(|py| {
             for (behavior, expected) in [
@@ -1152,6 +1155,7 @@ fake_interface = FakeInterface(fail_on_call, behavior, fail_remove)
 
     #[test]
     fn geometry_rollback_does_not_retry_a_failed_second_socket_removal() {
+        let _python = crate::utils::test_tracing::python_test_lock();
         Python::initialize();
         Python::attach(|py| {
             let interface = production_fake_interface(py, 2, "pointer_error", true);

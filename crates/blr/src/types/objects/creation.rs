@@ -502,6 +502,7 @@ mod tests {
     #[test]
     fn owned_datablock_cleanup_rejects_noop_or_collateral_removal() {
         use std::ffi::CString;
+        let _python = crate::utils::test_tracing::python_test_lock();
 
         Python::initialize();
         Python::attach(|py| -> Result<()> {

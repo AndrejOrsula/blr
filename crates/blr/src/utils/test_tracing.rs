@@ -329,7 +329,9 @@ fn install_router() {
 ///
 /// Every non-ignored test that installs or removes interpreter-global fakes must hold this
 /// guard for its whole Python interaction, so concurrent test threads cannot observe each
-/// other's fakes.
+/// other's fakes. In-process tests that clear or invalidate process-wide document caches, or
+/// assert on them, hold it too: document transitions clear every evaluated-mesh reservation,
+/// and every fenced Python dispatch (`mesh_geometry::fenced`) invalidates them all.
 pub(crate) fn python_test_lock() -> MutexGuard<'static, ()> {
     static LOCK: Mutex<()> = Mutex::new(());
     LOCK.lock()

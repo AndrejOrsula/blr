@@ -649,8 +649,8 @@ pub trait TextCurveExt: Sized {
     ///
     /// # Errors
     ///
-    /// Propagates the Python error if `bpy.data.curves` cannot be resolved. A failure of
-    /// A failed constructor call or an uncertain identity proof is reported as
+    /// Propagates the Python error if `bpy.data.curves` cannot be resolved. A failed constructor
+    /// call or an uncertain identity proof is reported as
     /// [`BlError::PartialMutation`]. A fence that blocks before construction, or a wrapper-extraction
     /// error, remains the primary error when exact removal restores the state; removal failures are
     /// retained as cleanup context.
