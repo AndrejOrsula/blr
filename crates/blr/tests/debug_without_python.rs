@@ -254,7 +254,7 @@ impl<'ast> Visit<'ast> for Sources {
     }
 
     fn visit_item_impl(&mut self, node: &'ast ItemImpl) {
-        let implements_debug = node.trait_.as_ref().is_some_and(|(_, path, _)| {
+        let implements_debug = node.trait_.as_ref().is_some_and(|(path, _)| {
             path.segments
                 .last()
                 .is_some_and(|segment| segment.ident == "Debug")

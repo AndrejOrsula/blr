@@ -43,7 +43,7 @@ tracing = { workspace = true }
 which = { workspace = true }
 
 [dev-dependencies]
-syn = { version = "2", features = ["full", "visit"] }
+syn = { version = "3", features = ["full", "visit"] }
 
 [features]
 default = []
