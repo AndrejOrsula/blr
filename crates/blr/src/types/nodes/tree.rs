@@ -1542,14 +1542,16 @@ fn reject_virtual_socket(socket: &Bound<'_, PyAny>, role: &str) -> Result<()> {
         // GeometryNodeBake exposes only a virtual extension socket before its first link. Blender
         // resolves that endpoint to a concrete geometry socket when `handle_dynamic_sockets=true`.
         // Every other virtual endpoint belongs to an item-backed or otherwise unsupported dynamic
-        // family; reject it before a call that could mutate hidden graph state.
-        let allows_dynamic_bake = socket
-            .getattr(intern!(py, "node"))
-            .ok()
-            .and_then(|node| node.getattr(intern!(py, "bl_rna")).ok())
-            .and_then(|rna| rna.getattr(intern!(py, "identifier")).ok())
-            .and_then(|value| value.extract::<String>().ok())
-            .is_some_and(|node_identifier| node_identifier == "GeometryNodeBake");
+        // family; reject it before a call that could mutate hidden graph state. A socket without an
+        // owning node is not a bake endpoint, but a Python error while inspecting the owner is
+        // propagated rather than reported as an unsupported socket.
+        let node = socket.getattr(intern!(py, "node"))?;
+        let allows_dynamic_bake = !node.is_none()
+            && node
+                .getattr(intern!(py, "bl_rna"))?
+                .getattr(intern!(py, "identifier"))?
+                .extract::<String>()?
+                == "GeometryNodeBake";
         if !allows_dynamic_bake {
             return Err(BlError::ValueError(format!(
                 "node link {role} endpoint is a virtual socket; dynamic socket creation is not supported"
@@ -2053,18 +2055,42 @@ groups = FakeGroups()
         Python::attach(|py| -> Result<()> {
             let globals = PyDict::new(py);
             let code = CString::new(
-                "from types import SimpleNamespace\nvirtual = SimpleNamespace(bl_rna=SimpleNamespace(identifier='NodeSocketVirtual'))\nordinary = SimpleNamespace(bl_rna=SimpleNamespace(identifier='NodeSocketFloat'))\n",
+                "from types import SimpleNamespace\n\
+                 def socket(identifier, node):\n    return SimpleNamespace(bl_rna=SimpleNamespace(identifier=identifier), node=node)\n\
+                 def node(identifier):\n    return SimpleNamespace(bl_rna=SimpleNamespace(identifier=identifier))\n\
+                 class BrokenNode:\n    @property\n    def bl_rna(self):\n        raise RuntimeError('blr-b134-node-inspection-failed')\n\
+                 virtual = socket('NodeSocketVirtual', node('GeometryNodeRepeatInput'))\n\
+                 orphan = socket('NodeSocketVirtual', None)\n\
+                 bake = socket('NodeSocketVirtual', node('GeometryNodeBake'))\n\
+                 broken = socket('NodeSocketVirtual', BrokenNode())\n\
+                 ordinary = SimpleNamespace(bl_rna=SimpleNamespace(identifier='NodeSocketFloat'))\n",
             )
             .expect("fake socket source has no interior NUL");
             py.run(code.as_c_str(), Some(&globals), None)?;
-            let virtual_socket = globals
-                .get_item("virtual")?
-                .ok_or_else(|| BlError::ValueError("virtual socket was not created".into()))?;
-            let ordinary_socket = globals
-                .get_item("ordinary")?
-                .ok_or_else(|| BlError::ValueError("ordinary socket was not created".into()))?;
-            assert!(reject_virtual_socket(&virtual_socket, "source").is_err());
-            reject_virtual_socket(&ordinary_socket, "source")?;
+            let fake = |name: &str| {
+                globals
+                    .get_item(name)?
+                    .ok_or_else(|| BlError::ValueError(format!("{name} socket was not created")))
+            };
+            for name in ["virtual", "orphan"] {
+                assert!(
+                    matches!(
+                        reject_virtual_socket(&fake(name)?, "source"),
+                        Err(BlError::ValueError(message)) if message.contains("virtual socket")
+                    ),
+                    "{name} virtual endpoint must be rejected as unsupported"
+                );
+            }
+            reject_virtual_socket(&fake("bake")?, "source")?;
+            reject_virtual_socket(&fake("ordinary")?, "source")?;
+            assert!(
+                matches!(
+                    reject_virtual_socket(&fake("broken")?, "source"),
+                    Err(BlError::PyError(error))
+                        if error.to_string().contains("blr-b134-node-inspection-failed")
+                ),
+                "a Python error while inspecting the owning node must propagate"
+            );
             Ok(())
         })
     }

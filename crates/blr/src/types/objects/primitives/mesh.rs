@@ -44,11 +44,12 @@ const EDIT_PRIMITIVE_OPERATION: &str = "add mesh primitive in Edit mode";
 /// Blender 5.2 bounds `x_subdivisions` and `y_subdivisions` at `MESH_ADD_VERTS_MAX` each, and
 /// `primitive_grid_add` creates `(x_subdivisions + 1) * (y_subdivisions + 1)` vertices (verified on
 /// the pinned runtime: x=3, y=4 creates 20), so the largest pair Blender itself accepts asks for
-/// about 10^14 vertices. The budget applies that same per-primitive ceiling, which also bounds the
-/// circle, cone and cylinder vertex counts, to the grid as a whole. A grid at the budget still
-/// completes on Blender 5.2, but its construction peaks at several GiB of memory (about 9 GiB for
-/// a 3161 x 3161 grid, 9,998,244 vertices, in one host measurement).
-const GRID_VERTICES_MAX: u32 = MESH_ADD_VERTS_MAX;
+/// about 10^14 vertices. The budget is 2^20 vertices (for example a 1023 x 1023 grid). Grids at
+/// Blender's own per-primitive ceiling of 10,000,000 vertices still complete on Blender 5.2, but
+/// their construction peaked at about 9 GiB (a 3161 x 3161 grid, 9,998,244 vertices, in one host
+/// measurement); peak memory grows roughly linearly with the vertex count, so the budget keeps one
+/// safe call to roughly a tenth of that.
+const GRID_VERTICES_MAX: u32 = 1 << 20;
 
 fn invalid_parameter(operation: &str, parameter: &str, reason: impl std::fmt::Display) -> BlError {
     BlError::ValueError(format!("{operation} parameter '{parameter}' {reason}"))
@@ -761,8 +762,10 @@ pub trait ObjectPrimitivesExt: Sized {
     ///
     /// Returns [`BlError::ValueError`] before any Blender state changes if `x_subdivisions` or
     /// `y_subdivisions` is outside `1..=10_000_000`, the grid's vertex count
-    /// `(x_subdivisions + 1) * (y_subdivisions + 1)` exceeds the 10,000,000-vertex grid budget
-    /// (grids near the budget still take several GiB of Blender memory to build), `size` is
+    /// `(x_subdivisions + 1) * (y_subdivisions + 1)` exceeds the 1,048,576-vertex (2^20) grid
+    /// budget, which bounds Blender's construction memory well below the several GiB a grid near
+    /// Blender's own 10,000,000-vertex limit needs (for a denser surface, place several grids
+    /// within the budget or add a subdivision modifier and size its levels for the host), `size` is
     /// non-finite, negative, or above Blender's object-add limit (`1e12` rounded to `f32`), or a
     /// `location`, `rotation`, or `scale` component is non-finite or its magnitude exceeds that
     /// limit. Errors from forcing the active object back to Object mode are propagated. If the
@@ -1412,8 +1415,10 @@ pub trait MeshPrimitivesExt: Sized {
     ///
     /// Returns [`BlError::ValueError`] before any Blender state changes if `x_subdivisions` or
     /// `y_subdivisions` is outside `1..=10_000_000`, the grid's vertex count
-    /// `(x_subdivisions + 1) * (y_subdivisions + 1)` exceeds the 10,000,000-vertex grid budget
-    /// (grids near the budget still take several GiB of Blender memory to build), `size` is
+    /// `(x_subdivisions + 1) * (y_subdivisions + 1)` exceeds the 1,048,576-vertex (2^20) grid
+    /// budget, which bounds Blender's construction memory well below the several GiB a grid near
+    /// Blender's own 10,000,000-vertex limit needs (for a denser surface, place several grids
+    /// within the budget or add a subdivision modifier and size its levels for the host), `size` is
     /// non-finite, negative, or above Blender's object-add limit (`1e12` rounded to `f32`), or a
     /// `location`, `rotation`, or `scale` component is non-finite or its magnitude exceeds that
     /// limit. Returns [`BlError::ValueError`] if this mesh has no parent object visible in the
@@ -1809,24 +1814,28 @@ mod tests {
     #[test]
     fn grid_bounds_its_actual_vertex_count_by_the_documented_budget() {
         // Blender 5.2 creates `(x_subdivisions + 1) * (y_subdivisions + 1)` grid vertices (the
-        // live `scene_recipe` test pins x=3, y=4 to 20); the documented budget is 10,000,000.
+        // live `scene_recipe` test pins x=3, y=4 to 20); the documented budget is 1,048,576.
         let grid = |x, y| validate_grid(x, y, 2.0, [0.0; 3], [0.0; 3], [1.0; 3]);
+        assert_eq!(GRID_VERTICES_MAX, 1_048_576);
         for (x, y) in [
             (1, 1),
-            (4_999_999, 1),
-            (1, 4_999_999),
-            (1_999_999, 4),
-            (3161, 3161),
+            (524_287, 1),
+            (1, 524_287),
+            (262_143, 3),
+            (1023, 1023),
         ] {
             assert!(
                 grid(x, y).is_ok(),
-                "a grid of at most 10,000,000 vertices must be accepted (x={x}, y={y})"
+                "a grid of at most 1,048,576 vertices must be accepted (x={x}, y={y})"
             );
         }
         for (x, y, vertices) in [
-            (5_000_000, 1, 10_000_002_u64),
-            (1, 5_000_000, 10_000_002),
-            (3162, 3161, 10_001_406),
+            (524_288, 1, 1_048_578_u64),
+            (1, 524_288, 1_048_578),
+            (1024, 1023, 1_049_600),
+            // The former 10,000,000-vertex budget admitted this grid at about 9 GiB peak.
+            (3161, 3161, 9_998_244),
+            (5_000_000, 1, 10_000_002),
             (MESH_ADD_VERTS_MAX, MESH_ADD_VERTS_MAX, 100_000_020_000_001),
         ] {
             assert!(
@@ -1836,7 +1845,7 @@ mod tests {
                         if message.contains("x_subdivisions")
                             && message.contains("y_subdivisions")
                             && message.contains(&format!("{vertices} vertices"))
-                            && message.contains("budget of 10000000")
+                            && message.contains("budget of 1048576")
                 ),
                 "a grid above the vertex budget must be rejected (x={x}, y={y})"
             );
@@ -1856,7 +1865,7 @@ mod tests {
         assert!(matches!(
             preflight_mesh_primitive(
                 MeshPrimitive::Grid {
-                    x_subdivisions: 5_000_000,
+                    x_subdivisions: 524_288,
                     y_subdivisions: 1,
                     size: 1.0,
                     calc_uvs: false,

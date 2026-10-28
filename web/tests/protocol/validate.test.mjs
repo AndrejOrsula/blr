@@ -31,8 +31,9 @@ test('browser validator matches every shared raw-JSON acceptance fixture', () =>
   }
 });
 
-// The shared file must keep the boundary cases both validators consume; a count
-// floor alone lets one disappear unnoticed.
+// The shared file must keep the boundary cases both validators consume,
+// including the spec's integer-lexeme and nesting-depth rules; a count floor alone lets one
+// disappear unnoticed.
 test('shared protocol fixtures cover the boundary inventory', () => {
   const required = {
     'valid-transform-boundaries': true,
@@ -53,6 +54,11 @@ test('shared protocol fixtures cover the boundary inventory', () => {
     'invalid-low-count': false,
     'invalid-cylinder-count-above-limit': false,
     'invalid-torus-count-above-limit': false,
+    'invalid-float-count': false,
+    'invalid-exponent-count': false,
+    'invalid-negative-exponent-count': false,
+    'invalid-string-count': false,
+    'invalid-json-depth-over-limit': false,
     'valid-torus-minor-below-major': true,
     'invalid-torus-equal-radii': false,
     'invalid-torus-minor-above-major': false,

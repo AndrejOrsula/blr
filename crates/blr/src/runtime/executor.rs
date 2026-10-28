@@ -137,6 +137,9 @@ impl Error for OperatorExecutionError {
 }
 
 /// Executes wire-neutral Blender operator requests.
+///
+/// Implementations are execution seams, not policy filters; callers that accept untrusted requests
+/// own the allowlist (see [`crate::runtime::BlenderOperatorExecutor`]).
 pub trait OperatorExecutor {
     /// Executes one request and returns Blender's parsed status outcome.
     ///

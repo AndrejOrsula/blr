@@ -189,14 +189,14 @@ HOSTED_FALLBACK_RUNNER = (
     "|| fromJSON('[\"ubuntu-24.04\"]') }}"
 )
 # The secretless advisory lane may run on the persistent pool for scheduled
-# default-branch audits as well as trusted pushes and manual dispatches.
+# default-branch audits as well as trusted manual dispatches; it has no push
+# trigger.
 # This exception is confined to advisory.yml; all other workflows keep the
 # shared event/ref policy above.
 ADVISORY_RUNNER = (
     "${{ github.repository == 'AndrejOrsula/blr' && "
     "github.event.repository.private == true && "
-    "(github.event_name == 'push' || github.event_name == 'workflow_dispatch' "
-    "|| github.event_name == 'schedule') && "
+    "(github.event_name == 'workflow_dispatch' || github.event_name == 'schedule') && "
     "(github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev') && "
     'fromJSON(\'["self-hosted","Linux","X64","ubuntu-latest"]\') '
     "|| fromJSON('[\"ubuntu-24.04\"]') }}"

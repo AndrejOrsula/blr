@@ -908,8 +908,9 @@ Returned errors preserve their detailed diagnostics; applications control any su
 
 Operator adapters retain boxed concrete errors at the `OperatorExecutionError` seam. Conversion to
 the `BlError` facade preserves `BlError` and `pyo3::PyErr` types; other adapter errors become
-`BlError::DependencyError` diagnostic text. Applications that need a custom adapter's concrete type
-must inspect it before that conversion.
+`BlError::OperatorAdapter`, whose `OperatorAdapterError` keeps a text snapshot of the adapter's
+`source()` chain (the boxed value is not `Send`/`Sync`). Applications that need a custom adapter's
+concrete type must inspect it before that conversion.
 
 `BlError::kind()` provides a bounded public classification. `causes()` traverses nested BLR errors
 in primary-first order, including both branches of `PrimaryAndCleanup` and

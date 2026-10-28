@@ -4,11 +4,10 @@
 # observed count naturally. Removing tests or adding a quarantine requires a
 # reviewed change to this baseline and its evidence.
 #
-# Reviewed 2026-10-19 from the runner's own enumeration with Rust 1.99.1:
-# `cargo test --locked -p <blr|blr_sys> --features python <--test <bin>|--lib>
-# -- --ignored --list` over 84 targets (every top-level crates/*/tests/*.rs file
-# and both lib targets). 59 targets list 248 ignored tests: 247 runnable and 1 in
-# quarantined physics_fluid; 25 targets list none. The 248 `#[ignore` attribute
-# lines match that total; other textual `#[ignore` matches are documentation.
+# Reviewed 2026-10-28 from the runner's own enumeration in Docker CI run
+# 40699253263 at 389d38c (test stage, scripts/run_live_tests.sh): 59 targets list
+# 257 runnable ignored tests and all 257 passed, one process per test; 30 targets
+# list none; physics_fluid stays quarantined and skipped. The 257 equal the 256
+# cases at 3df4f4c plus runtime_document::open_never_auto_runs_embedded_scripts.
 # The bound is the full runnable count, so any removal must update it here.
-MIN_RUNNABLE_TESTS=247
+MIN_RUNNABLE_TESTS=257

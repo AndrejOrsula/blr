@@ -25,6 +25,24 @@ impl Display for AdapterError {
 
 impl Error for AdapterError {}
 
+/// A custom adapter failure caused by a lower-level error, to prove the facade keeps the chain.
+#[derive(Debug)]
+struct ChainedAdapterError {
+    cause: std::io::Error,
+}
+
+impl Display for ChainedAdapterError {
+    fn fmt(&self, formatter: &mut Formatter<'_>) -> FmtResult {
+        formatter.write_str("custom adapter could not reach the exporter")
+    }
+}
+
+impl Error for ChainedAdapterError {
+    fn source(&self) -> Option<&(dyn Error + 'static)> {
+        Some(&self.cause)
+    }
+}
+
 /// An unclassified custom adapter failure carrying a private path in its diagnostic text.
 fn failing_executor() -> RecordingOperatorExecutor {
     RecordingOperatorExecutor::new_with_error(OperatorExecutionError::Adapter(Box::new(
@@ -127,7 +145,7 @@ fn import_and_export_preserve_typed_rejected_returned_outcomes() {
 }
 
 #[test]
-fn facade_preserves_custom_adapter_diagnostic_text_but_flattens_its_type() {
+fn facade_preserves_custom_adapter_diagnostic_text_as_an_opaque_source() {
     let mut executor = failing_executor();
     let error = ObjExporter::default()
         .export_with(&mut executor, "out.obj")
@@ -137,24 +155,62 @@ fn facade_preserves_custom_adapter_diagnostic_text_but_flattens_its_type() {
     let BlError::PartialMutation { source, .. } = &error else {
         panic!("dispatched adapter failure must be marked partial: {error:?}");
     };
-    let BlError::DependencyError(message) = source.as_ref() else {
-        panic!("custom adapter error currently maps to DependencyError: {source:?}");
+    let BlError::OperatorAdapter(adapter) = source.as_ref() else {
+        panic!("custom adapter error must map to OperatorAdapter: {source:?}");
     };
-    assert!(
-        message.contains("custom adapter failed"),
-        "adapter Display text must survive dependency error mapping"
-    );
-    assert!(
-        message.contains("/private/assets/secret.obj"),
+    assert_eq!(source.kind(), BlErrorKind::OperatorAdapter);
+    assert_eq!(
+        adapter.message(),
+        "custom adapter failed for /private/assets/secret.obj",
         "adapter diagnostic path must remain verbatim"
     );
+    assert_eq!(
+        source.to_string(),
+        "Dependency error: Operator adapter failed: custom adapter failed for \
+         /private/assets/secret.obj",
+        "display text must match the former DependencyError representation"
+    );
+    let typed_source = Error::source(source.as_ref()).expect("adapter diagnostic is the source");
+    assert_eq!(
+        typed_source.to_string(),
+        "custom adapter failed for /private/assets/secret.obj"
+    );
     assert!(
-        Error::source(source.as_ref()).is_none(),
-        "flattened adapter diagnostic must not retain a typed source"
+        typed_source.source().is_none(),
+        "an adapter error without a cause has no further source"
     );
     assert!(
         error.to_string().contains("/private/assets/secret.obj"),
         "partial error must preserve the adapter diagnostic path"
+    );
+}
+
+#[test]
+fn facade_preserves_custom_adapter_source_chain() {
+    let mut executor = RecordingOperatorExecutor::new_with_error(
+        OperatorExecutionError::preflight_adapter(ChainedAdapterError {
+            cause: std::io::Error::other("exporter socket closed"),
+        }),
+    );
+    let error = ObjExporter::default()
+        .export_with(&mut executor, "chained.obj")
+        .expect_err("custom adapter failure must reach the facade");
+
+    assert!(
+        matches!(&error, BlError::OperatorAdapter(_)),
+        "a preflight adapter failure stays unwrapped: {error:?}"
+    );
+    let chain: Vec<String> =
+        std::iter::successors(Error::source(&error), |error| (*error).source())
+            .map(ToString::to_string)
+            .collect();
+    assert_eq!(
+        chain,
+        [
+            "custom adapter could not reach the exporter",
+            "exporter socket closed"
+        ],
+        "every error in the adapter's source chain must stay reachable through source()"
     );
 }
 
@@ -209,8 +265,8 @@ fn custom_adapter_phase_is_explicit_and_unknown_stays_conservative() {
         .expect_err("preflight failure must reach the facade");
     assert_dispatched_once(&executor, "wm.obj_export");
     assert!(
-        matches!(&preflight, BlError::DependencyError(message) if message == "Operator adapter failed: preflight rejected request"),
-        "a preflight adapter failure must stay an unwrapped dependency error: {preflight:?}"
+        matches!(&preflight, BlError::OperatorAdapter(adapter) if adapter.message() == "preflight rejected request"),
+        "a preflight adapter failure must stay an unwrapped adapter error: {preflight:?}"
     );
 
     let mut executor = RecordingOperatorExecutor::new_with_error(
@@ -226,7 +282,7 @@ fn custom_adapter_phase_is_explicit_and_unknown_stays_conservative() {
         matches!(
             &dispatched,
             BlError::PartialMutation { operation: "asset export", completed_steps: 0, source }
-                if matches!(source.as_ref(), BlError::DependencyError(message) if message == "Operator adapter failed: operator failed after dispatch")
+                if matches!(source.as_ref(), BlError::OperatorAdapter(adapter) if adapter.message() == "operator failed after dispatch")
         ),
         "a dispatched adapter failure must be a partial asset export: {dispatched:?}"
     );
@@ -240,7 +296,7 @@ fn custom_adapter_phase_is_explicit_and_unknown_stays_conservative() {
         matches!(
             &unknown,
             BlError::PartialMutation { operation: "asset export", completed_steps: 0, source }
-                if matches!(source.as_ref(), BlError::DependencyError(message) if message.contains("custom adapter failed"))
+                if matches!(source.as_ref(), BlError::OperatorAdapter(adapter) if adapter.message().contains("custom adapter failed"))
         ),
         "an unclassified adapter failure must stay conservatively partial: {unknown:?}"
     );
@@ -346,6 +402,13 @@ fn bl_error_kind_covers_every_variant_and_blerror_remains_send_sync() {
     assert_send_sync::<BlError>();
 
     let current = std::thread::current().id();
+    // `OperatorAdapterError` has no public constructor; the facade produces it from an adapter.
+    let mut executor = RecordingOperatorExecutor::new_with_error(
+        OperatorExecutionError::preflight_adapter(AdapterError { detail: "adapter" }),
+    );
+    let operator_adapter = ObjExporter::default()
+        .export_with(&mut executor, "adapter.obj")
+        .expect_err("preflight adapter failure must reach the facade");
     let errors = [
         BlError::BuilderUninitializedFieldError(derive_builder::UninitializedFieldError::new(
             "value",
@@ -378,6 +441,7 @@ fn bl_error_kind_covers_every_variant_and_blerror_remains_send_sync() {
             source: Box::new(BlError::ValueError("source".to_owned())),
         },
         BlError::OperatorOutcome(OperatorOutcomeError::EmptyStatusSet),
+        operator_adapter,
         BlError::ValueError("value".to_owned()),
     ];
     let expected = [
@@ -393,6 +457,7 @@ fn bl_error_kind_covers_every_variant_and_blerror_remains_send_sync() {
         BlErrorKind::PrimaryAndValidation,
         BlErrorKind::PartialMutation,
         BlErrorKind::OperatorOutcome,
+        BlErrorKind::OperatorAdapter,
         BlErrorKind::ValueError,
     ];
     assert_eq!(errors.map(|error| error.kind()), expected);

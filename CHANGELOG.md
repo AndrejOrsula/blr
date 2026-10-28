@@ -33,6 +33,14 @@ change increments the minor version.
 
 ### Changed
 
+- **Security:** `BlendProject::open` opens files with `use_scripts=False`, so a `.blend` file's
+  registered text blocks and Python drivers never auto-run, even when Blender's auto-execute
+  preference is enabled; auto-execution stays off for the opened document.
+  `run_bpy_code`, `run_bpy_script` and operator dispatch document that they execute trusted code
+  only and are not a policy filter.
+- **Breaking:** the grid primitive vertex budget drops from 10,000,000 to 1,048,576 (2^20) to bound
+  Blender's construction memory; build denser surfaces from several grids or a subdivision
+  modifier.
 - Hand-layer implementation modules now sit behind the existing public facades. Public import
   paths remain available; explicit imports and resource-use diagnostics clarify ownership.
 - The private Python helper module is named `python_helpers`. Its cleanup warnings keep implicit
@@ -653,6 +661,11 @@ worktree, not release benchmarks.
 
 ### Added
 
+- `BlError::OperatorAdapter` and `BlErrorKind::OperatorAdapter` (`blr::error::OperatorAdapterError`):
+  an unrecognised operator-adapter error keeps a text snapshot of its diagnostic source chain through
+  `Error::source()` instead of collapsing into `DependencyError` text. Display text, the Python
+  exception type and the tracing category are unchanged.
+
 - `NodeItemCollection::is_empty` uses the same session and liveness checks as `len`.
 
 - `NurbsOptions::default()` supplies Blender's new-spline defaults: order 4, non-cyclic, without
@@ -791,6 +804,12 @@ worktree, not release benchmarks.
   vocabulary, and typed pairing read-back.
 
 ### Fixed
+
+- Node-link virtual-socket inspection propagates Python errors instead of reporting them as
+  unsupported virtual sockets.
+
+- The `run_bpy_code` file example no longer includes a missing file; it is a compiled `no_run`
+  doctest.
 
 - With `BLR_SYS_EMBED_NOPIE=1`, the Linux native bridge adds non-PIE linking and dynamic Python C
   API exports to its executable targets. This fixes live bridge imports that failed

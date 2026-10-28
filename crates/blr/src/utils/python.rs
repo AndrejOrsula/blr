@@ -11,6 +11,13 @@ use std::path::Path;
 /// Code from a Python script can either be included at compile time using the
 /// `std::include_str!` macro or at runtime using `std::fs::read_to_string` function.
 ///
+/// # Security
+///
+/// Only pass trusted code. The code runs unrestricted in the embedding process with full access
+/// to `bpy`, the Python standard library, the file system, the network and native extensions;
+/// `blr` performs no sandboxing, filtering or validation. Never forward user- or network-supplied
+/// text to this function; expose a fixed, allowlisted set of operations instead.
+///
 /// # Errors
 ///
 /// Returns [`BlError::ValueError`] when `code` contains an interior NUL byte or access is used
@@ -34,11 +41,19 @@ use std::path::Path;
 /// }
 /// ```
 ///
-/// ```no_compile
+/// Multi-line scripts work the same way; `include_str!("script.py")` yields an equivalent
+/// `&'static str` from a file next to the calling source.
+///
+/// ```no_run
 /// use blr::{utils::python::run_bpy_code, BlenderSession};
 ///
+/// const CODE: &str = r#"
+/// bpy.ops.mesh.primitive_cube_add(size=2.0)
+/// print(f"Objects: {len(bpy.data.objects)}")
+/// "#;
+///
 /// fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
-///     let code = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/src/python/test.py"));
+///     let code = CODE;
 ///     let session = BlenderSession::initialize()?;
 ///     session.with_python(|access| {
 ///         run_bpy_code(access, code)?;
@@ -68,6 +83,12 @@ pub fn run_bpy_code(access: SessionAccess<'_, '_>, code: &str) -> Result<()> {
 /// Run a Python script that uses the Python API of Blender (`bpy`).
 ///
 /// The script is read from the given file path at runtime.
+///
+/// # Security
+///
+/// Only run trusted scripts. The script runs unrestricted in the embedding process, exactly as
+/// with [`run_bpy_code`]; `blr` performs no sandboxing, filtering or validation of its contents.
+/// Never pass a path whose contents an untrusted party can choose or modify.
 ///
 /// # Errors
 ///
