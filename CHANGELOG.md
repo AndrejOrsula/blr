@@ -835,6 +835,12 @@ worktree, not release benchmarks.
 
 ### Fixed
 
+- The browser runtime's Emscripten SDK and dependency sysroot pins reproduce from a cold build
+  at any path. The SDK `upstream/` pin is re-recorded without the SDK cache's
+  `emscripten/cache/sanity.txt`, which names whichever path an unisolated `emcc` run saw; the
+  recipes always use a private `EM_CACHE`. libjpeg-turbo's embedded `BUILD` date is fixed, so
+  `lib/libjpeg.a` no longer depends on the build day and the sysroot pin is unchanged.
+
 - Node-link virtual-socket inspection propagates Python errors instead of reporting them as
   unsupported virtual sockets.
 
