@@ -470,6 +470,45 @@ with tempfile.TemporaryDirectory(prefix="blr-runtime-verifier-fixture-") as temp
     (sdk / "tools/shared.py").chmod(0o646)
     rejected(lambda: verifier.tree_sha256(sdk, distribution=True), "world-writable")
     (sdk / "tools/shared.py").chmod(0o644)
+    # The upstream pin excludes only the SDK cache's sanity marker, which names the install path
+    # an unisolated `emcc` run saw; any other cache entry, or a non-file marker, still counts.
+    upstream = sdk / "upstream"
+    pristine_upstream = verifier.emsdk_upstream_tree_sha256(upstream)
+    (upstream / "emscripten/cache").mkdir(parents=True)
+    pristine_with_cache = verifier.emsdk_upstream_tree_sha256(upstream)
+    (upstream / "emscripten/cache/sanity.txt").write_text(
+        "6.0.13|/elsewhere/emsdk/upstream/bin", encoding="utf-8"
+    )
+    if verifier.emsdk_upstream_tree_sha256(upstream) != pristine_with_cache:
+        raise AssertionError("upstream tree pin counted the SDK cache sanity marker")
+    if verifier.tree_sha256(upstream, distribution=True) == pristine_with_cache:
+        raise AssertionError(
+            "distribution tree hash skipped a file outside the upstream pin"
+        )
+    (upstream / "emscripten/cache/other.txt").write_text("cache\n", encoding="utf-8")
+    if verifier.emsdk_upstream_tree_sha256(upstream) == pristine_with_cache:
+        raise AssertionError("upstream tree pin ignored another SDK cache file")
+    (upstream / "emscripten/cache/other.txt").unlink()
+    (upstream / "emscripten/cache/sanity.txt").unlink()
+    (upstream / "emscripten/cache/sanity.txt").mkdir()
+    if verifier.emsdk_upstream_tree_sha256(upstream) == pristine_with_cache:
+        raise AssertionError(
+            "upstream tree pin skipped a sanity marker that is not a file"
+        )
+    (upstream / "emscripten/cache/sanity.txt").rmdir()
+    (upstream / "emscripten/cache").rmdir()
+    (upstream / "emscripten").rmdir()
+    if verifier.emsdk_upstream_tree_sha256(upstream) != pristine_upstream:
+        raise AssertionError("upstream fixture did not restore its pristine pin")
+    if (
+        'HELPERS["emsdk_upstream_tree_sha256"](emsdk / "upstream")'
+        not in MODULE_PATH.with_name("gui")
+        .joinpath("verify-toolchain.py")
+        .read_text(encoding="utf-8")
+    ):
+        raise AssertionError(
+            "the GUI toolchain verifier must hash upstream with the same pin"
+        )
     # The Rust toolchain pins exclude rustup's installation records: another install order,
     # component set or umask hashes the same, while every consumed file and any non-file entry
     # under a record's name still counts.

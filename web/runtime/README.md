@@ -95,10 +95,14 @@ records each entry as mode 755 or 644 from its owner-execute bit, so the install
 change the hash. A world-writable SDK entry is rejected. A skipped `__pycache__` must be a real
 directory of regular files; a symlinked cache, or a link or subdirectory inside one, could load
 bytecode from outside the hashed tree and is rejected. Regular bytecode files are still outside
-the pin, so the SDK must stay in the owner-private cache. On 2026-10-19 installs made under
-umask 077, 022 and 002 gave the pinned hashes, including one that had already run builds. Keep
-`EM_CACHE` on the isolated cache so installation and activation leave the SDK's own cache untouched;
-the dependency verifier remains the acceptance check.
+the pin, so the SDK must stay in the owner-private cache. The `upstream/` pin also excludes
+`emscripten/cache/sanity.txt`, the marker an `emcc` run without an isolated `EM_CACHE` writes into
+the SDK's own cache naming the SDK's absolute path; the recipes never read that cache, and any
+other entry in it still counts. On 2026-10-19 installs made under umask 077, 022 and 002 gave the
+pinned hashes, including one that had already run builds. The `upstream/` pin was re-recorded on
+2026-10-29 after it had been taken from an SDK carrying such a marker: a fresh install and that SDK
+now hash the same. Keep `EM_CACHE` on the isolated cache so installation and activation leave the
+SDK's own cache untouched; the dependency verifier remains the acceptance check.
 
 ```sh
 git clone https://github.com/emscripten-core/emsdk.git "$EMSDK"
@@ -140,9 +144,14 @@ EM_CACHE="$EM_CACHE" web/runtime/python/build-cpython.sh \
 
 A cold dependency and CPython build reproduces the pinned `libpython3.13.a`, `libexpat.a`,
 `pyconfig.h` and sysroot tree. On 2026-10-19 two fresh builds under different cache roots produced
-identical bytes for all three and the same `sysroot_tree_sha256`. The sysroot pin hashes the tree
-with its physical path replaced by `/assets`, because the dependency pkg-config and CMake files name
-that path (see the [CPython recipe](python/README.md)). Tree hashing visits sibling directories in
+identical bytes for all three and the same `sysroot_tree_sha256`. libjpeg-turbo embeds a `BUILD`
+date in `lib/libjpeg.a` and defaults it to the configure date, so `build_jpeg.sh` fixes it to the
+pinned sysroot's value; on 2026-10-29 a cold build in a new cache root reproduced the pinned
+`sysroot_tree_sha256`. The sysroot pin hashes the tree with its physical path replaced by
+`/assets`, because the dependency pkg-config and CMake files name that path (see the
+[CPython recipe](python/README.md)). Only the sysroot's own current path is neutralized, so a
+sysroot copied to another path still names its original one and fails the pin: build a new one, or
+consume an existing one in place. Tree hashing visits sibling directories in
 lexical order before descending, so identical trees hash the same regardless of filesystem
 enumeration order. The digest still verifies every entry's path, type, mode, size, contents or link
 text.

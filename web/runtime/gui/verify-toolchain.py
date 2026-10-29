@@ -415,8 +415,10 @@ def main():
         ).splitlines()[0]
         if em["llvm_commit"] not in version:
             fail(f"Emscripten {tool} commit differs from exact pins")
-    for name, relative in (("upstream", "upstream"), ("node", str(node_dir))):
-        actual = HELPERS["tree_sha256"](emsdk / relative, distribution=True)
+    for name, actual in (
+        ("upstream", HELPERS["emsdk_upstream_tree_sha256"](emsdk / "upstream")),
+        ("node", HELPERS["tree_sha256"](emsdk / str(node_dir), distribution=True)),
+    ):
         if actual != em["distribution_tree_sha256"][name]:
             fail(f"Emscripten {name} tree differs from exact pins")
     rust = PINS["rust"]

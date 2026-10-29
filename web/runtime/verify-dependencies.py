@@ -79,6 +79,22 @@ def is_rustup_record(rel: str) -> bool:
     return rel in RUSTUP_RECORDS or ("/" not in rel and rel.startswith("manifest-"))
 
 
+# Emscripten writes `sanity.txt` into whichever cache an `emcc` run uses, naming the SDK's
+# absolute path. The recipes always select a separate private `EM_CACHE`, so the SDK's own cache
+# is never read; a marker an earlier unisolated run left there names only where that SDK was
+# installed, and the upstream tree pin excludes it so a fresh install at any path reproduces it.
+EMSDK_UPSTREAM_SKIPPED_FILES = frozenset({"emscripten/cache/sanity.txt"})
+
+
+def emsdk_upstream_tree_sha256(upstream: Path) -> str:
+    """The distribution tree pin of an Emscripten SDK's `upstream/` directory."""
+    return tree_sha256(
+        upstream,
+        distribution=True,
+        skip_file=lambda rel: rel in EMSDK_UPSTREAM_SKIPPED_FILES,
+    )
+
+
 def tree_sha256(
     root: Path,
     *,
@@ -181,9 +197,7 @@ def observed_bridge_toolchain(emsdk: Path, rust: Path, pins: dict) -> dict[str, 
     rust_lib_tree, rustlib_tree = rust_toolchain_tree_sha256(rust)
     return {
         "emsdk_path": str(emsdk.resolve(strict=True)),
-        "emsdk_upstream_tree_sha256": tree_sha256(
-            emsdk / "upstream", distribution=True
-        ),
+        "emsdk_upstream_tree_sha256": emsdk_upstream_tree_sha256(emsdk / "upstream"),
         "emsdk_node_tree_sha256": tree_sha256(
             emsdk_node_root(emsdk, pins), distribution=True
         ),
@@ -593,11 +607,10 @@ def main() -> None:
         emsdk / "upstream/.emsdk_version"
     ).read_text().strip() != f"releases-{em['resolved_sdk_commit']}-64bit":
         fail("Emscripten resolved SDK release identity mismatch")
-    for key, root in (
-        ("upstream", emsdk / "upstream"),
-        ("node", node_root),
+    for key, actual in (
+        ("upstream", emsdk_upstream_tree_sha256(emsdk / "upstream")),
+        ("node", tree_sha256(node_root, distribution=True)),
     ):
-        actual = tree_sha256(root, distribution=True)
         require_tree_pin(
             actual, em["distribution_tree_sha256"][key], f"Emscripten {key}"
         )

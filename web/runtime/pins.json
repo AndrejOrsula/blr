@@ -19,7 +19,7 @@
     "llvm_commit": "83ee07799c341b60965f07892f7bb3d175da05be",
     "node_version": "v24.19.0",
     "distribution_tree_sha256": {
-      "upstream": "2635ecd6d2d292502915838a1f8fcc90c4971f5be9bfe79686cd062bf91c90f0",
+      "upstream": "376d8e0df14e512e81b8bb0d5bd09744507b6f98b29d290ac5699083ed147443",
       "node": "e1d9eae430b29e7d0f0805a073a5e83d5331828e69d87d31fa275a25e4ffeaf2"
     },
     "activation_config_sha256": "001c6ae86c1ec65b8a41d0db23c239f7e2348bd5fb68c98fbc628cd86a7c3f65",
