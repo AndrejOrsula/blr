@@ -111,7 +111,7 @@ PEELED_ACTIONS = {
 }
 REVIEWED_ACTIONS = {
     "docker/build-push-action": "c3c9e263c25d99ce0380d002d59b67737d91b0dc",
-    "dtolnay/rust-toolchain": "683b588c487a69d01f6c6ddf40f036ff682cc2c8",
+    "dtolnay/rust-toolchain": "b725eda525362e7cf34af9a7243cac1e3f01a7ec",
 }
 
 # Action inputs pinned to their fail-closed value: (value, required). download-artifact v8
@@ -205,6 +205,21 @@ HOSTED_FALLBACK_RUNNER = (
     'fromJSON(\'["self-hosted","Linux","X64","ubuntu-latest"]\') '
     "|| fromJSON('[\"ubuntu-24.04\"]') }}"
 )
+# Portable jobs share both Linux pools; daemon and wheel constraints retain X64.
+PORTABLE_HOSTED_FALLBACK_RUNNER = HOSTED_FALLBACK_RUNNER.replace(
+    '["self-hosted","Linux","X64","ubuntu-latest"]', '["self-hosted","Linux"]'
+)
+TRUSTED_RUNNER_EXPRESSIONS = frozenset(
+    {HOSTED_FALLBACK_RUNNER, PORTABLE_HOSTED_FALLBACK_RUNNER}
+)
+X64_PINNED_JOBS = {
+    ("docker.yml", "docker"),  # Docker daemon and Buildx; Dockerfile targets amd64.
+    ("pre-commit.yml", "pre-commit"),  # The hadolint hook runs Docker.
+    ("advisory.yml", "pip-audit"),  # Hashed requirements lack aarch64 wheels.
+    ("rust.yml", "cargo"),  # tooling_contract tests need Docker and X11.
+    ("rust.yml", "coverage-line"),  # Runs the same tests.
+    ("rust.yml", "coverage-branch"),  # Runs the same tests.
+}
 # The secretless advisory lane may run on the persistent pool for scheduled
 # default-branch audits as well as trusted manual dispatches; it has no push
 # trigger.
@@ -218,6 +233,10 @@ ADVISORY_RUNNER = (
     'fromJSON(\'["self-hosted","Linux","X64","ubuntu-latest"]\') '
     "|| fromJSON('[\"ubuntu-24.04\"]') }}"
 )
+PORTABLE_ADVISORY_RUNNER = ADVISORY_RUNNER.replace(
+    '["self-hosted","Linux","X64","ubuntu-latest"]', '["self-hosted","Linux"]'
+)
+ADVISORY_RUNNER_EXPRESSIONS = frozenset({ADVISORY_RUNNER, PORTABLE_ADVISORY_RUNNER})
 # A workflow outside the named runner policies may select only one of these GitHub-hosted labels,
 # written as a single literal.
 APPROVED_HOSTED_RUNNERS = frozenset({"ubuntu-24.04"})
@@ -284,7 +303,7 @@ class Policy:
     def has_release_identity(comment: str) -> bool:
         return bool(comment.strip()) and (
             bool(re.search(r"[0-9]", comment))
-            or bool(re.search(r"\b(?:master|tag)\b", comment, re.IGNORECASE))
+            or bool(re.search(r"\b(?:master|stable|tag)\b", comment, re.IGNORECASE))
         )
 
     def load(self, path: Path) -> tuple[Node | None, str | None]:
@@ -1636,9 +1655,10 @@ class Policy:
 
         Pages workflows have a hosted-only policy, and the canonical release
         workflow keeps only its two input-guard jobs on the trusted runner.
-        Every other protected workflow uses one exact repository/event/ref
-        expression. Every job of any other workflow must declare one approved
-        hosted-runner literal, so a new workflow cannot select a persistent
+        Every other protected workflow uses one of two exact repository/event/ref
+        expressions, with X64 required for named daemon and wheel constraints.
+        Every job of any other workflow must declare one approved hosted-runner
+        literal, so a new workflow cannot select a persistent
         runner through an expression, a label list, a runner group or a label
         that merely avoids the text ``self-hosted``.
         """
@@ -1655,16 +1675,26 @@ class Policy:
             runner = self.mapping_value(value, "runs-on")
             line = key.start_mark.line + 1
             if workflow_name in RUNNER_POLICY_WORKFLOWS:
-                expected_runner = (
-                    ADVISORY_RUNNER
-                    if workflow_name == "advisory.yml"
-                    else HOSTED_FALLBACK_RUNNER
+                advisory = workflow_name == "advisory.yml"
+                approved = (
+                    ADVISORY_RUNNER_EXPRESSIONS
+                    if advisory
+                    else TRUSTED_RUNNER_EXPRESSIONS
                 )
-                if self.scalar(runner) != expected_runner:
+                selector = self.scalar(runner)
+                if selector not in approved:
                     self.error(
                         path,
                         line,
                         f"job {job_name!r} must use the exact trusted-hosted runner expression",
+                    )
+                elif (workflow_name, job_name) in X64_PINNED_JOBS and selector != (
+                    ADVISORY_RUNNER if advisory else HOSTED_FALLBACK_RUNNER
+                ):
+                    self.error(
+                        path,
+                        line,
+                        f"job {job_name!r} must use the X64 trusted-hosted runner expression",
                     )
             elif workflow_name == "pages.yml":
                 continue
@@ -1791,7 +1821,7 @@ class Policy:
                 continue
             if (
                 self.scalar(self.mapping_value(job, "runs-on"))
-                != HOSTED_FALLBACK_RUNNER
+                not in TRUSTED_RUNNER_EXPRESSIONS
             ):
                 self.error(
                     path,

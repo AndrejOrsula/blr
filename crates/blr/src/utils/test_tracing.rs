@@ -450,6 +450,11 @@ mod tests {
         let (sender, receiver) = mpsc::channel();
         let worker = thread::spawn(move || {
             let _probe = PostUnwindProbe { sender };
+            #[allow(
+                unreachable_code,
+                reason = "the panicking closure makes the result uninhabited; rustc 1.92 reports it \
+                          and 1.99+ does not, so no `#[expect]` holds on every gated toolchain"
+            )]
             let _ = with_capture(|| panic!("injected capture panic payload"));
         });
 

@@ -4,11 +4,11 @@
 # `Cargo.lock` plus the two byte-pinned generated artifacts: their SHA-256 hashes are recorded in
 # `crates/blr_sys/generated/provenance.json` and enforced by the fail-closed drift gate, so an
 # auto-fixing hook (end-of-file-fixer, trailing-whitespace, mixed-line-ending, ...) must never
-# rewrite them — the `pre-commit-ci/lite-action` step in `.github/workflows/pre-commit.yml`
-# commits such fixes automatically.
-# Exact pinned upstream notice/vendor/demo-kit bytes are also excluded from rewriting and spelling
-# hooks. Their source provenance is fixed; authored site files, including local-font.css, remain
-# checked. Keep exclusions hook-local so safety and structural checks still inspect these paths.
+# rewrite them — the `pre-commit-ci/lite-action` step in `.github/workflows/pre-commit.yml` commits
+# such fixes automatically. Exact pinned upstream notice/vendor/demo-kit bytes are also excluded
+# from rewriting and spelling hooks. Their source provenance is fixed; authored site files,
+# including local-font.css, remain checked. Keep exclusions hook-local so safety and structural
+# checks still inspect these paths.
 exclude: ^(Cargo\.lock|crates/blr_sys/schema/rna_5_2\.json|crates/blr_sys/generated/blr\.rs)$
 repos:
   - repo: local

@@ -15,10 +15,14 @@ targets = [
 # https://embarkstudios.github.io/cargo-deny/checks/advisories/cfg.html
 [advisories]
 version = 2
-# Flag unmaintained advisories for workspace-relevant crates, not deep transitive deps.
-unmaintained = "workspace"
+unmaintained = "all"
+unsound = "all"
 yanked = "deny"
-ignore = []
+ignore = [
+    # paste is archived with no successor release; it reaches blr only as a proc-macro
+    # through exr -> pulp, so no paste code runs in blr. Lift this entry once pulp drops it.
+    { id = "RUSTSEC-2024-0436", reason = "paste is unmaintained; build-time proc-macro via exr -> pulp, no safe upgrade" },
+]
 
 # Considered when running `cargo deny check licenses`
 # https://embarkstudios.github.io/cargo-deny/checks/licenses/cfg.html
@@ -44,7 +48,9 @@ private = { ignore = true }
 # https://embarkstudios.github.io/cargo-deny/checks/bans/cfg.html
 [bans]
 multiple-versions = "warn"
-wildcards = "allow"
+wildcards = "deny"
+# The private browser bridge (`publish = false`) path-depends on blr without a version.
+allow-wildcard-paths = true
 deny = []
 skip = [
     # Deliberate, documented duplicate: the proc-macro ecosystem (pyo3-macros, darling,
@@ -64,3 +70,4 @@ skip-tree = []
 [sources]
 unknown-registry = "deny"
 unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]

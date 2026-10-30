@@ -836,7 +836,7 @@ impl ObjectExt for Object {
         access: SessionAccess<'_, '_>,
         location: [f64; 3],
         rotation: [f64; 3],
-    ) -> Result<Object> {
+    ) -> Result<Self> {
         lifecycle::new_camera(access, location, rotation)
     }
 
@@ -844,7 +844,7 @@ impl ObjectExt for Object {
         access: SessionAccess<'_, '_>,
         location: [f64; 3],
         rotation: [f64; 3],
-    ) -> Result<Object> {
+    ) -> Result<Self> {
         lifecycle::new_empty(access, location, rotation)
     }
 
@@ -853,7 +853,7 @@ impl ObjectExt for Object {
         r#type: Light_type,
         location: [f64; 3],
         rotation: [f64; 3],
-    ) -> Result<Object> {
+    ) -> Result<Self> {
         lifecycle::new_light(access, r#type, location, rotation)
     }
 
@@ -861,7 +861,7 @@ impl ObjectExt for Object {
         access: SessionAccess<'_, '_>,
         location: [f64; 3],
         rotation: [f64; 3],
-    ) -> Result<Object> {
+    ) -> Result<Self> {
         lifecycle::new_mesh(access, location, rotation)
     }
 
@@ -869,7 +869,7 @@ impl ObjectExt for Object {
         access: SessionAccess<'_, '_>,
         location: [f64; 3],
         rotation: [f64; 3],
-    ) -> Result<Object> {
+    ) -> Result<Self> {
         lifecycle::new_pointcloud(access, location, rotation)
     }
 
@@ -877,7 +877,7 @@ impl ObjectExt for Object {
         access: SessionAccess<'_, '_>,
         location: [f64; 3],
         rotation: [f64; 3],
-    ) -> Result<Object> {
+    ) -> Result<Self> {
         lifecycle::new_text(access, location, rotation)
     }
 
@@ -885,7 +885,7 @@ impl ObjectExt for Object {
         access: SessionAccess<'_, '_>,
         location: [f64; 3],
         rotation: [f64; 3],
-    ) -> Result<Object> {
+    ) -> Result<Self> {
         lifecycle::new_volume(access, location, rotation)
     }
 
@@ -1126,7 +1126,7 @@ impl ObjectExt for Object {
         access: SessionAccess<'_, '_>,
         collection: &Collection,
         location: [f64; 3],
-    ) -> Result<Object> {
+    ) -> Result<Self> {
         lifecycle::new_collection_instance(access, collection, location)
     }
 
@@ -1134,7 +1134,7 @@ impl ObjectExt for Object {
         access: SessionAccess<'_, '_>,
         location: [f64; 3],
         rotation: [f64; 3],
-    ) -> Result<Object> {
+    ) -> Result<Self> {
         lifecycle::new_armature(access, location, rotation)
     }
 

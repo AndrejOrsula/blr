@@ -40,8 +40,9 @@ FAKE_DENY
 chmod +x "${fake_deny}"
 printf '[package]\nname = "outside-fixture"\nversion = "0.0.0"\nedition = "2024"\n' >"${tmp}/Cargo.toml"
 
+mkdir -p "${tmp}/home/.cargo"
 run_checker() {
-  env -u CI -u CARGO_HOME \
+  env -u CI -u CARGO_HOME HOME="${tmp}/home" \
     BLR_CHECK_DENY_TEST_BIN="${fake_deny}" \
     BLR_CHECK_DENY_TEST_ONLY=1 \
     BLR_CHECK_DENY_TEST_LOG="${tmp}/deny-args.txt" \

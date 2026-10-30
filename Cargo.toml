@@ -58,6 +58,7 @@ pedantic = { level = "warn", priority = -1 }
 # Current library code is clean under these restrictions. Integration tests
 # and the generator build script retain their separate panic conventions.
 unwrap_used = "warn"
+use_self = "warn"
 todo = "warn"
 unimplemented = "warn"
 exit = "warn"

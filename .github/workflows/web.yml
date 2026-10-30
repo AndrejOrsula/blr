@@ -5,6 +5,7 @@ name: Private web source checks
 # 1.83.0-dev (wasm32-wasip1, edition 2021) and its consumer probe, then requires the committed
 # library and receipt to match the rebuild byte-for-byte. It downloads the size/SHA-256-pinned
 # compiler inputs and drives Google Chrome when present, otherwise Playwright's locked Chromium.
+# Trusted private main/dev pushes may use either Linux pool; PRs use hosted ubuntu-24.04.
 # Neither job builds or runs the Emscripten Blender runtime; that remains an explicit manual
 # acceptance gate.
 
@@ -31,7 +32,8 @@ env:
 
 jobs:
   source-checks:
-    runs-on: ${{ github.repository == 'AndrejOrsula/blr' && github.event.repository.private == true && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev') && fromJSON('["self-hosted","Linux","X64","ubuntu-latest"]') || fromJSON('["ubuntu-24.04"]') }}
+    runs-on: ${{ github.repository == 'AndrejOrsula/blr' && github.event.repository.private == true && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev') && fromJSON('["self-hosted","Linux"]') || fromJSON('["ubuntu-24.04"]') }}
+    timeout-minutes: 20
     permissions:
       contents: read
     steps:
@@ -65,7 +67,7 @@ jobs:
           echo "${CARGO_HOME:-$HOME/.cargo}/bin" >> "$GITHUB_PATH"
           printf 'PATH=%s\n' "${PATH}" >> "$GITHUB_ENV"
           echo "RUSTUP_TOOLCHAIN=$MSRV" >> "$GITHUB_ENV"
-      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master, pinned 2026-10-21
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
         with:
           toolchain: ${{ env.MSRV }}
           components: rustfmt, clippy
@@ -116,7 +118,7 @@ jobs:
         run: node web/check.mjs
 
   guest-compiler:
-    runs-on: ${{ github.repository == 'AndrejOrsula/blr' && github.event.repository.private == true && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev') && fromJSON('["self-hosted","Linux","X64","ubuntu-latest"]') || fromJSON('["ubuntu-24.04"]') }}
+    runs-on: ${{ github.repository == 'AndrejOrsula/blr' && github.event.repository.private == true && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev') && fromJSON('["self-hosted","Linux"]') || fromJSON('["ubuntu-24.04"]') }}
     timeout-minutes: 30
     permissions:
       contents: read

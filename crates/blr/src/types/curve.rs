@@ -563,7 +563,7 @@ pub trait CurveExt: Sized {
 }
 
 impl CurveExt for Curve {
-    fn new(access: SessionAccess<'_, '_>, name: &str) -> Result<Curve> {
+    fn new(access: SessionAccess<'_, '_>, name: &str) -> Result<Self> {
         let py = access.checked_python()?;
         let curves = py
             .import(intern!(py, "bpy"))?
@@ -668,7 +668,7 @@ pub trait TextCurveExt: Sized {
 }
 
 impl TextCurveExt for TextCurve {
-    fn new(access: SessionAccess<'_, '_>, name: &str) -> Result<TextCurve> {
+    fn new(access: SessionAccess<'_, '_>, name: &str) -> Result<Self> {
         let py = access.checked_python()?;
         let curves = py
             .import(intern!(py, "bpy"))?

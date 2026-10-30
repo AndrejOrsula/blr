@@ -92,6 +92,10 @@ fn out_of_order_drop_defers_scene_restoration_until_inner_close() -> BlResult<()
     clippy::too_many_lines,
     reason = "the live regression keeps proxy injection, failed exit, access rejection, and restoration in order"
 )]
+#[allow(
+    clippy::float_cmp,
+    reason = "the location is read back unmodified; Clippy 1.92 lints float arrays inside assert_eq! and 1.99+ does not"
+)]
 fn retained_access_rejects_calls_after_override_exit_failure() -> BlResult<()> {
     use blr::domain::{OperatorArguments, OperatorId, OperatorRequest};
     use blr::runtime::{BlenderOperatorExecutor, OperatorExecutionError, OperatorExecutor};

@@ -360,7 +360,7 @@ impl MeshExt for Mesh {
         Ok(object
             .bind(py)
             .getattr(intern!(py, "data"))?
-            .extract::<Mesh>()?)
+            .extract::<Self>()?)
     }
 
     fn from_data(

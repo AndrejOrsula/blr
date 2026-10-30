@@ -351,7 +351,7 @@ fn add_view_layer(access: SessionAccess<'_, '_>, kind: &str) -> Result<ViewLayer
 }
 
 impl ViewLayerExt for ViewLayer {
-    fn new(access: SessionAccess<'_, '_>) -> Result<ViewLayer> {
+    fn new(access: SessionAccess<'_, '_>) -> Result<Self> {
         add_view_layer(access, "NEW")
     }
 

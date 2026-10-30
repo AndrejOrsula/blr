@@ -256,7 +256,7 @@ pub trait MaterialExt: Sized {
 }
 
 impl MaterialExt for Material {
-    fn new(access: SessionAccess<'_, '_>, name: &str) -> Result<Material> {
+    fn new(access: SessionAccess<'_, '_>, name: &str) -> Result<Self> {
         let py = access.checked_python()?;
         let materials = py
             .import(intern!(py, "bpy"))?
@@ -273,11 +273,11 @@ impl MaterialExt for Material {
             move |created| created.clone_ref(py),
             move |created| remove_material(py, rollback_materials, created.bind(py)),
             move |created| Ok(created.bind(py).extract()?),
-            move |material: &Material| {
+            move |material: &Self| {
                 material.set_use_nodes(py, true)?;
                 Ok(())
             },
-            move |material: &Material| {
+            move |material: &Self| {
                 if material.use_nodes(py)? {
                     Ok(())
                 } else {
