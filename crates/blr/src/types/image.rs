@@ -209,7 +209,7 @@ pub mod perf_probe {
 }
 
 impl ImageExt for Image {
-    fn new(access: SessionAccess<'_, '_>, name: &str, width: u32, height: u32) -> Result<Image> {
+    fn new(access: SessionAccess<'_, '_>, name: &str, width: u32, height: u32) -> Result<Self> {
         use pyo3::types::PyDictMethods;
 
         let py = access.checked_python()?;
@@ -232,7 +232,7 @@ impl ImageExt for Image {
             .extract()?)
     }
 
-    fn load(access: SessionAccess<'_, '_>, filepath: impl AsRef<Path>) -> Result<Image> {
+    fn load(access: SessionAccess<'_, '_>, filepath: impl AsRef<Path>) -> Result<Self> {
         use pyo3::types::PyDictMethods;
 
         let py = access.checked_python()?;
@@ -251,7 +251,7 @@ impl ImageExt for Image {
             .extract()?)
     }
 
-    fn try_from_name(access: SessionAccess<'_, '_>, name: &str) -> Result<Option<Image>> {
+    fn try_from_name(access: SessionAccess<'_, '_>, name: &str) -> Result<Option<Self>> {
         let py = access.checked_python()?;
         let images = py
             .import(intern!(py, "bpy"))?

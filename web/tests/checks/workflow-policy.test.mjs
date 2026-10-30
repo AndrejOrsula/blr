@@ -6,8 +6,7 @@ import test from 'node:test';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
 const workflowPath = path.join(repoRoot, '.github/workflows/web.yml');
-// The supply-chain checker pins the same expression.
-const GUARDED_RUNS_ON = "    runs-on: ${{ github.repository == 'AndrejOrsula/blr' && github.event.repository.private == true && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev') && fromJSON('[\"self-hosted\",\"Linux\",\"X64\",\"ubuntu-latest\"]') || fromJSON('[\"ubuntu-24.04\"]') }}";
+const GUARDED_RUNS_ON = "    runs-on: ${{ github.repository == 'AndrejOrsula/blr' && github.event.repository.private == true && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev') && fromJSON('[\"self-hosted\",\"Linux\"]') || fromJSON('[\"ubuntu-24.04\"]') }}";
 
 test('web CI stays secretless, guarded, read-only, and non-publishing', async () => {
   const workflow = await readFile(workflowPath, 'utf8');

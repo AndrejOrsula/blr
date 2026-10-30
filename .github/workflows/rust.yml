@@ -13,7 +13,8 @@ concurrency:
   cancel-in-progress: true
 
 # This workflow is intentionally secretless. It is allowed to build and execute pull-request source,
-# so credential-bearing drift and release jobs live in the trusted workflows below.
+# so credential-bearing drift and release jobs live in the trusted workflows below. Shared Linux
+# labels let GitHub choose the X64 host or an ARM64 job container.
 permissions:
   contents: read
 
@@ -35,7 +36,8 @@ env:
 
 jobs:
   rustfmt:
-    runs-on: ${{ github.repository == 'AndrejOrsula/blr' && github.event.repository.private == true && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev') && fromJSON('["self-hosted","Linux","X64","ubuntu-latest"]') || fromJSON('["ubuntu-24.04"]') }}
+    runs-on: ${{ github.repository == 'AndrejOrsula/blr' && github.event.repository.private == true && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev') && fromJSON('["self-hosted","Linux"]') || fromJSON('["ubuntu-24.04"]') }}
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -83,7 +85,7 @@ jobs:
           echo "${CARGO_HOME:-$HOME/.cargo}/bin" >> "$GITHUB_PATH"
           printf 'PATH=%s\n' "${PATH}" >> "$GITHUB_ENV"
           echo "RUSTUP_TOOLCHAIN=$STABLE_TOOLCHAIN" >> "$GITHUB_ENV"
-      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master, pinned 2026-10-21
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
         with:
           toolchain: ${{ env.STABLE_TOOLCHAIN }}
           components: rustfmt
@@ -114,6 +116,7 @@ jobs:
   cargo:
     needs: rustfmt
     runs-on: ${{ github.repository == 'AndrejOrsula/blr' && github.event.repository.private == true && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev') && fromJSON('["self-hosted","Linux","X64","ubuntu-latest"]') || fromJSON('["ubuntu-24.04"]') }}
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
@@ -146,7 +149,7 @@ jobs:
           echo "${CARGO_HOME:-$HOME/.cargo}/bin" >> "$GITHUB_PATH"
           printf 'PATH=%s\n' "${PATH}" >> "$GITHUB_ENV"
           echo "RUSTUP_TOOLCHAIN=$RUSTUP_TOOLCHAIN" >> "$GITHUB_ENV"
-      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master, pinned 2026-10-21
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
         with:
           toolchain: ${{ matrix.toolchain }}
           components: clippy
@@ -187,7 +190,7 @@ jobs:
         # Hosted validation is intentionally uncached.
         if: ${{ github.repository == 'AndrejOrsula/blr' && github.event.repository.private == true && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev') }}
         with:
-          prefix-key: self-hosted-v1-${{ runner.name }}
+          prefix-key: self-hosted-v2
           env-vars: PYO3_PYTHON LIBRARY_PATH
           save-if: ${{ github.event_name == 'push' }}
       # The live bpy tests are ignored here and run in the Docker workflow.
@@ -230,7 +233,8 @@ jobs:
   # `--cfg docsrs`; run both configurations on the pinned nightly so a docs.rs-only break fails.
   docsrs:
     needs: rustfmt
-    runs-on: ${{ github.repository == 'AndrejOrsula/blr' && github.event.repository.private == true && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev') && fromJSON('["self-hosted","Linux","X64","ubuntu-latest"]') || fromJSON('["ubuntu-24.04"]') }}
+    runs-on: ${{ github.repository == 'AndrejOrsula/blr' && github.event.repository.private == true && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev') && fromJSON('["self-hosted","Linux"]') || fromJSON('["ubuntu-24.04"]') }}
+    timeout-minutes: 30
     env:
       RUSTUP_TOOLCHAIN: nightly-2026-10-21
     steps:
@@ -256,7 +260,7 @@ jobs:
           echo "${CARGO_HOME:-$HOME/.cargo}/bin" >> "$GITHUB_PATH"
           printf 'PATH=%s\n' "${PATH}" >> "$GITHUB_ENV"
           echo "RUSTUP_TOOLCHAIN=$RUSTUP_TOOLCHAIN" >> "$GITHUB_ENV"
-      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master, pinned 2026-10-21
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
         with:
           toolchain: nightly-2026-10-21
       - name: Verify Rustup proxies
@@ -307,6 +311,7 @@ jobs:
   coverage-line:
     needs: rustfmt
     runs-on: ${{ github.repository == 'AndrejOrsula/blr' && github.event.repository.private == true && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev') && fromJSON('["self-hosted","Linux","X64","ubuntu-latest"]') || fromJSON('["ubuntu-24.04"]') }}
+    timeout-minutes: 45
     env:
       CARGO_LLVM_COV_SETUP: "no"
       # Host linker flags can suppress LLVM profile output (observed with mold).
@@ -346,7 +351,7 @@ jobs:
           echo "${CARGO_HOME:-$HOME/.cargo}/bin" >> "$GITHUB_PATH"
           printf 'PATH=%s\n' "${PATH}" >> "$GITHUB_ENV"
           echo "RUSTUP_TOOLCHAIN=$STABLE_TOOLCHAIN" >> "$GITHUB_ENV"
-      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master, pinned 2026-10-21
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
         with:
           toolchain: ${{ env.STABLE_TOOLCHAIN }}
           components: llvm-tools
@@ -438,6 +443,7 @@ jobs:
   coverage-branch:
     needs: rustfmt
     runs-on: ${{ github.repository == 'AndrejOrsula/blr' && github.event.repository.private == true && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev') && fromJSON('["self-hosted","Linux","X64","ubuntu-latest"]') || fromJSON('["ubuntu-24.04"]') }}
+    timeout-minutes: 45
     env:
       CARGO_LLVM_COV_SETUP: "no"
       # Host linker flags can suppress LLVM profile output (observed with mold).
@@ -479,7 +485,7 @@ jobs:
           echo "${CARGO_HOME:-$HOME/.cargo}/bin" >> "$GITHUB_PATH"
           printf 'PATH=%s\n' "${PATH}" >> "$GITHUB_ENV"
           echo "RUSTUP_TOOLCHAIN=$SELECTED_TOOLCHAIN" >> "$GITHUB_ENV"
-      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master, pinned 2026-10-21
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
         with:
           toolchain: nightly-2026-10-21
           components: llvm-tools
@@ -569,7 +575,8 @@ jobs:
   # old evidence shape explicit: this is a visible skip, never a green drift pass.
   drift-skip:
     if: ${{ github.event_name == 'pull_request' }}
-    runs-on: ${{ github.repository == 'AndrejOrsula/blr' && github.event.repository.private == true && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev') && fromJSON('["self-hosted","Linux","X64","ubuntu-latest"]') || fromJSON('["ubuntu-24.04"]') }}
+    runs-on: ${{ github.repository == 'AndrejOrsula/blr' && github.event.repository.private == true && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev') && fromJSON('["self-hosted","Linux"]') || fromJSON('["ubuntu-24.04"]') }}
+    timeout-minutes: 10
     permissions:
       contents: read
     steps:
@@ -581,7 +588,8 @@ jobs:
   # Advisory gate: scripts/check_deny.sh requires exit 0, all four
   # per-check verdicts, and no parser/database failure text.
   deny:
-    runs-on: ${{ github.repository == 'AndrejOrsula/blr' && github.event.repository.private == true && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev') && fromJSON('["self-hosted","Linux","X64","ubuntu-latest"]') || fromJSON('["ubuntu-24.04"]') }}
+    runs-on: ${{ github.repository == 'AndrejOrsula/blr' && github.event.repository.private == true && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev') && fromJSON('["self-hosted","Linux"]') || fromJSON('["ubuntu-24.04"]') }}
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -609,7 +617,7 @@ jobs:
           echo "${CARGO_HOME:-$HOME/.cargo}/bin" >> "$GITHUB_PATH"
           printf 'PATH=%s\n' "${PATH}" >> "$GITHUB_ENV"
           echo "RUSTUP_TOOLCHAIN=$STABLE_TOOLCHAIN" >> "$GITHUB_ENV"
-      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master, pinned 2026-10-21
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
         with:
           toolchain: ${{ env.STABLE_TOOLCHAIN }}
       - name: Verify Rustup proxies

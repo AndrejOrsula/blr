@@ -412,7 +412,7 @@ impl NodeGroupInstance for GeometryNodeGroup {
             || access.ensure_live(),
             self.__pyo3_obj().bind(py),
             tree.__pyo3_obj().bind(py),
-            crate::types::nodes::bl_idname::<GeometryNodeGroup>(),
+            crate::types::nodes::bl_idname::<Self>(),
             crate::types::nodes::bl_idname::<Self::Tree>(),
             || {
                 self.set_node_tree(py, Some(tree.clone_ref(py)))?;
@@ -431,7 +431,7 @@ impl NodeGroupInstance for ShaderNodeGroup {
             || access.ensure_live(),
             self.__pyo3_obj().bind(py),
             tree.__pyo3_obj().bind(py),
-            crate::types::nodes::bl_idname::<ShaderNodeGroup>(),
+            crate::types::nodes::bl_idname::<Self>(),
             crate::types::nodes::bl_idname::<Self::Tree>(),
             || {
                 self.set_node_tree(py, Some(tree.clone_ref(py)))?;
@@ -450,7 +450,7 @@ impl NodeGroupInstance for CompositorNodeGroup {
             || access.ensure_live(),
             self.__pyo3_obj().bind(py),
             tree.__pyo3_obj().bind(py),
-            crate::types::nodes::bl_idname::<CompositorNodeGroup>(),
+            crate::types::nodes::bl_idname::<Self>(),
             crate::types::nodes::bl_idname::<Self::Tree>(),
             || {
                 self.set_node_tree(py, Some(tree.clone_ref(py)))?;

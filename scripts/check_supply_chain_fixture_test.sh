@@ -142,21 +142,25 @@ def workflow_runner_policy_errors(text: str, workflow_name: str) -> list[str]:
         return policy.errors
 
 
-def runner_policy_errors(runs_on: str, workflow_name: str = "rust.yml") -> list[str]:
+def runner_policy_errors(
+    runs_on: str, workflow_name: str = "rust.yml", job_name: str = "cargo"
+) -> list[str]:
     return workflow_runner_policy_errors(
-        f"name: fixture\njobs:\n  cargo:\n    runs-on: {runs_on}\n", workflow_name
+        f"name: fixture\njobs:\n  {job_name}:\n    runs-on: {runs_on}\n", workflow_name
     )
 
 
 def release_runner_policy_errors(
-    candidate_runner: str, workflow_name: str = "release.yml"
+    candidate_runner: str,
+    workflow_name: str = "release.yml",
+    guard_runner: str = parser.HOSTED_FALLBACK_RUNNER,
 ) -> list[str]:
     with tempfile.TemporaryDirectory(prefix="blr-release-runner-policy-") as temporary:
         root = Path(temporary)
         path = root / ".github" / "workflows" / workflow_name
         path.parent.mkdir(parents=True)
         jobs = [
-            f"  {name}:\n    runs-on: {parser.HOSTED_FALLBACK_RUNNER}\n    steps: []"
+            f"  {name}:\n    runs-on: {guard_runner}\n    steps: []"
             for name in sorted(parser.RELEASE_GUARD_JOBS)
         ]
         jobs.extend(
@@ -176,6 +180,92 @@ def release_runner_policy_errors(
         policy.workflow_runner_policy(path, workflow)
         return policy.errors
 
+
+# Both exact forms keep the same guards and hosted fallback. Only jobs with
+# architecture or daemon requirements must retain the X64 selector.
+portable_runner = parser.HOSTED_FALLBACK_RUNNER.replace(
+    '["self-hosted","Linux","X64","ubuntu-latest"]', '["self-hosted","Linux"]'
+)
+portable_advisory_runner = parser.ADVISORY_RUNNER.replace(
+    '["self-hosted","Linux","X64","ubuntu-latest"]', '["self-hosted","Linux"]'
+)
+runner_error = "must use the exact trusted-hosted runner expression"
+for workflow_name in sorted(parser.RUNNER_POLICY_WORKFLOWS):
+    approved = (
+        (parser.ADVISORY_RUNNER, portable_advisory_runner)
+        if workflow_name == "advisory.yml"
+        else (parser.HOSTED_FALLBACK_RUNNER, portable_runner)
+    )
+    for selector in approved:
+        assert not any(
+            runner_error in error
+            for error in runner_policy_errors(selector, workflow_name)
+        ), f"{workflow_name}: rejected an approved selector for a non-pinned job"
+for workflow_name, job_name in (
+    ("docker.yml", "docker"),
+    ("pre-commit.yml", "pre-commit"),
+    ("advisory.yml", "pip-audit"),
+    ("rust.yml", "cargo"),
+    ("rust.yml", "coverage-line"),
+    ("rust.yml", "coverage-branch"),
+):
+    x64, portable = (
+        (parser.ADVISORY_RUNNER, portable_advisory_runner)
+        if workflow_name == "advisory.yml"
+        else (parser.HOSTED_FALLBACK_RUNNER, portable_runner)
+    )
+    # Only runner errors count: a one-job rust.yml fixture also lacks the
+    # workflow's cache step, which a separate rule reports.
+    assert not [
+        error
+        for error in runner_policy_errors(x64, workflow_name, job_name)
+        if "runner expression" in error
+    ], f"{workflow_name}/{job_name}: rejected its X64 selector"
+    assert any(
+        "must use the X64 trusted-hosted runner expression" in error
+        for error in runner_policy_errors(portable, workflow_name, job_name)
+    ), f"{workflow_name}/{job_name}: accepted the portable selector"
+for workflow_name in sorted(parser.RUNNER_POLICY_WORKFLOWS - {"advisory.yml"}):
+    assert any(
+        runner_error in error
+        for error in runner_policy_errors(portable_advisory_runner, workflow_name)
+    ), f"{workflow_name}: accepted the portable advisory exception"
+for selector in (portable_runner, portable_advisory_runner):
+    assert runner_policy_errors(selector, "new-bypass.yaml"), (
+        "portable selector escaped its named workflow policy"
+    )
+assert any(
+    runner_error in error
+    for error in runner_policy_errors(
+        portable_advisory_runner.replace(" || github.event_name == 'schedule'", ""),
+        "advisory.yml",
+    )
+), "portable advisory runner without schedule admission unexpectedly passed"
+for selector in (parser.HOSTED_FALLBACK_RUNNER, portable_runner):
+    assert not release_runner_policy_errors("ubuntu-24.04", guard_runner=selector)
+    assert any(
+        "release candidate job 'cargo' must use hosted ubuntu-24.04" in error
+        for error in release_runner_policy_errors(selector)
+    ), "release candidate accepted an approved trusted selector"
+assert any(
+    runner_error in error
+    for error in release_runner_policy_errors(
+        "ubuntu-24.04", guard_runner=portable_advisory_runner
+    )
+), "release guards accepted the portable advisory selector"
+for workflow_name, portable in (
+    ("web.yml", portable_runner), ("advisory.yml", portable_advisory_runner)
+):
+    for malformed in (
+        portable.replace("ubuntu-24.04", "ubuntu-latest"),
+        portable.replace(" && fromJSON", "  && fromJSON"),
+        "[self-hosted, Linux]",
+    ):
+        assert any(
+            runner_error in error
+            for error in runner_policy_errors(malformed, workflow_name)
+        ), f"{workflow_name}: accepted a non-exact portable selector"
+print(f"runner selector cases: PASS (both forms, {len(parser.X64_PINNED_JOBS)} X64 pins, advisory confinement)")
 
 current_runner_selector = parser.HOSTED_FALLBACK_RUNNER
 assert not any(
@@ -1242,7 +1332,7 @@ rejected(
 )
 rejected(
     "reviewed Rust toolchain action identity",
-    "jobs:\n  check:\n    runs-on: ubuntu-24.04\n    steps:\n      - uses: dtolnay/rust-toolchain@0123456789abcdef0123456789abcdef01234567 # master, pinned 2026-10-21\n",
+    "jobs:\n  check:\n    runs-on: ubuntu-24.04\n    steps:\n      - uses: dtolnay/rust-toolchain@0123456789abcdef0123456789abcdef01234567 # stable\n",
 )
 rejected(
     "forbidden pre-commit action",

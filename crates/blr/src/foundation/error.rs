@@ -191,7 +191,7 @@ impl BlError {
     /// cleanup or validation branch; for [`Self::PartialMutation`], it visits the nested source.
     /// Errors stored as non-`BlError` sources, such as the typed operator outcome, remain
     /// available through [`std::error::Error::source`].
-    pub fn causes(&self) -> impl Iterator<Item = &BlError> {
+    pub fn causes(&self) -> impl Iterator<Item = &Self> {
         let mut pending = Vec::new();
         push_bl_error_children(self, &mut pending);
 

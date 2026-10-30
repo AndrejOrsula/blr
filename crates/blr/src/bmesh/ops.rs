@@ -46,8 +46,8 @@ pub enum Affect {
 impl Affect {
     fn as_str(self) -> &'static str {
         match self {
-            Affect::Edges => "EDGES",
-            Affect::Vertices => "VERTICES",
+            Self::Edges => "EDGES",
+            Self::Vertices => "VERTICES",
         }
     }
 }
@@ -75,13 +75,13 @@ pub enum DeleteContext {
 impl DeleteContext {
     fn as_str(self) -> &'static str {
         match self {
-            DeleteContext::Verts => "VERTS",
-            DeleteContext::Edges => "EDGES",
-            DeleteContext::Faces => "FACES",
-            DeleteContext::EdgesFaces => "EDGES_FACES",
-            DeleteContext::FacesOnly => "FACES_ONLY",
-            DeleteContext::FacesKeepBoundary => "FACES_KEEP_BOUNDARY",
-            DeleteContext::TaggedOnly => "TAGGED_ONLY",
+            Self::Verts => "VERTS",
+            Self::Edges => "EDGES",
+            Self::Faces => "FACES",
+            Self::EdgesFaces => "EDGES_FACES",
+            Self::FacesOnly => "FACES_ONLY",
+            Self::FacesKeepBoundary => "FACES_KEEP_BOUNDARY",
+            Self::TaggedOnly => "TAGGED_ONLY",
         }
     }
 }
@@ -104,11 +104,11 @@ pub enum QuadMethod {
 impl QuadMethod {
     fn as_str(self) -> &'static str {
         match self {
-            QuadMethod::Beauty => "BEAUTY",
-            QuadMethod::Fixed => "FIXED",
-            QuadMethod::Alternate => "ALTERNATE",
-            QuadMethod::ShortEdge => "SHORT_EDGE",
-            QuadMethod::LongEdge => "LONG_EDGE",
+            Self::Beauty => "BEAUTY",
+            Self::Fixed => "FIXED",
+            Self::Alternate => "ALTERNATE",
+            Self::ShortEdge => "SHORT_EDGE",
+            Self::LongEdge => "LONG_EDGE",
         }
     }
 }
@@ -125,8 +125,8 @@ pub enum NgonMethod {
 impl NgonMethod {
     fn as_str(self) -> &'static str {
         match self {
-            NgonMethod::Beauty => "BEAUTY",
-            NgonMethod::EarClip => "EAR_CLIP",
+            Self::Beauty => "BEAUTY",
+            Self::EarClip => "EAR_CLIP",
         }
     }
 }

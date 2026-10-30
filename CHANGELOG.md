@@ -33,6 +33,14 @@ change increments the minor version.
 
 ### Changed
 
+- Guarded CI jobs may use either Linux runner pool; Docker, pre-commit, pip-audit, the
+  credentialed drift job and the Docker-probing cargo and coverage jobs retain X64 pins.
+- `clippy::use_self` warns (its findings in `blr` are fixed), `deny.toml` sets
+  `unmaintained` and `unsound` to `all`, `wildcards` to `deny` (private path dependencies stay
+  allowed) and the crates.io `allow-registry`, and ignores RUSTSEC-2024-0436 (`paste`, a proc-macro
+  reached through `exr` and `pulp`, has no maintained release). Every `dtolnay/rust-toolchain` step
+  moves to the canonical `stable` branch head `b725eda`, which differs from the former `master` pin
+  only in defaulting `toolchain`, an input every step sets. `docker/metadata-action` names `v6.2.0`.
 - **Security:** `BlendProject::open` opens files with `use_scripts=False`, so a `.blend` file's
   registered text blocks and Python drivers never auto-run, even when Blender's auto-execute
   preference is enabled; auto-execution stays off for the opened document.

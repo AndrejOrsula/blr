@@ -262,7 +262,7 @@ pub trait CollectionExt: Sized {
 }
 
 impl CollectionExt for Collection {
-    fn new(access: SessionAccess<'_, '_>, name: &str) -> Result<Collection> {
+    fn new(access: SessionAccess<'_, '_>, name: &str) -> Result<Self> {
         let py = access.checked_python()?;
         Ok(py
             .import(intern!(py, "bpy"))?
@@ -272,7 +272,7 @@ impl CollectionExt for Collection {
             .extract()?)
     }
 
-    fn try_from_name(access: SessionAccess<'_, '_>, name: &str) -> Result<Option<Collection>> {
+    fn try_from_name(access: SessionAccess<'_, '_>, name: &str) -> Result<Option<Self>> {
         let py = access.checked_python()?;
         let collections = py
             .import(intern!(py, "bpy"))?

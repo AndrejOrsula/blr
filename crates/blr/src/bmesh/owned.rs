@@ -205,7 +205,7 @@ impl BMesh {
     /// Returns [`BlError::ValueError`] when called off the session's owner thread or when the
     /// process-wide bmesh identity space is exhausted. Python exceptions from importing `bmesh` or
     /// calling `bmesh.new()` are propagated.
-    pub fn new(access: SessionAccess<'_, '_>) -> Result<BMesh> {
+    pub fn new(access: SessionAccess<'_, '_>) -> Result<Self> {
         ensure_access_thread(access)?;
         let id = reserve_bmesh_id(&NEXT_BMESH_ID)?;
         let py = access.checked_python()?;
@@ -214,7 +214,7 @@ impl BMesh {
     }
 
     fn from_owned(access: SessionAccess<'_, '_>, obj: Py<PyAny>, id: u64) -> Self {
-        BMesh {
+        Self {
             owner_thread: access.owner_thread(),
             obj: Some(obj),
             verts: Vec::new(),
@@ -367,7 +367,7 @@ impl BMesh {
     /// process-wide bmesh identity space is exhausted. Python exceptions from `bmesh.new()` or
     /// `bm.from_mesh(mesh)` are propagated; if population fails and freeing the new bmesh also
     /// fails, both are returned as [`BlError::PrimaryAndCleanup`].
-    pub fn from_mesh(access: SessionAccess<'_, '_>, mesh: &Mesh) -> Result<BMesh> {
+    pub fn from_mesh(access: SessionAccess<'_, '_>, mesh: &Mesh) -> Result<Self> {
         ensure_access_thread(access)?;
         let id = reserve_bmesh_id(&NEXT_BMESH_ID)?;
         let py = access.checked_python()?;
@@ -385,7 +385,7 @@ impl BMesh {
 
         match primary {
             Ok(()) => Ok(bmesh),
-            Err(primary) => crate::utils::python_helpers::finish_with_cleanup::<BMesh>(
+            Err(primary) => crate::utils::python_helpers::finish_with_cleanup::<Self>(
                 Err(primary),
                 bmesh.close(access),
             ),
@@ -582,10 +582,10 @@ impl Debug for BmGeom {
 impl BmGeom {
     /// A subset containing only this set's vertices (chainable into an operator).
     #[must_use]
-    pub fn verts(&self, access: SessionAccess<'_, '_>) -> BmGeom {
+    pub fn verts(&self, access: SessionAccess<'_, '_>) -> Self {
         // Refcount-only clone; this does not inspect Blender state.
         let py = access.raw_python();
-        BmGeom {
+        Self {
             verts: self.verts.iter().map(|h| h.clone_ref(py)).collect(),
             edges: Vec::new(),
             faces: Vec::new(),
@@ -597,10 +597,10 @@ impl BmGeom {
 
     /// A subset containing only this set's edges.
     #[must_use]
-    pub fn edges(&self, access: SessionAccess<'_, '_>) -> BmGeom {
+    pub fn edges(&self, access: SessionAccess<'_, '_>) -> Self {
         // Refcount-only clone; this does not inspect Blender state.
         let py = access.raw_python();
-        BmGeom {
+        Self {
             verts: Vec::new(),
             edges: self.edges.iter().map(|h| h.clone_ref(py)).collect(),
             faces: Vec::new(),
@@ -612,10 +612,10 @@ impl BmGeom {
 
     /// A subset containing only this set's faces.
     #[must_use]
-    pub fn faces(&self, access: SessionAccess<'_, '_>) -> BmGeom {
+    pub fn faces(&self, access: SessionAccess<'_, '_>) -> Self {
         // Refcount-only clone; this does not inspect Blender state.
         let py = access.raw_python();
-        BmGeom {
+        Self {
             verts: Vec::new(),
             edges: Vec::new(),
             faces: self.faces.iter().map(|h| h.clone_ref(py)).collect(),
