@@ -20,6 +20,12 @@ printf '%s\n' "$@" >"${BLR_CHECK_DENY_TEST_LOG:?}"
 if [[ -n ${BLR_CHECK_DENY_TEST_ENV_LOG:-} ]]; then
   printf '%s\n' "${CARGO_HOME:-}" >"${BLR_CHECK_DENY_TEST_ENV_LOG}"
 fi
+# cargo-deny runs `cargo metadata` in the gate's environment; replay that call so an
+# ancestor `.cargo/config.toml` the gate cannot see is exercised for real.
+if [[ -n ${BLR_CHECK_DENY_TEST_METADATA:-} ]]; then
+  cargo metadata --format-version 1 --offline \
+    --manifest-path "${BLR_CHECK_DENY_TEST_METADATA}" >/dev/null
+fi
 case "${BLR_CHECK_DENY_TEST_OUTPUT:-pass}" in
   pass)
     echo 'advisories ok, bans ok, licenses ok, sources ok'
@@ -160,6 +166,39 @@ expect_selected() {
 
 expect_selected "selected cargo home" run_selected "" --cargo-home "${home_a}"
 expect_selected "agreeing ambient CARGO_HOME" run_selected "${tmp}/cargo-home-link" --cargo-home "${home_a}"
+
+# A runner work tree below the operator's home inherits that home's Cargo config,
+# including a `rustc-wrapper` that is absent from the gate's narrowed PATH. The gate runs
+# Cargo from the checkout, so model the inherited layer with the selected home's own
+# config, which Cargo always loads, naming a wrapper that exists nowhere. The gate must
+# still pass, and so must a wrapper exported by the caller.
+# A real Cargo home carries the toolchain proxies the gate's PATH resolves.
+for tool in cargo rustc; do
+  tool_bin="$(command -v "${tool}")" || {
+    echo "FAIL: the rustc-wrapper fixture needs ${tool} on PATH" >&2
+    exit 1
+  }
+  ln -s "${tool_bin}" "${home_a}/bin/${tool}"
+done
+printf '[build]\nrustc-wrapper = "blr-absent-rustc-wrapper"\n' >"${home_a}/config.toml"
+mkdir -p "${tmp}/metadata-project/src"
+printf '[package]\nname = "metadata-fixture"\nversion = "0.0.0"\nedition = "2024"\n\n[workspace]\n' \
+  >"${tmp}/metadata-project/Cargo.toml"
+: >"${tmp}/metadata-project/src/lib.rs"
+# $1 is the rustc wrapper the caller exports (empty: none), so each case is isolated
+# from the wrapper of whoever runs this fixture.
+run_metadata() {
+  local wrapper="$1"
+  shift
+  (
+    unset RUSTC_WRAPPER RUSTC_WORKSPACE_WRAPPER
+    [[ -z "${wrapper}" ]] || export RUSTC_WRAPPER="${wrapper}" RUSTC_WORKSPACE_WRAPPER="${wrapper}"
+    BLR_CHECK_DENY_TEST_METADATA="${tmp}/metadata-project/Cargo.toml" run_selected "" "$@"
+  )
+}
+expect_selected "Cargo config rustc-wrapper" run_metadata "" --cargo-home "${home_a}"
+expect_selected "ambient rustc wrappers" run_metadata blr-absent-rustc-wrapper --cargo-home "${home_a}"
+rm "${home_a}/config.toml" "${home_a}/bin/cargo" "${home_a}/bin/rustc"
 
 expect_rejected() {
   local label="$1" expected="$2"
