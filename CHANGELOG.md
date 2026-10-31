@@ -686,6 +686,10 @@ worktree, not release benchmarks.
 
 ### Added
 
+- README's **Path boundary** note: blr checks the shape of import and export paths but does not
+  confine them, so applications must confine untrusted paths themselves; host tests in
+  `crates/blr/tests/export_path_boundary.rs` pin the export side.
+
 - `BlError::OperatorAdapter` and `BlErrorKind::OperatorAdapter` (`blr::error::OperatorAdapterError`):
   an unrecognised operator-adapter error keeps a text snapshot of its diagnostic source chain through
   `Error::source()` instead of collapsing into `DependencyError` text. Display text, the Python
