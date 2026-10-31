@@ -281,6 +281,8 @@ if [[ -z ${BLR_CHECK_DENY_TEST_BIN+x} ]]; then
 fi
 # Keep helper resolution deterministic for cargo-deny's child processes too.
 export PATH="${CARGO_HOME_DIR}/bin:/usr/local/bin:/usr/bin:/bin"
+# cargo-deny runs `cargo metadata`, which spawns rustc through any configured wrapper.
+export RUSTC_WRAPPER="" RUSTC_WORKSPACE_WRAPPER=""
 ACTUAL="$("${DENY_BIN}" --version)"
 if [[ "${ACTUAL}" != "cargo-deny ${PIN}" ]]; then
   echo "ERROR: cargo-deny version mismatch: installed '${ACTUAL}', repository pin '${PIN}'." >&2
