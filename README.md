@@ -320,6 +320,14 @@ glTF, while `FbxExporter::default().object_types` can be composed as a normal se
 `FbxObjectType` values. Rust defaults remain as before, including glTF bone heuristics and STL
 evaluation choices where they differ from Blender's RNA defaults.
 
+**Path boundary.** blr checks the shape of import and export paths but does not confine them.
+Importers require an existing regular file whose extension, if any, belongs to the format.
+Exporters reject an empty path, an existing directory or a foreign extension, and append the
+canonical extension when there is none. Relative components such as `..`, absolute paths and
+symlinks reach Blender unchanged; observed GLB import resolves its path with `fs::canonicalize`,
+and observed GLB export refuses an existing destination. Applications that take paths from
+untrusted input must confine them before calling blr.
+
 ## Idiomatic API migration
 
 Project import/export and observed GLB calls borrow reusable configurations:
