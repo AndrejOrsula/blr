@@ -10,6 +10,7 @@ meaning for duplicate-key detection.
 
 from __future__ import annotations
 
+import importlib.util
 import re
 import shlex
 import sys
@@ -28,6 +29,18 @@ except Exception as error:  # pragma: no cover - exercised by the shell gate
         file=sys.stderr,
     )
     raise SystemExit(2)
+
+
+def load_runner_policy():
+    """Load the sibling ``runner_policy.py`` by path; callers may import this file by path."""
+    path = Path(__file__).resolve().with_name("runner_policy.py")
+    spec = importlib.util.spec_from_file_location("blr_runner_policy", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+RUNNER_POLICY = load_runner_policy()
 
 
 def version_tuple(value: str) -> tuple[int, ...]:
@@ -191,51 +204,17 @@ RELEASE_CANDIDATE_JOBS = {
     "artifact",
     "publish",
 }
-TRUSTED_RUNNER_CONDITION = (
-    "${{ github.repository == 'AndrejOrsula/blr' && "
-    "github.event.repository.private == true && "
-    "(github.event_name == 'push' || github.event_name == 'workflow_dispatch') && "
-    "(github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev') }}"
-)
-HOSTED_FALLBACK_RUNNER = (
-    "${{ github.repository == 'AndrejOrsula/blr' && "
-    "github.event.repository.private == true && "
-    "(github.event_name == 'push' || github.event_name == 'workflow_dispatch') && "
-    "(github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev') && "
-    'fromJSON(\'["self-hosted","Linux","X64","ubuntu-latest"]\') '
-    "|| fromJSON('[\"ubuntu-24.04\"]') }}"
-)
-# Portable jobs share both Linux pools; daemon and wheel constraints retain X64.
-PORTABLE_HOSTED_FALLBACK_RUNNER = HOSTED_FALLBACK_RUNNER.replace(
-    '["self-hosted","Linux","X64","ubuntu-latest"]', '["self-hosted","Linux"]'
-)
+TRUSTED_RUNNER_CONDITION = RUNNER_POLICY.TRUSTED_RUNNER_CONDITION
+HOSTED_FALLBACK_RUNNER = RUNNER_POLICY.X64_RUNNER
+PORTABLE_HOSTED_FALLBACK_RUNNER = RUNNER_POLICY.PORTABLE_RUNNER
 TRUSTED_RUNNER_EXPRESSIONS = frozenset(
     {HOSTED_FALLBACK_RUNNER, PORTABLE_HOSTED_FALLBACK_RUNNER}
 )
-X64_PINNED_JOBS = {
-    ("docker.yml", "docker"),  # Docker daemon and Buildx; Dockerfile targets amd64.
-    ("pre-commit.yml", "pre-commit"),  # The hadolint hook runs Docker.
-    ("advisory.yml", "pip-audit"),  # Hashed requirements lack aarch64 wheels.
-    ("rust.yml", "cargo"),  # tooling_contract tests need Docker and X11.
-    ("rust.yml", "coverage-line"),  # Runs the same tests.
-    ("rust.yml", "coverage-branch"),  # Runs the same tests.
-}
-# The secretless advisory lane may run on the persistent pool for scheduled
-# default-branch audits as well as trusted manual dispatches; it has no push
-# trigger.
-# This exception is confined to advisory.yml; all other workflows keep the
-# shared event/ref policy above.
-ADVISORY_RUNNER = (
-    "${{ github.repository == 'AndrejOrsula/blr' && "
-    "github.event.repository.private == true && "
-    "(github.event_name == 'workflow_dispatch' || github.event_name == 'schedule') && "
-    "(github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev') && "
-    'fromJSON(\'["self-hosted","Linux","X64","ubuntu-latest"]\') '
-    "|| fromJSON('[\"ubuntu-24.04\"]') }}"
-)
-PORTABLE_ADVISORY_RUNNER = ADVISORY_RUNNER.replace(
-    '["self-hosted","Linux","X64","ubuntu-latest"]', '["self-hosted","Linux"]'
-)
+X64_PINNED_JOBS = RUNNER_POLICY.X64_PINNED_JOBS
+# The advisory exception is confined to advisory.yml; all other workflows keep
+# the shared event/ref policy above.
+ADVISORY_RUNNER = RUNNER_POLICY.X64_ADVISORY_RUNNER
+PORTABLE_ADVISORY_RUNNER = RUNNER_POLICY.PORTABLE_ADVISORY_RUNNER
 ADVISORY_RUNNER_EXPRESSIONS = frozenset({ADVISORY_RUNNER, PORTABLE_ADVISORY_RUNNER})
 # A workflow outside the named runner policies may select only one of these GitHub-hosted labels,
 # written as a single literal.
