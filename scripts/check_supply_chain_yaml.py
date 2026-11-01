@@ -211,6 +211,7 @@ TRUSTED_RUNNER_EXPRESSIONS = frozenset(
     {HOSTED_FALLBACK_RUNNER, PORTABLE_HOSTED_FALLBACK_RUNNER}
 )
 X64_PINNED_JOBS = RUNNER_POLICY.X64_PINNED_JOBS
+CARGO_ISOLATION_ENV = RUNNER_POLICY.CARGO_ISOLATION_ENV
 # The advisory exception is confined to advisory.yml; all other workflows keep
 # the shared event/ref policy above.
 ADVISORY_RUNNER = RUNNER_POLICY.X64_ADVISORY_RUNNER
@@ -2473,6 +2474,48 @@ class Policy:
         guard_step(build, "build", manual_only=True)
         guard_step(deploy, "deploy", manual_only=False)
 
+    def workflow_cargo_isolation_policy(self, path: Path, workflow: Node) -> None:
+        """Make every trusted-runner workflow reset ambient Cargo configuration.
+
+        Only the workflow's own ``env`` covers every job, so it must set each one
+        exactly (an empty value quoted, since a bare one is YAML null), and no job or
+        step ``env`` may change one.
+        """
+
+        def isolated(value: Node | None, expected: str) -> bool:
+            return (
+                isinstance(value, ScalarNode)
+                and value.value == expected
+                and (bool(expected) or value.style in {'"', "'"})
+            )
+
+        if path.name not in RUNNER_POLICY_WORKFLOWS:
+            return
+        env = self.mapping_value(workflow, "env")
+        line = env.start_mark.line + 1 if env is not None else None
+        for name, expected in CARGO_ISOLATION_ENV.items():
+            if not isolated(self.mapping_value(env, name), expected):
+                self.error(
+                    path,
+                    line,
+                    f"workflow env must set {name}: {expected!r} to reset ambient Cargo config",
+                )
+        jobs = self.mapping_value(workflow, "jobs")
+        for job_key, job in self.pairs(jobs):
+            steps = self.mapping_value(job, "steps")
+            scopes = [job, *(steps.value if isinstance(steps, SequenceNode) else [])]
+            for scope in scopes:
+                for key, value in self.pairs(self.mapping_value(scope, "env")):
+                    name = self.scalar(key)
+                    if name in CARGO_ISOLATION_ENV and not isolated(
+                        value, CARGO_ISOLATION_ENV[name]
+                    ):
+                        self.error(
+                            path,
+                            key.start_mark.line + 1,
+                            f"job {self.scalar(job_key)!r} must not change {name}",
+                        )
+
     def workflow_trust_policy(self, path: Path, node: Node) -> None:
         """Enforce event/secret boundaries from the parsed workflow tree.
 
@@ -2739,6 +2782,7 @@ class Policy:
             node, text = self.load(path)
             if node is not None and text is not None:
                 self.workflow_runner_policy(path, node)
+                self.workflow_cargo_isolation_policy(path, node)
                 self.workflow_trust_policy(path, node)
                 self.walk_workflow(path, text, node)
 
