@@ -33,6 +33,12 @@ env:
   LIB_PACKAGE_NAME: blr
   # Single source of truth consumed by scripts/check_deny.sh as well as this workflow.
   CARGO_DENY_VERSION: "0.20.2"
+  RUSTC_WRAPPER: ""
+  RUSTC_WORKSPACE_WRAPPER: ""
+  RUSTFLAGS: ""
+  CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER: cc
+  "CARGO_PROFILE_DEV_PACKAGE_*_OPT_LEVEL": "0"
+  CARGO_PROFILE_DEV_BUILD_OVERRIDE_OPT_LEVEL: "0"
 
 jobs:
   rustfmt:

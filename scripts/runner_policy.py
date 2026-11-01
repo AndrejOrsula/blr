@@ -34,6 +34,17 @@ X64_ADVISORY_RUNNER = X64_RUNNER.replace(
 PORTABLE_ADVISORY_RUNNER = X64_ADVISORY_RUNNER.replace(
     '["self-hosted","Linux","X64","ubuntu-latest"]', '["self-hosted","Linux"]'
 )
+# Each workflow whose jobs may take a trusted selector sets exactly these at workflow level: an
+# environment value outranks every config file, and each one restores Cargo's default (RUSTFLAGS,
+# once set, replaces all config rustflags; `*` is Cargo's all-dependencies profile key).
+CARGO_ISOLATION_ENV = {
+    "RUSTC_WRAPPER": "",
+    "RUSTC_WORKSPACE_WRAPPER": "",
+    "RUSTFLAGS": "",
+    "CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER": "cc",
+    "CARGO_PROFILE_DEV_PACKAGE_*_OPT_LEVEL": "0",
+    "CARGO_PROFILE_DEV_BUILD_OVERRIDE_OPT_LEVEL": "0",
+}
 X64_PINNED_JOBS = frozenset(
     {
         ("docker.yml", "docker"),  # Docker daemon and Buildx; Dockerfile targets amd64.

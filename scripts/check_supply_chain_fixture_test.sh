@@ -1620,8 +1620,86 @@ def checker_rejects_deny_path_shadow() -> None:
             )
 
 
+def cargo_isolation_errors(workflow_name: str, env: str, job: str = "") -> list[str]:
+    with tempfile.TemporaryDirectory(prefix="blr-cargo-isolation-") as temporary:
+        root = Path(temporary)
+        path = root / ".github" / "workflows" / workflow_name
+        path.parent.mkdir(parents=True)
+        path.write_text(
+            f"name: fixture\n{env}jobs:\n  check:\n    runs-on: ubuntu-24.04\n{job}"
+            "    steps:\n      - run: cargo test\n",
+            encoding="utf-8",
+        )
+        policy = parser.Policy(root)
+        workflow, _ = policy.load(path)
+        assert workflow is not None, policy.errors
+        policy.workflow_cargo_isolation_policy(path, workflow)
+        return policy.errors
+
+
+def isolation_env(**changes: str | None) -> str:
+    values = {name: repr(value).replace("'", '"') for name, value in parser.CARGO_ISOLATION_ENV.items()}
+    for name, value in changes.items():
+        name = name.replace("PACKAGE_ALL", "PACKAGE_*")
+        if value is None:
+            values.pop(name)
+        else:
+            values[name] = value
+    return "env:\n" + "".join(f'  "{name}": {value}\n' for name, value in values.items())
+
+
+def cargo_isolation_cases() -> None:
+    assert len(parser.CARGO_ISOLATION_ENV) == 6, parser.CARGO_ISOLATION_ENV
+    for workflow_name in sorted(parser.RUNNER_POLICY_WORKFLOWS):
+        errors = cargo_isolation_errors(workflow_name, isolation_env())
+        assert not errors, (workflow_name, errors)
+        assert len(cargo_isolation_errors(workflow_name, "")) == 6, workflow_name
+    assert not cargo_isolation_errors("new-bypass.yaml", ""), "rule is scoped to trusted workflows"
+    for name in parser.CARGO_ISOLATION_ENV:
+        key = name.replace("PACKAGE_*", "PACKAGE_ALL")
+        errors = cargo_isolation_errors("rust.yml", isolation_env(**{key: None}))
+        assert any(name in error for error in errors), (name, errors)
+    for label, changes in (
+        ("bare empty wrapper is YAML null", {"RUSTC_WRAPPER": ""}),
+        ("inherited wrapper", {"RUSTC_WRAPPER": "sccache"}),
+        ("inherited linker", {"CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER": "clang"}),
+        ("native flags", {"RUSTFLAGS": '"-Ctarget-cpu=native"'}),
+        ("dependency opt-level", {"CARGO_PROFILE_DEV_PACKAGE_ALL_OPT_LEVEL": '"3"'}),
+    ):
+        assert cargo_isolation_errors("rust.yml", isolation_env(**changes)), label
+    for label, job in (
+        ("job wrapper override", '    env:\n      RUSTC_WRAPPER: sccache\n'),
+        ("job flags override", '    env:\n      RUSTFLAGS: "-Clink-arg=-fuse-ld=mold"\n'),
+        ("job null flags", "    env:\n      RUSTFLAGS:\n"),
+    ):
+        errors = cargo_isolation_errors("web.yml", isolation_env(), job)
+        assert any("must not change" in error for error in errors), (label, errors)
+    step_override = (
+        "    steps:\n      - run: cargo test\n        env:\n          RUSTC_WRAPPER: sccache\n"
+    )
+    with tempfile.TemporaryDirectory(prefix="blr-cargo-isolation-step-") as temporary:
+        root = Path(temporary)
+        path = root / ".github" / "workflows" / "drift.yml"
+        path.parent.mkdir(parents=True)
+        path.write_text(
+            f"name: fixture\n{isolation_env()}jobs:\n  check:\n    runs-on: ubuntu-24.04\n"
+            + step_override,
+            encoding="utf-8",
+        )
+        policy = parser.Policy(root)
+        workflow, _ = policy.load(path)
+        policy.workflow_cargo_isolation_policy(path, workflow)
+        assert any("must not change RUSTC_WRAPPER" in e for e in policy.errors), policy.errors
+    same = '    env:\n      RUSTFLAGS: ""\n'
+    assert not cargo_isolation_errors("rust.yml", isolation_env(), same), "equal job value"
+    print(
+        f"cargo isolation cases: PASS ({len(parser.CARGO_ISOLATION_ENV)} keys, "
+        f"{len(parser.RUNNER_POLICY_WORKFLOWS)} workflows, job and step overrides)"
+    )
+
 checker_ignores_parser_override()
 checker_rejects_deny_path_shadow()
+cargo_isolation_cases()
 
 print("supply-chain adversarial fixtures: PASS")
 PY
