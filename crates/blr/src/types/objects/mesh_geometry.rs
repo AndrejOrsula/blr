@@ -2686,6 +2686,65 @@ mod snapshot_tests {
     }
 
     #[test]
+    fn snapshot_options_default_requests_no_normals_attributes_or_layer_preservation() {
+        let options = MeshSnapshotOptions::default();
+        assert_eq!(options.normals, MeshSnapshotNormals::None);
+        assert_eq!(options.attributes, Vec::<String>::new());
+        assert!(!options.preserve_all_data_layers);
+        assert_eq!(MeshSnapshotNormals::default(), MeshSnapshotNormals::None);
+    }
+
+    #[test]
+    fn snapshot_options_setters_change_only_their_own_field() {
+        let base = MeshSnapshotOptions::default()
+            .with_normals(MeshSnapshotNormals::Corner)
+            .with_attributes(["first"])
+            .preserve_all_data_layers(true);
+        assert_eq!(base.normals, MeshSnapshotNormals::Corner);
+        assert_eq!(base.attributes, ["first"]);
+        assert!(base.preserve_all_data_layers);
+
+        for normals in [
+            MeshSnapshotNormals::None,
+            MeshSnapshotNormals::Vertex,
+            MeshSnapshotNormals::Corner,
+            MeshSnapshotNormals::Both,
+        ] {
+            let options = base.clone().with_normals(normals);
+            assert_eq!(options.normals, normals);
+            assert_eq!(options.attributes, base.attributes);
+            assert_eq!(
+                options.preserve_all_data_layers,
+                base.preserve_all_data_layers
+            );
+        }
+
+        let options = base.clone().preserve_all_data_layers(false);
+        assert!(!options.preserve_all_data_layers);
+        assert_eq!(options.normals, base.normals);
+        assert_eq!(options.attributes, base.attributes);
+        assert!(
+            options
+                .preserve_all_data_layers(true)
+                .preserve_all_data_layers
+        );
+
+        let options = base
+            .clone()
+            .with_attributes(vec!["zeta".to_owned(), "alpha".to_owned()]);
+        assert_eq!(options.attributes, ["zeta", "alpha"]);
+        assert_eq!(options.normals, base.normals);
+        assert_eq!(
+            options.preserve_all_data_layers,
+            base.preserve_all_data_layers
+        );
+        assert_eq!(
+            base.with_attributes(Vec::<String>::new()).attributes,
+            Vec::<String>::new()
+        );
+    }
+
+    #[test]
     fn options_validation_rejects_duplicate_and_empty_names_before_python_access() {
         let duplicate = MeshSnapshotOptions {
             attributes: vec!["value".to_owned(), "value".to_owned()],

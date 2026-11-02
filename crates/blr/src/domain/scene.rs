@@ -393,6 +393,47 @@ mod tests {
     }
 
     #[test]
+    fn recipe_error_display_names_each_failure_with_its_fields_and_has_no_source() {
+        let mut scene = SceneRecipe::new();
+        scene
+            .add(cube("Cube"))
+            .expect("valid cube recipe is accepted");
+        let cases = [
+            (cube(""), "mesh recipe name must not be empty"),
+            (
+                cube("bad\0\"name"),
+                r#"mesh recipe name "bad\0\"name" contains a NUL byte"#,
+            ),
+            (
+                cube("Cube"),
+                r#"mesh recipe name "Cube" is already present"#,
+            ),
+            (
+                cube("tilted").with_rotation([0.0, 0.0, f64::NAN]),
+                r#"mesh recipe "tilted" has non-finite rotation[2] value NaN"#,
+            ),
+            (
+                cube("flat").with_scale([1.0, f64::NEG_INFINITY, 1.0]),
+                r#"mesh recipe "flat" has non-finite scale[1] value -inf"#,
+            ),
+            (
+                cube("bright").with_color([0.25, 0.5, 0.75, 1.5]),
+                r#"mesh recipe "bright" has invalid color[3] value 1.5; expected finite 0..=1"#,
+            ),
+            (
+                cube("dark").with_color([-0.5, 0.0, 0.0, 1.0]),
+                r#"mesh recipe "dark" has invalid color[0] value -0.5; expected finite 0..=1"#,
+            ),
+        ];
+        for (mesh, expected) in cases {
+            let error = scene.add(mesh).expect_err("invalid recipe is rejected");
+            assert_eq!(error.to_string(), expected);
+            assert!(Error::source(&error).is_none());
+        }
+        assert_eq!(scene.len(), 1);
+    }
+
+    #[test]
     fn retains_native_valid_values_without_browser_limits() {
         let mut scene = SceneRecipe::new();
         let long_name = format!("{}é", "x".repeat(127));

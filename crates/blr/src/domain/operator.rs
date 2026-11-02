@@ -768,6 +768,85 @@ mod tests {
     }
 
     #[test]
+    fn operator_status_tokens_round_trip_and_unknown_tokens_keep_their_text() {
+        for (token, status) in [
+            ("FINISHED", OperatorStatus::Finished),
+            ("CANCELLED", OperatorStatus::Cancelled),
+            ("RUNNING_MODAL", OperatorStatus::RunningModal),
+            ("PASS_THROUGH", OperatorStatus::PassThrough),
+            ("INTERFACE", OperatorStatus::Interface),
+        ] {
+            assert_eq!(OperatorStatus::from_token(token), status);
+            assert_eq!(status.as_str(), token);
+        }
+        let lower = OperatorStatus::from_token("finished");
+        assert_eq!(lower, OperatorStatus::Unknown("finished".to_owned()));
+        assert_eq!(lower.as_str(), "finished");
+    }
+
+    #[test]
+    fn operator_outcome_parser_sorts_tokens_and_rejects_blank_or_repeated_ones() {
+        let outcome = OperatorOutcome::from_statuses(["RUNNING_MODAL", "FINISHED", "CANCELLED"])
+            .expect("distinct statuses parse");
+        assert_eq!(
+            outcome.statuses(),
+            &[
+                OperatorStatus::Cancelled,
+                OperatorStatus::Finished,
+                OperatorStatus::RunningModal
+            ]
+        );
+        assert!(!outcome.is_finished());
+
+        assert!(matches!(
+            OperatorOutcome::from_statuses(["FINISHED", " \t"]),
+            Err(OperatorOutcomeError::MalformedStatusSet { .. })
+        ));
+        for repeated in [["FINISHED", "FINISHED"], ["FUTURE", "FUTURE"]] {
+            match OperatorOutcome::from_statuses(repeated) {
+                Err(OperatorOutcomeError::MalformedStatusSet { reason }) => {
+                    assert_eq!(reason, format!("duplicate status token {:?}", repeated[0]));
+                }
+                other => panic!("{repeated:?} must be rejected as a duplicate, got {other:?}"),
+            }
+        }
+    }
+
+    #[test]
+    fn operator_outcome_policy_applies_its_documented_precedence() {
+        let outcome = |tokens: &[&str]| {
+            OperatorOutcome::from_statuses(tokens.iter().copied()).expect("distinct statuses")
+        };
+        assert!(matches!(
+            outcome(&["CANCELLED", "FUTURE"]).require_finished(),
+            Err(OperatorOutcomeError::UnknownStatus { status, .. }) if status == "FUTURE"
+        ));
+        assert!(matches!(
+            outcome(&["CANCELLED", "FINISHED"]).require_finished(),
+            Err(OperatorOutcomeError::MixedTerminal { .. })
+        ));
+        assert!(matches!(
+            outcome(&["CANCELLED", "RUNNING_MODAL"]).require_finished(),
+            Err(OperatorOutcomeError::Cancelled { .. })
+        ));
+        assert!(matches!(
+            outcome(&["FINISHED", "PASS_THROUGH"]).require_finished(),
+            Err(OperatorOutcomeError::NonTerminal { .. })
+        ));
+        // The non-terminal allowance never covers a terminal status in the same set.
+        assert!(matches!(
+            outcome(&["FINISHED", "PASS_THROUGH"]).enforce(OperatorOutcomePolicy::AllowNonTerminal),
+            Err(OperatorOutcomeError::NonTerminal { .. })
+        ));
+        assert!(
+            outcome(&["PASS_THROUGH"])
+                .enforce(OperatorOutcomePolicy::AllowNonTerminal)
+                .is_ok()
+        );
+        assert!(OperatorOutcome::finished().require_finished().is_ok());
+    }
+
+    #[test]
     fn operator_outcome_nonterminal_requires_explicit_internal_policy() {
         let running =
             OperatorOutcome::from_statuses(["RUNNING_MODAL"]).expect("valid RUNNING_MODAL status");

@@ -851,6 +851,93 @@ mod tests {
     }
 
     #[test]
+    fn transform_validation_pairs_each_mode_with_only_its_variant() {
+        let pairs = [
+            (
+                Object_rotation_mode::Xyz,
+                ObjectRotation::EulerXyz([0.0; 3]),
+            ),
+            (
+                Object_rotation_mode::Xzy,
+                ObjectRotation::EulerXzy([0.0; 3]),
+            ),
+            (
+                Object_rotation_mode::Yxz,
+                ObjectRotation::EulerYxz([0.0; 3]),
+            ),
+            (
+                Object_rotation_mode::Yzx,
+                ObjectRotation::EulerYzx([0.0; 3]),
+            ),
+            (
+                Object_rotation_mode::Zxy,
+                ObjectRotation::EulerZxy([0.0; 3]),
+            ),
+            (
+                Object_rotation_mode::Zyx,
+                ObjectRotation::EulerZyx([0.0; 3]),
+            ),
+            (
+                Object_rotation_mode::Quaternion,
+                ObjectRotation::QuaternionWxyz([1.0, 0.0, 0.0, 0.0]),
+            ),
+            (
+                Object_rotation_mode::AxisAngle,
+                ObjectRotation::AxisAngle([0.0, 0.0, 0.0, 1.0]),
+            ),
+        ];
+        for (mode_index, (rotation_mode, _)) in pairs.iter().enumerate() {
+            for (rotation_index, (_, rotation)) in pairs.iter().enumerate() {
+                let result = ObjectTransform {
+                    rotation_mode: *rotation_mode,
+                    rotation: *rotation,
+                    ..transform([0.0; 3])
+                }
+                .validated();
+                assert_eq!(
+                    result.is_ok(),
+                    mode_index == rotation_index,
+                    "{rotation_mode:?} with {rotation:?}: {result:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn transform_validation_checks_rotation_after_f32_rounding_and_every_channel() {
+        // 1e-50 is nonzero in f64 but rounds to zero at Blender's f32 RNA precision.
+        let tiny = 1e-50;
+        let quaternion = ObjectTransform {
+            rotation_mode: Object_rotation_mode::Quaternion,
+            rotation: ObjectRotation::QuaternionWxyz([tiny; 4]),
+            ..transform([0.0; 3])
+        };
+        assert!(
+            matches!(quaternion.validated(), Err(BlError::ValueError(message)) if message.contains("nonzero"))
+        );
+        let axis_angle = ObjectTransform {
+            rotation_mode: Object_rotation_mode::AxisAngle,
+            rotation: ObjectRotation::AxisAngle([0.5, tiny, tiny, tiny]),
+            ..transform([0.0; 3])
+        };
+        assert!(
+            matches!(axis_angle.validated(), Err(BlError::ValueError(message)) if message.contains("nonzero axis"))
+        );
+
+        let mut scaled = transform([0.0; 3]);
+        scaled.scale = [1.0, f64::NAN, 1.0];
+        assert!(scaled.validated().is_err());
+        scaled.scale = [0.0; 3];
+        assert!(
+            scaled.validated().is_ok(),
+            "zero scale components are valid"
+        );
+        let mut rotated = transform([0.0; 3]);
+        rotated.rotation = ObjectRotation::EulerXyz([0.0, f64::INFINITY, 0.0]);
+        assert!(rotated.validated().is_err());
+    }
+
+    #[test]
     fn axis_angle_identity_accepts_zero_axis_but_nonzero_angle_requires_axis() {
         let mut identity = transform([0.0; 3]);
         identity.rotation_mode = Object_rotation_mode::AxisAngle;

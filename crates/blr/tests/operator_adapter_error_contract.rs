@@ -185,6 +185,48 @@ fn facade_preserves_custom_adapter_diagnostic_text_as_an_opaque_source() {
     );
 }
 
+/// An adapter error whose `source()` is itself: a cycle the facade must not follow forever.
+#[derive(Debug)]
+struct CyclicAdapterError;
+
+impl Display for CyclicAdapterError {
+    fn fmt(&self, formatter: &mut Formatter<'_>) -> FmtResult {
+        formatter.write_str("adapter error that is its own cause")
+    }
+}
+
+impl Error for CyclicAdapterError {
+    fn source(&self) -> Option<&(dyn Error + 'static)> {
+        Some(self)
+    }
+}
+
+#[test]
+fn facade_bounds_a_cyclic_adapter_source_chain_at_64_snapshots() {
+    let mut executor = RecordingOperatorExecutor::new_with_error(
+        OperatorExecutionError::preflight_adapter(CyclicAdapterError),
+    );
+    let error = ObjExporter::default()
+        .export_with(&mut executor, "cyclic.obj")
+        .expect_err("custom adapter failure must reach the facade");
+
+    let chain: Vec<String> =
+        std::iter::successors(Error::source(&error), |error| (*error).source())
+            .map(ToString::to_string)
+            .collect();
+    assert_eq!(
+        chain.len(),
+        64,
+        "the snapshot keeps exactly MAX_CHAIN errors"
+    );
+    assert!(
+        chain
+            .iter()
+            .all(|message| message == "adapter error that is its own cause"),
+        "{chain:?}"
+    );
+}
+
 #[test]
 fn facade_preserves_custom_adapter_source_chain() {
     let mut executor = RecordingOperatorExecutor::new_with_error(
