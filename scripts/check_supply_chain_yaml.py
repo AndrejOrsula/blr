@@ -5,7 +5,8 @@ The host gate deliberately does not download a parser.  PyYAML is an explicit
 runtime prerequisite: an unavailable or too-old parser is an error, never a
 reason to fall back to a text scan.  The loader below keeps YAML merge support,
 but removes YAML 1.1 scalar coercions so quoted and unquoted keys have the same
-meaning for duplicate-key detection.
+meaning for duplicate-key detection.  Workflows may not use merge keys:
+GitHub Actions supports anchors and aliases but not ``<<``.
 """
 
 from __future__ import annotations
@@ -277,7 +278,28 @@ class Policy:
             or bool(re.search(r"\b(?:master|stable|tag)\b", comment, re.IGNORECASE))
         )
 
-    def load(self, path: Path) -> tuple[Node | None, str | None]:
+    def merge_keys(self, path: Path, node: Node) -> None:
+        stack, seen = [node], set()
+        while stack:
+            current = stack.pop()
+            if id(current) in seen:
+                continue
+            seen.add(id(current))
+            if isinstance(current, MappingNode):
+                for key, value in current.value:
+                    if key.tag == MERGE_TAG:
+                        self.error(
+                            path,
+                            key.start_mark.line + 1,
+                            "YAML merge key `<<` is not supported by GitHub Actions",
+                        )
+                    stack.extend((key, value))
+            elif isinstance(current, SequenceNode):
+                stack.extend(current.value)
+
+    def load(
+        self, path: Path, workflow: bool = False
+    ) -> tuple[Node | None, str | None]:
         try:
             text = path.read_text(encoding="utf-8")
         except OSError as error:
@@ -290,6 +312,9 @@ class Policy:
             if node is None:
                 self.error(path, None, "empty YAML document")
                 return None, text
+            # Construction flattens merge keys out of the node graph.
+            if workflow:
+                self.merge_keys(path, node)
             # Construction is separate from node traversal so all duplicate
             # keys, including keys introduced through YAML merges, are checked.
             loader.construct_document(node)
@@ -2115,7 +2140,7 @@ class Policy:
             self.error(directory, None, "no workflow YAML files found")
             return
         for path in files:
-            node, text = self.load(path)
+            node, text = self.load(path, workflow=True)
             if node is not None and text is not None:
                 self.workflow_runner_policy(path, node)
                 self.workflow_cargo_isolation_policy(path, node)

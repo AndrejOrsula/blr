@@ -1258,6 +1258,8 @@ def rejected_for(label: str, workflow: str, needle: str) -> None:
             raise AssertionError(f"{label}: expected {needle!r}, got {errors!r}")
 
 
+# GitHub Actions supports anchors and aliases but not YAML merge keys; the
+# merged mapping below constructs the same data as the valid workflow.
 SETUP_NODE = "actions/setup-node@3456789abcdef0123456789abcdef0123456789a # v7"
 NODE_CACHE_OFF = "          package-manager-cache: false\n"
 node_workflow = VALID_WORKFLOW + (
