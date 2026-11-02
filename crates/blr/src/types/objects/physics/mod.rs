@@ -58,25 +58,80 @@ mod validation_tests {
         RigidBodySpec, SoftBodySpec,
     };
 
-    macro_rules! assert_float_fields_reject_nan {
-        ($spec:ident; $($field:ident),+ $(,)?) => {$({
+    macro_rules! assert_float_fields_reject {
+        ($value:expr; $spec:ident; $($field:ident),+ $(,)?) => {$({
+            assert!($spec::default().validate().is_ok(), stringify!($spec));
             let spec = $spec {
-                $field: f64::NAN,
+                $field: $value,
                 ..$spec::default()
             };
-            assert!(spec.validate().is_err(), stringify!($field));
+            assert!(spec.validate().is_err(), "{} {}", stringify!($field), $value);
         })+};
     }
 
     #[test]
     fn every_supported_spec_validates_each_configured_float() {
-        assert_float_fields_reject_nan!(ForceFieldSpec; strength, flow, noise, distance_max, falloff_power);
-        assert_float_fields_reject_nan!(ParticleSpec; frame_start, frame_end, lifetime, hair_length);
-        assert_float_fields_reject_nan!(RigidBodySpec; mass, friction, restitution, collision_margin, linear_damping, angular_damping);
-        assert_float_fields_reject_nan!(RigidBodyConstraintSpec; breaking_threshold);
-        assert_float_fields_reject_nan!(ClothSpec; mass, air_damping, tension_stiffness, compression_stiffness, shear_stiffness, bending_stiffness, pin_stiffness);
-        assert_float_fields_reject_nan!(CollisionSpec; damping, thickness_outer, thickness_inner, cloth_friction, stickiness, permeability);
-        assert_float_fields_reject_nan!(SoftBodySpec; friction, mass, speed, goal_default, goal_spring, pull, push, bend);
+        // NaN is non-finite; 1e39 is finite in f64 but overflows the f32 Blender stores.
+        for value in [f64::NAN, 1e39] {
+            assert_float_fields_reject!(value; ForceFieldSpec; strength, flow, noise, distance_max, falloff_power);
+            assert_float_fields_reject!(value; ParticleSpec; frame_start, frame_end, lifetime, hair_length);
+            assert_float_fields_reject!(value; RigidBodySpec; mass, friction, restitution, collision_margin, linear_damping, angular_damping);
+            assert_float_fields_reject!(value; RigidBodyConstraintSpec; breaking_threshold);
+            assert_float_fields_reject!(value; ClothSpec; mass, air_damping, tension_stiffness, compression_stiffness, shear_stiffness, bending_stiffness, pin_stiffness);
+            assert_float_fields_reject!(value; CollisionSpec; damping, thickness_outer, thickness_inner, cloth_friction, stickiness, permeability);
+            assert_float_fields_reject!(value; SoftBodySpec; friction, mass, speed, goal_default, goal_spring, pull, push, bend);
+        }
+    }
+
+    #[test]
+    fn force_field_none_kind_is_rejected_as_a_non_enabling_operation() {
+        let error = ForceFieldSpec::default()
+            .kind(blr_sys::bpy::types::FieldSettings_type::None)
+            .validate()
+            .expect_err("kind None must not validate");
+        assert!(
+            error.to_string().contains("use clear_force_field"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn value_setters_enable_their_flag_and_flag_setters_keep_the_value() {
+        let margin = RigidBodySpec::default().collision_margin(0.25);
+        assert!(margin.use_margin);
+        let margin = margin.use_margin(false);
+        assert!(!margin.use_margin);
+        assert_eq!(margin.collision_margin, 0.25);
+        assert!(
+            RigidBodySpec::default()
+                .use_margin(false)
+                .collision_margin(0.5)
+                .use_margin
+        );
+
+        let breaking = RigidBodyConstraintSpec::default().breaking_threshold(3.0);
+        assert!(breaking.use_breaking);
+        let breaking = breaking.use_breaking(false);
+        assert!(!breaking.use_breaking);
+        assert_eq!(breaking.breaking_threshold, 3.0);
+        assert!(
+            RigidBodyConstraintSpec::default()
+                .use_breaking(false)
+                .breaking_threshold(4.0)
+                .use_breaking
+        );
+
+        let distance = ForceFieldSpec::default().distance_max(7.0);
+        assert!(distance.use_max_distance);
+        let distance = distance.use_max_distance(false);
+        assert!(!distance.use_max_distance);
+        assert_eq!(distance.distance_max, 7.0);
+        assert!(
+            ForceFieldSpec::default()
+                .use_max_distance(false)
+                .distance_max(8.0)
+                .use_max_distance
+        );
     }
 
     #[test]

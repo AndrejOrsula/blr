@@ -454,6 +454,56 @@ fn unknown_and_missing_extensions_error() {
 }
 
 #[test]
+fn extension_dispatch_selects_container_variants_case_insensitively() {
+    for (path, extension) in [
+        ("scene.glb", "glb"),
+        ("SCENE.GLB", "glb"),
+        ("scene.gltf", "gltf"),
+    ] {
+        let exporter = BlendExporter::from_filepath_extension(path).expect(path);
+        assert!(matches!(exporter, BlendExporter::Gltf(_)), "{path}");
+        assert_eq!(exporter.extension(), extension, "{path}");
+        assert!(
+            matches!(
+                BlendImporter::from_filepath_extension(path).expect(path),
+                BlendImporter::Gltf(_)
+            ),
+            "{path}"
+        );
+    }
+    for path in ["scene.usd", "scene.usda", "scene.usdc", "scene.USDZ"] {
+        let exporter = BlendExporter::from_filepath_extension(path).expect(path);
+        assert!(matches!(exporter, BlendExporter::Usd(_)), "{path}");
+        assert_eq!(exporter.extension(), "usd", "{path}");
+        assert!(
+            matches!(
+                BlendImporter::from_filepath_extension(path).expect(path),
+                BlendImporter::Usd(_)
+            ),
+            "{path}"
+        );
+    }
+    let wrl = BlendImporter::from_filepath_extension("scene.wrl")
+        .expect_err("VRML maps to the unavailable X3D importer");
+    assert!(
+        wrl.to_string().contains("X3D import is unavailable"),
+        "{wrl}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn extension_dispatch_rejects_a_non_utf8_extension() {
+    use std::os::unix::ffi::OsStrExt;
+    let path = Path::new(std::ffi::OsStr::from_bytes(b"scene.\xff"));
+    let export = BlendExporter::from_filepath_extension(path).expect_err("non-UTF-8 export");
+    let import = BlendImporter::from_filepath_extension(path).expect_err("non-UTF-8 import");
+    for error in [export, import] {
+        assert!(error.to_string().contains("not valid UTF-8"), "{error}");
+    }
+}
+
+#[test]
 fn io_builder_facades_return_results_without_panicking() {
     let importer = ObjImporter::builder().build();
     assert!(importer.is_ok());

@@ -188,6 +188,29 @@ mod tests {
         }
     }
 
+    /// Blender's `XYZ` mode rotates about X, then Y, then Z (extrinsic), i.e. `Rz * Ry * Rx`. A
+    /// round trip cannot see the order, so pin it on vectors whose images differ per order.
+    #[test]
+    fn math_euler_xyz_applies_x_then_y_then_z() {
+        use std::f64::consts::FRAC_PI_2;
+        let rotate = |e: [f64; 3], v: [f64; 3]| euler_xyz_from(e) * Vector3::from(v);
+        // X then Z: +Y goes to +Z, which Z keeps; Z first would send it to -X.
+        let v = rotate([FRAC_PI_2, 0.0, FRAC_PI_2], [0.0, 1.0, 0.0]);
+        for (got, want) in v.iter().zip([0.0, 0.0, 1.0]) {
+            approx(*got, want);
+        }
+        // Y then Z: +X goes to -Z, which Z keeps; Z first would send it to +Y.
+        let v = rotate([0.0, FRAC_PI_2, FRAC_PI_2], [1.0, 0.0, 0.0]);
+        for (got, want) in v.iter().zip([0.0, 0.0, -1.0]) {
+            approx(*got, want);
+        }
+        // X then Y: +Y goes to +Z, then Y sends +Z to +X; Y first would leave +Y for X to map to +Z.
+        let v = rotate([FRAC_PI_2, FRAC_PI_2, 0.0], [0.0, 1.0, 0.0]);
+        for (got, want) in v.iter().zip([1.0, 0.0, 0.0]) {
+            approx(*got, want);
+        }
+    }
+
     #[cfg(feature = "glam")]
     mod glam_backend {
         use super::super::glam_conv::{
