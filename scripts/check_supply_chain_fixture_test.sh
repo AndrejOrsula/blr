@@ -1150,9 +1150,34 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
+jobs:
+  drift:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Enforce trusted drift ref
+        run: |
+          case "${GITHUB_EVENT_NAME}" in push|workflow_dispatch|schedule) ;; *) exit 1 ;; esac
+          case "${GITHUB_REF}" in refs/heads/main|refs/heads/dev) ;; *) exit 1 ;; esac
+      - name: Use credentials
+        env:
+          ALL_SECRETS: ${{ toJSON(secrets) }}
+          TOKEN: ${{ secrets[format('TOKEN')] }}
+        run: "true"
+""",
+)
+rejected(
+    "trusted secret in workflow-level env",
+    """
+on:
+  push:
+    branches: [main, dev]
+  schedule:
+    - cron: "41 4 * * 1"
+  workflow_dispatch:
+permissions:
+  contents: read
 env:
-  ALL_SECRETS: ${{ toJSON(secrets) }}
-  TOKEN: ${{ secrets[format('TOKEN')] }}
+  TOKEN: ${{ secrets.TOKEN }}
 jobs:
   drift:
     runs-on: ubuntu-24.04
@@ -1697,9 +1722,87 @@ def cargo_isolation_cases() -> None:
         f"{len(parser.RUNNER_POLICY_WORKFLOWS)} workflows, job and step overrides)"
     )
 
+
+def trust_errors(workflow_name: str, text: str) -> list[str]:
+    with tempfile.TemporaryDirectory(prefix="blr-trust-policy-") as temporary:
+        root = Path(temporary)
+        path = root / ".github" / "workflows" / workflow_name
+        path.parent.mkdir(parents=True)
+        path.write_text(text, encoding="utf-8")
+        policy = parser.Policy(root)
+        workflow, _ = policy.load(path)
+        assert workflow is not None, policy.errors
+        policy.workflow_trust_policy(path, workflow)
+        return policy.errors
+
+
+def validation_workflow(
+    triggers: str = "  push:\n  pull_request:\n",
+    permissions: str = "permissions:\n  contents: read\n",
+) -> str:
+    return (
+        f"name: fixture\non:\n{triggers}{permissions}"
+        "jobs:\n  check:\n    runs-on: ubuntu-24.04\n    steps:\n      - run: cargo test\n"
+    )
+
+
+def trust_baseline_cases() -> None:
+    for name in sorted(parser.PR_VALIDATION_WORKFLOWS):
+        assert not trust_errors(name, validation_workflow()), name
+    for label, text, needle in (
+        ("missing permissions", validation_workflow(permissions=""), "permissions.contents: read"),
+        (
+            "write permissions",
+            validation_workflow(permissions="permissions:\n  contents: write\n"),
+            "permissions.contents: read",
+        ),
+        ("no pull_request", validation_workflow(triggers="  push:\n"), "must handle pull_request"),
+        (
+            "pull_request with release",
+            validation_workflow(triggers="  pull_request:\n  release:\n"),
+            "must not handle release",
+        ),
+    ):
+        errors = trust_errors("rust.yml", text)
+        assert any(needle in error for error in errors), (label, errors)
+    assert any(
+        "permissions.contents: read" in error
+        for error in trust_errors("release.yml", validation_workflow(permissions=""))
+    ), "named non-validation workflows also need read-only permissions"
+    assert not trust_errors(
+        "new-bypass.yaml", validation_workflow(triggers="  push:\n", permissions="")
+    ), "baseline rules are scoped to the named workflows"
+    for credential in sorted(parser.CREDENTIAL_NAMES):
+        text = validation_workflow().replace(
+            "      - run: cargo test\n",
+            f"      - run: cargo test\n        env:\n          {credential}: placeholder\n",
+        )
+        errors = trust_errors("web.yml", text)
+        assert any(credential in error for error in errors), (credential, errors)
+    commented = validation_workflow() + "# GH_PAT stays out of pull requests\n"
+    assert not trust_errors("web.yml", commented), "a comment is not policy data"
+    job_scoped = (
+        "name: fixture\non:\n  push:\n    branches: [main, dev]\n"
+        "permissions:\n  contents: read\njobs:\n  drift:\n    runs-on: ubuntu-24.04\n"
+        "    env:\n      KEY: ${{ secrets.KEY }}\n    steps:\n      - run: true\n"
+    )
+    errors = trust_errors("drift.yml", job_scoped)
+    assert any("step-scoped" in error for error in errors), ("job-level secret", errors)
+    step_scoped = (
+        "name: fixture\non:\n  push:\n    branches: [main, dev]\n"
+        "permissions:\n  contents: read\njobs:\n  drift:\n    runs-on: ubuntu-24.04\n"
+        "    steps:\n      - run: true\n        env:\n          KEY: ${{ secrets.KEY }}\n"
+    )
+    assert not any(
+        "step-scoped" in error for error in trust_errors("drift.yml", step_scoped)
+    ), "a step-level secret is the approved scope"
+    print("trust baseline cases: PASS (permissions, PR validation, secret scope)")
+
+
 checker_ignores_parser_override()
 checker_rejects_deny_path_shadow()
 cargo_isolation_cases()
+trust_baseline_cases()
 
 print("supply-chain adversarial fixtures: PASS")
 PY

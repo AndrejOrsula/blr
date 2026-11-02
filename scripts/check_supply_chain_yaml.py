@@ -173,6 +173,14 @@ RUNNER_POLICY_WORKFLOWS = {
     "rust.yml",
     "web.yml",
 }
+# The committed workflows whose trust baseline is pinned by name: each declares
+# read-only contents at top level. The validation subset runs untrusted pull
+# requests, so it must handle pull_request and never release.
+NAMED_WORKFLOWS = RUNNER_POLICY_WORKFLOWS | {"release.yml"}
+PR_VALIDATION_WORKFLOWS = {"docker.yml", "pre-commit.yml", "rust.yml", "web.yml"}
+# Credentials the trusted workflows use; a validation workflow must not even
+# name one, so a later edit cannot wire it in without changing this policy.
+CREDENTIAL_NAMES = {"CARGO_REGISTRY_TOKEN", "GH_PAT", "PYO3_BINDGEN_DEPLOY_KEY"}
 RELEASE_GUARD_JOBS = {"trusted-ref", "source-identity"}
 RELEASE_CANDIDATE_JOBS = {
     "cargo",
@@ -1814,6 +1822,27 @@ class Policy:
         triggers, trigger_node = self.workflow_triggers(node)
         if "pull_request_target" in triggers:
             self.error(path, None, "pull_request_target is forbidden")
+        if path.name in NAMED_WORKFLOWS:
+            permissions = self.mapping_value(node, "permissions")
+            if self.scalar(self.mapping_value(permissions, "contents")) != "read":
+                self.error(
+                    path, None, "workflow needs top-level permissions.contents: read"
+                )
+        if path.name in PR_VALIDATION_WORKFLOWS:
+            if "pull_request" not in triggers:
+                self.error(path, None, "validation workflow must handle pull_request")
+            if "release" in triggers:
+                self.error(path, None, "validation workflow must not handle release")
+            named = {
+                credential
+                for value in self.scalar_values(node)
+                for credential in CREDENTIAL_NAMES
+                if credential in value
+            }
+            for credential in sorted(named):
+                self.error(
+                    path, None, f"validation workflow must not name {credential}"
+                )
 
         # GitHub expressions support dot and bracket property access, dynamic
         # bracket expressions, and passing the complete ``secrets`` context to
@@ -1857,6 +1886,22 @@ class Policy:
         has_secret = has_secret_reference(node, set())
         if not has_secret:
             return
+
+        # A secret in workflow or job env reaches every step in scope,
+        # including third-party actions; a step holds it only for itself.
+        if has_secret_reference(self.mapping_value(node, "env"), set()):
+            self.error(
+                path,
+                None,
+                "workflow env holds a secret; keep credentials step-scoped",
+            )
+        for key, job in self.pairs(self.mapping_value(node, "jobs")):
+            if has_secret_reference(self.mapping_value(job, "env"), set()):
+                self.error(
+                    path,
+                    None,
+                    f"job {self.scalar(key)!r} env holds a secret; keep credentials step-scoped",
+                )
 
         if "pull_request" in triggers or "pull_request_target" in triggers:
             self.error(
@@ -2039,9 +2084,17 @@ class Policy:
                 None,
                 f"guard job {job_name!r} uses an action before its event/ref guard",
             )
+        # A shell variable bound in step env proves nothing until a script
+        # tests it; only `github.` expression contexts may live outside `run`.
         guard_text = "\n".join(self.scalar_values(guard))
+        run_text = "\n".join(
+            self.scalar(self.mapping_value(step, "run")) or ""
+            for step in steps.value
+            if isinstance(step, MappingNode)
+        )
         for required in required_checks:
-            if required not in guard_text:
+            searched = guard_text if required.startswith("github.") else run_text
+            if required not in searched:
                 self.error(
                     path,
                     None,
