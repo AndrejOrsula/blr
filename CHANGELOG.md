@@ -378,6 +378,9 @@ change increments the minor version.
 - Gallery output and runtime acquisition receipts validate their external path boundaries before
   work begins. The gallery capture server rejects symlinked artifact paths, including aliases
   within the selected site.
+- Gallery builds require every manifest object they read, including the generated provenance, to
+  carry exactly its validated keys plus the listed producer metadata keys; an unknown or missing
+  key fails the build.
 - Child-process test oracles verify that the requested test ran. Browser failure fixtures
   distinguish compilation, guest execution and scene validation, require specific panic and
   output-limit evidence, and attribute aborted requests to their owning cancellation or document.

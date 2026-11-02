@@ -24,8 +24,8 @@
     },
     {
       "path": "crates/blr/src/domain/scene.rs",
-      "size": 14924,
-      "sha256": "1ca05506ff03bbc4edcaeb67ebd54366432ed749dfcb17ad368de488bbca92e9"
+      "size": 13308,
+      "sha256": "39cdbabebc5af1d2c69ab0fe6984319c316fab0994e88000515cf6800f55c592"
     },
     {
       "path": "web/guest/blr_demo.rs",
