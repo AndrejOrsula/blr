@@ -35,6 +35,8 @@ change increments the minor version.
 
 - Guarded CI jobs may use either Linux runner pool; Docker, pre-commit, pip-audit, the
   credentialed drift job and the Docker-probing cargo and coverage jobs retain X64 pins.
+- The supply-chain checker rejects YAML merge keys (`<<`) in workflows, which GitHub Actions does
+  not support; anchors and aliases stay allowed, and `.pre-commit-config.yaml` keeps merge support.
 - `clippy::use_self` warns (its findings in `blr` are fixed), `deny.toml` sets
   `unmaintained` and `unsound` to `all`, `wildcards` to `deny` (private path dependencies stay
   allowed) and the crates.io `allow-registry`, and ignores RUSTSEC-2024-0436 (`paste`, a proc-macro

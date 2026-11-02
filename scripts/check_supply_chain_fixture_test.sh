@@ -1424,6 +1424,16 @@ DOWNLOAD_WITH = f"      - uses: {DOWNLOAD_ARTIFACT}\n        with:\n"
 UPLOAD_WITH = "        with:\n          name: blr-pages-site\n          path: target/site\n  deploy:"
 for anchor in (PAGES_UPLOAD_WITH, DOWNLOAD_WITH, UPLOAD_WITH):
     assert VALID_PAGES_WORKFLOW.count(anchor) == 1, anchor
+# GitHub Actions supports anchors and aliases but not YAML merge keys; the
+# merged mapping below constructs the same data as the valid workflow.
+rejected_for(
+    "workflow merge key",
+    VALID_PAGES_WORKFLOW.replace(
+        PAGES_UPLOAD_WITH,
+        "        with:\n          <<: {path: target/site}\n          include-hidden-files: true\n",
+    ),
+    "YAML merge key",
+)
 rejected_for(
     "Pages upload drops hidden files",
     VALID_PAGES_WORKFLOW.replace(PAGES_UPLOAD_WITH, "        with:\n          path: target/site\n"),
