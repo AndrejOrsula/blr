@@ -132,6 +132,8 @@ jobs:
           - "1.100.0-beta.7"
     env:
       RUSTUP_TOOLCHAIN: ${{ matrix.toolchain }}
+      # Three feature sets of test binaries share this target directory.
+      CARGO_PROFILE_DEV_DEBUG: "0"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -234,6 +236,7 @@ jobs:
         if: ${{ always() }}
         run: |
           echo "host (${{ matrix.toolchain }}): **${{ job.status == 'success' && 'PASS' || 'FAIL' }}** — fmt/check/test/doc on the host toolchain; live bpy, generated drift, and advisories are separate gates" >> "$GITHUB_STEP_SUMMARY"
+          df -h . >> "$GITHUB_STEP_SUMMARY"
 
   # docs.rs builds each crate from its `[package.metadata.docs.rs]` table on nightly with
   # `--cfg docsrs`; run both configurations on the pinned nightly so a docs.rs-only break fails.
