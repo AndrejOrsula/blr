@@ -33,6 +33,11 @@ change increments the minor version.
 
 ### Changed
 
+- A library load whose runtime becomes invalid while its context is open no longer calls `__exit__`
+  on that runtime, and a load that assigned `data_to` then reports `BlError::PartialMutation`
+  instead of an ordinary runtime error.
+- The `cargo` CI job builds without debug info, which keeps its three feature sets of test binaries
+  within hosted PR runner disk, and reports the runner's free disk in its step summary.
 - Guarded CI jobs may use either Linux runner pool; Docker, pre-commit, pip-audit, the
   credentialed drift job and the Docker-probing cargo and coverage jobs retain X64 pins.
 - The supply-chain checker rejects YAML merge keys (`<<`) in workflows, which GitHub Actions does

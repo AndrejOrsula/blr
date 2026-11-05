@@ -24,6 +24,11 @@
 //! context manager returns a truthy value from `__exit__`: a `Result<Vec<_>>` has no meaningful
 //! suppressed-load value. The `__exit__` hook still receives the exact Python exception triple,
 //! and any exit failure is retained with the body failure.
+//!
+//! Closing the context needs a live runtime. If the runtime becomes invalid while the context is
+//! open, nothing calls `__exit__` or rolls back, because both would touch that runtime. The load
+//! fails with the liveness error, as [`BlError::PartialMutation`] once `data_to` was assigned: the
+//! IDs can then be neither confirmed nor removed.
 use crate::error::BlError;
 use crate::project::BlendProject;
 use crate::result::Result;
@@ -64,6 +69,14 @@ struct LibraryDataSnapshot {
 struct LibraryCollectionSnapshot {
     collection: Py<PyAny>,
     ids: BTreeMap<usize, Py<PyAny>>,
+}
+
+/// What one load asks of a library file.
+#[derive(Clone, Copy)]
+struct LibraryRequest<'a> {
+    filepath: &'a Path,
+    attr: &'a str,
+    names: &'a [&'a str],
 }
 
 /// Wraps an error after a library context crossed its assignment/exit boundary.
@@ -649,10 +662,160 @@ fn finish_library_post_exit_error(
     }
 }
 
+/// Reports a load abandoned before `__exit__` because the runtime became invalid.  Assignment may
+/// already have changed Blender's destination list, and an invalid runtime cannot be inspected.
+fn abandon_library_context<T>(
+    body: Result<T>,
+    invalid: BlError,
+    assignment_attempted: bool,
+) -> BlError {
+    let classify = |error| {
+        if assignment_attempted {
+            partial_library_error(error, 0)
+        } else {
+            error
+        }
+    };
+    match body {
+        Ok(_value) => classify(invalid),
+        Err(primary) => {
+            python_helpers::finish_with_cleanup::<()>(Err(classify(primary)), Err(invalid))
+                .expect_err("an abandoned load must return an error")
+        }
+    }
+}
+
+/// Constructs `libraries.load(filepath, link=link)`, which returns a context manager.
+fn open_library_context<'py>(
+    py: Python<'py>,
+    data: &Bound<'py, PyAny>,
+    filepath: &Path,
+    link: bool,
+) -> Result<Bound<'py, PyAny>> {
+    let libraries = data.getattr(intern!(py, "libraries"))?;
+    let kwargs = PyDict::new(py);
+    kwargs.set_item(intern!(py, "link"), link)?;
+    Ok(libraries.call_method(
+        intern!(py, "load"),
+        (crate::bpy::filepath_arg(filepath)?,),
+        Some(&kwargs),
+    )?)
+}
+
+/// Validates availability, assigns the requested names and hands back the `data_to` handle.
+fn assign_requested_names<'py>(
+    py: Python<'py>,
+    entered: &Bound<'py, PyAny>,
+    request: &LibraryRequest<'_>,
+    assignment_attempted: &Cell<bool>,
+) -> Result<Bound<'py, PyAny>> {
+    let LibraryRequest {
+        filepath,
+        attr,
+        names,
+    } = *request;
+    let data_from = entered.get_item(0usize)?;
+    let data_to = entered.get_item(1usize)?;
+    let available: Vec<String> = data_from.getattr(attr)?.extract()?;
+    validate_requested_names(attr, names, &available, filepath)?;
+    // Blender's descriptor may report an error after changing its destination list.  The
+    // before/after identity witness decides whether that state can be removed.
+    assignment_attempted.set(true);
+    // Build Blender's destination list from borrowed views, without cloning names into owned Rust
+    // strings.
+    let requested_names = PyList::new(py, names.iter().copied())?;
+    data_to.setattr(attr, requested_names)?;
+    Ok(data_to)
+}
+
+/// Reads the typed handles once `__exit__` has swapped the assigned name-strings for loaded
+/// datablock instances.  A failed read reconciles the post-boundary data delta first.
+fn extract_loaded_ids<'py, T>(
+    data: &Bound<'py, PyAny>,
+    data_to: &Bound<'py, PyAny>,
+    before: &LibraryDataSnapshot,
+    attr: &str,
+    ensure_live: &impl Fn() -> Result<()>,
+) -> Result<Vec<T>>
+where
+    T: for<'a> FromPyObject<'a, 'py>,
+{
+    // `__exit__` committed the load, and rolling it back would touch the invalid runtime.
+    if let Err(invalid) = ensure_live() {
+        return Err(partial_library_error(invalid, 1));
+    }
+    data_to
+        .getattr(attr)
+        .and_then(|value| value.extract::<Vec<T>>())
+        .map_err(|error| {
+            let rollback = ensure_live().and_then(|()| rollback_library_delta(data, before, attr));
+            finish_library_post_exit_error(BlError::from(error), rollback, 1)
+        })
+}
+
+/// Resolves `bpy.data` once `filepath` is known to exist.
+fn library_data<'py>(py: Python<'py>, filepath: &Path) -> Result<Bound<'py, PyAny>> {
+    if !filepath.is_file() {
+        return Err(BlError::ValueError(format!(
+            "file {:?} does not exist",
+            filepath.display()
+        )));
+    }
+    Ok(py
+        .import(intern!(py, "bpy"))?
+        .getattr(intern!(py, "data"))?)
+}
+
+/// Runs one load through the context manager's `__enter__`, assignment and `__exit__`.
+fn run_library_load<'py, T>(
+    py: Python<'py>,
+    request: &LibraryRequest<'_>,
+    link: bool,
+    ensure_live: &impl Fn() -> Result<()>,
+) -> Result<Vec<T>>
+where
+    T: for<'a> FromPyObject<'a, 'py>,
+{
+    let LibraryRequest { filepath, attr, .. } = *request;
+    let data = library_data(py, filepath)?;
+    // `__exit__` is the Blender mutation boundary.  Snapshot before constructing the context so
+    // dependencies (and the linked Library ID) are included if exit commits partially.
+    let before = snapshot_library_data(&data)?;
+    let ctx = open_library_context(py, &data, filepath, link)?;
+
+    // `data_from, data_to = ctx.__enter__()`
+    let entered = ctx.call_method0(intern!(py, "__enter__"))?;
+    ensure_live()?;
+    // `__exit__` is what actually commits the load and closes the handle, so a live runtime always
+    // reaches it, combining errors so a body error is never masked by the exit.
+    let assignment_attempted = Cell::new(false);
+    let body = assign_requested_names(py, &entered, request, &assignment_attempted);
+    if let Err(invalid) = ensure_live() {
+        return Err(abandon_library_context(
+            body,
+            invalid,
+            assignment_attempted.get(),
+        ));
+    }
+    // Exit failures reconcile the post-boundary data delta before reporting.
+    let data_to = finish_library_context_after_assignment(
+        py,
+        &ctx,
+        body,
+        assignment_attempted.get(),
+        || {
+            ensure_live()?;
+            rollback_library_delta(&data, &before, attr)
+        },
+    )?;
+    extract_loaded_ids(&data, &data_to, &before, attr, ensure_live)
+}
+
 /// Loads the named datablocks of one kind (`attr` = the `data_from`/`data_to` attribute,
 /// e.g. `"objects"`) from `filepath` via `bpy.data.libraries.load`, linking or appending,
 /// and returns them typed as `T`. After a successful `__enter__`, the context manager's
-/// `__exit__` is always called, so the load context is never left open.
+/// `__exit__` is called exactly once while the runtime stays live; an invalid runtime leaves the
+/// context open and is reported instead, because closing it would touch that runtime.
 ///
 /// `names` are already converted by [`requested_names`]: this entered body runs no caller code.
 fn load_ids<'py, T>(
@@ -674,79 +837,12 @@ where
         requested_count = names.len(),
     );
     let _entered = span.enter();
-    let result: Result<Vec<T>> = (|| {
-        if !filepath.is_file() {
-            return Err(BlError::ValueError(format!(
-                "file {:?} does not exist",
-                filepath.display()
-            )));
-        }
-
-        let data = py
-            .import(intern!(py, "bpy"))?
-            .getattr(intern!(py, "data"))?;
-        // `__exit__` is the Blender mutation boundary.  Snapshot before constructing the context
-        // so dependencies (and the linked Library ID) are included if exit commits partially.
-        let before = snapshot_library_data(&data)?;
-        let libraries = data.getattr(intern!(py, "libraries"))?;
-        let kwargs = PyDict::new(py);
-        kwargs.set_item(intern!(py, "link"), link)?;
-        // `libraries.load(filepath, link=link)` returns a context-manager object.
-        let ctx = libraries.call_method(
-            intern!(py, "load"),
-            (crate::bpy::filepath_arg(filepath)?,),
-            Some(&kwargs),
-        )?;
-
-        // `data_from, data_to = ctx.__enter__()`
-        let entered = ctx.call_method0(intern!(py, "__enter__"))?;
-        ensure_live()?;
-        // Assign the requested names (validating availability first) and hand back the `data_to`
-        // handle, then ALWAYS `__exit__` (which is what actually commits the load, swapping the
-        // assigned name-strings into loaded datablock instances, and closes the handle),
-        // combining so a body error is never masked by the exit.
-        let assignment_attempted = Cell::new(false);
-        let body = (|| -> Result<Bound<'py, PyAny>> {
-            let data_from = entered.get_item(0usize)?;
-            let data_to = entered.get_item(1usize)?;
-            let available: Vec<String> = data_from.getattr(attr)?.extract()?;
-            validate_requested_names(attr, names, &available, filepath)?;
-            // Blender's descriptor may report an error after changing its destination list.  The
-            // before/after identity witness below decides whether that state can be removed.
-            assignment_attempted.set(true);
-            // Build Blender's destination list from borrowed views, without cloning names into
-            // owned Rust strings.
-            let requested_names = PyList::new(py, names.iter().copied())?;
-            data_to.setattr(attr, requested_names)?;
-            Ok(data_to)
-        })();
-        // Only after `__exit__` has committed the load do the assigned attributes hold the loaded
-        // datablock instances (not the name-strings), so extract the typed handles here.  Exit
-        // failures and extraction failures both reconcile the post-boundary data delta first.
-        let data_to = finish_library_context_after_assignment(
-            py,
-            &ctx,
-            body,
-            assignment_attempted.get(),
-            || {
-                ensure_live()?;
-                rollback_library_delta(&data, &before, attr)
-            },
-        )?;
-        ensure_live()?;
-        match data_to
-            .getattr(attr)
-            .and_then(|value| value.extract::<Vec<T>>())
-        {
-            Ok(ids) => Ok(ids),
-            Err(error) => {
-                let primary = BlError::from(error);
-                let rollback =
-                    ensure_live().and_then(|()| rollback_library_delta(&data, &before, attr));
-                Err(finish_library_post_exit_error(primary, rollback, 1))
-            }
-        }
-    })();
+    let request = LibraryRequest {
+        filepath,
+        attr,
+        names,
+    };
+    let result = run_library_load(py, &request, link, &ensure_live);
 
     // `finish_with_cleanup` owns warnings for cleanup failures. Keep the high-level outcome as
     // context without duplicating that warning.
@@ -1634,6 +1730,118 @@ data = FakeData()\n",
             ));
             assert_closed_once(py, &context)
         })
+    }
+
+    type TerminalLoad<'py> = (Result<Vec<Py<PyAny>>>, Bound<'py, PyDict>);
+
+    /// Loads through the fake with a runtime that turns terminal at the `dead_from`th liveness check.
+    fn load_with_terminal_invalidation(
+        py: Python<'_>,
+        dead_from: usize,
+    ) -> Result<TerminalLoad<'_>> {
+        let (_fake, _data, stats) = install_fake_bpy(py, false, false, None)?;
+        let file = NamedTempFile::new()?;
+        let checks = Cell::new(0_usize);
+        let result =
+            super::load_ids::<Py<PyAny>>(py, file.path(), "objects", &["Wanted"], false, || {
+                checks.set(checks.get() + 1);
+                if checks.get() >= dead_from {
+                    Err(BlError::DependencyError("terminal".to_owned()))
+                } else {
+                    Ok(())
+                }
+            });
+        Ok((result, stats))
+    }
+
+    fn assert_terminal(error: &BlError) {
+        assert!(
+            matches!(error, BlError::DependencyError(message) if message == "terminal"),
+            "expected the terminal liveness error, got {error:?}"
+        );
+    }
+
+    #[test]
+    fn invalidation_after_enter_leaves_the_context_unexited_and_reports_no_mutation() -> Result<()>
+    {
+        let _python = crate::utils::test_tracing::python_test_lock();
+        Python::initialize();
+        Python::attach(|py| -> Result<()> {
+            let (result, stats) = load_with_terminal_invalidation(py, 1)?;
+            assert_terminal(&result.expect_err("a terminal runtime must fail the load"));
+            assert_eq!(stat::<usize>(&stats, "enter_calls")?, 1);
+            assert_eq!(stat::<usize>(&stats, "assignment_calls")?, 0);
+            assert_eq!(stat::<usize>(&stats, "exit_calls")?, 0);
+            Ok(())
+        })
+    }
+
+    #[test]
+    fn invalidation_during_the_body_skips_exit_and_reports_uncertain_mutation() -> Result<()> {
+        let _python = crate::utils::test_tracing::python_test_lock();
+        Python::initialize();
+        Python::attach(|py| -> Result<()> {
+            let (result, stats) = load_with_terminal_invalidation(py, 2)?;
+            match result {
+                Err(BlError::PartialMutation {
+                    completed_steps: 0,
+                    source,
+                    ..
+                }) => assert_terminal(&source),
+                other => panic!("expected a partial load before exit, got {other:?}"),
+            }
+            assert_eq!(stat::<usize>(&stats, "assignment_calls")?, 1);
+            assert_eq!(stat::<usize>(&stats, "exit_calls")?, 0);
+            assert_eq!(
+                stat::<Vec<usize>>(&stats, "remove_calls")?,
+                [] as [usize; 0]
+            );
+            Ok(())
+        })
+    }
+
+    #[test]
+    fn invalidation_after_exit_reports_the_committed_load_without_rollback() -> Result<()> {
+        let _python = crate::utils::test_tracing::python_test_lock();
+        Python::initialize();
+        Python::attach(|py| -> Result<()> {
+            let (result, stats) = load_with_terminal_invalidation(py, 3)?;
+            match result {
+                Err(BlError::PartialMutation {
+                    completed_steps: 1,
+                    source,
+                    ..
+                }) => assert_terminal(&source),
+                other => panic!("expected a partial load after exit, got {other:?}"),
+            }
+            assert_eq!(stat::<usize>(&stats, "exit_calls")?, 1);
+            assert_eq!(
+                stat::<Vec<usize>>(&stats, "remove_calls")?,
+                [] as [usize; 0]
+            );
+            Ok(())
+        })
+    }
+
+    #[test]
+    fn abandoned_body_failure_stays_primary_and_is_partial_only_after_assignment() {
+        let body = || Err::<(), _>(BlError::ValueError("missing name".to_owned()));
+        let invalid = || BlError::DependencyError("terminal".to_owned());
+
+        match super::abandon_library_context(body(), invalid(), false) {
+            BlError::PrimaryAndCleanup { primary, cleanup } => {
+                assert!(matches!(*primary, BlError::ValueError(_)));
+                assert_terminal(&cleanup);
+            }
+            other => panic!("expected body plus liveness errors, got {other:?}"),
+        }
+        match super::abandon_library_context(body(), invalid(), true) {
+            BlError::PrimaryAndCleanup { primary, cleanup } => {
+                assert!(matches!(*primary, BlError::PartialMutation { .. }));
+                assert_terminal(&cleanup);
+            }
+            other => panic!("expected partial body plus liveness errors, got {other:?}"),
+        }
     }
 
     #[test]
