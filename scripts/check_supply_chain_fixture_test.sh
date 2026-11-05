@@ -314,6 +314,7 @@ def release_runner_policy_errors(
     candidate_runner: str,
     workflow_name: str = "release.yml",
     guard_runner: str = parser.HOSTED_FALLBACK_RUNNER,
+    candidate_steps: str = "[]",
 ) -> list[str]:
     with tempfile.TemporaryDirectory(prefix="blr-release-runner-policy-") as temporary:
         root = Path(temporary)
@@ -325,7 +326,7 @@ def release_runner_policy_errors(
         ]
         jobs.extend(
             f"  {name}:\n    needs: [trusted-ref, source-identity]\n"
-            f"    runs-on: {candidate_runner}\n    steps: []"
+            f"    runs-on: {candidate_runner}\n    steps: {candidate_steps}"
             for name in sorted(parser.RELEASE_CANDIDATE_JOBS)
         )
         path.write_text(
@@ -401,18 +402,36 @@ assert any(
         "advisory.yml",
     )
 ), "portable advisory runner without schedule admission unexpectedly passed"
+release_candidate_error = (
+    "release candidate job 'cargo' must use the X64 trusted-hosted runner expression"
+)
+assert parser.RELEASE_CANDIDATE_RUNNER == parser.HOSTED_FALLBACK_RUNNER
 for selector in (parser.HOSTED_FALLBACK_RUNNER, portable_runner):
-    assert not release_runner_policy_errors("ubuntu-24.04", guard_runner=selector)
+    assert not release_runner_policy_errors(
+        parser.RELEASE_CANDIDATE_RUNNER, guard_runner=selector
+    )
+for selector in ("ubuntu-24.04", portable_runner, portable_advisory_runner):
     assert any(
-        "release candidate job 'cargo' must use hosted ubuntu-24.04" in error
+        release_candidate_error in error
         for error in release_runner_policy_errors(selector)
-    ), "release candidate accepted an approved trusted selector"
+    ), f"release candidate accepted a non-X64 selector: {selector}"
 assert any(
     runner_error in error
     for error in release_runner_policy_errors(
-        "ubuntu-24.04", guard_runner=portable_advisory_runner
+        parser.RELEASE_CANDIDATE_RUNNER, guard_runner=portable_advisory_runner
     )
 ), "release guards accepted the portable advisory selector"
+for action, pin in (
+    ("actions/upload-artifact", "cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2"),
+    ("actions/download-artifact", "9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2"),
+):
+    assert any(
+        f"release workflow must not use {action}" in error
+        for error in release_runner_policy_errors(
+            parser.RELEASE_CANDIDATE_RUNNER,
+            candidate_steps=f"\n      - uses: {action}@{pin}",
+        )
+    ), f"release workflow accepted an Actions storage handoff through {action}"
 for workflow_name, portable in (
     ("web.yml", portable_runner), ("advisory.yml", portable_advisory_runner)
 ):
@@ -459,15 +478,17 @@ assert any(
     )
 ), "advisory runner without schedule admission unexpectedly passed"
 assert not release_runner_policy_errors(
-    "ubuntu-24.04"
-), "release runner policy rejected the fixed hosted candidate route"
+    parser.RELEASE_CANDIDATE_RUNNER
+), "release runner policy rejected the X64 candidate route"
 assert any(
-    "release candidate job 'cargo' must use hosted ubuntu-24.04" in error
-    for error in release_runner_policy_errors(parser.HOSTED_FALLBACK_RUNNER)
-), "release runner policy accepted the private persistent route for candidate jobs"
+    release_candidate_error in error
+    for error in release_runner_policy_errors("ubuntu-24.04")
+), "release runner policy accepted the hosted literal for candidate jobs"
 assert any(
     "unapproved persistent runner" in error
-    for error in release_runner_policy_errors("ubuntu-24.04", "renamed.yml")
+    for error in release_runner_policy_errors(
+        parser.RELEASE_CANDIDATE_RUNNER, "renamed.yml"
+    )
 ), "a renamed workflow inherited the release runner exception"
 assert any(
     "must use the exact trusted-hosted runner expression" in error
@@ -2023,7 +2044,8 @@ def isolation_env(**changes: str | None) -> str:
 
 def cargo_isolation_cases() -> None:
     assert len(parser.CARGO_ISOLATION_ENV) == 6, parser.CARGO_ISOLATION_ENV
-    for workflow_name in sorted(parser.RUNNER_POLICY_WORKFLOWS):
+    assert parser.CARGO_ISOLATION_WORKFLOWS == parser.RUNNER_POLICY_WORKFLOWS | {"release.yml"}
+    for workflow_name in sorted(parser.CARGO_ISOLATION_WORKFLOWS):
         errors = cargo_isolation_errors(workflow_name, isolation_env())
         assert not errors, (workflow_name, errors)
         assert len(cargo_isolation_errors(workflow_name, "")) == 6, workflow_name
@@ -2067,7 +2089,7 @@ def cargo_isolation_cases() -> None:
     assert not cargo_isolation_errors("rust.yml", isolation_env(), same), "equal job value"
     print(
         f"cargo isolation cases: PASS ({len(parser.CARGO_ISOLATION_ENV)} keys, "
-        f"{len(parser.RUNNER_POLICY_WORKFLOWS)} workflows, job and step overrides)"
+        f"{len(parser.CARGO_ISOLATION_WORKFLOWS)} workflows, job and step overrides)"
     )
 
 

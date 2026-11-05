@@ -404,9 +404,11 @@ change increments the minor version.
   the empty claim they recorded.
 - Headless runtime recipes accept the documented shared sysroot and verify a separate writable
   Emscripten cache after SDK activation. The source gate includes the new ownership regressions.
-- Release preparation isolates candidate validation on ephemeral runners and keeps candidate code
-  out of the trusted publishing job. The publisher reconstructs approved package bytes without
-  executing candidate build scripts or Cargo configuration.
+- Release preparation validates the candidate on the trusted private runner behind its source and
+  branch guards, hands artifacts between jobs through runner-local retention pinned by SHA-256
+  tree digests, and keeps candidate code out of the trusted publishing job. The publisher
+  reconstructs approved package bytes without executing candidate build scripts or Cargo
+  configuration.
 - Image distribution limits bundle and archive JSON metadata to 16 MiB. Dependency policy checks
   reject malformed wheel hashes; gallery revision inputs accept either hexadecimal letter case
   and emit lowercase provenance.

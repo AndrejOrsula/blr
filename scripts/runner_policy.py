@@ -45,6 +45,23 @@ CARGO_ISOLATION_ENV = {
     "CARGO_PROFILE_DEV_PACKAGE_*_OPT_LEVEL": "0",
     "CARGO_PROFILE_DEV_BUILD_OVERRIDE_OPT_LEVEL": "0",
 }
+RELEASE_GUARD_JOBS = frozenset({"trusted-ref", "source-identity"})
+RELEASE_CANDIDATE_JOBS = frozenset(
+    {
+        "cargo",
+        "coverage-line",
+        "coverage-branch",
+        "deny",
+        "docsrs",
+        "drift",
+        "package",
+        "live",
+        "live-wheel",
+        "artifact",
+        "publish",
+    }
+)
+RELEASE_CANDIDATE_RUNNER = X64_RUNNER
 X64_PINNED_JOBS = frozenset(
     {
         ("docker.yml", "docker"),  # Docker daemon and Buildx; Dockerfile targets amd64.

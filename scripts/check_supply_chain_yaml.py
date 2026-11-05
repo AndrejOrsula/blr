@@ -199,20 +199,10 @@ PR_VALIDATION_WORKFLOWS = {"docker.yml", "pre-commit.yml", "rust.yml", "web.yml"
 # Credentials the trusted workflows use; a validation workflow must not even
 # name one, so a later edit cannot wire it in without changing this policy.
 CREDENTIAL_NAMES = {"CARGO_REGISTRY_TOKEN", "GH_PAT", "PYO3_BINDGEN_DEPLOY_KEY"}
-RELEASE_GUARD_JOBS = {"trusted-ref", "source-identity"}
-RELEASE_CANDIDATE_JOBS = {
-    "cargo",
-    "coverage-line",
-    "coverage-branch",
-    "deny",
-    "docsrs",
-    "drift",
-    "package",
-    "live",
-    "live-wheel",
-    "artifact",
-    "publish",
-}
+RELEASE_GUARD_JOBS = RUNNER_POLICY.RELEASE_GUARD_JOBS
+RELEASE_CANDIDATE_JOBS = RUNNER_POLICY.RELEASE_CANDIDATE_JOBS
+RELEASE_CANDIDATE_RUNNER = RUNNER_POLICY.RELEASE_CANDIDATE_RUNNER
+RELEASE_FORBIDDEN_ACTIONS = ("actions/upload-artifact", "actions/download-artifact")
 TRUSTED_RUNNER_CONDITION = RUNNER_POLICY.TRUSTED_RUNNER_CONDITION
 HOSTED_FALLBACK_RUNNER = RUNNER_POLICY.X64_RUNNER
 PORTABLE_HOSTED_FALLBACK_RUNNER = RUNNER_POLICY.PORTABLE_RUNNER
@@ -221,6 +211,7 @@ TRUSTED_RUNNER_EXPRESSIONS = frozenset(
 )
 X64_PINNED_JOBS = RUNNER_POLICY.X64_PINNED_JOBS
 CARGO_ISOLATION_ENV = RUNNER_POLICY.CARGO_ISOLATION_ENV
+CARGO_ISOLATION_WORKFLOWS = RUNNER_POLICY_WORKFLOWS | {"release.yml"}
 # The advisory exception is confined to advisory.yml; all other workflows keep
 # the shared event/ref policy above.
 ADVISORY_RUNNER = RUNNER_POLICY.X64_ADVISORY_RUNNER
@@ -1666,14 +1657,8 @@ class Policy:
     def workflow_runner_policy(self, path: Path, workflow: Node) -> None:
         """Keep untrusted workflows on hosted runners and trusted jobs isolated.
 
-        Pages workflows have a hosted-only policy, and the canonical release
-        workflow keeps only its two input-guard jobs on the trusted runner.
         Every other protected workflow uses one of two exact repository/event/ref
         expressions, with X64 required for named daemon and wheel constraints.
-        Every job of any other workflow must declare one approved hosted-runner
-        literal, so a new workflow cannot select a persistent
-        runner through an expression, a label list, a runner group or a label
-        that merely avoids the text ``self-hosted``.
         """
 
         jobs = self.mapping_value(workflow, "jobs")
@@ -1799,7 +1784,7 @@ class Policy:
     def release_runner_policy(
         self, path: Path, workflow: Node, jobs: MappingNode
     ) -> None:
-        """Isolate candidate jobs on hosted runners behind exact private guards."""
+        """Run candidate jobs on the X64 trusted selector behind exact private guards."""
 
         triggers, _ = self.workflow_triggers(workflow)
         if triggers != {"workflow_dispatch"}:
@@ -1866,17 +1851,30 @@ class Policy:
             job = job_nodes.get(name)
             if job is None:
                 continue
-            if self.scalar(self.mapping_value(job, "runs-on")) != "ubuntu-24.04":
+            if (
+                self.scalar(self.mapping_value(job, "runs-on"))
+                != RELEASE_CANDIDATE_RUNNER
+            ):
                 self.error(
                     path,
                     job.start_mark.line + 1,
-                    f"release candidate job {name!r} must use hosted ubuntu-24.04",
+                    f"release candidate job {name!r} must use the X64 trusted-hosted runner expression",
                 )
             if not RELEASE_GUARD_JOBS <= ancestors(name):
                 self.error(
                     path,
                     job.start_mark.line + 1,
                     f"release candidate job {name!r} must be downstream of both release guards",
+                )
+
+        actions = self.workflow_actions(workflow)
+        for action in RELEASE_FORBIDDEN_ACTIONS:
+            if action in actions:
+                self.error(
+                    path,
+                    None,
+                    f"release workflow must not use {action}; candidate jobs hand off "
+                    "through scripts/release_retain.sh with digests in job outputs",
                 )
 
     def pages_workflow_policy(
@@ -2522,7 +2520,7 @@ class Policy:
                 and (bool(expected) or value.style in {'"', "'"})
             )
 
-        if path.name not in RUNNER_POLICY_WORKFLOWS:
+        if path.name not in CARGO_ISOLATION_WORKFLOWS:
             return
         env = self.mapping_value(workflow, "env")
         line = env.start_mark.line + 1 if env is not None else None
