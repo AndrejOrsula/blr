@@ -123,7 +123,7 @@ def process_has_exited(pid: int, timeout: float = 5.0) -> bool:
                 stat = Path(f"/proc/{pid}/stat").read_text(
                     encoding="ascii", errors="replace"
                 )
-            except FileNotFoundError:
+            except (FileNotFoundError, ProcessLookupError):
                 return True
             # The state field follows the parenthesised command name, which may contain ")".
             if stat.rpartition(")")[2].split()[0] == "Z":
@@ -416,6 +416,21 @@ FAKE_DOCKER = textwrap.dedent("""\
         print('unexpected fake docker argv: ' + json.dumps(args), file=sys.stderr)
         raise SystemExit(97)
     """)
+
+
+class ProcessHasExitedFixtures(unittest.TestCase):
+    """A live pid whose procfs entry vanishes mid-poll has exited, whichever way it vanishes."""
+
+    @unittest.skipUnless(Path("/proc/self/stat").is_file(), "needs procfs")
+    def test_procfs_entry_vanishing_during_the_poll_counts_as_exit(self) -> None:
+        # Exit after open fails the read with ESRCH; exit before open fails it with ENOENT.
+        for vanished in (
+            ProcessLookupError(3, "ESRCH"),
+            FileNotFoundError(2, "ENOENT"),
+        ):
+            with self.subTest(vanished=type(vanished).__name__):
+                with patch.object(Path, "read_text", side_effect=vanished):
+                    self.assertTrue(process_has_exited(os.getpid(), timeout=0))
 
 
 class ImageDistributionFixtures(unittest.TestCase):
