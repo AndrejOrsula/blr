@@ -1408,6 +1408,9 @@ fn run_python_scene(py: Python<'_>, source: &str) -> PyResult<String> {
         )
         .map_err(|error| PyRuntimeError::new_err(error.to_string()));
     }
+    // Page Python can import this module: holding the operation guard refuses a GUI scene call
+    // from inside this run, whose cleanup would delete the IDs that call leased, and vice versa.
+    let _operation = GuiOperationGuard::acquire()?;
     match std::panic::catch_unwind(AssertUnwindSafe(|| run_python_scene_inner(py, source))) {
         Ok(result) => result.map_err(Into::into),
         Err(payload) => {
@@ -3696,9 +3699,10 @@ fn _blr_browser_probe(module: &Bound<'_, PyModule>) -> PyResult<()> {
 #[cfg(test)]
 mod tests {
     use super::{
-        GUI_LEASE_EPOCH, GuiOwnedId, MAX_SCENE_TEXT, MeshPrimitive, PrimitiveFill,
-        PrimitivePlacement, SceneCommand, TorusRadii, id_inventories, newly_created_ids,
-        normalize_scene, remove_created_ids, remove_leased_ids, with_relinquished,
+        GUI_LEASE_EPOCH, GuiOperationGuard, GuiOwnedId, MAX_PYTHON_SOURCE, MAX_SCENE_TEXT,
+        MeshPrimitive, PrimitiveFill, PrimitivePlacement, RUNTIME_CLEANUP_UNCERTAIN, SceneCommand,
+        TorusRadii, id_inventories, newly_created_ids, normalize_scene, remove_created_ids,
+        remove_leased_ids, run_python_scene, with_relinquished,
     };
     use blr::BlError;
     use pyo3::exceptions::PyTypeError;
@@ -3707,6 +3711,7 @@ mod tests {
     use serde::Deserialize;
     use std::collections::HashMap;
     use std::ffi::CString;
+    use std::sync::atomic::Ordering;
 
     #[derive(Deserialize)]
     struct Fixtures {
@@ -4135,7 +4140,7 @@ data = Data()
 ",
             )
             .expect("cleanup fixture should be created");
-            let epoch = GUI_LEASE_EPOCH.load(std::sync::atomic::Ordering::Acquire);
+            let epoch = GUI_LEASE_EPOCH.load(Ordering::Acquire);
             let error = remove_created_ids(&data, &HashMap::default(), epoch).unwrap_err();
             let expected = py.get_type::<pyo3::exceptions::PyLookupError>().into_any();
             assert_python_error(error, py, &expected);
@@ -4175,7 +4180,7 @@ data = Data()
                 collection: "meshes".to_owned(),
                 session_uid,
             });
-            let epoch = GUI_LEASE_EPOCH.load(std::sync::atomic::Ordering::Acquire);
+            let epoch = GUI_LEASE_EPOCH.load(Ordering::Acquire);
             let retained =
                 remove_leased_ids(&data, &owned, epoch).expect("owned lease IDs should be removed");
             assert_eq!(
@@ -4842,5 +4847,82 @@ data = Data()
                 "{kind}: color default"
             );
         }
+    }
+
+    /// Serializes the tests below, which drive process-wide bridge state.
+    static BRIDGE_STATE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    /// Page Python can import this module, so a Python scene must not run inside a GUI scene
+    /// operation, nor start one, since each side's cleanup would remove IDs the other still owns.
+    #[test]
+    fn python_scene_refuses_while_a_gui_operation_is_active() {
+        let _state = BRIDGE_STATE
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        Python::initialize();
+        Python::attach(|py| {
+            let outer = GuiOperationGuard::acquire().expect("no GUI operation is active");
+            let error = run_python_scene(py, "pass").expect_err("nested Python scene must fail");
+            assert!(
+                error
+                    .to_string()
+                    .contains("a GUI scene operation is already in progress"),
+                "unexpected error: {error}"
+            );
+            drop(outer);
+        });
+    }
+
+    #[test]
+    fn python_scene_refuses_after_uncertain_cleanup() {
+        let _state = BRIDGE_STATE
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        Python::initialize();
+        Python::attach(|py| {
+            RUNTIME_CLEANUP_UNCERTAIN.store(true, Ordering::Release);
+            let result = run_python_scene(py, "pass");
+            RUNTIME_CLEANUP_UNCERTAIN.store(false, Ordering::Release);
+            let error = result.expect_err("an uncertain runtime must refuse Python scenes");
+            assert!(
+                error.to_string().contains("restart Blender"),
+                "unexpected error: {error}"
+            );
+            assert!(
+                GuiOperationGuard::acquire().is_ok(),
+                "refusal must not hold the guard"
+            );
+        });
+    }
+
+    #[test]
+    fn oversized_python_source_fails_as_json_without_running() {
+        let _state = BRIDGE_STATE
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        Python::initialize();
+        Python::attach(|py| {
+            let source = "#".repeat(MAX_PYTHON_SOURCE + 1);
+            let text = run_python_scene(py, &source).expect("oversized source reports as JSON");
+            let value: serde_json::Value = serde_json::from_str(&text).expect("valid JSON");
+            assert_eq!(value["ok"], serde_json::Value::Bool(false), "{text}");
+            assert!(
+                text.contains("Python source exceeds 262144 UTF-8 bytes"),
+                "{text}"
+            );
+            assert!(
+                GuiOperationGuard::acquire().is_ok(),
+                "refusal must not hold the guard"
+            );
+
+            // A source of exactly the limit is accepted; it then fails only because this test
+            // process has no Blender.
+            let at_limit = run_python_scene(py, &"#".repeat(MAX_PYTHON_SOURCE))
+                .expect_err("without bpy an accepted source fails to start Blender");
+            assert!(
+                at_limit.to_string().contains("bpy"),
+                "unexpected error: {at_limit}"
+            );
+        });
     }
 }
