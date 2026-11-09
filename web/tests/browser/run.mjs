@@ -25,14 +25,15 @@ await mkdir(evidenceRoot, { recursive: true });
 const runId = `run-${new Date().toISOString().replace(/[^0-9]/g, '')}-${process.pid}`;
 const output = path.join(evidenceRoot, runId);
 await mkdir(output, { recursive: false });
-await chmod(output, 0o777);
+// The container runs as the invoking user, so the evidence stays private to that user.
+await chmod(output, 0o700);
 const cidfileDir = await mkdtemp(path.join(tmpdir(), 'blr-browser-cid-'));
 const cidfile = path.join(cidfileDir, 'container.cid');
 const containerLog = path.join(output, 'container.log');
 const dockerArgs = [
   'run', '--pull=never', '--cidfile', cidfile, '--label', `blr.browser-acceptance.run-id=${runId}`, '--network', 'none', '--read-only', '--cap-drop=ALL',
   '--security-opt=no-new-privileges', '--pids-limit=256', '--memory=8g', '--cpus=4',
-  '--shm-size=1g', '--user=1001:1001', '--tmpfs', '/tmp:rw,noexec,nosuid,size=1g',
+  '--shm-size=1g', `--user=${process.getuid()}:${process.getgid()}`, '--tmpfs', '/tmp:rw,noexec,nosuid,size=1g',
   '-v', `${output}:/evidence:rw`, '-v', `${HARNESS}:/harness:ro`,
   '-v', `${modules}:/probe/node_modules:ro`, '-v', `${artifact}:/artifact:ro`,
   '-v', `${source}:/source:ro`, '-e', 'EVIDENCE_DIR=/evidence',

@@ -33,6 +33,9 @@ change increments the minor version.
 
 ### Changed
 
+- The browser acceptance runner creates each evidence directory with mode `0700` instead of
+  `0777` and runs its container as the invoking user's UID and GID instead of a fixed `1001:1001`,
+  so other local users can no longer alter evidence after a run.
 - The package contract now requires the doctest READMEs that `build.rs` stages in `OUT_DIR` to
   equal the checkout's `README.md` and `crates/blr/README.md`, so a checkout that stages an empty
   root README, and thereby stops compiling its examples, fails a test.
