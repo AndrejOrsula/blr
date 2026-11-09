@@ -33,6 +33,9 @@ change increments the minor version.
 
 ### Changed
 
+- The package contract now requires the doctest READMEs that `build.rs` stages in `OUT_DIR` to
+  equal the checkout's `README.md` and `crates/blr/README.md`, so a checkout that stages an empty
+  root README, and thereby stops compiling its examples, fails a test.
 - A library load whose runtime becomes invalid while its context is open no longer calls `__exit__`
   on that runtime, and a load that assigned `data_to` then reports `BlError::PartialMutation`
   instead of an ordinary runtime error.
