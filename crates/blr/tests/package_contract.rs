@@ -113,6 +113,29 @@ fn readme_doctest_is_staged_into_out_dir() {
     );
 }
 
+/// The doctest includes compile whatever `build.rs` staged, so in this checkout the staged bytes
+/// must be the real READMEs; an empty root stage would drop every root example silently.
+#[test]
+fn staged_readmes_are_the_checkout_readmes() {
+    let out_dir = std::path::Path::new(env!("OUT_DIR"));
+    for (staged, source) in [
+        ("README.md", "crates/blr/README.md"),
+        ("ROOT_README.md", "README.md"),
+    ] {
+        let staged_bytes = fs::read_to_string(out_dir.join(staged))
+            .unwrap_or_else(|error| panic!("failed to read staged {staged}: {error}"));
+        assert!(
+            staged_bytes.contains("```rust"),
+            "staged {staged} has no Rust example to compile"
+        );
+        assert_eq!(
+            staged_bytes,
+            common::read(source),
+            "staged {staged} differs from {source}"
+        );
+    }
+}
+
 #[test]
 fn blr_sys_repository_generator_targets_are_excluded() {
     let manifest = common::read("crates/blr_sys/Cargo.toml");
