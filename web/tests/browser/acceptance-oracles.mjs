@@ -647,3 +647,7 @@ export function assertRequestFailure(record) {
     assert.fail(`unknown abort cause: ${cause.kind}`);
   }
 }
+
+export function unexpectedFailingResponses(responses, expected = []) {
+  return responses.filter(item => item.status >= 400 && !expected.includes(item));
+}

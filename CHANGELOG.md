@@ -1106,6 +1106,10 @@ worktree, not release benchmarks.
   compiles. Other emitted changes do not alter the API: elided `Python<'_>` and `from_py_any`
   lifetimes, fully qualified primitive types, wider lint allowances on generated items and no
   `#[automatically_derived]` on inherent impls or trait declarations.
+- Regenerated with generator revision `f20d7ae`, the next generator commit after `5add806`, from
+  the same schema. The binding only gains lines: 218 `// SAFETY:` comments and `#[must_use]` on
+  the 427 enum `as_py_name` methods, so discarding their result now warns. Binding SHA-256
+  `2a0f2d1417f398cb18e1d3e91def67629a3c1ca2c5b38c68dabba169d95b4b59`.
 - The schema IR now orders classes, enums and validation by name instead of by the RNA dump's
   JSON object key order, so an equivalent dump with reordered keys regenerates identical
   bindings. The current bindings move items within `generated/blr.rs` without changing any item.

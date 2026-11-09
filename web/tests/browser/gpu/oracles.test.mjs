@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { crc32, deflateSync } from 'node:zlib';
-import { CONE_ERROR, RING_MESHES, coneRejectionOracle, deferredPreviewOracle, documentResetOracle, startupFailureOracle,
+import { assertFreshRun, phaseVerdict, CONE_ERROR, RING_MESHES, coneRejectionOracle, deferredPreviewOracle, documentResetOracle, startupFailureOracle,
   deviceLossOracle, EXPECTED_PHASES, acceptanceExitCode, auditEvidence, parseArgs, parseGlb, pngStats } from './oracles.mjs';
 
 function chunk(type, data) {
@@ -256,4 +256,27 @@ test('device loss requires uncertain phase and last validated snapshot labels', 
     { badge: 'Blender editor · scene ready' }, { snapshotDisabled: false },
     { clearDisabled: false }, { startDisabled: false },
   ]) assert.throws(() => deviceLossOracle({ ...observation, ...change }), /current editable scene/);
+});
+
+test('phaseVerdict reports an error state before a matching label', () => {
+  const done = /^Complete$/;
+  assert.equal(phaseVerdict({ label: 'Complete', state: 'error', activeRun: null }, done), 'error');
+  assert.equal(phaseVerdict({ label: 'Complete', state: 'error', activeRun: null }, done, { failOnError: false }), 'matched');
+  assert.equal(phaseVerdict({ label: 'Compiling', state: 'error', activeRun: null }, done, { failOnError: false }), 'pending');
+  assert.equal(phaseVerdict({ label: 'Complete', state: 'ready', activeRun: null }, done), 'matched');
+});
+
+test('phaseVerdict holds a stale label until the settled run has ended', () => {
+  const done = /^Complete$/;
+  const stale = { label: 'Complete', state: 'ready', activeRun: 8 };
+  assert.equal(phaseVerdict(stale, done, { settled: true }), 'pending');
+  assert.equal(phaseVerdict({ ...stale, activeRun: null }, done, { settled: true }), 'matched');
+  assert.equal(phaseVerdict(stale, done), 'matched');
+});
+
+test('assertFreshRun requires an idle page to start an identified run', () => {
+  assert.doesNotThrow(() => assertFreshRun(null, 1));
+  assert.throws(() => assertFreshRun(null, null), /did not start/);
+  assert.throws(() => assertFreshRun(7, 7), /did not start/);
+  assert.throws(() => assertFreshRun(7, 8), /did not start/);
 });

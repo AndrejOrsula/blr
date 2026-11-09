@@ -192,3 +192,18 @@ export function auditEvidence(serverRequests, report) {
     intentionalFailures: { http: exemptHttp, console: exemptConsole },
   };
 }
+
+// One poll of the page phase. An error state outranks a matching label, and a settled wait holds
+// a matching label until the run has ended, because the label may be the previous run's.
+export function phaseVerdict({ label, state, activeRun }, re, { failOnError = true, settled = false } = {}) {
+  if (failOnError && state === 'error') return 'error';
+  if (settled && activeRun !== null) return 'pending';
+  return re.test(label) ? 'matched' : 'pending';
+}
+
+// Run serials restart with each document, so freshness is idle before the click, active after it.
+export function assertFreshRun(runBeforeClick, runAfterClick) {
+  if (runBeforeClick !== null || !Number.isSafeInteger(runAfterClick)) {
+    throw new Error(`run button did not start a new run: ${runBeforeClick} then ${runAfterClick}`);
+  }
+}

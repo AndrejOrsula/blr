@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { assertRequestFailure, assertSuccessfulRunToolchainEvidence, assertRustFixtureDiagnostics, buildCanceledRunRuntimeManifestProof, buildCompletedDecoderWorkerProof, buildCompletedPinnedInputProof, buildCompletedPrepareInputProof, buildCompletedRuntimeAssetProof, closeRuntimeCancellationIntent, consumeInjectedFailureToken, createRuntimeCancellationIntent, expectAbortedRequest, expectCanceledRunRuntimeManifestAbort, expectCompletedDecoderWorkerAbort, expectCompletedPinnedInputAbort, expectCompletedPrepareInputAbort, expectCompletedRuntimeAssetAbort, expectRuntimeCancellationRequest, recordRequestLifecycle, waitForInjectedFailureRunCapture } from './acceptance-oracles.mjs';
+import { assertRequestFailure, unexpectedFailingResponses, assertSuccessfulRunToolchainEvidence, assertRustFixtureDiagnostics, buildCanceledRunRuntimeManifestProof, buildCompletedDecoderWorkerProof, buildCompletedPinnedInputProof, buildCompletedPrepareInputProof, buildCompletedRuntimeAssetProof, closeRuntimeCancellationIntent, consumeInjectedFailureToken, createRuntimeCancellationIntent, expectAbortedRequest, expectCanceledRunRuntimeManifestAbort, expectCompletedDecoderWorkerAbort, expectCompletedPinnedInputAbort, expectCompletedPrepareInputAbort, expectCompletedRuntimeAssetAbort, expectRuntimeCancellationRequest, recordRequestLifecycle, waitForInjectedFailureRunCapture } from './acceptance-oracles.mjs';
 
 const compileFailure = '[stderr] error: this file contains an unclosed delimiter\n[error] Rust compilation failed with exit code 1. See diagnostics above.';
 const guestFailure = '[compile] Success · rustc 1.83.0-dev\n[guest boundary] {"termination":"error"}\n[error] Rust guest run failed with exit code 1. See diagnostics above.';
@@ -520,4 +520,16 @@ test('canceled-run manifest proof binds a pinned EOF read to the recorded cancel
   assert.throws(() => expectCanceledRunRuntimeManifestAbort({ ...record }, { ...proof, requestId: 72 }));
   assert.equal(buildCanceledRunRuntimeManifestProof({ ...record, fromServiceWorker: false }, evidence), null);
   assert.equal(buildCanceledRunRuntimeManifestProof({ ...record, failure: 'net::ERR_FAILED' }, evidence), null);
+});
+
+test('unexpectedFailingResponses keeps every 4xx/5xx the run did not expect', () => {
+  const ok = { url: '/app.js', status: 200 };
+  const redirect = { url: '/old', status: 304 };
+  const notFound = { url: '/missing.js', status: 404 };
+  const injected = { url: '/compiler/manifest.json', status: 503 };
+  const crashed = { url: '/runtime/blender.wasm', status: 500 };
+  const responses = [ok, redirect, notFound, injected, crashed];
+  assert.deepEqual(unexpectedFailingResponses(responses), [notFound, injected, crashed]);
+  assert.deepEqual(unexpectedFailingResponses(responses, [injected]), [notFound, crashed]);
+  assert.deepEqual(unexpectedFailingResponses([ok, redirect]), []);
 });
