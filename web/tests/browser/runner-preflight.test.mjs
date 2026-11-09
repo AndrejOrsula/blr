@@ -66,7 +66,34 @@ try {
   assert.deepEqual(await readFile(path.join(artifact, 'index.html')), body);
   assert.equal(await readFile(path.join(artifact, 'artifact-manifest.json'), 'utf8'), validManifest);
   await assert.rejects(access(dockerMarker));
-  process.stdout.write('browser runner preflight ordering: 10 assertions passed\n');
+
+  // The evidence directory is private to the invoking user, and the container runs as that user.
+  const launch = path.join(temporaryRoot, 'docker-launch.txt');
+  await writeFile(fakeDocker, `#!/bin/sh
+if [ "$1" = run ]; then
+  user=; evidence=; previous=
+  for argument in "$@"; do
+    case "$previous" in --cidfile) printf '%064d' 0 > "$argument" ;; -v) case "$argument" in *:/evidence:rw) evidence=\${argument%:/evidence:rw} ;; esac ;; esac
+    case "$argument" in --user=*) user=\${argument#--user=} ;; esac
+    previous=$argument
+  done
+  printf '%s %s\\n' "$user" "$(stat -c %a "$evidence")" > "$DOCKER_LAUNCH"
+fi
+exit 0
+`);
+  const launched = spawnSync(process.execPath, [runner,
+    '--artifact', artifact,
+    '--source', source,
+    '--node-modules', modules,
+    '--evidence', evidence,
+  ], {
+    encoding: 'utf8',
+    timeout: 20000,
+    env: { ...process.env, PATH: `${fakeBin}${path.delimiter}${process.env.PATH}`, DOCKER_LAUNCH: launch },
+  });
+  assert.equal(launched.error, undefined);
+  assert.equal(await readFile(launch, 'utf8'), `${process.getuid()}:${process.getgid()} 700\n`);
+  process.stdout.write('browser runner preflight ordering: 12 assertions passed\n');
 } finally {
   await rm(temporaryRoot, { recursive: true, force: true });
 }
