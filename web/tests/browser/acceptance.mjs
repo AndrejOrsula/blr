@@ -12,7 +12,7 @@ import {
   selectPreviewModuleResponsesForPhase,
 } from './preview-module.mjs';
 import { assertSettledPreviewTheme, runLayoutAcceptance, runPortableDraftAcceptance } from './layout-acceptance.mjs';
-import { assertRequestFailure, assertRustFixtureDiagnostics, assertSuccessfulRunToolchainEvidence, buildCanceledRunRuntimeManifestProof, buildCompletedDecoderWorkerProof, buildCompletedPinnedInputProof, buildCompletedPrepareInputProof, buildCompletedRuntimeAssetProof, closeRuntimeCancellationIntent, consumeInjectedFailureToken, createRuntimeCancellationIntent, expectAbortedRequest, expectCanceledRunRuntimeManifestAbort, expectCompletedDecoderWorkerAbort, expectCompletedPinnedInputAbort, expectCompletedPrepareInputAbort, expectCompletedRuntimeAssetAbort, expectRuntimeCancellationRequest, recordRequestLifecycle, waitForInjectedFailureRunCapture } from './acceptance-oracles.mjs';
+import { assertRequestFailure, unexpectedFailingResponses, assertRustFixtureDiagnostics, assertSuccessfulRunToolchainEvidence, buildCanceledRunRuntimeManifestProof, buildCompletedDecoderWorkerProof, buildCompletedPinnedInputProof, buildCompletedPrepareInputProof, buildCompletedRuntimeAssetProof, closeRuntimeCancellationIntent, consumeInjectedFailureToken, createRuntimeCancellationIntent, expectAbortedRequest, expectCanceledRunRuntimeManifestAbort, expectCompletedDecoderWorkerAbort, expectCompletedPinnedInputAbort, expectCompletedPrepareInputAbort, expectCompletedRuntimeAssetAbort, expectRuntimeCancellationRequest, recordRequestLifecycle, waitForInjectedFailureRunCapture } from './acceptance-oracles.mjs';
 
 const base = process.env.ACCEPTANCE_BASE_URL || 'http://127.0.0.1:4173/blr/';
 const livePages = process.env.ACCEPTANCE_SCRIPT === 'live-pages';
@@ -911,6 +911,7 @@ try {
     assert.deepEqual(report.pageErrors, []);
     assert.deepEqual(report.console.filter(item => item.type === 'error'), []);
     assert.deepEqual(report.requests.filter(item => item.failure), []);
+    assert.deepEqual(unexpectedFailingResponses(report.responses), [], 'public page must have no failing HTTP responses');
     report.result = 'passed';
   } else {
   const isolation = await page.evaluate(async () => ({
@@ -1511,7 +1512,7 @@ try {
   const expectedConsoleErrors = [...expected503Console, ...expectedViewer503Console];
   assert.deepEqual(report.console.filter(item => item.type === 'error' && !expectedConsoleErrors.includes(item)), [], 'page must have no unexpected console errors');
   const expectedFailureResponses = [...expectedCompiler503Responses, ...expectedViewer503Responses];
-  assert.deepEqual(report.responses.filter(item => item.status >= 400 && !expectedFailureResponses.includes(item)), [], 'page must have no unexpected failing HTTP responses');
+  assert.deepEqual(unexpectedFailingResponses(report.responses, expectedFailureResponses), [], 'page must have no unexpected failing HTTP responses');
   await waitFor(100);
   await snapshotDecoderWorkers();
   for (const request of report.requests) {

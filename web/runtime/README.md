@@ -49,7 +49,8 @@ deadline. A later reset remains
 an explicit owner-thread operation. Ordinary UI mode changes retain the GUI frame and edits; only
 explicit exit or unrecoverable corruption disposes the runtime.
 
-The exact Emscripten 6.0.1 threading premise passed a minimal actual-Chrome probe:
+The Emscripten threading premise passed a minimal actual-Chrome probe recorded on 6.0.1 (the
+current pin is 6.0.13):
 browser-main-thread `Module.FS.writeFile` plus rename was observed by a `PROXY_TO_PTHREAD` C thread,
 and its file write plus rename was read back on the browser main thread. The probe used `-pthread`,
 `-sPROXY_TO_PTHREAD=1`, and `-sFORCE_FILESYSTEM=1`, with an isolated `EM_CACHE`; it does not

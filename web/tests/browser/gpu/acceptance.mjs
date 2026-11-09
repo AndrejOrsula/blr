@@ -10,7 +10,7 @@ import { pathToFileURL } from 'node:url';
 import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { acceptanceExitCode, auditEvidence, coneRejectionOracle, deferredPreviewOracle, documentResetOracle,
-  deviceLossOracle, startupFailureOracle, parseArgs, parseGlb, pngStats } from './oracles.mjs';
+  assertFreshRun, deviceLossOracle, phaseVerdict, startupFailureOracle, parseArgs, parseGlb, pngStats } from './oracles.mjs';
 
 const args = parseArgs(process.argv.slice(2));
 for (const name of ['base', 'evidence', 'profile', 'node-modules']) if (!args[name]) throw new Error(`missing --${name}`);
@@ -75,13 +75,15 @@ async function canvasCapture(name) {
 }
 const text = sel => page.locator(sel).textContent({ timeout: 20_000 });
 const step = message => console.log(`[step] ${new Date().toISOString()} ${message}`);
-async function waitPhase(re, { timeout = 600_000, failOnError = true } = {}) {
+const activeRunId = () => page.evaluate(() => window.__blrPlayground?.activeRun ?? null);
+async function waitPhase(re, { timeout = 600_000, failOnError = true, settled = false } = {}) {
   const deadline = Date.now() + timeout;
   while (Date.now() < deadline) {
     const label = (await text('#phase'))?.trim() ?? ''; const state = await page.locator('#phase').getAttribute('data-state');
     if (label !== waitPhase.last) { console.log(`[label] ${new Date().toISOString()} ${state} ${label}`); waitPhase.last = label; }
-    if (re.test(label)) return { label, state };
-    if (failOnError && state === 'error') throw new Error(`phase error: ${label}; note: ${(await text('#runtime-note'))?.trim()}`);
+    const verdict = phaseVerdict({ label, state, activeRun: await activeRunId() }, re, { failOnError, settled });
+    if (verdict === 'matched') return { label, state };
+    if (verdict === 'error') throw new Error(`phase error: ${label}; note: ${(await text('#runtime-note'))?.trim()}`);
     await sleep(250);
   }
   throw new Error(`timed out waiting for phase ${re}; last ${(await text('#phase'))?.trim()}`);
@@ -206,8 +208,10 @@ try {
   }
   async function runCurrent(re = /^Complete · editable Blender scene$/, timeout = 600_000) {
     await enabled('#run-button', 120_000);
+    const runBeforeClick = await activeRunId();
     await page.click('#run-button');
-    return waitPhase(re, { timeout });
+    assertFreshRun(runBeforeClick, await activeRunId());
+    return waitPhase(re, { timeout, settled: true });
   }
   async function setSource(source) {
     await page.locator('#source-editor').fill(source);
