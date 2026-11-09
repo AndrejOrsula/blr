@@ -33,6 +33,12 @@ change increments the minor version.
 
 ### Changed
 
+- Live library tests reproduce a document replaced inside a library load's `__exit__` natively:
+  with a temporary override open the runtime is terminally invalidated and the load reports
+  `PartialMutation`; without one it reports `StaleDocument`.
+- The browser bridge's `run_python_scene` holds the GUI operation guard, so page Python can no
+  longer start a GUI scene call inside a Python scene run (whose cleanup would delete the IDs that
+  call leased), and a Python scene run is refused inside a GUI scene operation.
 - The browser acceptance runner creates each evidence directory with mode `0700` instead of
   `0777` and runs its container as the invoking user's UID and GID instead of a fixed `1001:1001`,
   so other local users can no longer alter evidence after a run.

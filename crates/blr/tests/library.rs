@@ -303,4 +303,106 @@ mod tests {
             Ok(())
         })
     }
+
+    /// Saves one object named `name` to `path` from a fresh project.
+    fn save_single_object(py: Python<'_>, path: &Path, name: &str) -> BlResult<()> {
+        let session = BlenderSession::from_attached(py)?;
+        let access = session.access(py)?;
+        let project = BlendProject::empty(&session)?;
+        let object = Object::new_mesh(access, [0.0; 3], [0.0; 3])?;
+        object.bind(py).setattr(intern!(py, "name"), name)?;
+        project.save(path)?;
+        Ok(())
+    }
+
+    /// Registers a `blend_import_post` handler that replaces the document with an empty home file,
+    /// so the replacement happens inside the library context's `__exit__`.
+    fn reload_home_file_on_import(py: Python<'_>) -> BlResult<()> {
+        py.run(
+            c"import bpy\n\ndef _blr_reload_home(*_args):\n    bpy.ops.wm.read_homefile(use_empty=True)\n\nbpy.app.handlers.blend_import_post.append(_blr_reload_home)\n",
+            None,
+            None,
+        )?;
+        Ok(())
+    }
+
+    /// A document replaced inside `__exit__` while a temporary override is open
+    /// terminally invalidates the runtime, so the committed load must report a partial mutation
+    /// rather than return handles or touch the invalid runtime.
+    #[test]
+    #[ignore = "requires a live bpy runtime; run with `--ignored` inside the bpy container"]
+    fn library_load_invalidated_inside_exit_reports_partial_mutation() -> BlResult<()> {
+        use blr::TempOverride;
+        use pyo3::types::PyDict;
+
+        Python::initialize();
+        Python::attach(|py| -> BlResult<()> {
+            let dir = tempfile::tempdir()?;
+            let src = dir.path().join("invalidated-in-exit.blend");
+            save_single_object(py, &src, "ExitInvalidated")?;
+
+            let session = BlenderSession::from_attached(py)?;
+            let access = session.access(py)?;
+            let project = BlendProject::empty(&session)?;
+            reload_home_file_on_import(py)?;
+            let result = TempOverride::with(access, &PyDict::new(py), |_| {
+                project.append_objects(&src, &["ExitInvalidated"])
+            });
+            let error = result.expect_err("a load invalidated inside __exit__ must fail");
+            // The load's own cleanup and the override's close each fail on the invalid runtime and
+            // wrap the primary error; the innermost primary is the load's committed step.
+            let mut primary = &error;
+            while let BlError::PrimaryAndCleanup {
+                primary: inner,
+                cleanup,
+            } = primary
+            {
+                assert!(
+                    matches!(cleanup.as_ref(), BlError::DependencyError(_)),
+                    "cleanup must fail only on the invalid runtime, got {error:?}"
+                );
+                primary = inner.as_ref();
+            }
+            let BlError::PartialMutation {
+                completed_steps: 1,
+                source,
+                ..
+            } = primary
+            else {
+                panic!("expected a one-step partial mutation, got {error:?}");
+            };
+            assert!(
+                matches!(source.as_ref(), BlError::DependencyError(_)),
+                "the partial mutation must be caused by the invalid runtime, got {error:?}"
+            );
+            assert!(
+                session.access(py).is_err(),
+                "the runtime must stay terminally invalid"
+            );
+            Ok(())
+        })
+    }
+
+    /// The same document replacement without an open override leaves the runtime live; the load
+    /// reports the stale document instead of handing back handles the replacement freed.
+    #[test]
+    #[ignore = "requires a live bpy runtime; run with `--ignored` inside the bpy container"]
+    fn library_load_with_document_replaced_inside_exit_reports_stale_document() -> BlResult<()> {
+        Python::initialize();
+        Python::attach(|py| -> BlResult<()> {
+            let dir = tempfile::tempdir()?;
+            let src = dir.path().join("replaced-in-exit.blend");
+            save_single_object(py, &src, "ExitReplaced")?;
+
+            let session = BlenderSession::from_attached(py)?;
+            let project = BlendProject::empty(&session)?;
+            reload_home_file_on_import(py)?;
+            let result = project.append_objects(&src, &["ExitReplaced"]);
+            assert!(
+                matches!(result, Err(BlError::StaleDocument { .. })),
+                "expected a stale-document error, got {result:?}"
+            );
+            Ok(())
+        })
+    }
 }
