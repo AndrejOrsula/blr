@@ -874,6 +874,18 @@ worktree, not release benchmarks.
 
 ### Fixed
 
+- Runtime fixtures prove refusals have no side effects.
+  `stage-runtime-assets-fixture-test.py` asserts that re-staging over a published output leaves
+  its bytes unchanged and no staging sibling. The previous check looked at an unrelated `output/x`.
+  `gui/dependencies/patch-fixture-test.py` now refuses a Dawn or shaderc checkout whose `HEAD` is not
+  the `pins.json` revision, and it scrubs `git rev-parse --local-env-vars` and isolates Git configuration from the caller. It reports
+  `exact_pins=2`, the number it verifies. Its offline `--self-test` runs in `web/check.mjs`, and the
+  GUI dependency README documents the fixture.
+
+- `web/build/verify-lock.mjs` rejects a lock entry with an unknown source selector or an
+  unknown `external:` input category, and checks external entry paths, instead of skipping
+  them for `assemble.mjs` to reject later.
+
 - The browser runtime's Emscripten SDK and dependency sysroot pins reproduce from a cold build
   at any path. The SDK `upstream/` pin is re-recorded without the SDK cache's
   `emscripten/cache/sanity.txt`, which names whichever path an unisolated `emcc` run saw; the

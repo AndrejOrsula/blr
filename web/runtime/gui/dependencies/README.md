@@ -38,6 +38,18 @@ web/runtime/gui/dependencies/acquire.sh --dependencies-root "$DEPS"
 web/runtime/gui/dependencies/build.sh --dependencies-root "$DEPS" --emsdk "$EMSDK" --jobs 2
 ```
 
+`patch-fixture-test.py` replays the source transforms on pristine files read from the acquired
+Dawn and shaderc checkouts after checking each `HEAD` against its `pins.json` revision, and prints
+`GUI_SHADER_PATCH_FIXTURES_OK exact_pins=2` only on success; callers assert that line, not the
+exit status. Its `--self-test` mode is offline and runs in `web/check.mjs`: it proves an unpinned
+Dawn or shaderc `HEAD` is refused before any file is copied.
+
+```sh
+web/runtime/gui/dependencies/patch-fixture-test.py \
+  --dawn-source "$DEPS/tint/deps/src/dawn" \
+  --shaderc-source "$DEPS/shaderc-unified/source/shaderc"
+```
+
 The build uses Unix Makefiles because the recorded environment did not have Ninja. Shaderc builds
 only its uncombined `shaderc` and `shaderc_util` targets, then stages those with glslang's `SPIRV`
 and `glslang` archives; it does not run the install target that also emits `shaderc_combined`. The
