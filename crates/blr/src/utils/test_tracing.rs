@@ -38,7 +38,8 @@ use tracing::{Event, Level, Metadata, Subscriber};
 pub(crate) struct CapturedSpan {
     pub(crate) name: String,
     pub(crate) level: Level,
-    /// Field keys and rendered values, in declaration order.
+    /// Field keys and their latest rendered values, in first-recorded order. A later
+    /// `Span::record` of a key replaces its value in place; history is not kept.
     pub(crate) fields: Vec<(String, String)>,
 }
 
@@ -227,7 +228,13 @@ impl Subscriber for RouterSubscriber {
         with_sink(|state| {
             // A span opened before this capture started has no entry; ignore it rather than panic.
             if let Some(&index) = state.by_id.get(&span.into_u64()) {
-                state.spans[index].fields.extend(renderer.fields);
+                let fields = &mut state.spans[index].fields;
+                for (key, value) in renderer.fields {
+                    match fields.iter_mut().find(|(name, _)| *name == key) {
+                        Some((_, current)) => *current = value,
+                        None => fields.push((key, value)),
+                    }
+                }
             }
         });
     }
@@ -366,6 +373,26 @@ mod tests {
         assert_eq!(event.message, "inner event");
         assert_eq!(event.field("detail"), Some("rendered"));
         assert_eq!(event.span.as_deref(), Some("test.span"));
+    }
+
+    #[test]
+    fn span_record_updates_keep_the_latest_value_per_key() {
+        let ((), log) = with_capture(|| {
+            let span = tracing::debug_span!(
+                "test.updated",
+                state = "opened",
+                outcome = tracing::field::Empty
+            );
+            span.record("state", "running");
+            span.record("outcome", "pending");
+            span.record("state", "closed");
+            span.record("outcome", "ok");
+        });
+
+        let span = &log.spans[0];
+        assert_eq!(span.field_keys(), ["state", "outcome"]);
+        assert_eq!(span.field("state"), Some("closed"));
+        assert_eq!(span.field("outcome"), Some("ok"));
     }
 
     #[test]

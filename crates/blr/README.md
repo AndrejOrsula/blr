@@ -11,8 +11,10 @@ Python interpreter must match the ABI of that installed `bpy`; any CPython versi
 not interchangeable. The pinned local source and wheel environments use CPython 3.13. Adding the
 crate does not install Blender or configure the interpreter and library paths.
 
-Initialize one `BlenderSession` per process. A session belongs to its creating thread, and the
-Blender runtime is not finalized or reset in-process. Run a new process when a fresh runtime is
+Use one `BlenderSession` per process where possible. The first session claims its creating thread
+as the owner of the one process-lifetime Blender runtime. Further sessions may be initialized on
+that owner thread and share the runtime and its document generation; initialization from any
+other thread returns `BlError::ValueError`. The runtime is not finalized or reset in-process. Run a new process when a fresh runtime is
 needed. Use `SessionAccess` for checked calls into Blender; raw Python handles are an advanced
 escape hatch with narrower safety guarantees.
 

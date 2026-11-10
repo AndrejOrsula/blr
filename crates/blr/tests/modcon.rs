@@ -236,6 +236,11 @@ mod tests {
             subsurf.set_levels(py, 3)?;
             subsurf.set_render_levels(py, 4)?;
             assert_eq!(subsurf.levels(py)?, 3, "subsurf levels round-trip");
+            assert_eq!(
+                subsurf.render_levels(py)?,
+                4,
+                "subsurf render levels round-trip separately from viewport levels"
+            );
 
             // Wrong-downcast contract: a subsurf modifier is not an array modifier.
             assert!(

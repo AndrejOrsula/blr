@@ -185,8 +185,10 @@ def main():
             raise SystemExit(
                 "patched fixture is missing a required source/build adapter"
             )
+    transformed = len(DAWN_FILES) + len(SHADERC_FILES)
     print(
-        "GUI_SHADER_PATCH_FIXTURES_OK exact_pins=2 transforms=4 absolute_temp_paths=none"
+        "GUI_SHADER_PATCH_FIXTURES_OK exact_pins=2 "
+        f"transformed_files={transformed} absolute_temp_paths=none"
     )
 
 

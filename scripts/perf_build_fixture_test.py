@@ -7,7 +7,9 @@ import hashlib
 import io
 import json
 import os
+import signal
 import subprocess
+import sys
 import tarfile
 import tempfile
 import unittest
@@ -674,6 +676,23 @@ class PerfBuildFixture(unittest.TestCase):
         ):
             self.run_driver(FakeDocker("tool-version"))
         self.assertFalse(self.output.exists())
+
+    def test_main_reports_unavailable_evidence_with_exit_three(self):
+        argv = ["perf_build.py", "--output", str(self.output)]
+        argv += ["--trusted-local-confirm", perf_build.CONFIRMATION]
+        stderr = io.StringIO()
+        handler = signal.getsignal(signal.SIGTERM)
+        with mock.patch.object(sys, "argv", argv), mock.patch.object(
+            perf_build,
+            "execute",
+            side_effect=perf_build.UnavailableEvidence("requires Buildx v0.37.1"),
+        ), contextlib.redirect_stderr(stderr):
+            self.assertEqual(perf_build.main(), 3)
+        self.assertEqual(
+            stderr.getvalue(),
+            "PERF-08 evidence unavailable: requires Buildx v0.37.1\n",
+        )
+        self.assertIs(signal.getsignal(signal.SIGTERM), handler)
 
     def test_missing_disk_after_is_unavailable_evidence(self):
         fake = FakeDocker()

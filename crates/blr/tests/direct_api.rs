@@ -75,16 +75,18 @@ mod tests {
             // only covers the still-render path.
             scene.render_animation(access)?;
 
-            let frames = std::fs::read_dir(output_dir.path())?
+            let mut frames = std::fs::read_dir(output_dir.path())?
                 .map(|entry| entry.map(|entry| entry.path()))
-                .collect::<std::io::Result<Vec<_>>>()?
-                .into_iter()
-                .filter(|path| path.extension().is_some_and(|extension| extension == "png"))
+                .collect::<std::io::Result<Vec<_>>>()?;
+            frames.sort();
+            let names = frames
+                .iter()
+                .map(|path| path.file_name().and_then(|name| name.to_str()))
                 .collect::<Vec<_>>();
             assert_eq!(
-                frames.len(),
-                2,
-                "animation should render both configured frames"
+                names,
+                [Some("animation0001.png"), Some("animation0002.png")],
+                "animation should write exactly frames 1 and 2"
             );
             for frame in frames {
                 assert!(
