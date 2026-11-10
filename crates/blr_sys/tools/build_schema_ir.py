@@ -1029,8 +1029,10 @@ def register_enum(class_name, prop):
             # string-backed. Flag enums additionally sign off `plain_mirror`: the typed
             # `HashSet<Enum>` set-property lowering already carries the set semantics, so
             # a plain mirror enum is the correct ELEMENT type under strict validation.
-            # Both fields are the per-enum successors of the retired document-wide
-            # `--enum-string-backed` / `--lenient-ir` flags (EXTERNAL_IR_SCHEMA_ADDITIONS.md).
+            # This provider stamps both per-enum fields itself, so blr's generation passes
+            # neither document-wide `--enum-string-backed` nor `--lenient-ir`; the generator
+            # CLI still supports both and ORs them with these fields (pyo3_bindgen
+            # docs/EXTERNAL_IR_LOWERING_CONTRACT.md, "Per-enum string-backing").
             "string_backed": True,
             **({"plain_mirror": True} if prop["is_enum_flag"] else {}),
         },

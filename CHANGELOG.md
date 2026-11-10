@@ -874,12 +874,47 @@ worktree, not release benchmarks.
 
 ### Fixed
 
+- Three narrow live oracles now pin the value they claim. The base-color texture asserts
+  the exact default colorspace (`sRGB`), not merely "not `Non-Color`". The animation render asserts
+  frame files `animation0001.png` and `animation0002.png`, not two arbitrary PNGs. The Subsurf
+  round-trip reads back render level 4 as well as viewport level 3.
+
+- The `build_schema_ir.py` enum comment no longer cites the removed
+  `EXTERNAL_IR_SCHEMA_ADDITIONS.md` or calls `--enum-string-backed`/`--lenient-ir` retired. It
+  points to pyo3_bindgen's `docs/EXTERNAL_IR_LOWERING_CONTRACT.md`, and it separates this
+  provider's per-enum fields from the generator CLI flags, which are still supported.
+  `provenance.json` records the new provider hash; `blr.rs` is unchanged.
+
+- Documentation now matches the actual cleanup and failure paths:
+
+  - `bmesh` names `BMesh::close`/`BMesh::with` as the explicit cleanup paths and `Drop` as a best-effort fallback.
+  - `remove_owned_datablock` documents that an already-absent owned ID counts as cleaned.
+  - `remove_particle_system` documents that only a transaction failure restores the active index. An override-exit failure after a successful removal keeps the removal.
+  - The packaged README separates the recommended single session from further owner-thread sessions sharing one runtime.
+  - The runtime README covers fatal load failure after `load_pre`, and GUI `--reuse-build-dir` cache eviction.
+
+- `scripts/perf_build.py:main` drops an unreachable second `except UnavailableEvidence` handler
+ . A new fixture pins that unavailable evidence exits 3 with
+  `PERF-08 evidence unavailable: …` and restores the SIGTERM handler.
+
+- The test-only tracing capture keeps the latest value of each span field. Before, a
+  `Span::record` update appended a duplicate key, so `CapturedSpan::field` returned the stale first
+  value. An update now replaces the value in place, keeping first-recorded key order. A
+  span-record regression covers both `field::Empty` and pre-set fields.
+
+- `distinct_job_outcomes_exist_for_host_live_drift_and_advisory` pins each lane's outcome, as its
+  name claims. Each host, drift, release-candidate and final-artifact summary step must run
+  under `if: ${{ always() }}` and render the full `job.status` PASS/FAIL expression. Each Docker and
+  release live step must map `success`, `failure` and `*` to its own PASS, FAIL and SKIP arm.
+  Before this, hard-coded, swapped or success-only summary rows passed the test.
+
 - Runtime fixtures prove refusals have no side effects.
   `stage-runtime-assets-fixture-test.py` asserts that re-staging over a published output leaves
   its bytes unchanged and no staging sibling. The previous check looked at an unrelated `output/x`.
   `gui/dependencies/patch-fixture-test.py` now refuses a Dawn or shaderc checkout whose `HEAD` is not
   the `pins.json` revision, and it scrubs `git rev-parse --local-env-vars` and isolates Git configuration from the caller. It reports
-  `exact_pins=2`, the number it verifies. Its offline `--self-test` runs in `web/check.mjs`, and the
+  `exact_pins=2` and `transformed_files=6`, the counts it actually verifies and transforms (it
+  claimed `transforms=4` before). Its offline `--self-test` runs in `web/check.mjs`, and the
   GUI dependency README documents the fixture.
 
 - `web/build/verify-lock.mjs` rejects a lock entry with an unknown source selector or an

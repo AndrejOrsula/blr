@@ -606,10 +606,10 @@ mod tests {
             // Base-color texture: image keeps its default (color) colorspace.
             let color_mat = Material::new(access, "Color")?;
             color_mat.set_base_color_texture(access, &PathBuf::from(color_png))?;
-            assert_ne!(
+            assert_eq!(
                 tex_colorspace(access, &color_mat.shader_node_tree(access)?)?,
-                "Non-Color",
-                "base-color texture keeps its color colorspace"
+                "sRGB",
+                "base-color texture keeps Blender's default sRGB colorspace for an 8-bit PNG"
             );
 
             // set_pbr writes Metallic too (not just Roughness).

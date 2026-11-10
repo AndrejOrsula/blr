@@ -66,8 +66,10 @@ fn datablock_identities(collection: &Bound<'_, PyAny>) -> Result<Vec<DatablockId
 
 /// Removes only the ID represented by the exact raw handle returned by this constructor.
 ///
-/// Identity is proven at cleanup time, immediately before the collection lookup. A missing
-/// identity or failed readback is returned as a cleanup error; no name-based or wrapper-identity
+/// Identity is proven at cleanup time, immediately before the collection lookup. An owned ID that
+/// is already absent from the collection counts as cleaned and returns `Ok(())` without a remove
+/// call. An unreadable owned identity, an ID that disappears between the identity scan and its
+/// lookup, or a failed readback is returned as a cleanup error; no name-based or wrapper-identity
 /// fallback is safe after an uncertain mutation. When the ID is present, the remove dispatch
 /// invalidates evaluated reservations before the absence readback; an unrelated or pointer-reused
 /// ID is never passed to Blender. Readback requires the complete collection identity sequence to

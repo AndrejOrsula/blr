@@ -1246,9 +1246,6 @@ def main():
     except (OSError, ValueError, StageFailure) as error:
         print(f"PERF-08 collector: {error}", file=sys.stderr)
         return error.code if isinstance(error, StageFailure) else 1
-    except UnavailableEvidence as error:
-        print(f"PERF-08 collector: evidence unavailable: {error}", file=sys.stderr)
-        return 3
     finally:
         signal.signal(signal.SIGTERM, previous_handler)
 

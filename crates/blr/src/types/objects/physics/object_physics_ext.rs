@@ -385,9 +385,12 @@ pub trait ObjectPhysicsExt {
     /// Returns [`crate::BlError::ValueError`] when `system` or its settings do not belong to this
     /// object and [`crate::BlError::PyError`] when reading identities fails; errors from building
     /// or entering the receiver-scoped `TempOverride` are returned unchanged. A failed active-index
-    /// selection, operator call, override exit, or post-call identity check is returned as
-    /// [`crate::BlError::PartialMutation`], and the prior active index is restored; a failed
-    /// restore is reported as [`crate::BlError::PrimaryAndCleanup`].
+    /// selection, operator call, or post-call identity check is returned as
+    /// [`crate::BlError::PartialMutation`] after the transaction restores the prior active index;
+    /// a failed restore is reported as [`crate::BlError::PrimaryAndCleanup`]. A successful removal
+    /// keeps Blender's resulting active index. If only the override exit then fails, the error is
+    /// [`crate::BlError::PartialMutation`] and the removal and resulting index are kept: nothing is
+    /// rolled back.
     fn remove_particle_system(
         &self,
         access: SessionAccess<'_, '_>,
