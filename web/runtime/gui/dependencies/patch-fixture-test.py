@@ -3,7 +3,10 @@
 
 import argparse
 import importlib.util
+import json
+import os
 import subprocess
+import sys
 import tempfile
 from pathlib import Path
 
@@ -16,6 +19,28 @@ DAWN_FILES = (
 SHADERC_FILES = ("CMakeLists.txt", "third_party/CMakeLists.txt")
 
 
+# A caller inside git (a hook) may export an absolute GIT_DIR and GIT_INDEX_FILE; the source
+# and self-test repositories must never resolve to the caller's repository.
+for _variable in subprocess.run(
+    ["git", "rev-parse", "--local-env-vars"], check=True, capture_output=True, text=True
+).stdout.split():
+    os.environ.pop(_variable, None)
+
+# Fixture Git must not inherit caller or system configuration (hooks, signing, templates, etc.).
+os.environ["GIT_CONFIG_GLOBAL"] = os.devnull
+os.environ["GIT_CONFIG_NOSYSTEM"] = "1"
+
+
+def require_pinned_head(source, revision, name):
+    head = subprocess.check_output(
+        ["git", "-C", str(source), "rev-parse", "HEAD"], text=True
+    ).strip()
+    if head != revision:
+        raise SystemExit(
+            f"{name} source HEAD is not the pinned revision: {head} != {revision}"
+        )
+
+
 def copy_head_files(source, destination, paths):
     for relative in paths:
         data = subprocess.check_output(
@@ -26,27 +51,106 @@ def copy_head_files(source, destination, paths):
         target.write_bytes(data)
 
 
+def self_test():
+    """Offline check: a source whose HEAD is not the pinned revision is refused."""
+    with tempfile.TemporaryDirectory(prefix="blr-gui-patch-pin-guard-") as temporary:
+        root = Path(temporary)
+        sources = {}
+        for name in ("dawn", "shaderc"):
+            source = root / name
+            source.mkdir()
+            git = [
+                "git",
+                "-C",
+                str(source),
+                "-c",
+                "user.name=t",
+                "-c",
+                "user.email=t@t",
+            ]
+            subprocess.run([*git, "init", "-q"], check=True)
+            (source / "README").write_text(name, encoding="utf-8")
+            subprocess.run([*git, "add", "README"], check=True)
+            subprocess.run([*git, "commit", "-q", "-m", name], check=True)
+            sources[name] = source
+        heads = {
+            name: subprocess.check_output(
+                ["git", "-C", str(source), "rev-parse", "HEAD"], text=True
+            ).strip()
+            for name, source in sources.items()
+        }
+        cases = (
+            ("0" * 40, "0" * 40, "dawn_tint"),
+            (heads["dawn"], "0" * 40, "shaderc"),
+        )
+        for dawn_revision, shaderc_revision, refused in cases:
+            pins = root / "pins.json"
+            pins.write_text(
+                json.dumps(
+                    {
+                        "dawn_tint": {"revision": dawn_revision},
+                        "shaderc": {"revision": shaderc_revision},
+                    }
+                ),
+                encoding="utf-8",
+            )
+            result = subprocess.run(
+                [
+                    sys.executable,
+                    str(Path(__file__).resolve()),
+                    "--pins",
+                    str(pins),
+                    "--dawn-source",
+                    str(sources["dawn"]),
+                    "--shaderc-source",
+                    str(sources["shaderc"]),
+                ],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            if (
+                result.returncode == 0
+                or "GUI_SHADER_PATCH_FIXTURES_OK" in result.stdout
+            ):
+                raise SystemExit(f"unpinned sources were accepted: {result.stdout}")
+            if f"{refused} source HEAD is not the pinned revision" not in result.stderr:
+                raise SystemExit(f"unexpected refusal: {result.stderr}")
+    print("GUI_SHADER_PATCH_PIN_GUARD_OK")
+
+
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--shaderc-source", type=Path, required=True)
-    parser.add_argument("--dawn-source", type=Path, required=True)
+    parser.add_argument("--self-test", action="store_true")
+    parser.add_argument("--pins", type=Path)
+    parser.add_argument("--shaderc-source", type=Path)
+    parser.add_argument("--dawn-source", type=Path)
     args = parser.parse_args()
+    if args.self_test:
+        self_test()
+        return
+    if args.shaderc_source is None or args.dawn_source is None:
+        parser.error("--shaderc-source and --dawn-source are required")
     recipe = Path(__file__).resolve().parent
     spec = importlib.util.spec_from_file_location(
         "patch_sources", recipe / "patch_sources.py"
     )
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
+    pins_path = args.pins or recipe / "pins.json"
+    pins = json.loads(pins_path.read_text(encoding="utf-8"))
+    dawn_source = args.dawn_source.resolve(strict=True)
+    shaderc_source = args.shaderc_source.resolve(strict=True)
+    require_pinned_head(dawn_source, pins["dawn_tint"]["revision"], "dawn_tint")
+    require_pinned_head(shaderc_source, pins["shaderc"]["revision"], "shaderc")
     with tempfile.TemporaryDirectory(
         prefix="blr-gui-shader-patch-fixture-"
     ) as temporary:
         root = Path(temporary)
         dawn = root / "dawn"
         shaderc = root / "shaderc"
-        copy_head_files(args.dawn_source.resolve(strict=True), dawn, DAWN_FILES)
-        copy_head_files(
-            args.shaderc_source.resolve(strict=True), shaderc, SHADERC_FILES
-        )
+        copy_head_files(dawn_source, dawn, DAWN_FILES)
+        copy_head_files(shaderc_source, shaderc, SHADERC_FILES)
         module.transform_files(dawn, shaderc)
         combined = "\n".join(
             path.read_text(encoding="utf-8")
@@ -82,7 +186,7 @@ def main():
                 "patched fixture is missing a required source/build adapter"
             )
     print(
-        "GUI_SHADER_PATCH_FIXTURES_OK exact_pins=3 transforms=4 absolute_temp_paths=none"
+        "GUI_SHADER_PATCH_FIXTURES_OK exact_pins=2 transforms=4 absolute_temp_paths=none"
     )
 
 

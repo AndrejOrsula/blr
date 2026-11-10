@@ -50,6 +50,7 @@ async function main() {
     site: await assertRealDirectory(args['site-root']), guest: await assertRealDirectory(args['guest-root']),
     protocol: await assertRealDirectory(args['protocol-root']), notices: await assertRealDirectory(args['notices-root']),
   };
+  const externalInputs = Object.hasOwn(lock.inputs ?? {}, 'guiRuntime') ? ['compiler', 'runtime', 'guiRuntime'] : ['compiler', 'runtime'];
   const targets = new Set();
   const sourcePins = new Map();
   const authoringEntries = [];
@@ -59,8 +60,14 @@ async function main() {
     validatePublicArtifactPath(target, entry);
     if (targets.has(target)) throw new Error(`duplicate artifact target: ${target}`);
     targets.add(target);
+    if (typeof entry.source === 'string' && entry.source.startsWith('external:')) {
+      const category = entry.source.slice('external:'.length);
+      if (!externalInputs.includes(category)) throw new Error(`unknown external input: ${category}`);
+      safeRelative(entry.path);
+      continue;
+    }
     const match = /^(site|guest|protocol|notices):(.+)$/.exec(entry.source);
-    if (!match) continue;
+    if (!match) throw new Error(`unknown source selector: ${entry.source}`);
     const [, kind, relativeValue] = match;
     const relative = safeRelative(relativeValue);
     validatePublicSourcePath(relative, entry);

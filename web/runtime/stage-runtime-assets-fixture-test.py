@@ -56,6 +56,27 @@ def rejected(result: subprocess.CompletedProcess, expected: str, output: Path) -
         raise AssertionError("staging left behind")
 
 
+def tree(path: Path) -> dict[str, bytes]:
+    return {
+        item.relative_to(path).as_posix(): item.read_bytes()
+        for item in sorted(path.rglob("*"))
+        if item.is_file()
+    }
+
+
+def rejected_existing(
+    result: subprocess.CompletedProcess, expected: str, output: Path, before: dict
+) -> None:
+    if result.returncode == 0:
+        raise AssertionError(result)
+    if expected not in result.stderr:
+        raise AssertionError((expected, result.stderr))
+    if tree(output) != before:
+        raise AssertionError("existing output changed")
+    if list(output.parent.glob(f".{output.name}.staging-*")):
+        raise AssertionError("staging left behind")
+
+
 def main() -> None:
     with tempfile.TemporaryDirectory(prefix="blr-runtime-assets-fixture-") as raw:
         base = Path(raw).resolve()
@@ -130,7 +151,10 @@ def main() -> None:
             if (output / "root" / name).read_bytes() != data:
                 raise AssertionError(name)
 
-        rejected(stage(base, output, pins, lock), "absent absolute path", output / "x")
+        published = tree(output)
+        rejected_existing(
+            stage(base, output, pins, lock), "absent absolute path", output, published
+        )
 
         again = base / "out" / "again"
         wrong_pins = base / "wrong-pins.json"

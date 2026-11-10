@@ -77,6 +77,7 @@ async function main() {
   run(selectedPython, ['web/runtime/gui/verify-toolchain-profile-fixture-test.py']);
   run(selectedPython, ['web/runtime/gui/write-bridge-attestation-fixture-test.py']);
   run(selectedPython, ['web/runtime/gui/dependencies/archive-export-fixture-test.py']);
+  run(selectedPython, ['web/runtime/gui/dependencies/patch-fixture-test.py', '--self-test']);
   run(selectedPython, ['web/runtime/gui/dependencies/path-remap-fixture-test.py', '--guard-only']);
   run('bash', ['web/runtime/check-path-guards.sh']);
   run(selectedPython, ['web/tests/guest_validators_test.py']);

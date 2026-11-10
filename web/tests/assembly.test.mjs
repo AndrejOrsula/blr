@@ -405,6 +405,29 @@ test('regular file inventory uses byte-order path sorting', async (t) => {
   assert.ok(paths.indexOf('notices/z.txt') < paths.indexOf('notices/ä.txt'));
 });
 
+test('lock verifier rejects unknown source selectors and external categories', async (t) => {
+  const f = await fixture();
+  t.after(() => rm(f.root, { recursive: true, force: true }));
+  const valid = f.runLock();
+  assert.equal(valid.status, 0, valid.stderr);
+  const entry = { source: 'bogus:x.txt', target: 'x.txt', size: 1, sha256: '0'.repeat(64) };
+  f.lock.files.push(entry);
+  await writeFile(f.lockPath, JSON.stringify(f.lock));
+  const unknownKind = f.runLock();
+  assert.equal(unknownKind.status, 1);
+  assert.match(unknownKind.stderr, /unknown source selector: bogus:x\.txt/);
+  Object.assign(entry, { source: 'external:bogus', path: 'x.txt' });
+  await writeFile(f.lockPath, JSON.stringify(f.lock));
+  const unknownExternal = f.runLock();
+  assert.equal(unknownExternal.status, 1);
+  assert.match(unknownExternal.stderr, /unknown external input: bogus/);
+  Object.assign(entry, { source: 'external:compiler', path: '../x.txt' });
+  await writeFile(f.lockPath, JSON.stringify(f.lock));
+  const unsafeExternal = f.runLock();
+  assert.equal(unsafeExternal.status, 1);
+  assert.match(unsafeExternal.stderr, /unsafe relative path: \.\.\/x\.txt/);
+});
+
 test('publishes only the exact pinned WASI authoring library and keeps its source inputs private', async (t) => {
   const f = await fixture();
   t.after(() => rm(f.root, { recursive: true, force: true }));
