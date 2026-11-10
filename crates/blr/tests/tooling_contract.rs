@@ -576,7 +576,7 @@ fn base_image(dockerfile: &str, context: &str) -> String {
 
 const UBUNTU_IMAGE: &str =
     "ubuntu:24.04@sha256:68ee22004a9109b44973313b02ff7b1de250f1de0f5ecb628d73f579aaff33ac";
-const UBUNTU_SNAPSHOT: &str = "20261021T000000Z";
+const UBUNTU_SNAPSHOT: &str = "20261108T000000Z";
 /// Both Debian archives of the wheel image. An exact snapshot run rather than a round time: the
 /// CDN had cached `20261021T000000Z` while that run was still importing and served the
 /// `debian-security` index without `ca-certificates` `20250419~deb12u2`.

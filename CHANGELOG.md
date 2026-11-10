@@ -33,6 +33,9 @@ change increments the minor version.
 
 ### Changed
 
+- Both Ubuntu image recipes install from snapshot `20261108T000000Z` and pin `ca-certificates`
+  `20260816ubuntu0.24.04.2`, the security update that superseded `.1`; every other exact apt pin is
+  unchanged. `tooling_contract` pins the snapshot.
 - Live library tests reproduce a document replaced inside a library load's `__exit__` natively:
   with a temporary override open the runtime is terminally invalidated and the load reports
   `PartialMutation`; without one it reports `StaleDocument`.
