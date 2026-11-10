@@ -33,6 +33,10 @@ change increments the minor version.
 
 ### Changed
 
+- `ShapeKeyExt::set_positions` returns `BlError::PartialMutation` when a dispatched
+  `foreach_set` fails. Blender may already have written some coordinates, which is the
+  attempted-write classification mesh-attribute writes use. Before, it returned the raw
+  `BlError::PyError`. Pre-dispatch validation and fencing still fail before mutation, as before.
 - Both Ubuntu image recipes install from snapshot `20261108T000000Z` and pin `ca-certificates`
   `20260816ubuntu0.24.04.2`, the security update that superseded `.1`; every other exact apt pin is
   unchanged. `tooling_contract` pins the snapshot.

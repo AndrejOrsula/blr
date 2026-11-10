@@ -48,6 +48,7 @@
 use blr_sys::PyObjectBase;
 use blr_sys::bpy::types::ShapeKey;
 use pyo3::intern;
+use pyo3::prelude::{Bound, PyAny, Python};
 use pyo3::types::PyAnyMethods;
 
 use crate::error::BlError;
@@ -68,6 +69,25 @@ fn validate_positions(positions: &[[f32; 3]]) -> Result<()> {
     Ok(())
 }
 
+/// Dispatches the validated flat buffer to `data.foreach_set("co", …)` behind the evaluated-mesh
+/// fence. Blender may have written some coordinates before a dispatched call fails, so that
+/// failure is an attempted write ([`BlError::PartialMutation`]), as for mesh-attribute writes;
+/// a fence failure before dispatch is returned unchanged.
+fn write_positions<'py>(
+    data: &Bound<'py, PyAny>,
+    py: Python<'py>,
+    flat: Bound<'py, PyAny>,
+) -> Result<()> {
+    crate::utils::transaction::run("set shape-key positions", |runner| {
+        runner.non_restorable_dispatch(|| {
+            crate::types::objects::mesh_geometry::fenced_outcome(|| {
+                data.call_method1(intern!(py, "foreach_set"), ("co", flat))
+                    .map(|_| ())
+            })
+        })
+    })
+}
+
 /// Per-vertex position operations for the generated [`ShapeKey`] newtype.
 pub trait ShapeKeyExt: Sized {
     /// Sets this key's per-vertex positions (`shape_key.data.foreach_set("co", …)`). `positions`
@@ -78,8 +98,10 @@ pub trait ShapeKeyExt: Sized {
     ///
     /// Returns [`BlError::ValueError`] when `positions.len()` differs from the key's vertex count,
     /// a coordinate is not finite, or the value count overflows `usize`. Python exceptions from
-    /// reading `data`, building the buffer or the dispatched `foreach_set` are propagated; a
-    /// dispatched call invalidates evaluated-mesh reservations even when it fails.
+    /// reading `data` or building the buffer are propagated before Blender is mutated. A dispatched
+    /// `foreach_set` that fails is returned as [`BlError::PartialMutation`] wrapping the Python
+    /// error, because Blender may have written some coordinates; the dispatch invalidates
+    /// evaluated-mesh reservations even when it fails.
     fn set_positions(&self, access: SessionAccess<'_, '_>, positions: &[[f32; 3]]) -> Result<()>;
 
     /// This key's per-vertex positions (`shape_key.data.foreach_get("co", …)`).
@@ -110,11 +132,7 @@ impl ShapeKeyExt for ShapeKey {
         let flat = python_helpers::flatten(positions);
         debug_assert_eq!(flat.len(), flat_len);
         let flat = python_helpers::native_f32_array(py, &flat)?;
-        let result = crate::types::objects::mesh_geometry::fenced(|| {
-            data.call_method1(intern!(py, "foreach_set"), ("co", flat))
-        });
-        result?;
-        Ok(())
+        write_positions(&data, py, flat)
     }
 
     fn positions(&self, access: SessionAccess<'_, '_>) -> Result<Vec<[f32; 3]>> {
@@ -131,8 +149,46 @@ impl ShapeKeyExt for ShapeKey {
 
 #[cfg(test)]
 mod tests {
-    use super::validate_positions;
+    use super::{validate_positions, write_positions};
     use crate::error::BlError;
+    use pyo3::prelude::*;
+
+    #[test]
+    fn failed_dispatched_position_write_is_partial_mutation() -> crate::result::Result<()> {
+        let _python = crate::utils::test_tracing::python_test_lock();
+        Python::initialize();
+        Python::attach(|py| -> crate::result::Result<()> {
+            let module = PyModule::from_code(
+                py,
+                c"class Data:
+    def __init__(self): self.values = [0.0, 0.0, 0.0]
+    def foreach_set(self, _elem, values):
+        self.values[0] = values[0]
+        raise RuntimeError('injected mid-write failure')
+",
+                c"shape_key_write_test.py",
+                c"shape_key_write_test",
+            )?;
+            let data = module.getattr("Data")?.call0()?;
+            let flat = pyo3::types::PyList::new(py, [1.0_f32, 2.0, 3.0])?.into_any();
+            let error = write_positions(&data, py, flat)
+                .expect_err("a failed dispatched foreach_set must be reported");
+            assert!(
+                matches!(
+                    &error,
+                    BlError::PartialMutation {
+                        operation: "set shape-key positions",
+                        completed_steps: 0,
+                        source,
+                    } if matches!(&**source, BlError::PyError(error) if error.to_string().contains("injected mid-write failure"))
+                ),
+                "attempted write must be classified as partial mutation: {error:?}"
+            );
+            let first: f64 = data.getattr("values")?.get_item(0)?.extract()?;
+            assert_eq!(first, 1.0, "the injected setter did write before failing");
+            Ok(())
+        })
+    }
 
     #[test]
     fn shape_key_positions_require_finite_coordinates() {
