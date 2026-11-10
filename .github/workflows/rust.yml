@@ -236,7 +236,7 @@ jobs:
         if: ${{ always() }}
         run: |
           echo "host (${{ matrix.toolchain }}): **${{ job.status == 'success' && 'PASS' || 'FAIL' }}** — fmt/check/test/doc on the host toolchain; live bpy, generated drift, and advisories are separate gates" >> "$GITHUB_STEP_SUMMARY"
-          df -h . >> "$GITHUB_STEP_SUMMARY"
+          df -h . | tee -a "$GITHUB_STEP_SUMMARY"
 
   # docs.rs builds each crate from its `[package.metadata.docs.rs]` table on nightly with
   # `--cfg docsrs`; run both configurations on the pinned nightly so a docs.rs-only break fails.
