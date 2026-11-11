@@ -33,65 +33,89 @@ change increments the minor version.
 
 ### Changed
 
+- The browser playground's text is legible: no stylesheet rule sets text below 11 px (labels,
+  buttons, badges and the footer were 7–10 px), mobile action buttons wrap instead of breaking
+  their labels, and the run metrics use two columns below 560 px. The page also carries Open Graph
+  and Twitter card tags pointing at the portfolio's 1200×630 light social card.
+  `web/tests/site-presentation.test.mjs` pins the size floor and the card tags.
+
 - `ShapeKeyExt::set_positions` returns `BlError::PartialMutation` when a dispatched
   `foreach_set` fails. Blender may already have written some coordinates, which is the
   attempted-write classification mesh-attribute writes use. Before, it returned the raw
   `BlError::PyError`. Pre-dispatch validation and fencing still fail before mutation, as before.
+
 - Both Ubuntu image recipes install from snapshot `20261108T000000Z` and pin `ca-certificates`
   `20260816ubuntu0.24.04.2`, the security update that superseded `.1`; every other exact apt pin is
   unchanged. `tooling_contract` pins the snapshot.
+
 - Live library tests reproduce a document replaced inside a library load's `__exit__` natively:
   with a temporary override open the runtime is terminally invalidated and the load reports
   `PartialMutation`; without one it reports `StaleDocument`.
+
 - The browser bridge's `run_python_scene` holds the GUI operation guard, so page Python can no
   longer start a GUI scene call inside a Python scene run (whose cleanup would delete the IDs that
   call leased), and a Python scene run is refused inside a GUI scene operation.
+
 - The browser acceptance runner creates each evidence directory with mode `0700` instead of
   `0777` and runs its container as the invoking user's UID and GID instead of a fixed `1001:1001`,
   so other local users can no longer alter evidence after a run.
+
 - The package contract now requires the doctest READMEs that `build.rs` stages in `OUT_DIR` to
   equal the checkout's `README.md` and `crates/blr/README.md`, so a checkout that stages an empty
   root README, and thereby stops compiling its examples, fails a test.
+
 - A library load whose runtime becomes invalid while its context is open no longer calls `__exit__`
   on that runtime, and a load that assigned `data_to` then reports `BlError::PartialMutation`
   instead of an ordinary runtime error.
+
 - The `cargo` CI job builds without debug info, which keeps its three feature sets of test binaries
   within hosted PR runner disk, and reports the runner's free disk in its step summary.
+
 - Guarded CI jobs may use either Linux runner pool; Docker, pre-commit, pip-audit, the
   credentialed drift job and the Docker-probing cargo and coverage jobs retain X64 pins.
+
 - The supply-chain checker rejects YAML merge keys (`<<`) in workflows, which GitHub Actions does
   not support; anchors and aliases stay allowed, and `.pre-commit-config.yaml` keeps merge support.
+
 - `clippy::use_self` warns (its findings in `blr` are fixed), `deny.toml` sets
   `unmaintained` and `unsound` to `all`, `wildcards` to `deny` (private path dependencies stay
   allowed) and the crates.io `allow-registry`, and ignores RUSTSEC-2024-0436 (`paste`, a proc-macro
   reached through `exr` and `pulp`, has no maintained release). Every `dtolnay/rust-toolchain` step
   moves to the canonical `stable` branch head `b725eda`, which differs from the former `master` pin
   only in defaulting `toolchain`, an input every step sets. `docker/metadata-action` names `v6.2.0`.
+
 - **Security:** `BlendProject::open` opens files with `use_scripts=False`, so a `.blend` file's
   registered text blocks and Python drivers never auto-run, even when Blender's auto-execute
   preference is enabled; auto-execution stays off for the opened document.
   `run_bpy_code`, `run_bpy_script` and operator dispatch document that they execute trusted code
   only and are not a policy filter.
+
 - **Breaking:** the grid primitive vertex budget drops from 10,000,000 to 1,048,576 (2^20) to bound
   Blender's construction memory; build denser surfaces from several grids or a subdivision
   modifier.
+
 - Hand-layer implementation modules now sit behind the existing public facades. Public import
   paths remain available; explicit imports and resource-use diagnostics clarify ownership.
+
 - The private Python helper module is named `python_helpers`. Its cleanup warnings keep implicit
   module targets; application filters for `blr::utils::pyx` should use
   `blr::foundation::python_helpers`.
+
 - Operator and BMesh warnings also follow their moved implementation modules. Application filters
   for `blr::bpy` and `blr::bmesh` should use `blr::runtime::operator` and `blr::bmesh::owned`,
   respectively; explicit operator span names remain unchanged.
+
 - Fluid domain, flow and effector setup rejects non-finite or overflowing Blender floats and
   integers outside the signed 32-bit range with `BlError::ValueError`, after session validation
   and before inspecting modifiers or changing Blender state. Property-specific ranges remain
   Blender's responsibility.
+
 - Safe code that encounters a poisoned runtime or ownership-cache mutex terminally invalidates
   safe access instead of recovering potentially inconsistent contents. Fallible mutation and cleanup
   boundaries return cache failures; infallible callbacks and destructors still invalidate uncertain
   runtime state. Later safe calls require a new process. Process-thread ownership uses
   `OnceLock` and retains first-claim semantics.
+
 - **Breaking:** `blr` targets Blender 5.2.2 and its activation guard accepts exactly `bpy` 5.2.2
   (was 5.2.0). The accepted version is now `blr_sys::BLENDER_VERSION`, the release the bindings
   were generated from, so the guard, the generated provenance and the pinned RNA schema can no
@@ -100,10 +124,12 @@ change increments the minor version.
   installs `bpy` 5.2.2 on CPython 3.13.17. Both images move to the current Ubuntu 24.04 and
   `python:3.13.17-slim-bookworm` base digests and to apt snapshots of 2026-10-19; CI and the
   wheel workflows set up CPython 3.13.17.
+
 - The locked and tested PyO3 release, re-exported as `blr::pyo3`, is 0.29.3 (was 0.29.2), for
   the workspace, the browser bridge and the binding generator. The requirement stays `0.29`.
   PyO3 0.29.3 keeps the supported Python range; its only removals are two FFI definitions that no
   supported Python version has (`PyExc_RecursionErrorInst`, `Py_UseClassExceptionsFlag`).
+
 - **Breaking:** `BlError::DependencyError`, including terminal runtime invalidation, maps to
   Python `RuntimeError` (was `ImportError`). Paired cleanup and partial-mutation errors chain the
   primary failure's Python exception as `__cause__`; a cleanup failure stays in the message. The
@@ -111,15 +137,18 @@ change increments the minor version.
   Evaluated-mesh reservation errors distinguish dependency-graph invalidation from uncertain
   cleanup; graph invalidation may leave a Blender-owned temporary leaked until the next document
   replacement.
+
 - Grid primitive creation (`new_mesh_primitive_grid`, `add_primitive_grid` and grid recipes)
   rejects a grid whose vertex count `(x_subdivisions + 1) * (y_subdivisions + 1)` exceeds the
   documented 10,000,000-vertex grid budget, with `BlError::ValueError` before any Blender state
   changes. Each count keeps Blender's own `1..=10_000_000` range; previously two in-range counts
   could request about 10^14 vertices. A grid at the budget still takes several GiB to build.
+
 - `BLR_SYS_EMBED_NOPIE=1` is accepted only for Linux targets, in the `blr` and `blr_sys` build
   scripts and with or without the `python` feature. For any other target OS the build script now
   fails with a message naming `CARGO_CFG_TARGET_OS`, instead of emitting `-no-pie`,
   `-Wl,--export-dynamic` and Linux system libraries. Unset values and `0` are unchanged.
+
 - **Breaking:** The crate root re-exports hand-layer items through explicit lists instead of
   `pub use enums::*` and `pub use types::*`; every item name previously reachable at the root is
   still re-exported. The globs also exposed module paths that are now reachable only through their
@@ -128,6 +157,7 @@ change increments the minor version.
   `curve`, `id`, `image`, `material`, `nodes`, `objects`, `scene` and `temp_override`. Replace
   `blr::objects::…` with `blr::types::objects::…` and `blr::io::…` with `blr::enums::io::…`. A new
   facade contract test pins the root namespace.
+
 - **Breaking:** `blr::bpy` no longer glob re-exports `blr_sys::bpy::types::*`; the generated
   newtypes, enums and `*Methods` traits are reachable through `blr::raw::blr_sys::bpy::types` (or
   the root `blr::blr_sys` alias), and the hand-layer aliases in `blr::types`, the crate root and
@@ -136,6 +166,7 @@ change increments the minor version.
   and `evaluated_depsgraph_get`. `NodeItemKey::attribute_domain` and
   `NodeItemKey::set_attribute_domain` now spell their enum as the hand-layer alias
   `blr::types::SimulationStateItem_attribute_domain`, the same type as before.
+
 - The runtime owns a crate-private invalidation registry: document caches and the evaluated-mesh
   dispatch fence register their hooks with it, so the runtime no longer reaches into `types`, and
   the clearing order is unchanged. `OperatorExecutionError` and `OperatorResult` are defined in
@@ -145,39 +176,51 @@ change increments the minor version.
   and render-observation capture sits beside the scene types, which `blr::observation`
   re-exports. The top-level modules no longer form a dependency cycle; public paths are unchanged
  .
+
 - **Breaking:** `BlError` is `#[non_exhaustive]`, matching `BlErrorKind`. Its variants grew
   throughout 0.2.0, and later failure shapes no longer break downstream matches; a `match` outside
   `blr` needs a wildcard arm, or can branch on `BlError::kind`.
+
 - The crate documentation lists the dependency re-exports and states that their versions are part
   of the `blr` API.
+
 - The package-gate consumer fixture declares its own `[workspace]`, so Cargo commands run from
   `scripts/package_gate_consumer` no longer fail by attaching it to the repository workspace. The
   repository now documents its three Cargo workspaces. Dependabot keeps no entry for the fixture:
   it commits no lockfile, and its only dependency is the `blr` release under test.
+
 - `crates/blr_sys/tools/dump_rna.py` no longer hard-codes `/ext/blender-v5.2/scripts/modules`
   when bpy's script paths lack `_rna_info`. It falls back to
   `$BLR_BLENDER_SOURCE_DIR/scripts/modules` and otherwise fails with an error naming that
   variable; the documented Docker dump sets it.
+
 - The opt-in generated drift and enum-mirror tests write a visible `SKIPPED` line to stderr,
   bypassing libtest output capture, when `BLR_CHECK_GENERATED` is unset.
+
 - Documentation corrections: the container's default read-only `/etc/localtime` bind and
   form-only digest check, the trusted-local Docker command for the nested-document quarantine
   probe, the browser diagnostics panel's 48 Ki UTF-16 code-unit history limit beside the
   bridge's 64 KiB output caps, the IO operators that use `DirectionXYZ` rather than `AxisEnum`,
   and native scene recipes in the crate README.
+
 - Vertex-group assignment rejects non-finite weights before calling Blender, preventing NaN
   weights from entering mesh data. Finite weights retain Blender's existing `[0, 1]` clamping.
+
 - Bone-plan validation compares head and tail after Blender float storage, accepting distinct
   short endpoints while rejecting coordinates that round to the same point. Blender may adjust
   very short bones when leaving Edit Mode; the previous arbitrary `1e-7` cutoff is removed.
+
 - Boolean mesh-attribute reads reject buffers with an unexpected length, matching integer and
   floating-point readback validation.
+
 - Material color/PBR and world background setters reject non-finite requests before accessing
   shader nodes, avoiding writes, rollback calls and cache invalidation for invalid input.
+
 - The browser playground downloads and loads portable JSON drafts with their example, language
   and Rust entrypoint. Imports validate before mutation and preserve other drafts. Keyboard
   reverse navigation follows editor controls, and streaming diagnostics no longer form a live
   announcement region.
+
 - The browser playground groups its diagnostics by message class in open, text-only sections under
   the same 48 Ki history limit, folding known headless Blender startup notices and the linker
   command behind closed, counted toggles. A metrics strip shows each run's compile, guest, Blender
@@ -189,40 +232,52 @@ change increments the minor version.
   neutral environment lighting, PBR Neutral tone mapping and a contact shadow. After a lost WebGPU
   device the run phase reads "Last run complete · Blender scene state uncertain" instead of claiming
   an editable scene.
+
 - The private bridge and the browser Rust helper include a cone's positive top radius in their
   minimum world-feature checks, retaining zero-radius tips.
+
 - Node-group assignment walks nested groups with explicit iterator frames, so a deeply nested
   group chain can no longer overflow the Rust stack and abort the process. Lazy node iteration,
   visited pruning and error propagation are unchanged.
+
 - Fixed-width mesh, shape-key, attribute and observation rows decode through `slice::as_chunks`.
   Node-item property setters share one borrowed helper, and transaction rollbacks borrow state
   captured before the transaction instead of cloning it. Behavior and diagnostics are unchanged.
+
 - The workspace retires all 31 of its pedantic Clippy allowances. Public fallible functions
   document their failures under `# Errors`, widening casts use `From`, and each remaining
   deliberate heuristic finding carries a local `#[expect]` with its reason. Generated bindings
   scope their allowances on their own module.
+
 - The workspace also enables rustc's `rust_2018_idioms`, `unused_qualifications`,
   `redundant_imports` and `missing_debug_implementations` lints. Hidden lifetimes are spelled
   `'_`, and redundant path qualifications and imports are removed. Name resolution and
   signatures are unchanged.
+
 - Operator `StringSet` arguments convert to Python by borrow instead of cloning each set, and
   observed glTF export validates its exporter once instead of twice; error order is unchanged.
+
 - Pure getters, consuming builders, standalone error types, and selection and projection result
   types are marked `#[must_use]`. Discarding such a value now warns; signatures are unchanged.
+
 - Exporter and importer configurations generate `T::builder()`, `T::configure(self)` and
   `From<T> for TBuilder` through a crate-local declarative macro instead of the
   `builder_derive_more::IntoBuilder` derive, so the `builder_derive_more` dependency is removed.
   Names, signatures and behavior are unchanged; both methods are now documented and
   `#[must_use]`.
+
 - EXR pass decoding borrows fixed channel arrays instead of allocating a name map, retaining
   channel ordering and validation errors. Collection exclusion walks use explicit traversal state
   so deep hierarchies do not grow the Rust call stack; eager child validation and write ordering
   remain unchanged. `DirectionXYZ` Python conversion now uses its static signed-axis tokens.
+
 - The standalone package consumer owns an exclusive temporary directory and cleans it on early
   failure or unwind. Package qualification runs its tests in both feature modes and separates
   Cargo metadata JSON from diagnostic output.
+
 - The private bridge propagates failed Blender ID identity reads instead of accepting an incomplete
   inventory. Cleanup rejects an unreadable inventory before deletion.
+
 - The private bridge's GUI lease replacement and reset report how many leased datablocks they
   preserved and relinquished because other Blender data still uses them, such as a mesh shared with
   an Alt-D duplicate, instead of silently dropping that list. Reset returns `blr-gui-reset-v2`, Rust
@@ -231,19 +286,24 @@ change increments the minor version.
   not poison the bridge. Python ID inventories skip the aggregate `bpy.data.all_ids` view, which
   recorded every ID twice. The editor transport and driver require the new envelopes, and the
   editor reports relinquished data.
+
 - The private bridge and browser guest sources follow the workspace lint standard: pedantic
   Clippy, the four rustc idiom lints and reasoned local expectations. Checked integer
   conversions replace truncating casts in the native examples. The committed guest library is
   rebuilt from the changed shared domain sources; its API, scene commands and wire format are
   unchanged.
+
 - Library name conversions run once before opening Blender's load context, so a panicking custom
   `AsRef<str>` cannot leave that context entered. Names retain their order and borrowed contents.
+
 - Internal enum conversions use static tokens when creating Python strings. Modifier and particle
   removal reuse identity snapshots, bone-plan validation reuses completed parent chains, and
   node-creation validation counts identity multiplicities while preserving ordered diagnostics.
   Private NURBS plans derive their point count from their validated input.
+
 - The private browser bridge resolves and validates primitive defaults once before scene creation,
   preserving the v1 protocol, limits and lease cleanup behavior.
+
 - Active validated finite import/export choices are now enum-typed in public fields and builders;
   `FbxExporter::object_types` is a `HashSet<FbxObjectType>`. `VertexColorMode` is shared by FBX
   and PLY; `PlyImportColors` remains an alias. Evaluation modes retain distinct scene and
@@ -255,6 +315,7 @@ change increments the minor version.
   fill parameters now take `PrimitiveFill`, and their torus methods take `TorusRadii` instead of a
   string mode and four radius arguments. These are pre-release source migrations; see the root
   README for examples.
+
 - Library append/link methods accept borrowed slices of string-like names, including `&[String]`
   and `&[&str]`; generic empty slices need an explicit element type. `BMesh::with` consumes a
   BMesh and passes a borrowed `BMeshScope` editing view to the callback. It checks cleanup after
@@ -262,10 +323,12 @@ change increments the minor version.
   unwinding panics; writeback remains explicit. Node trees add optional name and typed-node lookup.
   `OperatorArguments` adds borrowed/owned iteration, `Extend` and `FromIterator`, retaining the
   original key position on replacement and the last value.
+
 - Object translation, Euler rotation, quaternion composition and resize reject computed setter
   values outside Blender's finite `f32` range before mutation; Euler rejection happens before a
   rotation-mode change. Finite translation or Euler increments and resize factors may exceed the
   `f32` range when the computed setter value fits.
+
 - Import/export configurations are borrowed by project operations, extension traits and observed
   GLB workflows. `BlendImporter`/`BlendExporter` also provide borrowed `operator_request`
   forwarding for wire-neutral inspection. Migrate custom `BlendImport`/`BlendExport`
@@ -277,69 +340,91 @@ change increments the minor version.
   and closure zones are typed for geometry and shader trees, while simulation zones are typed for
   geometry trees; all three retain the dynamically typed base `NodeTree` handle. See the root
   README's migration notes for examples and exact behavior.
+
 - Browser Rust examples now use native `blr::domain::{SceneRecipe, MeshRecipe}` values and the
   existing named primitive/placement types. A privately compiled, integrity-checked WASI adapter
   submits those values to the existing v1 bridge; native implementation source remains excluded
   from the demo. Explicit scene-function/full-program entrypoints preserve legacy Rust drafts,
   while the same four Python examples remain available.
+
 - Native scene recipes support owner-checked instantiation, common value validation and complete
   primitive preflight. Primitive values now live in the PyO3-free domain; existing public type
   paths remain compatibility reexports. Recipes contain descriptions, not Blender handles or
   browser replacement leases.
+
 - Material textures can borrow an existing image through `set_base_color_image`, retaining the
   caller's datablock and colorspace while reusing checked graph creation and cleanup. The
   procedural recipe uses its generated image directly instead of reloading its saved PNG.
+
 - `ImageExt::pack_into_blend` exposes Blender's no-argument packing operation without a raw
   Python call or a collision with generated `ImageMethods::pack`. Attempted-call failures retain
   their cause as partial mutations; packing does not itself save a `.blend` file.
+
 - Format-dispatch `BlendImporter` and `BlendExporter` implement `Clone` and `Debug` for reusable
   application configurations. `derive_builder` is reexported so a downstream crate depending only
   on `blr` can name the existing builder-error payload in `BlError`.
+
 - NURBS spline methods now take `NurbsOptions { order, cyclic, endpoint }` in place of the three
   positional arguments. This pre-release signature change makes the two boolean choices explicit;
   both weighted and unweighted methods share the same options type.
+
 - `SceneExt::current`, `active_camera` and borrowed `set_active_camera` keep scene/camera setup on
   the session capability. Camera assignment rejects non-camera objects before mutation, accepts
   cameras outside the scene, and verifies exact identity with checked restoration on failure.
+
 - Nodes provide typed positional `input_at_as` for duplicate socket names; node trees expose
   optional `group_interface` access without requiring a raw Python token.
+
 - Material Base Color assignment now verifies readback and attempts restoration of the prior exact
   socket value on failure, preserving paired cleanup errors through the PBR transaction machinery.
+
 - Curve and bone numeric preflight rejects finite values outside Blender's float representation.
   Raw axis-angle conversion normalizes finite nonzero axes robustly even at extreme magnitudes.
+
 - `BMesh::to_mesh` preserves evaluated-mesh reservations on method-lookup failures. Attempted
   writes invalidate reservations and retain errors as `PartialMutation` with the original cause.
+
 - Force-field distance limits, rigid-body margins and constraint breaking have symmetric boolean
   builders; toggling the flag retains its configured numeric value.
+
 - Native primitive creation and mesh append use named `MeshPrimitive` inputs, typed fill and
   torus-radius choices, and shared placement. Shape-specific methods remain available with the
   typed fill and torus-radius arguments described above.
   `MeshExt::replace_geometry` borrows geometry buffers and returns unit; legacy `from_data` retains
   its signature and diagnostics.
+
 - Captured object inventory fields are private; migrate to `scope()`, `objects()`, `is_complete()`
   and consuming `into_objects()`. This pre-release source change protects captured uniqueness
   evidence while detached snapshots remain editable. Typed node/socket APIs reject unrelated RNA
   types at compile time using their existing generated trait bounds.
+
 - `TempOverride::with` provides checked scoped cleanup and preserves paired body/cleanup errors.
   Thread-query documentation distinguishes owner reservation from successful runtime activation.
+
 - Import/export retain typed rejected outcomes even when the executor returns a status set
   successfully. Node default setters retain dispatch uncertainty in `PartialMutation`, and
   clearing modifiers retains the count of earlier successful removals and the underlying failure.
+
 - GLB import observations use stable RNA identity instead of Python-wrapper addresses.
   `GlbConversionError::stage` distinguishes preflight, operation, observation and document
   validation failures; downstream struct literals need the new field. Partial reports remain
   available, and stage classification does not certify retry safety.
+
 - BMesh vertex insertion rejects nonfinite and Blender-float-overflow coordinates before mutation.
   Supported physics specs expose pure numeric validation and repeat it before mutation, preserving
   existing Blender range clamping and defaults. Fluid remains quarantined.
+
 - The browser demo centers the runnable Rust/Python editor and scene preview, with portfolio
   demo-kit v1 light/dark styling, a header scheme toggle (dark by default) and a local pinned
   font.
+
 - Browser bridge builds remap private workspace, cache and Rust toolchain paths to stable generic
   prefixes. Artifact qualification scans decompressed runtime bytes as well as text assets.
+
 - Browser dependency and GUI shader builds remap their source paths, including shader headers
   compiled by Blender. Cross-built CPython uses the runtime prefix `/assets` and normalizes its
   generated configuration before packaging. Recipe checks reject missing helpers before building.
+
 - The browser runtime recipe rebuilds byte-identically from its pins. Cross-built CPython takes
   `__DATE__` and `__TIME__` from the pinned archive's `SOURCE_DATE_EPOCH`, lists parent path maps
   before nested ones (Clang applies the last matching map), normalizes its installed build metadata
@@ -348,6 +433,7 @@ change increments the minor version.
   `gui/build-gui-bridge.sh` writes the bridge attestation GUI configure requires. Source acquisition
   also hydrates the colour-management LFS profiles. Browser acceptance uses the Playwright 1.64.1
   image that matches the probe modules.
+
 - The headless and GUI browser runtimes are rebuilt for Blender 5.2.2 (`d13f752e3b9c`) with the
   Emscripten patch rebased onto it and the cross-built CPython sysroot moved to 3.13.16. They link
   the private bridge with the changes in this release and `serde` 1.0.229 / `serde_json` 1.0.154,
@@ -355,6 +441,7 @@ change increments the minor version.
   transport, GUI driver and native parity tools require Blender 5.2.2 and build hash
   `d13f752e3b9c`, and `web/assets.lock.json` pins the rebuilt runtimes. Headless configure reads
   the expected native CPython version from `web/runtime/pins.json`.
+
 - The headless and GUI browser runtimes are rebuilt with Emscripten 6.0.13 (Clang 24.0.0git
   `83ee0779`, bundled Node v24.19.0), Rust `nightly-2026-10-21` and cross-built CPython 3.13.17;
   the docs.rs and runtime workflow jobs use the same nightly. The runtime no longer ships
@@ -365,6 +452,7 @@ change increments the minor version.
   the GUI link also passes `-sDEFAULT_TO_CXX`, which the emdawnwebgpu port now requires. The GUI
   bridge attestation compares the receipt's observed toolchain fields with the pins instead of
   requiring an exact key set.
+
 - Browser protocol limits are generated from `web/protocol/spec.json`. `web/build/protocol-limits.mjs`
   writes the marked limit regions in the validator, site, runtime frame, scene viewer, bridge, Rust
   helper, example checker and GUI driver, and `web/check.mjs` fails when a region is stale.
@@ -372,160 +460,216 @@ change increments the minor version.
   validator, and a selector contract test pins the element IDs the scripts query. The bridge now
   rejects an explicit `null` for another kind's parameter, matching the browser validator; `null`
   for the command's own kind still selects its default.
+
 - Operator outcome failures retain their typed domain value through `BlError`. Public error kinds,
   primary-first cause traversal and distinct cleanup/validation pairs support structured recovery;
   custom executors can explicitly certify preflight or mark dispatched failures. Existing Rust
   diagnostics and Python exception text remain stable for prior variants. `BlError` is
   `#[non_exhaustive]`, so a `match` outside `blr` needs a wildcard arm.
+
 - Object constructors reject nonfinite and unrepresentable transform inputs before changing mode.
   Legacy transform keyframing reports confirmed prior steps and preserves its failure cause.
   Render-observation budget preflight preserves held evaluated meshes when no synchronization is
   needed to reject the request.
+
 - Camera calibration and original world-space mesh snapshots reject statically invalid inputs
   before synchronizing the dependency graph. BMesh operators and data-based collection-instance
   and armature constructors validate finite Blender-float inputs before mutation or invalidation.
+
 - Late browser snapshot success or rejection cannot overwrite a newer document's invalidation
   state. Deferred fallback and reset completions also check their owning GUI lifecycle.
+
 - The live-test triage collector applies the same per-case deadline as the gate and continues
   after a hung case. Both live runners give each case a private `TMPDIR`, report its wall time and
   peak RSS, and accept `BLR_LIVE_TEST_JOBS` (default 1) to run single-case processes concurrently
   with fail-fast draining of in-flight cases. Only a case that reached its deadline is reported as
   a deadline failure.
+
 - Live-test cases have a configurable 300-second deadline with owned-process cleanup; compilation
   and enumeration remain outside that per-case deadline. Generator and schema-dump CLIs reject
   unsupported arguments before side effects. Documentation exports require output outside the
   checkout and include the object-edit source only in private full exports.
+
 - Missing-library-name diagnostics stay within 8,192 bytes and report truncated counts while
   preserving ordinary short messages.
+
 - Image distribution uses configurable command deadlines, reaps owned child processes after
   cancellation, and verifies Docker cleanup by captured container ID. Metadata reads allocate
   against the observed file size while retaining existing size and concurrent-change checks.
+
 - Child-process test oracles verify that the requested test ran. Browser failure fixtures
   distinguish compilation, guest execution and scene validation, require specific panic and
   output-limit evidence, and attribute aborted requests to their owning cancellation or document.
+
 - Parenting reports partial mutation when a dispatched setter fails, including a failed matrix
   restore after a successful parent assignment. Interface socket rollback retains per-resource
   identity before fallible readback and avoids ambiguous or repeated removal. Armature edit-mode
   entry reconciles an uncertain mode change and retains any cleanup error.
+
 - Browser editor startup can retry after an invisible fatal failure, and callbacks from replaced
   instances cannot change the active editor. Blender document handlers survive repeated loads;
   a failed load stops dispatch after invalidating the previous scene lease.
+
 - Browser Blender startup disables saved-file thumbnail previews, avoiding the unsupported
   preview path during `.blend` saves while retaining scene serialization.
+
 - Browser assembly rejects output roots that overlap its inputs. Browser acceptance verifies all
   artifact hashes and served bytes, bounds the complete run, and checks owned-container cleanup.
+
 - Browser assembly writes the exact bytes it hashed for each pinned source instead of reopening
   the file after verification. It publishes the staged artifact with one rename onto an empty
   `mkdir` claim, so an interrupted run no longer leaves a partial output; the next run removes
   staging directories whose owner is provably gone (same host, boot, user and PID namespace) and
   the empty claim they recorded.
+
 - Headless runtime recipes accept the documented shared sysroot and verify a separate writable
   Emscripten cache after SDK activation. The source gate includes the new ownership regressions.
+
 - Release preparation validates the candidate on the trusted private runner behind its source and
   branch guards, hands artifacts between jobs through runner-local retention pinned by SHA-256
   tree digests, and keeps candidate code out of the trusted publishing job. The publisher
   reconstructs approved package bytes without executing candidate build scripts or Cargo
   configuration.
+
 - Image distribution limits bundle and archive JSON metadata to 16 MiB. Dependency policy checks
   reject malformed wheel hashes.
+
 - Browser assembly versions the application module, worker, frame and stylesheet graph together,
   so a normal reload with fresh HTML can load matching code while the previous service worker
   still controls the page. Both Blender frame validators accept the verified revision query;
   exact artifact hashes and per-language drafts remain intact.
+
 - The isolated allocator probe inherits locked registry dependencies, rejects version/checksum
   drift, and builds offline with `--locked`. Its fixtures do not run memory measurements.
+
 - Camera projection validates directly constructed calibration dimensions, clipping, projection
   parameters and camera transforms before returning pixels. Valid translation, rotation and
   reflection remain supported.
+
 - Geometry-node bake synchronization invalidates evaluated-mesh reservations after the view-layer
   update dispatch, including an update error, while preserving pre-dispatch lookup failures.
+
 - Collection exclusion discards deferred mode snapshots after each setter attempt, preventing a
   later mode exit from restoring selection through objects removed from the view layer.
+
 - Closing the browser editor while Python runs respects a declined Stop confirmation and
   disposes the editor only once after acceptance.
+
 - Docker container joining preserves listing failures instead of reporting no active containers.
   Installer temporary-directory cleanup verifies removal and preserves any earlier failure.
+
 - Browser example loading requests the Rust helper by the manifest's expected hash, preventing
   older HTTP-cache entries from blocking startup after deployment. A mismatched response gets one
   bounded cache-refresh attempt; exact verification and saved drafts remain intact.
+
 - Browser isolation setup uses one marked navigation so Chrome can recover after a hard refresh
   bypasses the service worker. The bootstrap restores the original URL, preserves saved drafts,
   stops after one failed attempt, and explains when an embedding page prevents isolation.
+
 - The experimental browser playground source adds a capability check that keeps GLB available when
   WebGPU cannot provide a usable device, streamed download progress with totals only from the
   verified manifest, separate initialization phases, automatic `blr::` helper support, Rust and
   Python drafts for the built-in examples, and automatic generated-scene replacement. Python runs
   real Blender `bpy` in editor and headless workflows. It is trusted code, and arbitrary edits to
   existing Blender state cannot be fully rolled back.
+
 - The private `web/` consumer maintains the browser playground, standalone scene bridge,
   Rust authoring helper, shared protocol fixtures, pinned runtime recipes and artifact-only
   assembly. The demo protocol remains separate from the native `blr` API.
+
 - Object transforms reject nonfinite inputs and computed values before assignment. Rotation
   representation/value assignment failures retain their original error and confirmed successful
   assignment count through `PartialMutation`.
+
 - `Object_rotation_mode` is available through the hand-layer type reexports, so callers can name
   the rotation mode returned by `ModeAwareKeyframeTransformOutcome` without raw-tier imports.
+
 - Pose-bone reads reject invalid quaternions and accept an identity axis-angle rotation with a
   zero axis. Pose rotation and shape-key coordinate writes validate values before mutation.
+
 - Node item keys survive failed read-only creation preflight. Link rollback records a newly
   returned link's identity before reading its endpoints, so endpoint failures can remove that
   exact link. BMesh Drop releases cached vertex wrappers before freeing the BMesh.
+
 - Render observations reject changes to scene-object identity or the captured object-index
   mapping detected after rendering or pass decoding, preserving capture-state restoration.
+
 - Mesh attribute row decoding reserves its output fallibly. Image read documentation now
   explains complete-buffer copies and the caller's responsibility for a memory budget.
+
 - Operator adapter documentation distinguishes concrete errors retained at the executor seam
   from diagnostic text retained when arbitrary custom errors become `BlError::DependencyError`.
+
 - Failure traces emit bounded status and error-category fields instead of free-form `error`,
   `primary_error`, `cleanup_error` or `panic` payloads. Unknown operator status tokens appear as
   `<unknown>` in traces; returned errors retain their original diagnostic text and paired errors.
+
 - Release artifact and performance-lock cleanup verify resource absence, report cleanup
   failures and preserve an earlier primary failure. Performance cleanup fixtures use mocked
   commands and collect no benchmark measurements.
+
 - Workflow documentation uses the evaluated snapshot and quaternion-keyframe APIs. Full private
   documentation exports include the render-observation example; procedural GLB failures retain
   partial reports and observation diagnostics.
+
 - Bulk float writes reserve their byte staging buffer fallibly before Python dispatch, returning
   a `ValueError` on reservation failure. Normal values and machine-byte transfer remain unchanged.
+
 - `CameraProjectedPoint.depth` documents signed camera-axis distance. Orthographic points behind
   the camera retain negative depth and remain outside the clip range; projection behavior is unchanged.
+
 - Decorative recipe thumbnails no longer repeat accessible names, and the failure status appears
   once.
+
 - Image bundle verification streams inventory payloads with a 16 MiB inventory-JSON cap. Cargo
   archive records are checked against the lockfile again after selection, before claiming verification.
+
 - Docs target and GUI authorization-file cleanup report failures and surviving
   resources, fail otherwise successful runs, and preserve primary command failures.
+
 - Bulk readback checks exact element sizes and byte lengths and uses fallible allocation for
   float and integer buffers, including mesh attributes and geometry.
+
 - The node example consumes owned evaluated snapshots with requested corner normals and UVs;
   the turntable keys quaternion transforms; the procedural asset recipe records an observed
   static GLB export with portable manifest paths.
+
 - Package staging and publisher cleanup preserve primary failures and fail successful runs when
   owned temporary paths cannot be removed or remain after a reported successful removal.
+
 - The supply-chain gate requires every job in a workflow outside the named runner policies to
   declare the approved hosted-runner literal `ubuntu-24.04`; expressions, label lists, runner
   groups, other labels and a missing `runs-on` are rejected.
+
 - `ObjectExt::rotate_euler` converts every non-XYZ rotation mode to XYZ before adding Euler
   components. Quaternion composition remains `current * rotation`, a local-frame increment.
+
 - FBX, glTF and USD importers validate documented string enum tokens in builders and direct
   `operator_request` calls before Blender dispatch.
+
 - `NodeExt::set_input_at` writes socket defaults by index, including duplicate-named inputs.
   Both input setters preserve evaluated-mesh reservations when socket lookup or value conversion
   fails before dispatch, and invalidate them after a Python assignment attempt.
+
 - BMesh topology invalidation releases cached vertex wrappers while retaining operator arguments
   through dispatch and rejecting stale geometry tokens. Generation counters retain checked
   exhaustion behavior on the minimum supported Rust version.
+
 - Paired camera clip/sensor assignments and pose-bone rotation assignments report dispatched
   failures as `PartialMutation`, preserving the successful-assignment count and original error.
   Earlier assigned values remain visible; each dispatched assignment invalidates evaluated meshes.
+
 - Rustdoc clarifies scene-linear attribute colors, image buffer channels and save encoding, and
   `add_bones`' final Object mode. Live tests now cover raw document loads and handler tampering,
   transformed and empty evaluated geometry, and injected paired-setter failures.
+
 - Browser checks reject contradictory renderer evidence. The pinned wheel build accepts expired
   signed snapshot metadata, and CI checks the standalone raw crate without Python on every Rust
   matrix entry.
+
 - The allocator diagnostic harness rejects malformed reports and existing, symlinked or
   repository-local output destinations. Its parser and path fixtures run in the host gate.
+
 - Both workspace crates use Rust edition 2024 and Cargo resolver 3. The minimum Rust
   version remains 1.92.
 

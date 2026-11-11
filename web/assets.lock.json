@@ -183,8 +183,8 @@
     {
       "source": "site:app.css",
       "target": "app.css",
-      "size": 21042,
-      "sha256": "07555404ab5dcdb8adbcfae656e79d0dd5b91a57279ed8158da2e54922d5bfee"
+      "size": 21270,
+      "sha256": "883df6eaf5cf36241413ab903b4db676e2fe88d6cc324efb017568a3fa1a0960"
     },
     {
       "source": "site:app.js",
@@ -567,8 +567,8 @@
     {
       "source": "site:index.html",
       "target": "index.html",
-      "size": 13060,
-      "sha256": "2c7307a6876aeb5b2c8a3d20830648e04651bfeb7cd033e92b909157daf19d4c"
+      "size": 13735,
+      "sha256": "4de825cf6a98e4eef6c371b349f67af2c561aa14f9d05f71844b2d87da679971"
     },
     {
       "source": "site:isolation.js",
