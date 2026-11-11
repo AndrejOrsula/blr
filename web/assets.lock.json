@@ -567,8 +567,8 @@
     {
       "source": "site:index.html",
       "target": "index.html",
-      "size": 13735,
-      "sha256": "4de825cf6a98e4eef6c371b349f67af2c561aa14f9d05f71844b2d87da679971"
+      "size": 13729,
+      "sha256": "2e5609ebe5040b32923d44a3dcec95a8be79c6ecb68f10f96c5fd8d00264f133"
     },
     {
       "source": "site:isolation.js",
