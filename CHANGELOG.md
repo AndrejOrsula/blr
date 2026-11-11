@@ -1006,6 +1006,9 @@ worktree, not release benchmarks.
 
 ### Fixed
 
+- Both lockfiles move `rustix` from 1.1.5 to 1.1.6 (through `tempfile`), clearing the unsound
+  `xattr` advisory RUSTSEC-2026-0486 that failed the advisory gate.
+
 - Three narrow live oracles now pin the value they claim. The base-color texture asserts
   the exact default colorspace (`sRGB`), not merely "not `Non-Color`". The animation render asserts
   frame files `animation0001.png` and `animation0002.png`, not two arbitrary PNGs. The Subsurf
