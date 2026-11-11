@@ -905,9 +905,15 @@ worktree, not release benchmarks.
   claimed `transforms=4` before). Its offline `--self-test` runs in `web/check.mjs`, and the
   GUI dependency README documents the fixture.
 
+- The runtime and dependency-recipe guides no longer claim every dependency recipe remaps
+  compiler-visible cache paths: only recipes built through `dep_common.sh`'s `em_cmake` do, and
+  Brotli, Pystring and zlib still use plain flags.
+
 - `web/build/verify-lock.mjs` rejects a lock entry with an unknown source selector or an
   unknown `external:` input category, and checks external entry paths, instead of skipping
-  them for `assemble.mjs` to reject later.
+  them for `assemble.mjs` to reject later. Both now parse selectors through one
+  `parseSourceSelector` in `web/build/lib.mjs`, so the verifier also rejects a selector with
+  an extra colon (`site:x:y.txt`) that assembly refuses.
 
 - The browser runtime's Emscripten SDK and dependency sysroot pins reproduce from a cold build
   at any path. The SDK `upstream/` pin is re-recorded without the SDK cache's

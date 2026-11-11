@@ -297,6 +297,19 @@ export function safeRelative(value) {
   return value;
 }
 
+/** Source roots a lock entry may name as `<kind>:<relative path>`. */
+export const SOURCE_KINDS = Object.freeze(['site', 'guest', 'protocol', 'notices']);
+
+/**
+ * Parses a lock entry's maintained-source selector. Exactly one colon separates a known kind
+ * from a safe relative path; assembly and lock verification share this grammar.
+ */
+export function parseSourceSelector(value) {
+  const parts = typeof value === 'string' ? value.split(':') : [];
+  if (parts.length !== 2 || !SOURCE_KINDS.includes(parts[0])) throw new Error(`unknown source selector: ${String(value)}`);
+  return { kind: parts[0], relative: safeRelative(parts[1]) };
+}
+
 export async function digestFile(file) {
   const hash = createHash('sha256');
   let size = 0;

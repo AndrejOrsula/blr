@@ -2,7 +2,7 @@
 import path from 'node:path';
 import { readFile } from 'node:fs/promises';
 import {
-  MAX_ARTIFACT_FILE, assertNoSymlinkPath, assertRealDirectory, listRegularFiles, parseArgs, readJson, safeRelative,
+  MAX_ARTIFACT_FILE, assertNoSymlinkPath, assertRealDirectory, listRegularFiles, parseArgs, parseSourceSelector, readJson, safeRelative,
   readPinnedAuthoringLibrary, validateAuthoringLibraryEntry, validatePublicArtifactPath, validatePublicSourcePath,
   verifyFile, verifyWasmRlib,
 } from './lib.mjs';
@@ -66,10 +66,7 @@ async function main() {
       safeRelative(entry.path);
       continue;
     }
-    const match = /^(site|guest|protocol|notices):(.+)$/.exec(entry.source);
-    if (!match) throw new Error(`unknown source selector: ${entry.source}`);
-    const [, kind, relativeValue] = match;
-    const relative = safeRelative(relativeValue);
+    const { kind, relative } = parseSourceSelector(entry.source);
     validatePublicSourcePath(relative, entry);
     const source = await assertNoSymlinkPath(roots[kind], relative);
     const authoringLibrary = validateAuthoringLibraryEntry(entry);

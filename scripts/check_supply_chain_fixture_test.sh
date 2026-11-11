@@ -515,6 +515,8 @@ def rejected(
     requirements: str = VALID_REQUIREMENTS,
     parser_requirements: str = VALID_PARSER_REQUIREMENTS,
     advisory_requirements: str = VALID_ADVISORY_REQUIREMENTS,
+    *,
+    expect: tuple[str, ...],
 ) -> None:
     with tempfile.TemporaryDirectory(prefix="blr-supply-chain-") as temporary:
         root = Path(temporary)
@@ -537,9 +539,20 @@ def rejected(
             raise AssertionError(
                 f"{label}: rejected only for a missing runs-on: {errors}"
             )
+        require_diagnostics(label, errors, expect)
 
 
-def rejected_missing_file(label: str, relative: str) -> None:
+def require_diagnostics(label: str, errors: list[str], expect: tuple[str, ...]) -> None:
+    # Each case names the rule-specific diagnostics it exists to provoke, so a fixture
+    # that starts failing for an unrelated reason cannot pass. Extra errors are allowed.
+    if not expect:
+        raise AssertionError(f"{label}: names no expected diagnostic")
+    missing = [diagnostic for diagnostic in expect if diagnostic not in errors]
+    if missing:
+        raise AssertionError(f"{label}: missing expected diagnostics {missing}; got {errors}")
+
+
+def rejected_missing_file(label: str, relative: str, *, expect: tuple[str, ...]) -> None:
     with tempfile.TemporaryDirectory(prefix="blr-supply-chain-") as temporary:
         root = Path(temporary)
         write_fixture(root, None)
@@ -547,18 +560,32 @@ def rejected_missing_file(label: str, relative: str) -> None:
         status, errors = evaluate(root)
         if status == 0:
             raise AssertionError(f"{label}: missing file accepted")
+        require_diagnostics(label, errors, expect)
 
 
-rejected_missing_file("missing local pre-commit installer", ".git_hooks/install.bash")
+rejected_missing_file("missing local pre-commit installer", ".git_hooks/install.bash",
+    expect=(
+        ".git_hooks/install.bash: pinned pre-commit installer is missing",
+    ),
+)
 rejected_missing_file(
-    "missing local pre-commit requirements", "scripts/pre_commit_requirements.txt"
+    "missing local pre-commit requirements", "scripts/pre_commit_requirements.txt",
+    expect=(
+        "scripts/pre_commit_requirements.txt: pinned pre-commit requirements are missing",
+    ),
 )
 rejected_missing_file(
     "missing supply-chain parser requirements",
     "scripts/supply_chain_parser_requirements.txt",
+    expect=(
+        "scripts/supply_chain_parser_requirements.txt: pinned parser requirements are missing",
+    ),
 )
 rejected_missing_file(
-    "missing advisory auditor requirements", "scripts/advisory_requirements.txt"
+    "missing advisory auditor requirements", "scripts/advisory_requirements.txt",
+    expect=(
+        "scripts/advisory_requirements.txt: pinned advisory auditor requirements are missing",
+    ),
 )
 
 
@@ -566,34 +593,62 @@ accepted("ordinary baseline")
 rejected(
     "parser wheel hash is 63 hexadecimal characters",
     parser_requirements=VALID_PARSER_REQUIREMENTS.replace("0" * 64, "0" * 63),
+    expect=(
+        "scripts/supply_chain_parser_requirements.txt:1: requirement 'PyYAML' must use only lowercase SHA-256 wheel hashes",
+    ),
 )
 rejected(
     "parser wheel hash is 65 hexadecimal characters",
     parser_requirements=VALID_PARSER_REQUIREMENTS.replace("0" * 64, "0" * 65),
+    expect=(
+        "scripts/supply_chain_parser_requirements.txt:1: requirement 'PyYAML' must use only lowercase SHA-256 wheel hashes",
+    ),
 )
 rejected(
     "parser requirement appears only in a comment",
     parser_requirements="# PyYAML==6.0.3 --hash=sha256:" + "0" * 64 + "\n",
+    expect=(
+        "scripts/supply_chain_parser_requirements.txt: supply-chain parser requirements must contain exactly one PyYAML==... record",
+    ),
 )
 rejected(
     "parser requirement is unhashed",
     parser_requirements="PyYAML==6.0.3\n",
+    expect=(
+        "scripts/supply_chain_parser_requirements.txt:1: every supply-chain parser requirement must pin a package version and wheel hash",
+        "scripts/supply_chain_parser_requirements.txt: supply-chain parser requirements must contain exactly one PyYAML==... record",
+    ),
 )
 rejected(
     "parser requirement is unpinned",
     parser_requirements="PyYAML>=6.0.3 --hash=sha256:" + "0" * 64 + "\n",
+    expect=(
+        "scripts/supply_chain_parser_requirements.txt:1: every supply-chain parser requirement must pin a package version and wheel hash",
+        "scripts/supply_chain_parser_requirements.txt: supply-chain parser requirements must contain exactly one PyYAML==... record",
+    ),
 )
 rejected(
     "parser requirement is duplicated",
     parser_requirements=VALID_PARSER_REQUIREMENTS * 2,
+    expect=(
+        "scripts/supply_chain_parser_requirements.txt:3: duplicate requirement 'PyYAML'",
+        "scripts/supply_chain_parser_requirements.txt: supply-chain parser requirements must contain exactly one PyYAML==... record",
+    ),
 )
 rejected(
     "advisory auditor requirement is unhashed",
     advisory_requirements="pip-audit==2.10.1\n",
+    expect=(
+        "scripts/advisory_requirements.txt:1: every advisory auditor requirement must pin a package version and wheel hash",
+        "scripts/advisory_requirements.txt: advisory auditor requirements must contain exactly one pip-audit==... record",
+    ),
 )
 rejected(
     "advisory auditor requirements omit pip-audit",
     advisory_requirements=VALID_PARSER_REQUIREMENTS,
+    expect=(
+        "scripts/advisory_requirements.txt: advisory auditor requirements must contain exactly one pip-audit==... record",
+    ),
 )
 rejected(
     "new workflow uses the observed colliding ubuntu-latest label",
@@ -603,6 +658,9 @@ jobs:
     runs-on: ubuntu-latest
     steps: []
 """,
+    expect=(
+        ".github/workflows/new-bypass.yaml:2: job 'check' uses the colliding ubuntu-latest runner label",
+    ),
 )
 rejected(
     "new workflow selects its runner from a repository variable",
@@ -612,6 +670,9 @@ jobs:
     runs-on: ${{ fromJSON(vars.RUNNER) }}
     steps: []
 """,
+    expect=(
+        ".github/workflows/new-bypass.yaml:2: job 'check' selects its runner with an expression; use an approved hosted-runner literal (ubuntu-24.04)",
+    ),
 )
 accepted(
     "global Cargo lock flag",
@@ -641,6 +702,9 @@ jobs:
     steps:
       - run: echo 'cargo test' | bash
 """,
+    expect=(
+        ".github/workflows/new-bypass.yaml:4: opaque shell pipeline is not reviewed",
+    ),
 )
 rejected(
     "shell variable containing a complete Cargo command",
@@ -650,6 +714,9 @@ jobs:
     steps:
       - run: x="cargo test"; $x
 """,
+    expect=(
+        ".github/workflows/new-bypass.yaml:4: dynamic shell expansion cannot select a Cargo executable",
+    ),
 )
 rejected(
     "quoted full-command expansion",
@@ -659,6 +726,9 @@ jobs:
     steps:
       - run: x="cargo test --locked"; "$x"
 """,
+    expect=(
+        ".github/workflows/new-bypass.yaml:4: dynamic shell expansion cannot select a Cargo executable",
+    ),
 )
 rejected(
     "braced quoted full-command expansion",
@@ -668,6 +738,9 @@ jobs:
     steps:
       - run: x='cargo test --locked'; "${x}"
 """,
+    expect=(
+        ".github/workflows/new-bypass.yaml:4: dynamic shell expansion cannot select a Cargo executable",
+    ),
 )
 rejected(
     "unbound quoted full-command expansion",
@@ -677,6 +750,9 @@ jobs:
     steps:
       - run: "$CARGO_COMMAND"
 """,
+    expect=(
+        ".github/workflows/new-bypass.yaml:4: dynamic shell expansion cannot select a Cargo executable",
+    ),
 )
 rejected(
     "locked shell variable",
@@ -686,6 +762,10 @@ jobs:
     steps:
       - run: CARGO=cargo; \"$CARGO\" test --locked
 """,
+    expect=(
+        ".github/workflows/new-bypass.yaml:4: dynamic Cargo command test is not reviewed",
+        ".github/workflows/new-bypass.yaml:4: dynamic shell expansion cannot select a Cargo executable",
+    ),
 )
 rejected(
     "locked env and command variable",
@@ -695,6 +775,9 @@ jobs:
     steps:
       - run: env CARGO=cargo command \"$CARGO\" test --locked
 """,
+    expect=(
+        ".github/workflows/new-bypass.yaml:4: dynamic Cargo command test is not reviewed",
+    ),
 )
 accepted(
     "locked shell alias",
@@ -711,6 +794,10 @@ rejected(
     """\
 jobs: {check: {steps: [{run: \"CARGO=cargo; $CARGO test --locked\"}]}}
 """,
+    expect=(
+        ".github/workflows/new-bypass.yaml:1: dynamic Cargo command test is not reviewed",
+        ".github/workflows/new-bypass.yaml:1: dynamic shell expansion cannot select a Cargo executable",
+    ),
 )
 accepted(
     "locked command substitution",
@@ -730,6 +817,11 @@ jobs:
     steps:
       - run: CARGO=cargo; \"$CARGO\" test
 """,
+    expect=(
+        ".github/workflows/new-bypass.yaml:4: dynamic Cargo command test is not reviewed",
+        ".github/workflows/new-bypass.yaml:4: dynamic shell expansion cannot select a Cargo executable",
+        ".github/workflows/new-bypass.yaml:4: dynamic Cargo variable test command lacks --locked",
+    ),
 )
 rejected(
     "unlocked shell variable after Cargo options",
@@ -739,6 +831,10 @@ jobs:
     steps:
       - run: CARGO=cargo; "$CARGO" --color never test
 """,
+    expect=(
+        ".github/workflows/new-bypass.yaml:4: dynamic shell expansion cannot select a Cargo executable",
+        ".github/workflows/new-bypass.yaml:4: dynamic Cargo variable test command lacks --locked",
+    ),
 )
 rejected(
     "shell comments cannot provide Cargo lock",
@@ -748,6 +844,11 @@ jobs:
     steps:
       - run: CARGO=cargo; $CARGO test # --locked
 """,
+    expect=(
+        ".github/workflows/new-bypass.yaml:4: dynamic Cargo command test is not reviewed",
+        ".github/workflows/new-bypass.yaml:4: dynamic shell expansion cannot select a Cargo executable",
+        ".github/workflows/new-bypass.yaml:4: dynamic Cargo variable test command lacks --locked",
+    ),
 )
 rejected(
     "unlocked env variable",
@@ -757,6 +858,10 @@ jobs:
     steps:
       - run: env CARGO=cargo $CARGO test
 """,
+    expect=(
+        ".github/workflows/new-bypass.yaml:4: dynamic Cargo command test is not reviewed",
+        ".github/workflows/new-bypass.yaml:4: dynamic Cargo variable test command lacks --locked",
+    ),
 )
 rejected(
     "unlocked command builtin variable",
@@ -766,6 +871,11 @@ jobs:
     steps:
       - run: command $CARGO test
 """,
+    expect=(
+        ".github/workflows/new-bypass.yaml:4: dynamic Cargo command test is not reviewed",
+        ".github/workflows/new-bypass.yaml:4: dynamic shell expansion cannot select a Cargo executable",
+        ".github/workflows/new-bypass.yaml:4: dynamic Cargo variable test command lacks --locked",
+    ),
 )
 rejected(
     "unlocked command alias",
@@ -775,6 +885,9 @@ jobs:
     steps:
       - run: alias c=cargo; c test
 """,
+    expect=(
+        ".github/workflows/new-bypass.yaml:4: dynamic Cargo alias test command lacks --locked",
+    ),
 )
 rejected(
     "unlocked shell function alias",
@@ -786,6 +899,12 @@ jobs:
           cargo_cmd() { cargo \"$@\"; }
           cargo_cmd test
 """,
+    expect=(
+        ".github/workflows/new-bypass.yaml:4: unreviewed shell parameter expansion near Cargo",
+        ".github/workflows/new-bypass.yaml:4: dynamic Cargo subcommand is not reviewed",
+        ".github/workflows/new-bypass.yaml:4: dynamic Cargo subcommand is not reviewed",
+        ".github/workflows/new-bypass.yaml:5: dynamic Cargo alias test command lacks --locked",
+    ),
 )
 rejected(
     "unlocked quoted variable",
@@ -795,12 +914,22 @@ jobs:
     steps:
       - run: '\"${CARGO}\" test'
 """,
+    expect=(
+        ".github/workflows/new-bypass.yaml:4: dynamic Cargo command test is not reviewed",
+        ".github/workflows/new-bypass.yaml:4: dynamic shell expansion cannot select a Cargo executable",
+        ".github/workflows/new-bypass.yaml:4: dynamic Cargo variable test command lacks --locked",
+    ),
 )
 rejected(
     "unlocked flow variable",
     """\
 jobs: {check: {steps: [{run: \"CARGO=cargo; $CARGO test\"}]}}
 """,
+    expect=(
+        ".github/workflows/new-bypass.yaml:1: dynamic Cargo command test is not reviewed",
+        ".github/workflows/new-bypass.yaml:1: dynamic shell expansion cannot select a Cargo executable",
+        ".github/workflows/new-bypass.yaml:1: dynamic Cargo variable test command lacks --locked",
+    ),
 )
 rejected(
     "unlocked command substitution variable",
@@ -810,6 +939,9 @@ jobs:
     steps:
       - run: echo \"$($CARGO test)\"
 """,
+    expect=(
+        ".github/workflows/new-bypass.yaml:4: dynamic Cargo variable test command lacks --locked",
+    ),
 )
 rejected(
     "wrapper comments cannot provide Cargo lock",
@@ -819,6 +951,10 @@ jobs:
     steps:
       - run: bash -c 'cargo test # --locked'
 """,
+    expect=(
+        ".github/workflows/new-bypass.yaml:4: opaque shell -c execution is not reviewed",
+        ".github/workflows/new-bypass.yaml:4: Cargo command in a shell wrapper/substitution lacks --locked",
+    ),
 )
 rejected(
     "coverage cleanup must be workspace-scoped and unlocked",
@@ -828,6 +964,9 @@ jobs:
     steps:
       - run: cargo llvm-cov clean --locked
 """,
+    expect=(
+        ".github/workflows/new-bypass.yaml:5: cargo llvm-cov clean must be exactly workspace-scoped and unlocked",
+    ),
 )
 rejected(
     "eval hides an unlocked resolver",
@@ -837,6 +976,9 @@ jobs:
     steps:
       - run: eval \"cargo test\"
 """,
+    expect=(
+        ".github/workflows/new-bypass.yaml:5: eval is forbidden around resolver-backed Cargo",
+    ),
 )
 rejected(
     "eval cannot bless a resolver with a visible lock",
@@ -846,6 +988,9 @@ jobs:
     steps:
       - run: eval \"cargo test --locked\"
 """,
+    expect=(
+        ".github/workflows/new-bypass.yaml:5: eval is forbidden around resolver-backed Cargo",
+    ),
 )
 rejected(
     "nested command substitution",
@@ -855,6 +1000,9 @@ jobs:
     steps:
       - run: echo \"$(echo \\\"$(printf '%s' 'cargo test --locked')\\\")\"
 """,
+    expect=(
+        ".github/workflows/new-bypass.yaml:5: Cargo in command substitution is not a reviewed static invocation",
+    ),
 )
 rejected(
     "printf-generated Cargo source",
@@ -864,6 +1012,10 @@ jobs:
     steps:
       - run: printf 'cargo test --locked' | bash
 """,
+    expect=(
+        ".github/workflows/new-bypass.yaml:5: opaque shell pipeline is not reviewed",
+        ".github/workflows/new-bypass.yaml:5: printf-generated Cargo command is not reviewed",
+    ),
 )
 rejected(
     "dynamic Cargo arguments",
@@ -873,6 +1025,9 @@ jobs:
     steps:
       - run: cargo test --locked \"$CARGO_ARGS\"
 """,
+    expect=(
+        ".github/workflows/new-bypass.yaml:5: dynamic arguments for cargo test are not reviewed",
+    ),
 )
 rejected(
     "dynamic command substitution argument",
@@ -882,6 +1037,9 @@ jobs:
     steps:
       - run: cargo test --locked \"$(printf test)\"
 """,
+    expect=(
+        ".github/workflows/new-bypass.yaml:5: dynamic command substitution attached to resolver-backed Cargo is not reviewed",
+    ),
 )
 rejected(
     "dynamic process substitution argument",
@@ -891,6 +1049,9 @@ jobs:
     steps:
       - run: cargo test --locked <(printf test)
 """,
+    expect=(
+        ".github/workflows/new-bypass.yaml:5: dynamic process substitution attached to resolver-backed Cargo is not reviewed",
+    ),
 )
 rejected(
     "dynamic backtick argument",
@@ -900,6 +1061,9 @@ jobs:
     steps:
       - run: cargo test --locked `printf test`
 """,
+    expect=(
+        ".github/workflows/new-bypass.yaml:5: dynamic backtick substitution attached to resolver-backed Cargo is not reviewed",
+    ),
 )
 rejected(
     "Cargo adjacent to IFS expansion",
@@ -909,6 +1073,9 @@ jobs:
     steps:
       - run: cargo${IFS}test --locked
 """,
+    expect=(
+        ".github/workflows/new-bypass.yaml:5: Cargo executable cannot be adjacent to a shell expansion",
+    ),
 )
 rejected(
     "Cargo preceded by IFS expansion",
@@ -918,6 +1085,9 @@ jobs:
     steps:
       - run: ${IFS}cargo test --locked
 """,
+    expect=(
+        ".github/workflows/new-bypass.yaml:5: Cargo executable cannot be adjacent to a shell expansion",
+    ),
 )
 rejected(
     "command substitution resolves Cargo executable",
@@ -927,6 +1097,9 @@ jobs:
     steps:
       - run: $(type -P cargo) test --locked
 """,
+    expect=(
+        ".github/workflows/new-bypass.yaml:5: Cargo executable cannot be selected by a command substitution",
+    ),
 )
 rejected(
     "command builtin resolves Cargo executable",
@@ -936,6 +1109,9 @@ jobs:
     steps:
       - run: $(command -v cargo) test --locked
 """,
+    expect=(
+        ".github/workflows/new-bypass.yaml:5: Cargo executable cannot be selected by a command substitution",
+    ),
 )
 rejected(
     "dynamic Cargo subcommand",
@@ -945,6 +1121,10 @@ jobs:
     steps:
       - run: cargo \"$CARGO_SUBCOMMAND\" --locked
 """,
+    expect=(
+        ".github/workflows/new-bypass.yaml:5: dynamic Cargo subcommand is not reviewed",
+        ".github/workflows/new-bypass.yaml:5: dynamic Cargo subcommand is not reviewed",
+    ),
 )
 rejected(
     "Cargo array resolver",
@@ -954,6 +1134,10 @@ jobs:
     steps:
       - run: command=(cargo test --locked); \"${command[@]}\"
 """,
+    expect=(
+        ".github/workflows/new-bypass.yaml:5: Cargo executable or resolver cannot be constructed through a shell array",
+        ".github/workflows/new-bypass.yaml:5: dynamic shell expansion cannot select a Cargo executable",
+    ),
 )
 rejected(
     "Cargo process substitution",
@@ -963,6 +1147,10 @@ jobs:
     steps:
       - run: cargo test --locked <(printf cargo)
 """,
+    expect=(
+        ".github/workflows/new-bypass.yaml:5: Cargo in process substitution is not a reviewed static invocation",
+        ".github/workflows/new-bypass.yaml:5: dynamic process substitution attached to resolver-backed Cargo is not reviewed",
+    ),
 )
 rejected(
     "continued Cargo command",
@@ -974,6 +1162,9 @@ jobs:
           cargo \\
             test
 """,
+    expect=(
+        ".github/workflows/new-bypass.yaml:5: cargo test command lacks --locked",
+    ),
 )
 rejected(
     "passthrough lock is not a Cargo lock",
@@ -983,6 +1174,9 @@ jobs:
     steps:
       - run: cargo test -- --locked
 """,
+    expect=(
+        ".github/workflows/new-bypass.yaml:5: cargo test command lacks --locked",
+    ),
 )
 rejected(
     "wrapped passthrough lock is not a Cargo lock",
@@ -992,6 +1186,10 @@ jobs:
     steps:
       - run: bash -c 'cargo test -- --locked'
 """,
+    expect=(
+        ".github/workflows/new-bypass.yaml:5: opaque shell -c execution is not reviewed",
+        ".github/workflows/new-bypass.yaml:5: Cargo command in a shell wrapper/substitution lacks --locked",
+    ),
 )
 
 # Pre-commit executable entries are checked independently of repository and ID.
@@ -1011,6 +1209,9 @@ repos:
         entry: cargo test
         language: system
 """,
+    expect=(
+        ".pre-commit-config.yaml:6: cargo test command lacks --locked",
+    ),
 )
 rejected(
     "unknown external hook entry",
@@ -1028,6 +1229,9 @@ repos:
         entry: cargo test
         language: system
 """,
+    expect=(
+        ".pre-commit-config.yaml:6: cargo test command lacks --locked",
+    ),
 )
 rejected(
     "entry and args split Cargo command",
@@ -1045,6 +1249,9 @@ repos:
         args: [test]
         language: system
 """,
+    expect=(
+        ".pre-commit-config.yaml:5: cargo test command lacks --locked",
+    ),
 )
 
 # Trust boundaries are semantic workflow properties, not filename/text conventions.
@@ -1059,6 +1266,9 @@ jobs:
   check:
     steps: []
 """,
+    expect=(
+        ".github/workflows/new-bypass.yaml: pull_request_target is forbidden",
+    ),
 )
 rejected(
     "secret in untrusted pull request workflow",
@@ -1073,6 +1283,10 @@ jobs:
   check:
     steps: []
     """,
+    expect=(
+        ".github/workflows/new-bypass.yaml: workflow env holds a secret; keep credentials step-scoped",
+        ".github/workflows/new-bypass.yaml: untrusted workflow must not reference secrets",
+    ),
 )
 rejected(
     "GH_PAT in untrusted generator checkout",
@@ -1091,6 +1305,9 @@ jobs:
           token: ${{ secrets.GH_PAT }}
           persist-credentials: false
 """,
+    expect=(
+        ".github/workflows/new-bypass.yaml: untrusted workflow must not reference secrets",
+    ),
 )
 rejected(
     "bracket-quoted secret in untrusted pull request workflow",
@@ -1105,6 +1322,10 @@ jobs:
   check:
     steps: []
 """,
+    expect=(
+        ".github/workflows/new-bypass.yaml: workflow env holds a secret; keep credentials step-scoped",
+        ".github/workflows/new-bypass.yaml: untrusted workflow must not reference secrets",
+    ),
 )
 rejected(
     "single-quoted bracket secret in untrusted pull request workflow",
@@ -1119,6 +1340,10 @@ jobs:
   check:
     steps: []
 """,
+    expect=(
+        ".github/workflows/new-bypass.yaml: workflow env holds a secret; keep credentials step-scoped",
+        ".github/workflows/new-bypass.yaml: untrusted workflow must not reference secrets",
+    ),
 )
 rejected(
     "whole secrets context in untrusted pull request workflow",
@@ -1133,6 +1358,10 @@ jobs:
   check:
     steps: []
 """,
+    expect=(
+        ".github/workflows/new-bypass.yaml: workflow env holds a secret; keep credentials step-scoped",
+        ".github/workflows/new-bypass.yaml: untrusted workflow must not reference secrets",
+    ),
 )
 rejected(
     "dynamic bracket secret in untrusted pull request workflow",
@@ -1147,6 +1376,10 @@ jobs:
   check:
     steps: []
 """,
+    expect=(
+        ".github/workflows/new-bypass.yaml: workflow env holds a secret; keep credentials step-scoped",
+        ".github/workflows/new-bypass.yaml: untrusted workflow must not reference secrets",
+    ),
 )
 rejected(
     "inherited secrets in untrusted workflow",
@@ -1159,6 +1392,9 @@ jobs:
   call:
     secrets: inherit
 """,
+    expect=(
+        ".github/workflows/new-bypass.yaml: untrusted workflow must not reference secrets",
+    ),
 )
 accepted(
     "trusted whole and dynamic secret references",
@@ -1208,6 +1444,9 @@ jobs:
           case "${GITHUB_EVENT_NAME}" in push|workflow_dispatch|schedule) ;; *) exit 1 ;; esac
           case "${GITHUB_REF}" in refs/heads/main|refs/heads/dev) ;; *) exit 1 ;; esac
 """,
+    expect=(
+        ".github/workflows/new-bypass.yaml: workflow env holds a secret; keep credentials step-scoped",
+    ),
 )
 rejected(
     "trusted branch secrets on a pull-request event",
@@ -1230,6 +1469,10 @@ jobs:
           case "${GITHUB_EVENT_NAME}" in push|workflow_dispatch|schedule) ;; *) exit 1 ;; esac
           case "${GITHUB_REF}" in refs/heads/main|refs/heads/dev) ;; *) exit 1 ;; esac
 """,
+    expect=(
+        ".github/workflows/new-bypass.yaml: workflow env holds a secret; keep credentials step-scoped",
+        ".github/workflows/new-bypass.yaml: untrusted workflow must not reference secrets",
+    ),
 )
 rejected(
     "secret without trusted branch guard",
@@ -1245,6 +1488,10 @@ jobs:
   check:
     steps: []
 """,
+    expect=(
+        ".github/workflows/new-bypass.yaml: workflow env holds a secret; keep credentials step-scoped",
+        ".github/workflows/new-bypass.yaml: credential workflow needs guard job 'drift'",
+    ),
 )
 rejected(
     "trusted branch guard skipped by a job-level condition",
@@ -1267,6 +1514,11 @@ jobs:
           case "${GITHUB_EVENT_NAME}" in push|workflow_dispatch|schedule) ;; *) exit 1 ;; esac
           case "${GITHUB_REF}" in refs/heads/main|refs/heads/dev) ;; *) exit 1 ;; esac
 """,
+    expect=(
+        ".github/workflows/new-bypass.yaml:11: job 'drift' uses the colliding ubuntu-latest runner label",
+        ".github/workflows/new-bypass.yaml: workflow env holds a secret; keep credentials step-scoped",
+        ".github/workflows/new-bypass.yaml: guard job 'drift' must not use a job-level if condition",
+    ),
 )
 
 
@@ -1308,6 +1560,9 @@ rejected(
 env: {{"PYTHON_VERSION": "3.13.15"}}
 jobs: {{"check": {{"steps": [{{"uses": "{CHECKOUT}", "with": {{"persist-credentials": "true"}}}}]}}}} # v7
 """,
+    expect=(
+        ".github/workflows/new-bypass.yaml:2: uses must use a full lowercase commit SHA: 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1'",
+    ),
 )
 rejected(
     "flow Python environment input",
@@ -1315,18 +1570,28 @@ rejected(
 env: {{"PYTHON_VERSION": "3.13"}}
 jobs: {{"check": {{"steps": [{{"uses": "{SETUP_PYTHON}", "with": {{"python-version": "${{{{ env.PYTHON_VERSION }}}}"}}}}]}}}} # v7
 """,
+    expect=(
+        ".github/workflows/new-bypass.yaml:1: PYTHON_VERSION must be an exact patch release: '3.13'",
+        ".github/workflows/new-bypass.yaml:2: uses must use a full lowercase commit SHA: 'actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0'",
+    ),
 )
 rejected(
     "inline flow Cargo run",
     """\
 jobs: {"check": {"steps": [{"run": "cargo test"}]}}
 """,
+    expect=(
+        ".github/workflows/new-bypass.yaml:1: cargo test command lacks --locked",
+    ),
 )
 rejected(
     "quoted duplicate YAML key",
     f"""\
 jobs: {{"check": {{"steps": [{{"uses": "{CHECKOUT}", "uses": "{CHECKOUT}"}}]}}}} # v7
 """,
+    expect=(
+        ".github/workflows/new-bypass.yaml:1: strict YAML parse failed: while constructing a mapping\n  in \"<unicode string>\", line 1, column 28:\n    jobs: {\"check\": {\"steps\": [{\"uses\": \"actions/checkout@3d3c4 ... \n                               ^\nfound duplicate key 'uses'\n  in \"<unicode string>\", line 1, column 107:\n     ... da76410c181273ba90b1 # v7.0.1\", \"uses\": \"actions/checkout@3d3c42 ... \n                                         ^",
+    ),
 )
 rejected(
     "merge duplicate YAML key",
@@ -1334,6 +1599,10 @@ rejected(
 defaults: &defaults {persist-credentials: false}
 jobs: {check: {steps: [{with: {<<: *defaults, persist-credentials: true}}]}} # fixture
 """,
+    expect=(
+        ".github/workflows/new-bypass.yaml:2: YAML merge key `<<` is not supported by GitHub Actions",
+        ".github/workflows/new-bypass.yaml:2: strict YAML parse failed: while constructing a mapping\n  in \"<unicode string>\", line 2, column 31:\n    jobs: {check: {steps: [{with: {<<: *defaults, persist-credenti ... \n                                  ^\nfound duplicate key 'persist-credentials'\n  in \"<unicode string>\", line 2, column 47:\n     ... {steps: [{with: {<<: *defaults, persist-credentials: true}}]}} # ... \n                                         ^",
+    ),
 )
 rejected(
     "multi-document workflow",
@@ -1342,6 +1611,9 @@ jobs: {}
 ---
 jobs: {}
 """,
+    expect=(
+        ".github/workflows/new-bypass.yaml:2: strict YAML parse failed: expected a single document in the stream\n  in \"<unicode string>\", line 1, column 1:\n    jobs: {}\n    ^\nbut found another document\n  in \"<unicode string>\", line 2, column 1:\n    ---\n    ^",
+    ),
 )
 rejected(
     "anchor alias without source identity",
@@ -1353,6 +1625,10 @@ jobs:
     steps:
       - *step # v7
 """,
+    expect=(
+        ".github/workflows/new-bypass.yaml:2: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 needs a trailing release/version comment",
+        ".github/workflows/new-bypass.yaml:2: actions/checkout must set with.persist-credentials: false",
+    ),
 )
 rejected(
     "new workflow filename",
@@ -1364,6 +1640,9 @@ jobs:
         with:
           persist-credentials: false
 """,
+    expect=(
+        ".github/workflows/new-bypass.yaml:4: uses must use a full lowercase commit SHA: 'actions/checkout@main'",
+    ),
 )
 rejected(
     "peeled action identity",
@@ -1373,14 +1652,23 @@ jobs:
     steps:
       - uses: Swatinem/rust-cache@49a0bdc2af2e2d0a1a5b6b0b6dfef6e3c7fdc3c5 # v2
 """,
+    expect=(
+        ".github/workflows/new-bypass.yaml:4: Swatinem/rust-cache must use peeled commit d1527c8f67ef9af357290475d4af4b0fab8f12e0, got 49a0bdc2af2e2d0a1a5b6b0b6dfef6e3c7fdc3c5",
+    ),
 )
 rejected(
     "reviewed Docker action identity",
     "jobs:\n  check:\n    runs-on: ubuntu-24.04\n    steps:\n      - uses: docker/build-push-action@0123456789abcdef0123456789abcdef01234567 # v7.4.0\n",
+    expect=(
+        ".github/workflows/new-bypass.yaml:5: docker/build-push-action must use peeled commit c3c9e263c25d99ce0380d002d59b67737d91b0dc, got 0123456789abcdef0123456789abcdef01234567",
+    ),
 )
 rejected(
     "reviewed Rust toolchain action identity",
     "jobs:\n  check:\n    runs-on: ubuntu-24.04\n    steps:\n      - uses: dtolnay/rust-toolchain@0123456789abcdef0123456789abcdef01234567 # stable\n",
+    expect=(
+        ".github/workflows/new-bypass.yaml:5: dtolnay/rust-toolchain must use peeled commit b725eda525362e7cf34af9a7243cac1e3f01a7ec, got 0123456789abcdef0123456789abcdef01234567",
+    ),
 )
 rejected(
     "forbidden pre-commit action",
@@ -1390,6 +1678,9 @@ jobs:
     steps:
       - uses: pre-commit/action@0123456789abcdef0123456789abcdef01234567 # v3
 """,
+    expect=(
+        ".github/workflows/new-bypass.yaml:4: pre-commit/action is forbidden: install the pinned pre-commit package directly",
+    ),
 )
 rejected(
     "pre-commit mutable revision",
@@ -1399,6 +1690,9 @@ repos:
     rev: v4.6.0 # v4.6.0
     hooks: []
 """,
+    expect=(
+        ".pre-commit-config.yaml:3: external hook https://github.com/pre-commit/pre-commit-hooks must use a full commit SHA",
+    ),
 )
 rejected(
     "pre-commit unlocked Cargo hook",
@@ -1410,6 +1704,9 @@ repos:
       - id: cargo-test
         args: [--workspace]
 """,
+    expect=(
+        ".pre-commit-config.yaml:5: pre-commit hook cargo-test must pass --locked",
+    ),
 )
 rejected(
     "unversioned local pre-commit installer",
@@ -1422,6 +1719,15 @@ jobs:
         '"${PYTHON_BIN}" -m pip',
         "pip",
     ),
+    expect=(
+        ".git_hooks/install.bash: pre-commit installer must invoke pip through ${PYTHON_BIN} -m",
+        ".git_hooks/install.bash: pinned pre-commit pip command must pass --user",
+        ".git_hooks/install.bash: pinned pre-commit pip command must pass --disable-pip-version-check",
+        ".git_hooks/install.bash: pinned pre-commit pip command must pass --no-cache-dir",
+        ".git_hooks/install.bash: pinned pre-commit pip command must pass --require-hashes",
+        ".git_hooks/install.bash: pinned pre-commit pip command must pass --only-binary=:all:",
+        ".git_hooks/install.bash: pinned pre-commit pip command must use repository requirements",
+    ),
 )
 rejected(
     "pre-commit installer without hash enforcement",
@@ -1431,6 +1737,11 @@ jobs:
     steps: []
 """,
     installer=VALID_INSTALLER.replace("--require-hashes", "# --require-hashes"),
+    expect=(
+        ".git_hooks/install.bash: pinned pre-commit pip command must pass --require-hashes",
+        ".git_hooks/install.bash: pinned pre-commit pip command must pass --only-binary=:all:",
+        ".git_hooks/install.bash: pinned pre-commit pip command must use repository requirements",
+    ),
 )
 rejected(
     "pre-commit installer decoy requirements path",
@@ -1443,6 +1754,9 @@ jobs:
         '"${REPOSITORY_DIR}/scripts/pre_commit_requirements.txt"',
         '"/tmp/pre_commit_requirements.txt"',
     ),
+    expect=(
+        ".git_hooks/install.bash: pinned pre-commit pip command must use repository requirements",
+    ),
 )
 rejected(
     "pre-commit installer mutable requirement",
@@ -1452,6 +1766,10 @@ jobs:
     steps: []
 """,
     requirements=VALID_REQUIREMENTS.replace("pre-commit==4.6.0", "pre-commit>=4.6.0"),
+    expect=(
+        "scripts/pre_commit_requirements.txt:1: every pre-commit requirement must pin a package version and wheel hash",
+        "scripts/pre_commit_requirements.txt: pre-commit requirements must contain exactly one pre-commit==... record",
+    ),
 )
 rejected(
     "pre-commit installer unhashed requirement",
@@ -1461,6 +1779,10 @@ jobs:
     steps: []
 """,
     requirements=VALID_REQUIREMENTS.replace("--hash=sha256:", "# --hash=sha256:"),
+    expect=(
+        "scripts/pre_commit_requirements.txt:1: pre-commit requirement record has an unterminated continuation",
+        "scripts/pre_commit_requirements.txt: pre-commit requirements must contain exactly one pre-commit==... record",
+    ),
 )
 rejected(
     "Cargo config plus unlocked resolver",
@@ -1470,6 +1792,9 @@ jobs:
     steps:
       - run: cargo --config net.offline=true test
 """,
+    expect=(
+        ".github/workflows/new-bypass.yaml:4: cargo test command lacks --locked",
+    ),
 )
 rejected(
     "shell wrapper with unlocked resolver",
@@ -1479,6 +1804,10 @@ jobs:
     steps:
       - run: bash -c 'cargo test'
 """,
+    expect=(
+        ".github/workflows/new-bypass.yaml:5: opaque shell -c execution is not reviewed",
+        ".github/workflows/new-bypass.yaml:5: Cargo command in a shell wrapper/substitution lacks --locked",
+    ),
 )
 rejected(
     "opaque shell wrapper without literal Cargo",
@@ -1488,6 +1817,9 @@ jobs:
     steps:
       - run: bash -c \"$CARGO_SCRIPT\"
 """,
+    expect=(
+        ".github/workflows/new-bypass.yaml:5: opaque shell -c execution is not reviewed",
+    ),
 )
 rejected(
     "opaque python Cargo wrapper",
@@ -1497,6 +1829,9 @@ jobs:
     steps:
       - run: python3 -c 'import os; os.system("cargo test --locked")'
 """,
+    expect=(
+        ".github/workflows/new-bypass.yaml:5: opaque interpreter payload is not reviewed",
+    ),
 )
 rejected(
     "opaque perl Cargo wrapper",
@@ -1506,6 +1841,9 @@ jobs:
     steps:
       - run: perl -e 'system "cargo test --locked"'
 """,
+    expect=(
+        ".github/workflows/new-bypass.yaml:5: opaque interpreter payload is not reviewed",
+    ),
 )
 rejected(
     "opaque ruby Cargo wrapper",
@@ -1515,6 +1853,9 @@ jobs:
     steps:
       - run: ruby -e 'system("cargo test --locked")'
 """,
+    expect=(
+        ".github/workflows/new-bypass.yaml:5: opaque interpreter payload is not reviewed",
+    ),
 )
 rejected(
     "opaque python Cargo wrapper after a long option",
@@ -1524,6 +1865,9 @@ jobs:
     steps:
       - run: python3 --verbose -c 'import os; os.system("cargo test --locked")'
 """,
+    expect=(
+        ".github/workflows/new-bypass.yaml:5: opaque interpreter payload is not reviewed",
+    ),
 )
 accepted(
     "long Cargo options after the python feature name",
@@ -1543,6 +1887,10 @@ jobs:
     steps:
       - run: echo "$(cargo test)"
 """,
+    expect=(
+        ".github/workflows/new-bypass.yaml:5: Cargo in command substitution is not a reviewed static invocation",
+        ".github/workflows/new-bypass.yaml:5: Cargo command in a shell wrapper/substitution lacks --locked",
+    ),
 )
 rejected(
     "path-qualified Cargo executable",
@@ -1552,6 +1900,10 @@ jobs:
     steps:
       - run: /usr/bin/cargo test
 """,
+    expect=(
+        ".github/workflows/new-bypass.yaml:5: path-qualified cargo executable is not an approved tool identity",
+        ".github/workflows/new-bypass.yaml:5: cargo test command lacks --locked",
+    ),
 )
 rejected(
     "Cargo separator with first command unlocked",
@@ -1563,6 +1915,9 @@ jobs:
           cargo test
           cargo fmt --all --check
 """,
+    expect=(
+        ".github/workflows/new-bypass.yaml:4: cargo test command lacks --locked",
+    ),
 )
 
 

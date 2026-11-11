@@ -1,10 +1,16 @@
 # Ordinary dependency path remapping
 
-`scripts/dep_common.sh` appends an Emscripten `-ffile-prefix-map` to the C and C++ flags passed
-to ordinary CMake dependency builds. It maps the owned runtime cache root to `/blr-runtime`,
-covering the dependency source, build, and sysroot paths while preserving recipe and caller flags.
-The root is quoted for CMake's command-line parsing, including cache paths containing spaces.
-No unverified SDK or external path is mapped.
+`scripts/dep_common.sh` appends an Emscripten `-ffile-prefix-map` to the C and C++ flags that its
+`em_cmake` helper passes to CMake dependency builds. It maps the owned runtime cache root to
+`/blr-runtime`, covering the dependency source, build, and sysroot paths while preserving recipe
+and caller flags. The root is quoted for CMake's command-line parsing, including cache paths
+containing spaces. No unverified SDK or external path is mapped.
+
+Three recipes do not use `em_cmake` and pass the plain, unremapped `WASM_CFLAGS` /
+`WASM_CXXFLAGS`: `build_brotli.sh` (direct `emcmake cmake`), `build_pystring.sh` (direct `em++`)
+and `build_zlib.sh` (`emconfigure`). Their archives may record cache-root paths; no binary path
+leak has been shown, but neither has their remapping. Changing them changes
+production source and requires rebuilding and re-qualifying the dependent sysroot and runtime.
 
 With the pinned Emscripten 6.0.13 SDK, run the fast source/macro fixture. It creates and removes
 its own external cache and isolated `EM_CACHE`:

@@ -7,7 +7,7 @@ import { generatedPins } from './cache-pins.mjs';
 import { transformApplicationGraph } from './app-graph.mjs';
 import { validateLockDemoKit } from './demo-kit.mjs';
 import {
-  MAX_ARTIFACT_FILE, assertRealDirectory, compareText, createOwnedStage, digestFile, listRegularFiles, parseArgs, publishOwnedStage, readJson,
+  MAX_ARTIFACT_FILE, assertRealDirectory, compareText, createOwnedStage, digestFile, listRegularFiles, parseArgs, parseSourceSelector, publishOwnedStage, readJson,
   readPinnedFile, recoverStaleStages, requireNewOutput, safeRelative, verifyFile, verifyGzipExpansion,
   readPinnedAuthoringLibrary, validateAuthoringLibraryEntry, validatePublicArtifactPath,
   validatePublicSourcePath, verifyWasmRlib,
@@ -19,10 +19,8 @@ const PRIVATE_IDENTITY = /(?:source_identity|private[_-]?(?:source|repo|revision
 const BINARY_ARTIFACT_EXTENSIONS = new Set(['.br', '.gz', '.wasm', '.woff2']);
 
 async function sourcePath(base, value, entry) {
-  const [kind, ...rest] = value.split(':');
-  if (!['site', 'guest', 'protocol', 'notices'].includes(kind) || rest.length !== 1) throw new Error(`unknown source selector: ${value}`);
+  const { kind, relative } = parseSourceSelector(value);
   const roots = { site: base.site, guest: base.guest, protocol: base.protocol, notices: base.notices };
-  const relative = safeRelative(rest[0]);
   validatePublicSourcePath(relative, entry);
   return { root: roots[kind], relative, path: path.join(roots[kind], ...relative.split('/')) };
 }

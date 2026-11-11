@@ -416,6 +416,16 @@ test('lock verifier rejects unknown source selectors and external categories', a
   const unknownKind = f.runLock();
   assert.equal(unknownKind.status, 1);
   assert.match(unknownKind.stderr, /unknown source selector: bogus:x\.txt/);
+  // Assembly splits a selector on every colon and needs exactly one, so the verifier must
+  // reject an extra colon even when the named file exists and its pin matches.
+  await writeFile(path.join(f.root, 'site', 'x:y.txt'), 'x');
+  Object.assign(entry, { source: 'site:x:y.txt', sha256: createHash('sha256').update('x').digest('hex') });
+  await writeFile(f.lockPath, JSON.stringify(f.lock));
+  const extraColon = f.runLock();
+  assert.equal(extraColon.status, 1);
+  assert.match(extraColon.stderr, /unknown source selector: site:x:y\.txt/);
+  await rm(path.join(f.root, 'site', 'x:y.txt'));
+  entry.sha256 = '0'.repeat(64);
   Object.assign(entry, { source: 'external:bogus', path: 'x.txt' });
   await writeFile(f.lockPath, JSON.stringify(f.lock));
   const unknownExternal = f.runLock();
