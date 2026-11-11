@@ -1298,6 +1298,9 @@ class ImageDistributionFixtures(unittest.TestCase):
     def test_verify_rejects_wrong_manifest_kind_source_tag_and_publication_claim(
         self,
     ) -> None:
+        # The kind, source and dirty cases edit manifest.json without resealing, so they
+        # prove tamper detection (SHA256SUMS) only; the resealed test below proves what
+        # verify promises about those fields.
         mutations = (
             (
                 "kind",
@@ -1344,6 +1347,90 @@ class ImageDistributionFixtures(unittest.TestCase):
                 result = self.cli("verify", "--bundle-dir", str(self.output))
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn(expected, result.stderr + result.stdout)
+
+    def resealed_manifest_verify(
+        self, label: str, mutate: Any
+    ) -> subprocess.CompletedProcess[str]:
+        bundle = self.base / f"resealed-{label}"
+        result = self.prepare(output=bundle)
+        self.assertEqual(result.returncode, 0, result.stderr or result.stdout)
+        manifest_path = bundle / "manifest.json"
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        mutate(manifest)
+        manifest_path.write_text(
+            json.dumps(manifest, sort_keys=True, separators=(",", ":")) + "\n",
+            encoding="utf-8",
+        )
+        self.reseal(bundle)
+        return self.cli("verify", "--bundle-dir", str(bundle))
+
+    def test_verify_resealed_kind_and_source_fields_keep_their_semantic_checks(
+        self,
+    ) -> None:
+        """With SHA256SUMS rebound, verify still enforces what it promises: the
+        manifest kind matches the inventory, the source head is a hex object ID and
+        the dirty flag agrees with the recorded status rows."""
+        rejected = (
+            (
+                "kind",
+                lambda doc: (
+                    doc.__setitem__("kind", "wheel"),
+                    doc.__setitem__(
+                        "proposed_tag", f"{doc['release_tag']}-blender5.2.2-wheel"
+                    ),
+                ),
+                "inventory format or kind does not match bundle",
+            ),
+            (
+                "head-format",
+                lambda doc: doc["source"].__setitem__("head", "f" * 39),
+                "manifest source anchor or dirty-tree status is invalid",
+            ),
+            (
+                "dirty-without-status",
+                lambda doc: (
+                    doc["source"].__setitem__("dirty", True),
+                    doc["source"].__setitem__("status", []),
+                ),
+                "manifest source anchor or dirty-tree status is invalid",
+            ),
+            (
+                "status-without-dirty",
+                lambda doc: (
+                    doc["source"].__setitem__("dirty", False),
+                    doc["source"].__setitem__("status", [" M README.md"]),
+                ),
+                "manifest source anchor or dirty-tree status is invalid",
+            ),
+        )
+        for label, mutate, expected in rejected:
+            with self.subTest(label=label):
+                verified = self.resealed_manifest_verify(label, mutate)
+                self.assertNotEqual(verified.returncode, 0)
+                self.assertIn(expected, verified.stderr + verified.stdout)
+
+    def test_verify_does_not_bind_the_source_head_or_refuse_a_consistent_dirty_tree(
+        self,
+    ) -> None:
+        """Limit, not a guarantee: verify checks the source anchor's shape only, and
+        a dirty tree is reported rather than refused (publication_ready stays false).
+        A resealed bundle with another well-formed head or a consistent dirty record
+        verifies; binding the head to the image is not claimed."""
+        for label, mutate in (
+            ("other-head", lambda doc: doc["source"].__setitem__("head", "e" * 40)),
+            (
+                "consistent-dirty",
+                lambda doc: (
+                    doc["source"].__setitem__("dirty", True),
+                    doc["source"].__setitem__("status", [" M README.md"]),
+                ),
+            ),
+        ):
+            with self.subTest(label=label):
+                verified = self.resealed_manifest_verify(label, mutate)
+                self.assertEqual(
+                    verified.returncode, 0, verified.stderr or verified.stdout
+                )
 
     def test_verify_rejects_resealed_invalid_proposed_docker_tags(self) -> None:
         for label, proposed_tag in (
