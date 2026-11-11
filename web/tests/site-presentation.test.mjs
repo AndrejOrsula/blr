@@ -57,3 +57,8 @@ test('the page carries one complete social card that points at the published dem
   assert.deepEqual(meta('name', 'twitter:card'), ['summary_large_image']);
   assert.match(html, /<title>BLR · Runnable Rust and Blender playground<\/title>/);
 });
+
+test('the favicon is the portfolio-wide demo-kit icon', () => {
+  const icons = [...html.matchAll(/<link\s+rel="icon"[^>]*>/g)].map(([tag]) => tag);
+  assert.deepEqual(icons, ['<link rel="icon" type="image/svg+xml" href="/img/favicon.svg">']);
+});

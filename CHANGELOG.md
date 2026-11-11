@@ -36,7 +36,8 @@ change increments the minor version.
 - The browser playground's text is legible: no stylesheet rule sets text below 11 px (labels,
   buttons, badges and the footer were 7–10 px), mobile action buttons wrap instead of breaking
   their labels, and the run metrics use two columns below 560 px. The page also carries Open Graph
-  and Twitter card tags pointing at the portfolio's 1200×630 light social card.
+  and Twitter card tags pointing at the portfolio's 1200×630 light social card, and its favicon is
+  the demo kit's `/img/favicon.svg`.
   `web/tests/site-presentation.test.mjs` pins the size floor and the card tags.
 
 - `ShapeKeyExt::set_positions` returns `BlError::PartialMutation` when a dispatched
