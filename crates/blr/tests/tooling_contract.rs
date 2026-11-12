@@ -947,6 +947,52 @@ fn wheel_snapshot_ignores_expiry_but_keeps_signature_checks() {
     );
 }
 
+/// Retry count every image apt fetch must carry. The 2026-11-11 `snapshot.ubuntu.com` outage
+/// exhausted apt's default retries on five consecutive builds.
+const APT_RETRIES: &str = "Acquire::Retries=8";
+
+/// Counts the `apt-get update` and `apt-get install` commands of a recipe, failing on the first
+/// that lacks the retry option.
+fn apt_fetches_with_retries(dockerfile: &str, context: &str) -> Result<usize, String> {
+    let commands = run_commands(&docker_instructions(dockerfile)?);
+    let fetches: Vec<_> = commands
+        .iter()
+        .filter(|(_, command)| {
+            command_name(command) == Some("apt-get")
+                && (command_has(command, "update") || command_has(command, "install"))
+        })
+        .collect();
+    for (_, command) in &fetches {
+        if !command_has_pair(command, "-o", APT_RETRIES) {
+            return Err(format!(
+                "{context}: apt fetch lacks -o {APT_RETRIES}: {}",
+                command.join(" ")
+            ));
+        }
+    }
+    Ok(fetches.len())
+}
+
+#[test]
+fn image_recipes_retry_transient_apt_fetches() {
+    let root = repo_root();
+    for (path, fetches) in [
+        ("Dockerfile", 8),
+        ("crates/blr_sys/tools/Dockerfile.blr", 4),
+        (".docker/Dockerfile.wheel", 2),
+    ] {
+        let Some(text) = read_docker_recipe(&root.join(path), path) else {
+            return;
+        };
+        assert_eq!(apt_fetches_with_retries(&text, path), Ok(fetches));
+    }
+    let bare = "FROM scratch\nRUN apt-get update && apt-get install -y a=1\n";
+    assert!(
+        apt_fetches_with_retries(bare, "fixture")
+            .is_err_and(|error| error.contains("apt fetch lacks -o Acquire::Retries=8"))
+    );
+}
+
 #[test]
 fn wheel_recipe_installs_no_unused_jq() {
     let root = repo_root();

@@ -37,9 +37,9 @@ RUN set -eux; \
     printf '%s\n' \
       'deb [signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] http://archive.ubuntu.com/ubuntu noble main restricted universe multiverse' \
       > /etc/apt/sources.list.d/blr-ubuntu-ca-bootstrap.list \
-    && apt-get update -o Acquire::AllowInsecureRepositories=false \
+    && apt-get update -o Acquire::Retries=8 -o Acquire::AllowInsecureRepositories=false \
       -o Acquire::AllowDowngradeToInsecureRepositories=false \
-    && apt-get install -y --no-install-recommends \
+    && apt-get install -o Acquire::Retries=8 -y --no-install-recommends \
       ca-certificates=20240203 \
     && update-ca-certificates \
     && rm -f /etc/apt/sources.list.d/blr-ubuntu-ca-bootstrap.list \
@@ -48,9 +48,9 @@ RUN set -eux; \
       'deb [signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] https://snapshot.ubuntu.com/ubuntu/20261108T000000Z noble-updates main restricted universe multiverse' \
       'deb [signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] https://snapshot.ubuntu.com/ubuntu/20261108T000000Z noble-security main restricted universe multiverse' \
       > /etc/apt/sources.list.d/blr-ubuntu-snapshot.list \
-    && apt-get update -o Acquire::AllowInsecureRepositories=false \
+    && apt-get update -o Acquire::Retries=8 -o Acquire::AllowInsecureRepositories=false \
       -o Acquire::AllowDowngradeToInsecureRepositories=false \
-    && apt-get install -y --no-install-recommends \
+    && apt-get install -o Acquire::Retries=8 -y --no-install-recommends \
       gcc-14=14.2.0-4ubuntu2~24.04.1 g++-14=14.2.0-4ubuntu2~24.04.1 \
       build-essential=12.10ubuntu1 cmake=3.28.3-1build7 ninja-build=1.11.1-2 \
       make=4.3-4.1build2 git=1:2.43.0-1ubuntu7.4 git-lfs=3.4.1-1ubuntu0.4 \
@@ -121,9 +121,9 @@ RUN set -eux; \
     printf '%s\n' \
       'deb [signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] http://archive.ubuntu.com/ubuntu noble main restricted universe multiverse' \
       > /etc/apt/sources.list.d/blr-ubuntu-ca-bootstrap.list \
-    && apt-get update -o Acquire::AllowInsecureRepositories=false \
+    && apt-get update -o Acquire::Retries=8 -o Acquire::AllowInsecureRepositories=false \
       -o Acquire::AllowDowngradeToInsecureRepositories=false \
-    && apt-get install -y --no-install-recommends \
+    && apt-get install -o Acquire::Retries=8 -y --no-install-recommends \
       ca-certificates=20240203 \
     && update-ca-certificates \
     && rm -f /etc/apt/sources.list.d/blr-ubuntu-ca-bootstrap.list \
@@ -132,9 +132,9 @@ RUN set -eux; \
       'deb [signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] https://snapshot.ubuntu.com/ubuntu/20261108T000000Z noble-updates main restricted universe multiverse' \
       'deb [signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] https://snapshot.ubuntu.com/ubuntu/20261108T000000Z noble-security main restricted universe multiverse' \
       > /etc/apt/sources.list.d/blr-ubuntu-snapshot.list \
-    && apt-get update -o Acquire::AllowInsecureRepositories=false \
+    && apt-get update -o Acquire::Retries=8 -o Acquire::AllowInsecureRepositories=false \
       -o Acquire::AllowDowngradeToInsecureRepositories=false \
-    && apt-get install -y --no-install-recommends \
+    && apt-get install -o Acquire::Retries=8 -y --no-install-recommends \
       build-essential=12.10ubuntu1 ca-certificates=20260816ubuntu0.24.04.2 \
       git=1:2.43.0-1ubuntu7.4 \
       curl=8.5.0-2ubuntu10.16 openssl=3.0.13-0ubuntu3.16 \
