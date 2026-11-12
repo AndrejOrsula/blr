@@ -54,9 +54,7 @@ temporary output or generator work begins.
 private temporary target. `PYO3_BINDGEN_BIN` bypasses checkout verification only with the explicit
 `PYO3_BINDGEN_BIN_UNPINNED_OK=1` acknowledgment; it is not pinned release evidence.
 
-Changed input/output bytes require matching provenance hashes, counts and sizes in the same change.
-Review every emitted diff; run all-target compilation, host tests, enforced drift and the isolated
-Blender suite for emission changes. Ordinary host tests alone can skip regeneration.
+Changed input/output bytes require matching provenance hashes, counts and sizes in the same change. Review every emitted diff; run all-target compilation, host tests, enforced drift and the isolated Blender suite for emission changes. Ordinary host tests alone can skip regeneration.
 
 ## Output durability
 

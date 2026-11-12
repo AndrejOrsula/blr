@@ -27,7 +27,8 @@ recorded in the canonical [`generated/provenance.json`](generated/provenance.jso
 The committed artifact is verified against the pinned schema and the pinned generator revision
 by an opt-in, fail-closed drift check (`BLR_CHECK_GENERATED`). Because that check is opt-in, a
 normal host test alone does not prove freshness. Schema re-dumps are documented in the
-[RNA schema tools guide](tools/README.md).
+repository's RNA schema tools guide, `crates/blr_sys/tools/README.md`, which this package
+does not ship.
 
 ## Package boundary
 

@@ -91,5 +91,4 @@ from their pinned source revisions. The generated receipts attest all 63 ordered
 GUI archive verifier accepted those real receipts. The same Wasm module compiled GLSL to SPIR-V,
 passed those words to Tint, and emitted the required WGSL compute entry point under Node. The pinned
 Emscripten SDK passed its exact tree check after the build. This qualifies the maintained dependency
-recipe and shader pipeline only. Blender GUI link/build, rendering, and browser GUI acceptance
-remain open.
+recipe and shader pipeline only.
