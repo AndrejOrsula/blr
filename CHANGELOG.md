@@ -33,6 +33,12 @@ change increments the minor version.
 
 ### Changed
 
+- The root and `blr_sys` READMEs link the public `AndrejOrsula/pyo3_bindgen` project instead of a
+  private repository, and the `blr_sys` README names the repository-only RNA tools guide as a path
+  instead of a link the package cannot resolve. `package_contract.rs` now checks that every
+  relative link in both crate READMEs names a file the package ships and that no link points
+  into private source.
+
 - The browser playground's text is legible: no stylesheet rule sets text below 11 px (labels,
   buttons, badges and the footer were 7–10 px), mobile action buttons wrap instead of breaking
   their labels, and the run metrics use two columns below 560 px. The page also carries Open Graph

@@ -20,7 +20,8 @@ env EMSDK=/absolute/path/to/pinned-emsdk-6.0.13 \
   bash web/runtime/dependencies/path-remap-fixture-test.sh
 ```
 
-To rebuild only the three affected archives, create a new private cache root, copy the accepted
+To rebuild only the three OpenJPH and OpenImageIO archives (not the three unremapped recipes
+above), create a new private cache root, copy the accepted
 dependency sysroot into it, and run the two pinned recipes in dependency order. The OpenJPH recipe
 produces `libopenjph.a`; the OpenImageIO recipe produces `libOpenImageIO.a` and
 `libOpenImageIO_Util.a`. `ACCEPTED_SYSROOT` must identify the exact verified sysroot used for the

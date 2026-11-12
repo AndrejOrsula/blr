@@ -60,7 +60,7 @@ Each run gets a unique child directory. Docker execution is bounded to 20 minute
 The focused offline regressions run through `web/check.mjs` discovery and can also run directly:
 
 ```sh
-node --test web/tests/browser/artifact-path.test.mjs web/tests/browser/artifact-inventory.test.mjs web/tests/browser/acceptance-oracles.test.mjs web/tests/browser/runner-preflight.test.mjs web/tests/browser/server-integrity.test.mjs web/tests/browser/docker-lifecycle.test.mjs web/tests/browser/child-deadline.test.mjs
+node --test web/tests/browser/artifact-path.test.mjs web/tests/browser/artifact-inventory.test.mjs web/tests/browser/acceptance-oracles.test.mjs web/tests/browser/runner-preflight.test.mjs web/tests/browser/server-integrity.test.mjs web/tests/browser/docker-lifecycle.test.mjs web/tests/browser/child-deadline.test.mjs web/tests/browser/preview-module.test.mjs
 ```
 
 These fixtures use temporary artifact trees, a fake Docker command adapter, and bounded local child processes. They do not require Docker or launch a browser.

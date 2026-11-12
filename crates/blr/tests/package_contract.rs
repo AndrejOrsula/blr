@@ -169,6 +169,125 @@ fn blr_repository_contract_targets_are_excluded() {
     }
 }
 
+/// Paths listed in a crate manifest's `exclude = [...]` array.
+fn manifest_excludes(manifest: &str) -> Vec<String> {
+    let Some((_, rest)) = manifest.split_once("\nexclude = [") else {
+        return Vec::new();
+    };
+    let (body, _) = rest.split_once("\n]").expect("exclude array must close");
+    body.lines()
+        .filter_map(|line| {
+            let line = line.trim();
+            let quoted = line.strip_prefix('"')?;
+            Some(quoted.split_once('"')?.0.to_owned())
+        })
+        .collect()
+}
+
+/// Every inline (`](target)`) and reference (`[label]: target`) link target in Markdown.
+fn markdown_link_targets(markdown: &str) -> Vec<String> {
+    let mut targets = Vec::new();
+    for (index, _) in markdown.match_indices("](") {
+        let rest = &markdown[index + 2..];
+        if let Some(end) = rest.find(')') {
+            targets.push(rest[..end].to_owned());
+        }
+    }
+    for line in markdown.lines() {
+        let line = line.trim_start();
+        if let Some(rest) = line.strip_prefix('[')
+            && let Some((_, target)) = rest.split_once("]: ")
+        {
+            targets.push(target.trim().to_owned());
+        }
+    }
+    targets
+        .into_iter()
+        .map(|target| {
+            target
+                .split_whitespace()
+                .next()
+                .unwrap_or_default()
+                .to_owned()
+        })
+        .collect()
+}
+
+/// Problems a crates.io reader or an offline extracted package would hit: a relative link whose
+/// target the package does not ship, or a link into private source.
+fn packaged_readme_link_problems(
+    readme: &str,
+    excludes: &[String],
+    exists: impl Fn(&str) -> bool,
+) -> Vec<String> {
+    let mut problems = Vec::new();
+    for target in markdown_link_targets(readme) {
+        if target.contains("_private") || target.contains("github.com/example-org/") {
+            problems.push(format!("{target}: links private source"));
+            continue;
+        }
+        if target.is_empty() || target.starts_with('#') || target.contains("://") {
+            continue;
+        }
+        let path = target.split('#').next().unwrap_or_default();
+        if path.starts_with('/') || path.split('/').any(|part| part == "..") {
+            problems.push(format!("{target}: leaves the package"));
+        } else if excludes.iter().any(|excluded| {
+            path == excluded || (excluded.ends_with('/') && path.starts_with(excluded.as_str()))
+        }) {
+            problems.push(format!("{target}: excluded from the package"));
+        } else if !exists(path) {
+            problems.push(format!("{target}: missing"));
+        }
+    }
+    problems
+}
+
+#[test]
+fn packaged_readme_link_checker_reports_each_problem() {
+    let readme = "[a](tools/README.md) [b](LICENSE-MIT) [c](https://github.com/example-org/sample_private)\n\
+        [d](../README.md) [e](gone.md#part) [f](#features) [g](https://pyo3.rs)\n\
+        [ref]: generated/README.md \"title\"\n";
+    let excludes = vec!["tools/".to_owned()];
+    let problems = packaged_readme_link_problems(readme, &excludes, |path| {
+        ["LICENSE-MIT", "generated/README.md", "tools/README.md"].contains(&path)
+    });
+    assert_eq!(
+        problems,
+        [
+            "tools/README.md: excluded from the package",
+            "https://github.com/example-org/sample_private: links private source",
+            "../README.md: leaves the package",
+            "gone.md#part: missing",
+        ]
+    );
+    assert_eq!(
+        manifest_excludes("[package]\nexclude = [\n    \"schema/\",\n    \"a.rs\", # note\n]\n"),
+        ["schema/", "a.rs"]
+    );
+}
+
+/// crates.io renders each crate README, and the extracted `.crate` is read offline, so every
+/// relative link must name a file the package ships and no link may expose private source
+///.
+#[test]
+fn packaged_readme_links_resolve_inside_the_package() {
+    let root = common::repo_root();
+    for krate in ["blr", "blr_sys"] {
+        let directory = root.join("crates").join(krate);
+        let excludes = manifest_excludes(&common::read(&format!("crates/{krate}/Cargo.toml")));
+        let problems = packaged_readme_link_problems(
+            &common::read(&format!("crates/{krate}/README.md")),
+            &excludes,
+            |path| directory.join(path).is_file(),
+        );
+        assert!(
+            problems.is_empty(),
+            "crates/{krate}/README.md: {problems:#?}"
+        );
+    }
+}
+
 #[test]
 fn public_release_manifests_bind_registry_and_documentation() {
     let workspace = common::read("Cargo.toml");
