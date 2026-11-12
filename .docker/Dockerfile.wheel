@@ -13,10 +13,10 @@ SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 RUN sed -i \
       's|http://deb.debian.org/debian-security|https://snapshot.debian.org/archive/debian-security/20261020T213255Z|; s|http://deb.debian.org/debian|https://snapshot.debian.org/archive/debian/20261020T213255Z|' \
       /etc/apt/sources.list.d/debian.sources \
-    && apt-get update -o Acquire::Check-Valid-Until=false \
+    && apt-get update -o Acquire::Retries=8 -o Acquire::Check-Valid-Until=false \
       -o Acquire::AllowInsecureRepositories=false \
       -o Acquire::AllowDowngradeToInsecureRepositories=false \
-    && apt-get install --no-install-recommends -y \
+    && apt-get install -o Acquire::Retries=8 --no-install-recommends -y \
       build-essential=12.9 ca-certificates=20250419~deb12u2 \
       git=1:2.39.5-0+deb12u3 \
       libx11-6=2:1.8.4-2+deb12u2 libxxf86vm1=1:1.1.4-1+b2 \

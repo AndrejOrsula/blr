@@ -33,6 +33,11 @@ change increments the minor version.
 
 ### Changed
 
+- Image apt fetches retry longer: every `apt-get update` and `apt-get install` in `Dockerfile`,
+  `crates/blr_sys/tools/Dockerfile.blr` and `.docker/Dockerfile.wheel` passes
+  `-o Acquire::Retries=8`, and `tooling_contract.rs` requires it on each one. A short snapshot
+  archive interruption no longer fails a build; an outage lasting hours still needs a rerun.
+
 - The root and `blr_sys` READMEs link the public `AndrejOrsula/pyo3_bindgen` project instead of a
   private repository, and the `blr_sys` README names the repository-only RNA tools guide as a path
   instead of a link the package cannot resolve. `package_contract.rs` now checks that every
