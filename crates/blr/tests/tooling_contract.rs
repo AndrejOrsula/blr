@@ -1025,73 +1025,77 @@ fn wheel_recipe_installs_no_unused_jq() {
     );
 }
 
-#[test]
-fn docker_supply_chain_rejects_tag_only_from_fixture() {
-    let root = repo_root();
-    let Some(source) = read_docker_recipe(&root.join("Dockerfile"), "Dockerfile") else {
-        return;
-    };
+/// The root recipe, proven to satisfy the positive policy, as the base of rejection fixtures.
+/// `None` when the Docker build context omits it.
+fn accepted_root_recipe() -> Option<String> {
+    let source = read_docker_recipe(&repo_root().join("Dockerfile"), "Dockerfile")?;
     docker_recipe_policy(&source, BlenderSourcePolicy::Required)
         .expect("fixture source must satisfy the positive policy");
+    Some(source)
+}
+
+fn assert_recipe_rejected(fixture: &str, what: &str) {
+    assert!(
+        docker_recipe_policy(fixture, BlenderSourcePolicy::Required).is_err(),
+        "{what} fixture must fail the Docker supply-chain policy"
+    );
+}
+
+#[test]
+fn docker_supply_chain_rejects_tag_only_from_fixture() {
+    let Some(source) = accepted_root_recipe() else {
+        return;
+    };
     let fixture = source.replace(
         &format!("FROM --platform=linux/amd64 {UBUNTU_IMAGE} AS bpy-build"),
         "FROM ubuntu:24.04 AS bpy-build",
     );
-    assert!(
-        docker_recipe_policy(&fixture, BlenderSourcePolicy::Required).is_err(),
-        "tag-only FROM fixture must fail the Docker supply-chain policy"
-    );
+    assert_recipe_rejected(&fixture, "tag-only FROM");
 }
 
 #[test]
 fn docker_supply_chain_rejects_unversioned_apt_fixture() {
-    let root = repo_root();
-    let Some(source) = read_docker_recipe(&root.join("Dockerfile"), "Dockerfile") else {
+    let Some(source) = accepted_root_recipe() else {
         return;
     };
-    docker_recipe_policy(&source, BlenderSourcePolicy::Required)
-        .expect("fixture source must satisfy the positive policy");
-    let fixture = source.replacen("gcc-14=", "gcc-14", 1);
-    assert!(
-        docker_recipe_policy(&fixture, BlenderSourcePolicy::Required).is_err(),
-        "unversioned apt fixture must fail the Docker supply-chain policy"
-    );
+    assert_recipe_rejected(&source.replacen("gcc-14=", "gcc-14", 1), "unversioned apt");
 }
 
 #[test]
 fn docker_supply_chain_rejects_missing_commit_or_hash_fixtures() {
-    let root = repo_root();
-    let Some(source) = read_docker_recipe(&root.join("Dockerfile"), "Dockerfile") else {
+    let Some(source) = accepted_root_recipe() else {
         return;
     };
-    docker_recipe_policy(&source, BlenderSourcePolicy::Required)
-        .expect("fixture source must satisfy the positive policy");
-    let missing_commit = source.replace(
-        &format!("test \"$(git rev-parse HEAD)\" = \"{BLENDER_COMMIT}\""),
-        "test \"$(git rev-parse HEAD)\" = \"wrong\"",
-    );
-    assert!(
-        docker_recipe_policy(&missing_commit, BlenderSourcePolicy::Required).is_err(),
-        "missing Blender commit fixture must fail the Docker supply-chain policy"
-    );
-    let missing_hash = source.replace(RUSTUP_INIT_SHA256, "0");
-    assert!(
-        docker_recipe_policy(&missing_hash, BlenderSourcePolicy::Required).is_err(),
-        "missing rustup hash fixture must fail the Docker supply-chain policy"
-    );
-    let missing_library_commit = source.replace(
-        &format!("test \"$(git -C lib/linux_x64 rev-parse HEAD)\" = \"{BLENDER_LIB_COMMIT}\""),
-        "test \"$(git -C lib/linux_x64 rev-parse HEAD)\" = \"wrong\"",
-    );
-    assert!(
-        docker_recipe_policy(&missing_library_commit, BlenderSourcePolicy::Required).is_err(),
-        "missing Blender library commit fixture must fail the Docker supply-chain policy"
-    );
-    let unsupported_full_flag = source.replace("--objects --pointers", "--full");
-    assert!(
-        docker_recipe_policy(&unsupported_full_flag, BlenderSourcePolicy::Required).is_err(),
-        "unsupported Git LFS --full fixture must fail the Docker supply-chain policy"
-    );
+    let fixtures = [
+        (
+            source.replace(
+                &format!("test \"$(git rev-parse HEAD)\" = \"{BLENDER_COMMIT}\""),
+                "test \"$(git rev-parse HEAD)\" = \"wrong\"",
+            ),
+            "missing Blender commit",
+        ),
+        (
+            source.replace(RUSTUP_INIT_SHA256, "0"),
+            "missing rustup hash",
+        ),
+        (
+            source.replace(
+                &format!(
+                    "test \"$(git -C lib/linux_x64 rev-parse HEAD)\" = \"{BLENDER_LIB_COMMIT}\""
+                ),
+                "test \"$(git -C lib/linux_x64 rev-parse HEAD)\" = \"wrong\"",
+            ),
+            "missing Blender library commit",
+        ),
+        (
+            source.replace("--objects --pointers", "--full"),
+            "unsupported Git LFS --full",
+        ),
+    ];
+    for (fixture, what) in &fixtures {
+        assert_ne!(fixture, &source, "{what} fixture did not change the recipe");
+        assert_recipe_rejected(fixture, what);
+    }
 }
 
 #[test]
