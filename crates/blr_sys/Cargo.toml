@@ -32,7 +32,7 @@ exclude = [
 # Optional: the generated bindings call into pyo3 at runtime. Behind the `python`
 # feature so the crate (and the workspace) build without a Python toolchain.
 # MSRV is 1.92 (matches the sibling crates). blr_sys's only dependency is pyo3
-# 0.29 (behind the `python` feature), whose own MSRV is well under 1.92; the
+# 0.30 (behind the `python` feature), whose own MSRV is well under 1.92; the
 # 1.92 floor is a workspace-wide policy, not a blr_sys-specific requirement.
 #
 # `auto-initialize` is intentionally NOT inherited from the workspace here: pyo3's
@@ -40,7 +40,7 @@ exclude = [
 # libpython (`Py_ENABLE_SHARED=0`), which is exactly how Blender's bundled CPython
 # ships (`libpython3.13.a`, no `.so`). The runtime-proof test instead calls
 # `Python::initialize()` explicitly before `Python::attach`. `abi3-py310` is kept.
-pyo3 = { version = "0.29", optional = true, features = ["abi3-py310"] }
+pyo3 = { version = "0.30", optional = true, features = ["abi3-py310"] }
 
 [features]
 default = []

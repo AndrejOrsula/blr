@@ -33,6 +33,12 @@ change increments the minor version.
 
 ### Changed
 
+- **Breaking:** PyO3 moves from 0.29.3 to 0.30.1, so the `blr::pyo3` alias and every PyO3 type in
+  the public API follow. The move comes with the generator re-pin recorded under `blr_sys` below.
+  The hand layer needed no source change. The browser scene bridge pins `=0.30.1`, and its notice
+  inventory follows the bridge lockfile by rename: the PyO3 license files are byte-identical. The
+  browser runtimes pinned in `web/assets.lock.json` were not rebuilt and still contain PyO3 0.29.3.
+
 - The vendored `web/site/demo-kit/favicon.svg`, its `web/assets.lock.json` entry and its
   application-graph pin are removed, so the playground ships no private copy and the
   application-graph revision changes at the next playground build. The icon resolves only on the
@@ -1330,6 +1336,10 @@ worktree, not release benchmarks.
   the same schema. The binding only gains lines: 218 `// SAFETY:` comments and `#[must_use]` on
   the 427 enum `as_py_name` methods, so discarding their result now warns. Binding SHA-256
   `2a0f2d1417f398cb18e1d3e91def67629a3c1ca2c5b38c68dabba169d95b4b59`.
+- Re-pinned the generator to `pyo3_bindgen` `dev` revision `8d8df41` on PyO3 0.30.1 (was `f20d7ae`
+  on 0.29.3). Regenerating from the same schema emits
+  byte-identical bindings (SHA-256 unchanged), so only `pyo3_version`, the generator revision and
+  the trusted workflow refs change. **Breaking:** the bindings now compile against PyO3 0.30.
 - The schema IR now orders classes, enums and validation by name instead of by the RNA dump's
   JSON object key order, so an equivalent dump with reordered keys regenerates identical
   bindings. The current bindings move items within `generated/blr.rs` without changing any item.

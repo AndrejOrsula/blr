@@ -29,7 +29,7 @@ nalgebra = { version = "0.35" }
 # (`libpython3.13.a`, no `.so`). Callers initialize the interpreter explicitly via
 # `pyo3::Python::initialize()` before `Python::attach` (see
 # crates/blr_sys/tests/runtime_bpy.rs).
-pyo3 = { version = "0.29", features = ["abi3-py310"] }
+pyo3 = { version = "0.30", features = ["abi3-py310"] }
 semver = { version = "1" }
 tempfile = { version = "3.2" }
 thiserror = { version = "2.0" }
