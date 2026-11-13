@@ -33,6 +33,11 @@ change increments the minor version.
 
 ### Changed
 
+- The vendored `web/site/demo-kit/favicon.svg`, its `web/assets.lock.json` entry and its
+  application-graph pin are removed, so the playground ships no private copy and the
+  application-graph revision changes at the next playground build. The icon resolves only on the
+  portfolio host.
+
 - Image apt fetches retry longer: every `apt-get update` and `apt-get install` in `Dockerfile`,
   `crates/blr_sys/tools/Dockerfile.blr` and `.docker/Dockerfile.wheel` passes
   `-o Acquire::Retries=8`, and `tooling_contract.rs` requires it on each one. A short snapshot

@@ -18,8 +18,6 @@ const DEMO_KIT_LOCAL_FONT_CSS = "@font-face {\n    font-family: 'Inter Demo';\n 
 const DEMO_KIT_LOCAL_FONT_CSS_SHA256 = '0cd0e57ff8ba0298ce74ef9808a5f0c59044cdcbfc9a062e5bfc93aa646eb068';
 const DEMO_KIT_FONT_PATH = 'demo-kit/Inter4.woff2';
 const DEMO_KIT_FONT_SHA256 = '90db58a72bb3f1db0fa52b78ea9db30932153807159b78453e664e99f1ded8d8';
-const DEMO_KIT_FAVICON_PATH = 'demo-kit/favicon.svg';
-const DEMO_KIT_FAVICON_SHA256 = '5fccdcf14eaa7c599744a2b7b2152a6b71b18344cd7f7c1c1f715c7de15b3c38';
 // This audited bootstrap owns the sole stable service-worker URL edge.
 const OPAQUE_ISOLATION_PATH = 'isolation.js';
 const OPAQUE_ISOLATION_SHA256 = '81c8035b48734e09f05cb26bdc6d0fd0739adfb07dc4eba6cecc6bfd6c7cb4d1';
@@ -161,8 +159,7 @@ function eligibleFiles(inputFiles) {
       throw new Error(`opaque isolation bootstrap changed; explicit review required: ${path}`);
     }
     const kitSha = path === DEMO_KIT_THEME_PATH ? DEMO_KIT_THEME_SHA256
-      : path === DEMO_KIT_TOKENS_PATH ? DEMO_KIT_TOKENS_SHA256
-        : path === DEMO_KIT_FAVICON_PATH ? DEMO_KIT_FAVICON_SHA256 : undefined;
+      : path === DEMO_KIT_TOKENS_PATH ? DEMO_KIT_TOKENS_SHA256 : undefined;
     if (kitSha && pin.sha256 !== kitSha) throw new Error(`pinned demo-kit asset changed: ${path}`);
     eligible.set(path, { bytes, text, pin });
   }
@@ -322,7 +319,6 @@ export function transformApplicationGraph(inputFiles) {
     .some((path) => inputFiles.has(path));
   const kitAssets = hasDemoKit ? [
     validateDemoKitAsset(inputFiles, DEMO_KIT_FONT_PATH, DEMO_KIT_FONT_SHA256),
-    validateDemoKitAsset(inputFiles, DEMO_KIT_FAVICON_PATH, DEMO_KIT_FAVICON_SHA256),
   ] : [];
   if (hasDemoKit) {
     for (const path of [DEMO_KIT_THEME_PATH, DEMO_KIT_TOKENS_PATH, DEMO_KIT_LOCAL_FONT_CSS_PATH]) {
@@ -341,7 +337,7 @@ export function transformApplicationGraph(inputFiles) {
   const edges = [];
   for (const [from, node] of nodes) {
     const found = from.endsWith('.css') ? cssEdges(node.text, from, node.pin)
-      : from === DEMO_KIT_THEME_PATH || from === DEMO_KIT_FAVICON_PATH ? []
+      : from === DEMO_KIT_THEME_PATH ? []
         : from === OPAQUE_ISOLATION_PATH ? [] : from.endsWith('.js') ? javascriptEdges(from, node.text)
           : from.endsWith('.html') ? htmlEdges(from, node.text) : [];
     const edits = [];

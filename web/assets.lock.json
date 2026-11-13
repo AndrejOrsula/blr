@@ -491,12 +491,6 @@
       "sha256": "21e37e64404ca233d0b6a42c711b8ee3eb7dbe9404ef94a7e475b5d4ff57f5e1"
     },
     {
-      "source": "site:demo-kit/favicon.svg",
-      "target": "demo-kit/favicon.svg",
-      "size": 515,
-      "sha256": "5fccdcf14eaa7c599744a2b7b2152a6b71b18344cd7f7c1c1f715c7de15b3c38"
-    },
-    {
       "source": "site:demo-kit/Inter4.woff2",
       "target": "demo-kit/Inter4.woff2",
       "size": 167128,
