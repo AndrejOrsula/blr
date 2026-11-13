@@ -15,7 +15,7 @@
 //!   to a `self` field declared as `Option`, `Vec`, `String`, `BTreeMap` or `BTreeSet`, whose
 //!   inherent method never runs element code. A derived implementation may only contain such
 //!   types, standard containers and scalars, `PhantomData`, or `pyo3::Py<T>`, whose `Debug`
-//!   prints only the object pointer (pyo3 0.29). Any other call, macro or type fails closed.
+//!   prints only the object pointer (pyo3 0.30). Any other call, macro or type fails closed.
 
 use std::collections::BTreeMap;
 use std::collections::BTreeSet;
@@ -60,7 +60,7 @@ const STATE_METHODS: &[&str] = &["is_empty", "is_none", "is_some", "len"];
 const STATE_RECEIVER_TYPES: &[&str] = &["BTreeMap", "BTreeSet", "Option", "String", "Vec"];
 
 /// Types whose `Debug` never formats a type argument and never touches Python. `Py<T>` formats
-/// as `Py(<pointer>)` in pyo3 0.29; `PhantomData<T>` prints its type name.
+/// as `Py(<pointer>)` in pyo3 0.30; `PhantomData<T>` prints its type name.
 const OPAQUE_TYPES: &[&str] = &["PhantomData", "Py"];
 
 /// Scalar and standard leaf types.

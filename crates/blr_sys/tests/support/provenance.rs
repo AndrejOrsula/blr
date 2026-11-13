@@ -43,7 +43,7 @@ use std::os::unix::fs::PermissionsExt;
 
 const EXPECTED_MANIFEST_VERSION: u64 = 1;
 const EXPECTED_GENERATOR_REPOSITORY: &str = "https://github.com/AndrejOrsula/pyo3_bindgen";
-const EXPECTED_PYO3_VERSION: &str = "0.29.3";
+const EXPECTED_PYO3_VERSION: &str = "0.30.1";
 const EXPECTED_IR_SCHEMA_VERSION: u64 = 1;
 const EXPECTED_SCHEMA_PATH: &str = "schema/rna_5_2.json";
 const EXPECTED_PROVIDER_PATH: &str = "tools/build_schema_ir.py";

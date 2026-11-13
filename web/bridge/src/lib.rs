@@ -87,7 +87,7 @@ fn register_module() -> i32 {
     result
 }
 
-// SAFETY: PyO3 0.29.3's `#[pymodule]` expansion for `_blr_browser_probe` exports this exact
+// SAFETY: PyO3 0.30.1's `#[pymodule]` expansion for `_blr_browser_probe` exports this exact
 // `extern "C" fn() -> *mut PyObject` initializer. The final binary must link that definition and
 // the compatible CPython ABI required by this bridge.
 unsafe extern "C" {
