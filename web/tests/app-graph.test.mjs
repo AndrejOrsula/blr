@@ -63,7 +63,7 @@ test('rejects unresolved application edges and CSS dependencies', () => {
 
 test('accepts only the pinned demo-kit assets and local font edge', async () => {
   const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
-  const kitPaths = ['demo-kit/theme.js', 'demo-kit/tokens.css', 'demo-kit/local-font.css', 'demo-kit/Inter4.woff2', 'demo-kit/favicon.svg'];
+  const kitPaths = ['demo-kit/theme.js', 'demo-kit/tokens.css', 'demo-kit/local-font.css', 'demo-kit/Inter4.woff2'];
   const input = graph();
   for (const kitPath of kitPaths) {
     const bytes = await readFile(path.join(root, 'web/site', kitPath));
@@ -72,8 +72,8 @@ test('accepts only the pinned demo-kit assets and local font edge', async () => 
   const result = transformApplicationGraph(input);
   assert.ok(result.nodes.some((node) => node.path === 'demo-kit/Inter4.woff2'
     && node.sha256 === '90db58a72bb3f1db0fa52b78ea9db30932153807159b78453e664e99f1ded8d8'));
-  assert.ok(result.nodes.some((node) => node.path === 'demo-kit/favicon.svg'
-    && node.sha256 === '5fccdcf14eaa7c599744a2b7b2152a6b71b18344cd7f7c1c1f715c7de15b3c38'));
+  // The kit's favicon is the portfolio's site-root `/img/favicon.svg`; the artifact ships no copy.
+  assert.ok(!result.nodes.some((node) => node.path === 'demo-kit/favicon.svg'));
   assert.deepEqual(input.get('demo-kit/tokens.css').bytes, await readFile(path.join(root, 'web/site/demo-kit/tokens.css')));
   const tokensCss = result.files.get('demo-kit/tokens.css').toString();
   assert.ok(tokensCss.includes(`url('./Inter4.woff2?blr_app=${result.revision}') format('woff2')`));
@@ -170,7 +170,7 @@ test('transforms the complete source-pinned application graph', async () => {
   const lock = JSON.parse(await readFile(path.join(root, 'web/assets.lock.json'), 'utf8'));
   const inputs = new Map();
   for (const entry of lock.files.filter((item) => item.source.startsWith('site:')
-    && (/\.(?:js|html|css)$/i.test(item.target) || ['demo-kit/Inter4.woff2', 'demo-kit/favicon.svg'].includes(item.target)))) {
+    && (/\.(?:js|html|css)$/i.test(item.target) || item.target === 'demo-kit/Inter4.woff2'))) {
     const sourcePath = path.join(root, 'web/site', entry.source.slice('site:'.length));
     const bytes = await readFile(sourcePath);
     assert.equal(bytes.length, entry.size, `source size pin: ${entry.source}`);

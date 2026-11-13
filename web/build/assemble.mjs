@@ -66,7 +66,7 @@ async function auditArtifact(root, lock) {
 }
 
 const GUI_RUNTIME_FILES = ['blender.js', 'blender.wasm', 'blender.wasm.gz'];
-const APPLICATION_GRAPH_BINARY_ASSETS = new Set(['demo-kit/Inter4.woff2', 'demo-kit/favicon.svg']);
+const APPLICATION_GRAPH_BINARY_ASSETS = new Set(['demo-kit/Inter4.woff2']);
 const GUI_COMPRESSION_FIELDS = ['tool', 'node_version', 'zlib_version', 'level', 'mtime', 'command', 'raw_sha256', 'gzip_sha256'];
 const SHA256 = /^[a-f0-9]{64}$/;
 const SHA512 = /^[a-f0-9]{128}$/;

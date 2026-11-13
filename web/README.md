@@ -356,7 +356,8 @@ The playground at <https://andrejorsula.github.io/blr/> is this assembled artifa
 `pages.yml` instead runs `scripts/build_docs.sh` (default `--showcase-only`), whose gallery showcase
 comes from `docs/site/showcase.html`; that page is the only gallery showcase. Both sites load the
 demo kit from `web/site/demo-kit`; `build_docs.sh` copies those bytes, mapping only the kit font URL
-as assembly does.
+as assembly does. Neither ships a favicon: both link the kit's site-root `/img/favicon.svg`, which
+the portfolio host serves.
 
 ## Distribution boundary
 

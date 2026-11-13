@@ -169,9 +169,9 @@ async function fixture({ gui = false } = {}) {
   const compilerManifestText = JSON.stringify({ schema: 'blr-rust-compiler-assets-v1', assets: [
     { file: 'compiler/assets/compiler.wasm.br', bytes: Buffer.byteLength('compiler-payload'), sha256: sha('compiler-payload') },
   ] });
-  const demoKitFiles = ['Inter4.woff2', 'favicon.svg', 'local-font.css', 'theme.js', 'tokens.css'];
+  const demoKitFiles = ['Inter4.woff2', 'local-font.css', 'theme.js', 'tokens.css'];
   const content = {
-    'site/index.html': '<!doctype html><link rel="icon" href="./demo-kit/favicon.svg"><link rel="stylesheet" href="./app.css"><link rel="stylesheet" href="./demo-kit/tokens.css"><link rel="stylesheet" href="./demo-kit/local-font.css"><script src="./demo-kit/theme.js"></script><script type="module" src="./main.js"></script>',
+    'site/index.html': '<!doctype html><link rel="icon" href="/img/favicon.svg"><link rel="stylesheet" href="./app.css"><link rel="stylesheet" href="./demo-kit/tokens.css"><link rel="stylesheet" href="./demo-kit/local-font.css"><script src="./demo-kit/theme.js"></script><script type="module" src="./main.js"></script>',
     'site/showcase/index.html': '<!doctype html><title>Showcase moved</title><a href="../#playground">Open the runnable playground</a>',
     'site/app.css': 'body { color: red; }\n',
     'site/main.js': 'import { leaf } from "./leaf.js"; export { leaf };\n',
@@ -326,9 +326,9 @@ test('assembles pinned inputs into deterministic artifact and refuses dirty outp
   assert.equal(first.status, 0, first.stderr);
   const assemblyEvidence = JSON.parse(first.stdout);
   assert.equal(assemblyEvidence.applicationGraph.algorithm, 'blr-app-graph-v1');
-  assert.equal(assemblyEvidence.applicationGraph.nodes.length, 10);
+  assert.equal(assemblyEvidence.applicationGraph.nodes.length, 9);
   assert.ok(assemblyEvidence.applicationGraph.nodes.some((node) => node.path === 'demo-kit/Inter4.woff2'));
-  assert.ok(assemblyEvidence.applicationGraph.nodes.some((node) => node.path === 'demo-kit/favicon.svg'));
+  assert.ok(!assemblyEvidence.applicationGraph.nodes.some((node) => node.path === 'demo-kit/favicon.svg'));
   assert.ok(assemblyEvidence.applicationGraph.edges.some((edge) => edge.from === 'main.js' && edge.to === 'leaf.js'));
   const revision = assemblyEvidence.applicationGraph.revision;
   const tokensCss = await readFile(path.join(f.output, 'demo-kit/tokens.css'), 'utf8');
@@ -342,7 +342,7 @@ test('assembles pinned inputs into deterministic artifact and refuses dirty outp
   assert.ok(manifest.files.some((entry) => entry.path === 'blr_demo.rs'));
   assert.ok(manifest.files.some((entry) => entry.path === 'compiler/assets/compiler.wasm.br'));
   assert.ok(manifest.files.some((entry) => entry.path === 'demo-kit/Inter4.woff2'));
-  assert.ok(manifest.files.some((entry) => entry.path === 'demo-kit/favicon.svg'));
+  assert.ok(!manifest.files.some((entry) => entry.path === 'demo-kit/favicon.svg'));
   assert.ok(!manifest.files.some((entry) => /^(?:gallery(?:\/|\.json$)|build-provenance\.json|gallery\.js$)/.test(entry.path)));
   assert.equal(await readFile(path.join(f.output, 'showcase/index.html'), 'utf8').then((html) => html.includes('href="../#playground"')), true);
   const secondOutput = path.join(f.root, 'out-repeat');
