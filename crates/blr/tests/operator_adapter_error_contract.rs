@@ -65,7 +65,11 @@ fn assert_dispatched_once(executor: &RecordingOperatorExecutor, operator: &str) 
         );
     };
     let id = request.operator();
-    assert_eq!(format!("{}.{}", id.module(), id.name()), operator);
+    assert_eq!(
+        format!("{}.{}", id.module(), id.name()),
+        operator,
+        "dispatched request must use the expected operator"
+    );
 }
 
 fn assert_rejected_returned_outcome(
@@ -82,18 +86,35 @@ fn assert_rejected_returned_outcome(
     else {
         panic!("a rejected returned outcome must remain partial: {error:?}");
     };
-    assert_eq!(*actual_operation, operation);
-    assert_eq!(*completed_steps, 0);
+    assert_eq!(
+        *actual_operation, operation,
+        "partial error must identify the attempted operation"
+    );
+    assert_eq!(
+        *completed_steps, 0,
+        "rejected outcome must report no completed mutation steps"
+    );
     let BlError::OperatorOutcome(outcome) = source.as_ref() else {
         panic!("rejected outcome was flattened before reaching BlError: {source:?}");
     };
-    assert_eq!(outcome, expected);
-    assert!(error.to_string().contains(diagnostic));
-    assert_eq!(source.kind(), BlErrorKind::OperatorOutcome);
+    assert_eq!(
+        outcome, expected,
+        "partial error must preserve the typed rejected outcome"
+    );
+    assert!(
+        error.to_string().contains(diagnostic),
+        "error display must retain the supplied diagnostic {diagnostic:?}"
+    );
+    assert_eq!(
+        source.kind(),
+        BlErrorKind::OperatorOutcome,
+        "partial error source must be classified as an operator outcome"
+    );
     assert!(
         Error::source(source.as_ref())
             .and_then(|cause| cause.downcast_ref::<OperatorOutcomeError>())
-            .is_some()
+            .is_some(),
+        "operator outcome source chain must retain its typed error: {source:?}"
     );
 }
 

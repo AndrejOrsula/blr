@@ -9,7 +9,8 @@ use blr::enums::{
     GltfMaterialMode, PlyImportColors, UsdTextureImportMode, VertexColorMode,
 };
 use blr::export::{
-    BlendExport, BlendExporter, FbxExporter, GltfExporter, ObjExporter, PlyExporter, StlExporter,
+    BlendExport, BlendExporter, ExportRequest, FbxExporter, GltfExporter, ObjExporter, PlyExporter,
+    StlExporter,
 };
 use blr::gltf::GlbObjectDescription;
 use blr::import::{BlendImport, BlendImporter, FbxImporter, PlyImporter, StlImporter, UsdImporter};
@@ -126,7 +127,7 @@ fn import_request<I: BlendImport>(config: &I, path: &Path) -> Result<OperatorReq
     config.operator_request(path)
 }
 
-fn export_request<E: BlendExport>(config: &E, path: &Path) -> Result<(PathBuf, OperatorRequest)> {
+fn export_request<E: BlendExport>(config: &E, path: &Path) -> Result<ExportRequest> {
     config.operator_request(path)
 }
 
@@ -471,7 +472,7 @@ fn main() -> std::result::Result<(), Box<dyn Error>> {
     let exporter_job = exporter.clone();
     let exporter_debug = format!("{exporter_job:?}");
     assert!(exporter_debug.contains("global_scale: 3.0"));
-    let (_, concrete_export_request) = export_request(&exporter_config, &output)?;
+    let concrete_export_request = export_request(&exporter_config, &output)?.request;
     assert!(matches!(
         concrete_export_request.arguments().get("global_scale"),
         Some(OperatorValue::Float(value)) if *value == 3.0
@@ -479,7 +480,10 @@ fn main() -> std::result::Result<(), Box<dyn Error>> {
     let erased_exporter = BlendExporter::Obj(exporter_config.clone());
     assert_eq!(
         erased_exporter.operator_request(&output)?,
-        (output.clone(), concrete_export_request.clone())
+        ExportRequest {
+            filepath: output.clone(),
+            request: concrete_export_request.clone(),
+        }
     );
 
     // Parse hand-authored enum fields through one generic standard-library helper, then use the
@@ -506,8 +510,8 @@ fn main() -> std::result::Result<(), Box<dyn Error>> {
         ..GltfExporter::default()
     };
     let gltf_output = PathBuf::from("consumer-output.glb");
-    let (_, typed_request) = export_request(&typed_gltf, &gltf_output)?;
-    let (_, literal_request) = export_request(&typed_literal, &gltf_output)?;
+    let typed_request = export_request(&typed_gltf, &gltf_output)?.request;
+    let literal_request = export_request(&typed_literal, &gltf_output)?.request;
     assert_eq!(typed_request, literal_request);
     assert!(matches!(
         typed_request.arguments().get("export_format"),
@@ -522,7 +526,7 @@ fn main() -> std::result::Result<(), Box<dyn Error>> {
     // wire values when converted into ordinary operator requests.
     let fbx_default = FbxExporter::default()
         .operator_request("consumer-default.fbx")?
-        .1;
+        .request;
     assert_string_argument(&fbx_default, "apply_scale_options", "FBX_SCALE_NONE");
     assert_string_argument(&fbx_default, "colors_type", "SRGB");
     let default_objects = match fbx_default.arguments().get("object_types") {
@@ -549,7 +553,7 @@ fn main() -> std::result::Result<(), Box<dyn Error>> {
             FbxObjectType::Camera,
         ]))
         .build()?;
-    let typed_fbx_request = typed_fbx.operator_request("consumer-typed.fbx")?.1;
+    let typed_fbx_request = typed_fbx.operator_request("consumer-typed.fbx")?.request;
     assert_string_argument(&typed_fbx_request, "apply_scale_options", "FBX_SCALE_ALL");
     assert_string_argument(&typed_fbx_request, "colors_type", "LINEAR");
     assert!(matches!(
@@ -565,14 +569,16 @@ fn main() -> std::result::Result<(), Box<dyn Error>> {
     let ply_exporter = PlyExporter::builder()
         .export_colors(VertexColorMode::Linear)
         .build()?;
-    let ply_export_request = ply_exporter.operator_request("consumer-linear.ply")?.1;
+    let ply_export_request = ply_exporter
+        .operator_request("consumer-linear.ply")?
+        .request;
     assert_string_argument(&ply_export_request, "export_colors", "LINEAR");
     let stl_import_request = StlImporter::default().operator_request(&stl_input)?;
     assert_string_argument(&stl_import_request, "forward_axis", "Y");
     assert_string_argument(&stl_import_request, "up_axis", "Z");
     let stl_export_request = StlExporter::default()
         .operator_request("consumer-default.stl")?
-        .1;
+        .request;
     assert_string_argument(&stl_export_request, "evaluation_mode", "DAG_EVAL_VIEWPORT");
     let usd_default_request = UsdImporter::default().operator_request(&usd_input)?;
     assert_string_argument(&usd_default_request, "import_textures_mode", "IMPORT_PACK");

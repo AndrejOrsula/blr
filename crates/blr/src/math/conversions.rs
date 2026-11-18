@@ -66,7 +66,16 @@ pub fn quat_to_wxyz(q: &UnitQuaternion<f64>) -> [f64; 4] {
 // Axis-angle (Blender [angle, x, y, z])
 // ---------------------------------------------------------------------------------------------
 
-/// Blender `[angle, x, y, z]` -> `(angle, normalized axis)`.
+/// A rotation of `angle` radians about a unit `axis`, in Blender's axis-angle convention.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct AxisAngle {
+    /// Rotation angle in radians.
+    pub angle: f64,
+    /// Rotation axis.
+    pub axis: Unit<Vector3<f64>>,
+}
+
+/// Blender `[angle, x, y, z]` -> [`AxisAngle`] with a normalized axis.
 ///
 /// This is a raw layout conversion and does not validate its input. Finite, nonzero axes are
 /// normalized after scaling by their maximum absolute component, avoiding overflow and underflow
@@ -75,7 +84,7 @@ pub fn quat_to_wxyz(q: &UnitQuaternion<f64>) -> [f64; 4] {
 /// ([`crate::PoseBoneExt`]) rejects those inputs before conversion; validate yourself when calling
 /// this directly with values that did not come from Blender.
 #[must_use]
-pub fn axis_angle_from(axis_angle: [f64; 4]) -> (f64, Unit<Vector3<f64>>) {
+pub fn axis_angle_from(axis_angle: [f64; 4]) -> AxisAngle {
     let [angle, x, y, z] = axis_angle;
     let axis = Vector3::new(x, y, z);
     let scale = axis
@@ -87,14 +96,17 @@ pub fn axis_angle_from(axis_angle: [f64; 4]) -> (f64, Unit<Vector3<f64>>) {
     } else {
         Unit::new_normalize(axis)
     };
-    (angle, normalized)
+    AxisAngle {
+        angle,
+        axis: normalized,
+    }
 }
 
-/// `(angle, axis)` -> Blender `[angle, x, y, z]`.
+/// [`AxisAngle`] -> Blender `[angle, x, y, z]`.
 #[must_use]
-pub fn axis_angle_to(angle: f64, axis: &Unit<Vector3<f64>>) -> [f64; 4] {
-    let a = axis.as_ref();
-    [angle, a.x, a.y, a.z]
+pub fn axis_angle_to(axis_angle: &AxisAngle) -> [f64; 4] {
+    let axis = axis_angle.axis.as_ref();
+    [axis_angle.angle, axis.x, axis.y, axis.z]
 }
 
 // ---------------------------------------------------------------------------------------------

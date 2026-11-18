@@ -95,7 +95,10 @@ fn assert_edit_partial(error: BlError, completed_steps: usize, message: &str) {
             completed_steps: actual,
             source,
         } => {
-            assert_eq!(actual, completed_steps);
+            assert_eq!(
+                actual, completed_steps,
+                "reported completed steps must match the edits applied"
+            );
             assert!(source.to_string().contains(message), "{source:?}");
         }
         other => panic!("expected checked edit partial mutation, got {other:?}"),

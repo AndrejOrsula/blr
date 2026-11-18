@@ -281,7 +281,11 @@ impl<'scope> RollbackRunner<'scope> {
         self.register_rollback(rollback);
         match apply() {
             DispatchOutcome::Blocked(error) => {
-                debug_assert_eq!(self.rollback_actions.len(), rollback_count + 1);
+                debug_assert_eq!(
+                    self.rollback_actions.len(),
+                    rollback_count + 1,
+                    "a blocked dispatch must leave only the just-registered rollback to discard"
+                );
                 self.rollback_actions.pop();
                 Err(error)
             }

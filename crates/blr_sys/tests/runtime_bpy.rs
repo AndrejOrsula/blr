@@ -63,7 +63,7 @@ fn run(py: Python<'_>) -> PyResult<()> {
         version_string.starts_with("5.2"),
         "expected Blender 5.2.x, got {version_string:?}"
     );
-    assert_eq!((app_version.0, app_version.1), (5, 2));
+    assert_eq!((app_version.0, app_version.1), (5, 2), "Blender 5.2");
 
     // --- 1. TYPED scalar/array read: `bpy.data` -> `BlendData` newtype, then the
     // generated `BlendData::version` accessor returns a typed `[i64; 3]`. (This is
@@ -82,7 +82,7 @@ fn run(py: Python<'_>) -> PyResult<()> {
     let empty: bool = objects.is_empty(py)?;
     println!("[typed]  bpy.data.objects.len = {n}, is_empty = {empty}");
     assert_eq!(n, 3, "factory-startup scene has Cube, Camera, Light");
-    assert!(!empty);
+    assert!(!empty, "is_empty must agree with len = {n}");
 
     let mut names: Vec<String> = objects
         .iter(py)?
@@ -91,7 +91,7 @@ fn run(py: Python<'_>) -> PyResult<()> {
         .collect::<PyResult<_>>()?;
     names.sort();
     println!("[typed]  object names (via Object::name) = {names:?}");
-    assert_eq!(names, vec!["Camera", "Cube", "Light"]);
+    assert_eq!(names, vec!["Camera", "Cube", "Light"], "startup objects");
 
     // --- 3. TYPED string-keyed lookup + property reads on the resulting newtype.
     let cube: Object = objects
@@ -100,8 +100,15 @@ fn run(py: Python<'_>) -> PyResult<()> {
     let cube_name: String = cube.name(py)?; // IDMethods::name
     let cube_loc: [f64; 3] = cube.location(py)?; // ObjectMethods::location -> [f64;3]
     println!("[typed]  cube.name = {cube_name:?}, cube.location = {cube_loc:?}");
-    assert_eq!(cube_name, "Cube");
-    assert_eq!(cube_loc, [0.0, 0.0, 0.0]);
+    assert_eq!(
+        cube_name, "Cube",
+        "the object looked up by key 'Cube' must be named Cube"
+    );
+    assert_eq!(
+        cube_loc,
+        [0.0, 0.0, 0.0],
+        "the startup cube must sit at the world origin"
+    );
 
     // --- 4. TYPED ENUM mirrors (generated `Object_type` / `Object_mode`).
     //
@@ -117,11 +124,11 @@ fn run(py: Python<'_>) -> PyResult<()> {
     let cube_type: Object_type = Object_type::from_py_name(&type_str)?;
     let cube_mode: Object_mode = Object_mode::from_py_name(&mode_str)?;
     println!("[typed-enum] generated from_py_name -> type = {cube_type:?}, mode = {cube_mode:?}");
-    assert_eq!(cube_type, Object_type::Mesh);
-    assert_eq!(cube_mode, Object_mode::Object);
+    assert_eq!(cube_type, Object_type::Mesh, "type parses");
+    assert_eq!(cube_mode, Object_mode::Object, "mode parses");
     // Round-trip back to the wire value through the generated `as_py_name`.
-    assert_eq!(cube_type.as_py_name(), "MESH");
-    assert_eq!(cube_mode.as_py_name(), "OBJECT");
+    assert_eq!(cube_type.as_py_name(), "MESH", "type wire name");
+    assert_eq!(cube_mode.as_py_name(), "OBJECT", "mode wire name");
 
     // FIXED: the generated `Object::type` / `Object::mode` accessors now read RNA enum
     // properties directly (string-first `FromPyObject` + Python-enum-instance fallback),
@@ -131,8 +138,8 @@ fn run(py: Python<'_>) -> PyResult<()> {
     println!(
         "[typed-enum] accessor: cube.type() = {accessor_type:?}, cube.mode() = {accessor_mode:?}"
     );
-    assert_eq!(accessor_type, Object_type::Mesh);
-    assert_eq!(accessor_mode, Object_mode::Object);
+    assert_eq!(accessor_type, Object_type::Mesh, "typed type accessor");
+    assert_eq!(accessor_mode, Object_mode::Object, "typed mode accessor");
 
     // --- 5. CHECKED DOWNCAST: `Object::data` returns the base `ID` newtype; the
     // generic `try_downcast::<Mesh>` (isinstance-checked) narrows it to the concrete
@@ -150,7 +157,7 @@ fn run(py: Python<'_>) -> PyResult<()> {
     println!(
         "[downcast] ID -> Mesh OK; mesh.name = {mesh_name:?}, vertices = {vertices}, polygons = {polygons}"
     );
-    assert_eq!(mesh_name, "Cube");
+    assert_eq!(mesh_name, "Cube", "cube mesh data name");
     assert_eq!(vertices, 8, "a default cube mesh has 8 vertices");
     assert_eq!(polygons, 6, "a default cube mesh has 6 faces");
 

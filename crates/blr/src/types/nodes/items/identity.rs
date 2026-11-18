@@ -366,7 +366,7 @@ pub(super) fn stale_key_runtime_oracle_impl(py: Python<'_>) -> Result<()> {
 
     let session = runtime::BlenderSession::from_attached(py)?;
     let initial_epoch = session.current_document_epoch()?;
-    assert_eq!(initial_epoch, 1);
+    assert_eq!(initial_epoch, 1, "attach starts at document epoch 1");
 
     let globals = PyDict::new(py);
     py.run(
@@ -403,27 +403,34 @@ pub(super) fn stale_key_runtime_oracle_impl(py: Python<'_>) -> Result<()> {
     };
 
     let handlers = py.import("bpy")?.getattr("app")?.getattr("handlers")?;
-    assert_eq!(handlers.getattr("load_pre")?.len()?, 1);
-    assert_eq!(handlers.getattr("load_post")?.len()?, 1);
+    let handler_counts = (
+        handlers.getattr("load_pre")?.len()?,
+        handlers.getattr("load_post")?.len()?,
+    );
+    assert_eq!(handler_counts, (1, 1), "one handler per load phase");
     handlers.getattr("load_pre")?.get_item(0)?.call0()?;
     handlers.getattr("load_post")?.get_item(0)?.call0()?;
-    assert_eq!(session.current_document_epoch()?, initial_epoch + 1);
+    let next_epoch = session.current_document_epoch()?;
+    assert_eq!(next_epoch, initial_epoch + 1, "a load advances the epoch");
 
     let access = session.access(py)?;
     let error = key
         .name(access)
         .expect_err("a key retained across load callbacks must be stale");
-    assert!(matches!(
-        error,
-        BlError::StaleDocument {
-            expected_epoch,
-            actual_epoch: Some(actual_epoch),
-        } if expected_epoch == initial_epoch && actual_epoch == initial_epoch + 1
-    ));
+    assert!(
+        matches!(
+            error,
+            BlError::StaleDocument {
+                expected_epoch,
+                actual_epoch: Some(actual_epoch),
+            } if expected_epoch == initial_epoch && actual_epoch == initial_epoch + 1
+        ),
+        "stale key must name both epochs: {error:?}"
+    );
     let calls = globals
         .get_item("calls")?
         .ok_or_else(|| BlError::ValueError("test call counter was not created".into()))?;
-    assert_eq!(calls.len()?, 0);
+    assert_eq!(calls.len()?, 0, "stale key must not touch the owner tree");
 
     drop(key);
     drop(state);

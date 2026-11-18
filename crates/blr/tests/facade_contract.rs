@@ -98,7 +98,7 @@ reviewed_root! {
     dependencies: [blr_sys, derive_builder, nalgebra, pyo3, semver],
     reexports: {
     "bmesh" => [
-        Affect, BMesh, BMeshScope, BmGeom, BmVert, DeleteContext, NgonMethod, QuadMethod,
+        Affect, BMesh, BMeshScope, BmGeom, BmVert, BoundaryTear, DeleteContext, ElementCounts, FaceSplit, LeftoverVerts, NgonMethod, QuadMethod, SpinCopy,
     ],
     "enums" => [
         AlembicNgonMethod, AlembicQuadMethod, Alignment, AxisEnum, DependencyGraphEvaluationMode,

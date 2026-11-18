@@ -523,6 +523,17 @@ fn log_bmesh_cleanup_after_callback_panic(error: &BlError, bmesh_id: u64, genera
     );
 }
 
+/// The number of vertices, edges and faces in a [`BmGeom`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct ElementCounts {
+    /// Number of vertices.
+    pub vertices: usize,
+    /// Number of edges.
+    pub edges: usize,
+    /// Number of faces.
+    pub faces: usize,
+}
+
 /// An owned, heterogeneous set of bmesh elements (verts, edges, faces).
 ///
 /// Produced by the whole-collection selectors ([`BMesh::all_verts`] etc.) and returned by the
@@ -626,10 +637,14 @@ impl BmGeom {
         }
     }
 
-    /// Element counts as `(n_verts, n_edges, n_faces)`.
+    /// The number of vertices, edges and faces in this set.
     #[must_use]
-    pub fn counts(&self) -> (usize, usize, usize) {
-        (self.verts.len(), self.edges.len(), self.faces.len())
+    pub fn counts(&self) -> ElementCounts {
+        ElementCounts {
+            vertices: self.verts.len(),
+            edges: self.edges.len(),
+            faces: self.faces.len(),
+        }
     }
 
     /// True when the set holds no elements of any kind.
@@ -726,15 +741,15 @@ impl BMesh {
         geom: &BmGeom,
         kwargs: &Bound<'_, PyDict>,
     ) -> Result<BmGeom> {
-        let (input_verts, input_edges, input_faces) = geom.counts();
+        let input = geom.counts();
         let span = tracing::debug_span!(
             "blr.bmesh.operator",
             bmesh_operator = name,
             returns_geometry = true,
             keyword_count = kwargs.len(),
-            input_verts,
-            input_edges,
-            input_faces,
+            input_verts = input.vertices,
+            input_edges = input.edges,
+            input_faces = input.faces,
             generation = self.generation,
         );
         let _entered = span.enter();
@@ -775,14 +790,14 @@ impl BMesh {
 
         match &result {
             Ok(output) => {
-                let (output_verts, output_edges, output_faces) = output.counts();
+                let output_counts = output.counts();
                 // Distinct from the in-place "bmesh operator completed": the tracing contract
                 // requires one field shape per event message, and only this variant reports
                 // output geometry counts.
                 tracing::debug!(
-                    output_verts,
-                    output_edges,
-                    output_faces,
+                    output_verts = output_counts.vertices,
+                    output_edges = output_counts.edges,
+                    output_faces = output_counts.faces,
                     "bmesh operator returned geometry"
                 );
             }
@@ -799,15 +814,15 @@ impl BMesh {
         geom: &BmGeom,
         kwargs: &Bound<'_, PyDict>,
     ) -> Result<()> {
-        let (input_verts, input_edges, input_faces) = geom.counts();
+        let input = geom.counts();
         let span = tracing::debug_span!(
             "blr.bmesh.operator",
             bmesh_operator = name,
             returns_geometry = false,
             keyword_count = kwargs.len(),
-            input_verts,
-            input_edges,
-            input_faces,
+            input_verts = input.vertices,
+            input_edges = input.edges,
+            input_faces = input.faces,
             generation = self.generation,
         );
         let _entered = span.enter();
@@ -1016,6 +1031,31 @@ mod tests {
     use std::panic::AssertUnwindSafe;
     use std::sync::atomic::{AtomicU64, Ordering};
     use std::{env, panic};
+
+    #[test]
+    fn counts_name_each_element_kind() {
+        Python::initialize();
+        Python::attach(|py| {
+            let geom = super::BmGeom {
+                verts: vec![py.None()],
+                edges: vec![py.None(), py.None()],
+                faces: vec![py.None(), py.None(), py.None()],
+                ..Default::default()
+            };
+            assert_eq!(
+                geom.counts(),
+                super::ElementCounts {
+                    vertices: 1,
+                    edges: 2,
+                    faces: 3,
+                }
+            );
+            assert_eq!(
+                super::BmGeom::default().counts(),
+                super::ElementCounts::default()
+            );
+        });
+    }
 
     #[test]
     fn bmesh_identities_fail_closed_instead_of_wrapping() {

@@ -131,7 +131,11 @@ impl ShapeKeyExt for ShapeKey {
             BlError::ValueError("shape-key position value count overflows usize".to_owned())
         })?;
         let flat = python_helpers::flatten(positions);
-        debug_assert_eq!(flat.len(), flat_len);
+        debug_assert_eq!(
+            flat.len(),
+            flat_len,
+            "flattened positions must hold three values per vertex"
+        );
         let flat = python_helpers::native_f32_array(py, &flat)?;
         write_positions(&data, py, flat)
     }

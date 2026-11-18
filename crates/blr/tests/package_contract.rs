@@ -489,7 +489,7 @@ fn extracted_package_gate_compiles_a_blr_only_downstream_consumer() {
         "UninitializedFieldError",
         "source.downcast_ref",
         "&Path",
-        "Result<(PathBuf, OperatorRequest)>",
+        "Result<ExportRequest>",
         "set_base_color_image(access, image)",
         "pack_into_blend(access)",
         "camera.set_clip",

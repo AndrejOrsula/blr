@@ -117,7 +117,8 @@ pub mod utils;
 /// `blr::raw::blr_sys::bpy::types::IDMethods` for generated ID properties such as `name`.
 pub mod prelude {
     pub use crate::bmesh::{
-        Affect, BMesh, BMeshScope, BmGeom, BmVert, DeleteContext, NgonMethod, QuadMethod,
+        Affect, BMesh, BMeshScope, BmGeom, BmVert, BoundaryTear, DeleteContext, ElementCounts,
+        FaceSplit, LeftoverVerts, NgonMethod, QuadMethod, SpinCopy,
     };
     pub use crate::bpy;
     pub use crate::domain::{OperatorArguments, OperatorId, OperatorRequest, OperatorValue};
@@ -240,7 +241,10 @@ pub use semver;
 // Convenience re-exports. Each list is explicit, so adding a public item to a hand-layer module
 // does not change the crate root. `tests/facade_contract.rs` pins the complete root namespace and
 // requires every public `enums`/`types` name to be either listed here or reviewed as module-only.
-pub use bmesh::{Affect, BMesh, BMeshScope, BmGeom, BmVert, DeleteContext, NgonMethod, QuadMethod};
+pub use bmesh::{
+    Affect, BMesh, BMeshScope, BmGeom, BmVert, BoundaryTear, DeleteContext, ElementCounts,
+    FaceSplit, LeftoverVerts, NgonMethod, QuadMethod, SpinCopy,
+};
 pub use enums::{
     AlembicNgonMethod, AlembicQuadMethod, Alignment, AxisEnum, DependencyGraphEvaluationMode,
     DirectionXYZ, ExportPathMode, FbxApplyScaleMode, FbxArmatureNodeType, FbxBatchMode,

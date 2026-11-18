@@ -88,9 +88,14 @@ fn projection_pixel_matches_passes(camera_type: &str) -> BlResult<()> {
 
         assert_eq!(
             (observation.camera.width, observation.camera.height),
-            (WIDTH, HEIGHT)
+            (WIDTH, HEIGHT),
+            "camera dimensions must match the requested render resolution"
         );
-        assert_eq!(observation.camera.pixel_aspect, [1.0, 1.5]);
+        assert_eq!(
+            observation.camera.pixel_aspect,
+            [1.0, 1.5],
+            "camera pixel aspect must match the configured render aspect"
+        );
         assert!(
             observation.camera.lens_shift[0].abs() > 0.1,
             "{camera_type} camera horizontal lens shift was not retained: {:?}",
@@ -125,8 +130,16 @@ fn projection_pixel_matches_passes(camera_type: &str) -> BlResult<()> {
             .as_ref()
             .expect("object-index buffer");
         let depths = observation.depth.as_ref().expect("depth buffer");
-        assert_eq!(indices.len(), PIXELS);
-        assert_eq!(depths.len(), PIXELS);
+        assert_eq!(
+            indices.len(),
+            PIXELS,
+            "object-index buffer must contain one value per pixel"
+        );
+        assert_eq!(
+            depths.len(),
+            PIXELS,
+            "depth buffer must contain one value per pixel"
+        );
 
         let mut matching_pixel = None;
         for row in y.saturating_sub(1)..=(y + 1).min(HEIGHT as usize - 1) {

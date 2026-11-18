@@ -130,6 +130,74 @@ impl NgonMethod {
     }
 }
 
+/// Whether a dissolve also removes the vertices it leaves between only two edges
+/// (`use_verts=…` of [`BMesh::dissolve_faces`] and [`BMesh::dissolve_edges`]).
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub enum LeftoverVerts {
+    /// Keep the leftover vertices (`use_verts=False`, Blender's default).
+    #[default]
+    Keep,
+    /// Dissolve the leftover vertices too (`use_verts=True`).
+    Dissolve,
+}
+
+impl LeftoverVerts {
+    fn is_enabled(self) -> bool {
+        matches!(self, Self::Dissolve)
+    }
+}
+
+/// Whether a dissolve splits off face corners to keep the surrounding geometry
+/// (`use_face_split=…` of [`BMesh::dissolve_edges`] and [`BMesh::dissolve_verts`]).
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub enum FaceSplit {
+    /// Merge the surrounding faces (`use_face_split=False`, Blender's default).
+    #[default]
+    Merge,
+    /// Split off face corners (`use_face_split=True`).
+    Split,
+}
+
+impl FaceSplit {
+    fn is_enabled(self) -> bool {
+        matches!(self, Self::Split)
+    }
+}
+
+/// Whether [`BMesh::dissolve_verts`] tears face corners off at the boundary instead of merging
+/// faces (`use_boundary_tear=…`).
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub enum BoundaryTear {
+    /// Merge the faces around a boundary vertex (`use_boundary_tear=False`, Blender's default).
+    #[default]
+    Merge,
+    /// Split off face corners instead (`use_boundary_tear=True`).
+    Tear,
+}
+
+impl BoundaryTear {
+    fn is_enabled(self) -> bool {
+        matches!(self, Self::Tear)
+    }
+}
+
+/// What [`BMesh::spin`] does with the profile at each step (`use_duplicate=…`).
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub enum SpinCopy {
+    /// Extrude the profile, joining each step to the last (`use_duplicate=False`, Blender's
+    /// default).
+    #[default]
+    Extrude,
+    /// Duplicate the profile without joining the steps (`use_duplicate=True`).
+    Duplicate,
+}
+
+impl SpinCopy {
+    fn is_enabled(self) -> bool {
+        matches!(self, Self::Duplicate)
+    }
+}
+
 impl BMesh {
     /// Extrudes the faces in `geom` (`extrude_face_region(geom=geom.faces)`), returning the created
     /// geometry (new faces, edges, verts). Non-face elements in `geom` are ignored.
@@ -291,7 +359,7 @@ impl BMesh {
 
     /// Dissolves (merges) the faces in `geom` into as few faces as possible
     /// (`dissolve_faces(faces=geom.faces, use_verts=use_verts)`), returning the resulting region
-    /// faces. `use_verts` also removes vertices left interior to the merged region. Non-face
+    /// faces. [`LeftoverVerts::Dissolve`] also removes vertices left interior to the merged region. Non-face
     /// elements in `geom` are ignored.
     ///
     /// # Errors
@@ -305,12 +373,12 @@ impl BMesh {
         &mut self,
         access: SessionAccess<'_, '_>,
         geom: &BmGeom,
-        use_verts: bool,
+        use_verts: LeftoverVerts,
     ) -> Result<BmGeom> {
         let py = self.checked_python(access)?;
         let kwargs = PyDict::new(py);
         kwargs.set_item(intern!(py, "faces"), geom.faces_bound(py))?;
-        kwargs.set_item(intern!(py, "use_verts"), use_verts)?;
+        kwargs.set_item(intern!(py, "use_verts"), use_verts.is_enabled())?;
         self.run_op_returning(py, "dissolve_faces", geom, &kwargs)
     }
 
@@ -329,14 +397,14 @@ impl BMesh {
         &mut self,
         access: SessionAccess<'_, '_>,
         geom: &BmGeom,
-        use_verts: bool,
-        use_face_split: bool,
+        use_verts: LeftoverVerts,
+        use_face_split: FaceSplit,
     ) -> Result<BmGeom> {
         let py = self.checked_python(access)?;
         let kwargs = PyDict::new(py);
         kwargs.set_item(intern!(py, "edges"), geom.edges_bound(py))?;
-        kwargs.set_item(intern!(py, "use_verts"), use_verts)?;
-        kwargs.set_item(intern!(py, "use_face_split"), use_face_split)?;
+        kwargs.set_item(intern!(py, "use_verts"), use_verts.is_enabled())?;
+        kwargs.set_item(intern!(py, "use_face_split"), use_face_split.is_enabled())?;
         self.run_op_returning(py, "dissolve_edges", geom, &kwargs)
     }
 
@@ -355,14 +423,17 @@ impl BMesh {
         &mut self,
         access: SessionAccess<'_, '_>,
         geom: &BmGeom,
-        use_face_split: bool,
-        use_boundary_tear: bool,
+        use_face_split: FaceSplit,
+        use_boundary_tear: BoundaryTear,
     ) -> Result<()> {
         let py = self.checked_python(access)?;
         let kwargs = PyDict::new(py);
         kwargs.set_item(intern!(py, "verts"), geom.verts_bound(py))?;
-        kwargs.set_item(intern!(py, "use_face_split"), use_face_split)?;
-        kwargs.set_item(intern!(py, "use_boundary_tear"), use_boundary_tear)?;
+        kwargs.set_item(intern!(py, "use_face_split"), use_face_split.is_enabled())?;
+        kwargs.set_item(
+            intern!(py, "use_boundary_tear"),
+            use_boundary_tear.is_enabled(),
+        )?;
         self.run_op_inplace(py, "dissolve_verts", geom, &kwargs)
     }
 
@@ -481,8 +552,8 @@ impl BMesh {
 
     /// Spins (revolves/lathes) the geometry in `geom` around `center`/`axis` by `angle` radians
     /// over `steps` steps (`spin(geom=…, cent=center, axis=axis, angle=angle, steps=steps,
-    /// use_duplicate=use_duplicate)`), returning the geometry of the final step. When
-    /// `use_duplicate` is true the profile is duplicated at each step (array-around-axis) instead
+    /// use_duplicate=use_duplicate)`), returning the geometry of the final step. With
+    /// [`SpinCopy::Duplicate`] the profile is duplicated at each step (array-around-axis) instead
     /// of swept into a connected surface.
     ///
     /// # Errors
@@ -505,7 +576,7 @@ impl BMesh {
         axis: [f64; 3],
         angle: f64,
         steps: i32,
-        use_duplicate: bool,
+        use_duplicate: SpinCopy,
     ) -> Result<BmGeom> {
         validate_blender_vector(center, "spin center")?;
         validate_blender_vector(axis, "spin axis")?;
@@ -517,7 +588,48 @@ impl BMesh {
         kwargs.set_item(intern!(py, "axis"), axis)?;
         kwargs.set_item(intern!(py, "angle"), angle)?;
         kwargs.set_item(intern!(py, "steps"), steps)?;
-        kwargs.set_item(intern!(py, "use_duplicate"), use_duplicate)?;
+        kwargs.set_item(intern!(py, "use_duplicate"), use_duplicate.is_enabled())?;
         self.run_op_returning(py, "spin", geom, &kwargs)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{BoundaryTear, FaceSplit, LeftoverVerts, SpinCopy};
+
+    #[test]
+    fn flags_default_to_blender_defaults_and_map_to_their_kwarg() {
+        assert!(
+            !LeftoverVerts::default().is_enabled(),
+            "use_verts defaults to False"
+        );
+        assert!(
+            LeftoverVerts::Dissolve.is_enabled(),
+            "Dissolve passes use_verts=True"
+        );
+        assert!(
+            !FaceSplit::default().is_enabled(),
+            "use_face_split defaults to False"
+        );
+        assert!(
+            FaceSplit::Split.is_enabled(),
+            "Split passes use_face_split=True"
+        );
+        assert!(
+            !BoundaryTear::default().is_enabled(),
+            "use_boundary_tear defaults to False"
+        );
+        assert!(
+            BoundaryTear::Tear.is_enabled(),
+            "Tear passes use_boundary_tear=True"
+        );
+        assert!(
+            !SpinCopy::default().is_enabled(),
+            "use_duplicate defaults to False"
+        );
+        assert!(
+            SpinCopy::Duplicate.is_enabled(),
+            "Duplicate passes use_duplicate=True"
+        );
     }
 }

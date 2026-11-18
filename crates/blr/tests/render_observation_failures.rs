@@ -104,7 +104,8 @@ fn assert_restored(py: Python<'_>, f: &Fixture<'_>) -> PyResult<()> {
                 .bind(py)
                 .getattr(intern!(py, "compositing_node_group"))?
         )?,
-        f.group
+        f.group,
+        "render failure must restore the original compositing node group"
     );
     assert_eq!(
         [
@@ -112,20 +113,27 @@ fn assert_restored(py: Python<'_>, f: &Fixture<'_>) -> PyResult<()> {
             f.layer.use_pass_normal(py).expect("normal"),
             f.layer.use_pass_object_index(py).expect("index"),
         ],
-        f.passes
+        f.passes,
+        "render failure must restore the original observation pass flags"
     );
     assert!(
         !f.render
             .getattr(intern!(py, "use_compositing"))?
-            .extract::<bool>()?
+            .extract::<bool>()?,
+        "render failure must restore compositing to its disabled state"
     );
     assert_eq!(
         f.render
             .getattr(intern!(py, "filepath"))?
             .extract::<String>()?,
-        f.filepath
+        f.filepath,
+        "render failure must restore the original render filepath"
     );
-    assert_eq!(groups(py)?, f.groups);
+    assert_eq!(
+        groups(py)?,
+        f.groups,
+        "render failure must remove its owned node group and preserve existing groups"
+    );
     Ok(())
 }
 

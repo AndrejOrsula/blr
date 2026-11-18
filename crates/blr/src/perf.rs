@@ -7,24 +7,77 @@
 //! The probes call the real production seams.
 use std::fs;
 
+/// Resident memory of this process, in kibibytes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MemoryUsage {
+    /// Current resident set size (`VmRSS`).
+    pub rss_kib: u64,
+    /// Peak resident set size (`VmHWM`).
+    pub hwm_kib: u64,
+}
+
 /// Reads `VmRSS` and `VmHWM` in kibibytes from `/proc/self/status`.
 ///
 /// A missing field is `None` rather than zero: the protocol treats absent evidence as unavailable,
 /// never as a measurement of zero.
 #[must_use]
-pub fn rss_hwm_kb() -> Option<(u64, u64)> {
-    let status = fs::read_to_string("/proc/self/status").ok()?;
-    let mut rss: Option<u64> = None;
-    let mut hwm: Option<u64> = None;
-    for line in status.lines() {
-        let (key, rest) = line.split_once(':')?;
-        match key {
-            "VmRSS" => rss = rest.split_whitespace().next()?.parse().ok(),
-            "VmHWM" => hwm = rest.split_whitespace().next()?.parse().ok(),
-            _ => {}
-        }
+pub fn memory_usage() -> Option<MemoryUsage> {
+    parse_memory_usage(&fs::read_to_string("/proc/self/status").ok()?)
+}
+
+/// Parses the `VmRSS` and `VmHWM` kibibyte fields of a `/proc/<pid>/status` text.
+fn parse_memory_usage(status: &str) -> Option<MemoryUsage> {
+    let field = |name: &str| -> Option<u64> {
+        let rest = status
+            .lines()
+            .find_map(|line| line.strip_prefix(name)?.strip_prefix(':'))?;
+        rest.split_whitespace().next()?.parse().ok()
+    };
+    Some(MemoryUsage {
+        rss_kib: field("VmRSS")?,
+        hwm_kib: field("VmHWM")?,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{MemoryUsage, parse_memory_usage};
+
+    #[test]
+    fn memory_usage_reads_both_resident_fields_in_kibibytes() {
+        let status = "Name:\tblr\nVmHWM:\t  2048 kB\nVmRSS:\t  1024 kB\nThreads:\t1\n";
+        assert_eq!(
+            parse_memory_usage(status),
+            Some(MemoryUsage {
+                rss_kib: 1024,
+                hwm_kib: 2048,
+            })
+        );
     }
-    Some((rss?, hwm?))
+
+    #[test]
+    fn memory_usage_is_unavailable_when_a_field_is_missing_or_malformed() {
+        assert_eq!(
+            parse_memory_usage("VmRSS:\t1024 kB\n"),
+            None,
+            "VmHWM missing"
+        );
+        assert_eq!(
+            parse_memory_usage("VmHWM:\t2048 kB\n"),
+            None,
+            "VmRSS missing"
+        );
+        assert_eq!(
+            parse_memory_usage("VmRSS:\tmany kB\nVmHWM:\t2048 kB\n"),
+            None,
+            "a malformed value is absent evidence, not zero"
+        );
+        assert_eq!(
+            parse_memory_usage("VmRSSX:\t1 kB\nVmHWMX:\t2 kB\n"),
+            None,
+            "only the exact field names count"
+        );
+    }
 }
 
 /// `BLR-PERF-07` — requested-versus-available library name validation.
