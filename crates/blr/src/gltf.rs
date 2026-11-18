@@ -22,6 +22,7 @@ use std::{fmt, fs, result};
 
 /// Reviewed configurations for common self-contained GLB workflows.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[non_exhaustive]
 pub enum GlbPreset {
     /// Selected static objects, with UVs, normals, and materials.
     StaticMeshInterchange,
