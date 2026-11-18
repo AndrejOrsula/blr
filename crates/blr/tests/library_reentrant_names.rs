@@ -13,9 +13,8 @@
 mod tests {
     use blr::prelude::{BlResult, BlendProject, BlenderSession};
     use blr::{BlError, Object};
-    use pyo3::Python;
-    use pyo3::intern;
     use pyo3::types::PyAnyMethods;
+    use pyo3::{Python, intern};
     use std::cell::{Cell, RefCell};
 
     /// A name conversion that replaces the current document before returning the name.

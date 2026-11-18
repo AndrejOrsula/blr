@@ -7,10 +7,9 @@
 
 mod common;
 
-use std::fs;
-use std::path::Path;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
+use std::{env, fs};
 
 /// The Python fixtures are `unittest` suites. Success requires the runner's own summary for
 /// every top-level `test_` method in the fixture, so an interpreter or launcher that exits 0
@@ -118,7 +117,7 @@ fn probe_seams_are_cfg_gated_not_feature_gated() {
     let perf_probe = common::read("crates/blr/src/types/nodes/items/perf_probe.rs");
     assert!(
         perf_probe.contains("pub struct ProbeHandle")
-            && perf_probe.contains("collection_generation(&CollectionIdentity"),
+            && perf_probe.contains("identity::collection_generation("),
         "the generation-map probe must exercise the production cache"
     );
     let runtime_probe = common::read("crates/blr/src/types/nodes/items/runtime_probe.rs");
@@ -157,8 +156,7 @@ fn probe_cfg_is_declared_so_warnings_stay_denied() {
 fn probe_runner_is_inert_without_the_cfg_and_refuses_unlabelled_runs() {
     let example = common::read("crates/blr/examples/perf_probe.rs");
     assert!(
-        example.contains("#[cfg(not(blr_perf_probe))]")
-            && example.contains("std::process::exit(2)"),
+        example.contains("#[cfg(not(blr_perf_probe))]") && example.contains("process::exit(2)"),
         "the runner must refuse loudly when built without the probe cfg"
     );
     assert!(
@@ -228,7 +226,7 @@ print("green: corrected thread-dimension checksums accepted for all 292 PERF-06 
 
     // Exercise the repository's real validator with a complete synthetic PERF-06 row. The old
     // producer's 1,000-acquisition checksum must fail; the corrected thread dimension must pass.
-    let interpreter = std::env::var_os("PYO3_PYTHON").unwrap_or_else(|| "python3".into());
+    let interpreter = env::var_os("PYO3_PYTHON").unwrap_or_else(|| "python3".into());
     let output = Command::new(interpreter)
         .arg("-c")
         .arg(FIXTURE)

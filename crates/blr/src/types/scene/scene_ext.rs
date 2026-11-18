@@ -8,20 +8,16 @@ use crate::error::BlError;
 use crate::result::Result;
 use crate::runtime::SessionAccess;
 use crate::types::TempOverride;
-use crate::types::nodes::CompositorNodeTree;
-use crate::types::nodes::bl_idname;
+use crate::types::nodes::{CompositorNodeTree, bl_idname};
 use crate::types::observation::{RenderObservation, RenderObservationOptions};
-use crate::utils::python_helpers;
-use crate::utils::transaction;
-use blr_sys::PyObjectBase;
-use blr_sys::PyTypeMarker;
+use crate::utils::{python_helpers, transaction};
 use blr_sys::bpy::types::{
     NodeTree, Object, Object_type, RenderSettingsMethods, RigidBodyWorld, Scene, SceneMethods,
     World,
 };
-use pyo3::intern;
+use blr_sys::{PyObjectBase, PyTypeMarker};
 use pyo3::types::{PyAny, PyAnyMethods, PyDict, PyDictMethods};
-use pyo3::{Bound, Python};
+use pyo3::{Bound, Python, intern};
 use std::path::Path;
 
 fn collection_pointers(collection: &Bound<'_, PyAny>) -> Result<Vec<usize>> {
@@ -82,7 +78,7 @@ fn remove_datablock(
 /// created by the operation.  `world_remove` is an operator, so the scene override established by
 /// the caller remains active while this inverse runs.
 fn remove_rigidbody_world(py: Python<'_>, scene: &Scene, expected_pointer: usize) -> Result<()> {
-    crate::runtime::ensure_live_if_initialized()?;
+    runtime::ensure_live_if_initialized()?;
     let current = scene.bind(py).getattr(intern!(py, "rigidbody_world"))?;
     if current.is_none() {
         return Ok(());
@@ -93,10 +89,10 @@ fn remove_rigidbody_world(py: Python<'_>, scene: &Scene, expected_pointer: usize
             "refusing to remove a different rigid-body world during rollback".to_owned(),
         ));
     }
-    let operator = crate::types::objects::mesh_geometry::fenced(|| {
+    let operator = mesh_geometry::fenced(|| {
         bpy::ops_call(py, "rigidbody", "world_remove", &PyDict::new(py)).map(|_| ())
     });
-    if let Err(liveness) = crate::runtime::ensure_live_if_initialized() {
+    if let Err(liveness) = runtime::ensure_live_if_initialized() {
         let source = match operator {
             Ok(()) => liveness,
             Err(primary) => with_secondary(primary, liveness),
@@ -188,12 +184,12 @@ fn with_secondary(primary: BlError, secondary: BlError) -> BlError {
 }
 
 fn dispatch_and_invalidate<T, E>(
-    dispatch: impl FnOnce() -> std::result::Result<T, E>,
-) -> transaction::DispatchOutcome<T>
+    dispatch: impl FnOnce() -> result::Result<T, E>,
+) -> DispatchOutcome<T>
 where
     BlError: From<E>,
 {
-    crate::types::objects::mesh_geometry::fenced_outcome(dispatch)
+    mesh_geometry::fenced_outcome(dispatch)
 }
 
 /// Completes an operation which mutated Blender while a temporary context override was active.
@@ -221,25 +217,25 @@ fn finish_mutation_with_cleanup<T>(
 /// Property assignment can report an error after changing the RNA value. The write therefore
 /// registers its inverse before dispatch, and its apply/rollback closures both read the exact
 /// property back so a silent setter cannot be reported as success.
-struct ScenePropertyWrite<'a> {
-    apply: Box<dyn FnOnce() -> transaction::DispatchOutcome<()> + 'a>,
-    rollback: Box<dyn FnOnce() -> Result<()> + 'a>,
+struct ScenePropertyWrite<'scope> {
+    apply: Box<dyn FnOnce() -> DispatchOutcome<()> + 'scope>,
+    rollback: Box<dyn FnOnce() -> Result<()> + 'scope>,
 }
 
-impl<'a> ScenePropertyWrite<'a> {
+impl<'scope> ScenePropertyWrite<'scope> {
     fn new(
-        apply: impl FnOnce() -> Result<()> + 'a,
-        rollback: impl FnOnce() -> Result<()> + 'a,
+        apply: impl FnOnce() -> Result<()> + 'scope,
+        rollback: impl FnOnce() -> Result<()> + 'scope,
     ) -> Self {
         Self {
-            apply: Box::new(|| transaction::DispatchOutcome::Attempted(apply())),
+            apply: Box::new(|| DispatchOutcome::Attempted(apply())),
             rollback: Box::new(rollback),
         }
     }
 
     fn new_dispatch(
-        apply: impl FnOnce() -> transaction::DispatchOutcome<()> + 'a,
-        rollback: impl FnOnce() -> Result<()> + 'a,
+        apply: impl FnOnce() -> DispatchOutcome<()> + 'scope,
+        rollback: impl FnOnce() -> Result<()> + 'scope,
     ) -> Self {
         Self {
             apply: Box::new(apply),
@@ -258,7 +254,7 @@ fn execute_scene_property_writes<'a>(
 fn execute_scene_property_write<T>(
     setter: impl FnOnce() -> Result<()>,
     readback: impl FnOnce() -> Result<T>,
-) -> transaction::DispatchOutcome<T> {
+) -> DispatchOutcome<T> {
     execute_scene_property_write_with_fence(setter, readback, dispatch_and_invalidate)
 }
 
@@ -267,8 +263,8 @@ fn execute_scene_property_write<T>(
 fn execute_scene_property_write_with_fence<T, Setter>(
     setter: Setter,
     readback: impl FnOnce() -> Result<T>,
-    fence: impl FnOnce(Setter) -> transaction::DispatchOutcome<()>,
-) -> transaction::DispatchOutcome<T>
+    fence: impl FnOnce(Setter) -> DispatchOutcome<()>,
+) -> DispatchOutcome<T>
 where
     Setter: FnOnce() -> Result<()>,
 {
@@ -429,7 +425,12 @@ fn validate_world_use_nodes(use_nodes: bool) -> Result<()> {
 
 // Re-exported so callers can name the (statically complete) image-format enum without reaching
 // into `blr_sys`: `use blr::types::ImageFormatSettings_file_format;`.
+use crate::runtime;
+use crate::types::objects::mesh_geometry;
+use crate::types::observation;
+use crate::utils::transaction::DispatchOutcome;
 pub use blr_sys::bpy::types::ImageFormatSettings_file_format;
+use std::result;
 
 /// Ergonomic extension methods for the generated [`Scene`] newtype.
 ///
@@ -750,7 +751,7 @@ impl SceneExt for Scene {
         access: SessionAccess<'_, '_>,
         options: &RenderObservationOptions,
     ) -> Result<RenderObservation> {
-        crate::types::observation::capture_scene(self, access, options)
+        observation::capture_scene(self, access, options)
     }
 
     fn render_to_file(&self, access: SessionAccess<'_, '_>, filepath: &Path) -> Result<()> {
@@ -1191,14 +1192,14 @@ impl SceneExt for Scene {
             let primary: Result<RigidBodyWorld> = transaction::run(
                 "ensure rigid-body world",
                 |runner| {
-                    let operator = crate::types::objects::mesh_geometry::fenced_outcome(|| {
+                    let operator = mesh_geometry::fenced_outcome(|| {
                         bpy::ops_call(py, "rigidbody", "world_add", &PyDict::new(py)).map(|_| ())
                     });
                     let operator = match operator {
-                        transaction::DispatchOutcome::Blocked(error) => return Err(error),
-                        transaction::DispatchOutcome::Attempted(result) => result,
+                        DispatchOutcome::Blocked(error) => return Err(error),
+                        DispatchOutcome::Attempted(result) => result,
                     };
-                    if let Err(liveness) = crate::runtime::ensure_live_if_initialized() {
+                    if let Err(liveness) = runtime::ensure_live_if_initialized() {
                         let source = match operator {
                             Ok(()) => liveness,
                             Err(primary) => with_secondary(primary, liveness),
@@ -1449,13 +1450,13 @@ mod tests {
     fn fake_camera_fence(
         state: &Rc<RefCell<FakeSceneCamera>>,
         setter: impl FnOnce() -> Result<()>,
-    ) -> transaction::DispatchOutcome<()> {
+    ) -> DispatchOutcome<()> {
         state.borrow_mut().reservation_live = false;
         let result = setter();
         let mut state = state.borrow_mut();
         state.invalidations += 1;
         state.reservation_live = false;
-        transaction::DispatchOutcome::Attempted(result)
+        DispatchOutcome::Attempted(result)
     }
 
     fn fake_camera_readback(

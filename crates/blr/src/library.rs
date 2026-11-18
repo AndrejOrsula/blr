@@ -29,26 +29,20 @@
 //! open, nothing calls `__exit__` or rolls back, because both would touch that runtime. The load
 //! fails with the liveness error, as [`BlError::PartialMutation`] once `data_to` was assigned: the
 //! IDs can then be neither confirmed nor removed.
+use crate::bpy;
 use crate::error::BlError;
 use crate::project::BlendProject;
 use crate::result::Result;
 use crate::utils::observability::redacted_path;
 use crate::utils::python_helpers;
-use blr_sys::bpy::types::Collection;
-use blr_sys::bpy::types::Material;
-use blr_sys::bpy::types::NodeTree;
-use blr_sys::bpy::types::Object;
+use blr_sys::bpy::types::{Collection, Material, NodeTree, Object};
 use pyo3::intern;
 use pyo3::prelude::{Bound, FromPyObject, Py, PyAny, Python};
-use pyo3::types::PyAnyMethods;
-use pyo3::types::PyDict;
-use pyo3::types::PyDictMethods;
-use pyo3::types::PyList;
-use pyo3::types::PyStringMethods;
-use pyo3::types::PyTypeMethods;
+use pyo3::types::{PyAnyMethods, PyDict, PyDictMethods, PyList, PyStringMethods, PyTypeMethods};
 use std::cell::Cell;
-use std::collections::BTreeMap;
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
+use std::fmt;
+use std::fmt::{Debug, Write};
 use std::path::Path;
 
 const LIBRARY_OPERATION: &str = "load library datablocks";
@@ -73,10 +67,10 @@ struct LibraryCollectionSnapshot {
 
 /// What one load asks of a library file.
 #[derive(Clone, Copy)]
-struct LibraryRequest<'a> {
-    filepath: &'a Path,
-    attr: &'a str,
-    names: &'a [&'a str],
+struct LibraryRequest<'request> {
+    filepath: &'request Path,
+    attr: &'request str,
+    names: &'request [&'request str],
 }
 
 /// Wraps an error after a library context crossed its assignment/exit boundary.
@@ -277,7 +271,7 @@ fn text_atom(value: &str, limit: usize) -> Option<String> {
     }
 }
 
-fn debug_display_atom(value: &impl std::fmt::Debug, limit: usize) -> Option<String> {
+fn debug_display_atom(value: &impl Debug, limit: usize) -> Option<String> {
     use std::fmt::Write as _;
 
     let mut output = DiagnosticWriter::new(limit);
@@ -304,9 +298,9 @@ impl DiagnosticWriter {
         }
     }
 
-    fn try_push(&mut self, value: &str) -> std::fmt::Result {
+    fn try_push(&mut self, value: &str) -> fmt::Result {
         if self.value.len() + value.len() > self.limit {
-            return Err(std::fmt::Error);
+            return Err(fmt::Error);
         }
         self.value.push_str(value);
         Ok(())
@@ -317,8 +311,8 @@ impl DiagnosticWriter {
     }
 }
 
-impl std::fmt::Write for DiagnosticWriter {
-    fn write_str(&mut self, value: &str) -> std::fmt::Result {
+impl Write for DiagnosticWriter {
+    fn write_str(&mut self, value: &str) -> fmt::Result {
         if self.try_push(value).is_err() {
             let remaining = self.limit.saturating_sub(self.value.len());
             let mut end = remaining.min(value.len());
@@ -697,7 +691,7 @@ fn open_library_context<'py>(
     kwargs.set_item(intern!(py, "link"), link)?;
     Ok(libraries.call_method(
         intern!(py, "load"),
-        (crate::bpy::filepath_arg(filepath)?,),
+        (bpy::filepath_arg(filepath)?,),
         Some(&kwargs),
     )?)
 }
@@ -1053,17 +1047,13 @@ mod tests {
     use crate::result::Result;
     use pyo3::intern;
     use pyo3::prelude::{Bound, FromPyObject, Py, PyAny, PyModule, PyResult, Python};
-    use pyo3::types::PyAnyMethods;
-    use pyo3::types::PyDict;
-    use pyo3::types::PyDictMethods;
-    use pyo3::types::PyStringMethods;
+    use pyo3::types::{PyAnyMethods, PyDict, PyDictMethods, PyStringMethods};
 
     #[test]
     fn library_failure_trace_omits_path_but_error_keeps_it() {
         let secret_path = "/private/users/alice/assets/missing.blend";
         let error = BlError::ValueError(format!("cannot load `{secret_path}`"));
-        let ((), capture) =
-            crate::utils::test_tracing::with_capture(|| log_library_failure(&error));
+        let ((), capture) = test_tracing::with_capture(|| log_library_failure(&error));
         let events = capture.events_named("library load failed");
         let [event] = events.as_slice() else {
             panic!("expected one library failure event: {capture:?}");
@@ -1075,11 +1065,16 @@ mod tests {
         assert!(!format!("{event:?}").contains(secret_path));
         assert!(error.to_string().contains(secret_path));
     }
-    use std::cell::Cell;
-    use std::collections::BTreeMap;
-    use std::collections::BTreeSet;
+    use crate::project::BlendProject;
+    use crate::runtime::BlenderSession;
+    use crate::utils::{test_child, test_tracing};
+    use pyo3::exceptions::{PyLookupError, PyTypeError};
+    use std::cell::{Cell, RefCell};
+    use std::collections::{BTreeMap, BTreeSet};
+    use std::ffi::CString;
     use std::panic::AssertUnwindSafe;
     use std::path::Path;
+    use std::{env, panic};
     use tempfile::NamedTempFile;
 
     /// Restores the process-global `bpy` module after a fake-library test, including when an
@@ -1311,13 +1306,13 @@ data = FakeData()\n",
 
     #[test]
     fn panicking_name_conversion_precedes_library_context_construction() -> Result<()> {
-        let _python = crate::utils::test_tracing::python_test_lock();
+        let _python = test_tracing::python_test_lock();
         Python::initialize();
         Python::attach(|py| -> Result<()> {
             let (_fake, data, stats) = install_fake_bpy(py, false, false, None)?;
             let file = NamedTempFile::new()?;
             let before = snapshot_identity_sets(&data)?;
-            let unwind = std::panic::catch_unwind(AssertUnwindSafe(|| {
+            let unwind = panic::catch_unwind(AssertUnwindSafe(|| {
                 let names = super::requested_names(&[PanickingName]);
                 let _ =
                     super::load_ids::<Py<PyAny>>(py, file.path(), "objects", &names, false, || {
@@ -1356,7 +1351,7 @@ data = FakeData()\n",
 
     #[test]
     fn requested_name_conversion_is_evaluated_once_and_keeps_its_borrowed_value() -> Result<()> {
-        let _python = crate::utils::test_tracing::python_test_lock();
+        let _python = test_tracing::python_test_lock();
         Python::initialize();
         Python::attach(|py| -> Result<()> {
             let (_fake, data, stats) = install_fake_bpy(py, false, false, None)?;
@@ -1607,9 +1602,7 @@ data = FakeData()\n",
             let result = finish_library_context(
                 py,
                 &context,
-                Err::<(), _>(BlError::PyError(pyo3::exceptions::PyTypeError::new_err(
-                    "assignment failure",
-                ))),
+                Err::<(), _>(BlError::PyError(PyTypeError::new_err("assignment failure"))),
             );
             match &result {
                 Err(error) => {
@@ -1681,7 +1674,7 @@ data = FakeData()\n",
         Python::initialize();
         Python::attach(|py| -> Result<()> {
             let context = new_context(py, false, true, false)?;
-            let body_error = pyo3::exceptions::PyLookupError::new_err("body failure");
+            let body_error = PyLookupError::new_err("body failure");
             let result =
                 finish_library_context(py, &context, Err::<(), _>(BlError::PyError(body_error)));
             match &result {
@@ -1700,7 +1693,7 @@ data = FakeData()\n",
         Python::initialize();
         Python::attach(|py| -> Result<()> {
             let context = new_context(py, false, false, true)?;
-            let body_error = pyo3::exceptions::PyLookupError::new_err("body failure");
+            let body_error = PyLookupError::new_err("body failure");
             let result =
                 finish_library_context(py, &context, Err::<(), _>(BlError::PyError(body_error)));
             match &result {
@@ -1764,7 +1757,7 @@ data = FakeData()\n",
     #[test]
     fn invalidation_after_enter_leaves_the_context_unexited_and_reports_no_mutation() -> Result<()>
     {
-        let _python = crate::utils::test_tracing::python_test_lock();
+        let _python = test_tracing::python_test_lock();
         Python::initialize();
         Python::attach(|py| -> Result<()> {
             let (result, stats) = load_with_terminal_invalidation(py, 1)?;
@@ -1778,7 +1771,7 @@ data = FakeData()\n",
 
     #[test]
     fn invalidation_during_the_body_skips_exit_and_reports_uncertain_mutation() -> Result<()> {
-        let _python = crate::utils::test_tracing::python_test_lock();
+        let _python = test_tracing::python_test_lock();
         Python::initialize();
         Python::attach(|py| -> Result<()> {
             let (result, stats) = load_with_terminal_invalidation(py, 2)?;
@@ -1802,7 +1795,7 @@ data = FakeData()\n",
 
     #[test]
     fn invalidation_after_exit_reports_the_committed_load_without_rollback() -> Result<()> {
-        let _python = crate::utils::test_tracing::python_test_lock();
+        let _python = test_tracing::python_test_lock();
         Python::initialize();
         Python::attach(|py| -> Result<()> {
             let (result, stats) = load_with_terminal_invalidation(py, 3)?;
@@ -1909,9 +1902,7 @@ data = FakeData()\n",
             let result = super::finish_library_context_after_assignment(
                 py,
                 &context,
-                Err::<(), _>(BlError::PyError(pyo3::exceptions::PyTypeError::new_err(
-                    "assignment failure",
-                ))),
+                Err::<(), _>(BlError::PyError(PyTypeError::new_err("assignment failure"))),
                 true,
                 || {
                     rollback_calls.set(rollback_calls.get() + 1);
@@ -1968,9 +1959,7 @@ data = FakeData()\n",
             let result = super::finish_library_context_after_assignment(
                 py,
                 &context,
-                Err::<(), _>(BlError::PyError(pyo3::exceptions::PyTypeError::new_err(
-                    "assignment failure",
-                ))),
+                Err::<(), _>(BlError::PyError(PyTypeError::new_err("assignment failure"))),
                 true,
                 || Err(BlError::ValueError("rollback failure".to_owned())),
             );
@@ -2026,7 +2015,7 @@ data = FakeData()\n",
 
     #[test]
     fn assignment_failure_after_destination_mutation_rolls_back_exact_data_delta() -> Result<()> {
-        let _python = crate::utils::test_tracing::python_test_lock();
+        let _python = test_tracing::python_test_lock();
         Python::initialize();
         Python::attach(|py| {
             run_fake_load(py, true, false, None, |py, data, stats, before, result| {
@@ -2070,7 +2059,7 @@ data = FakeData()\n",
 
     #[test]
     fn exit_failure_after_commit_rolls_back_exact_data_delta() -> Result<()> {
-        let _python = crate::utils::test_tracing::python_test_lock();
+        let _python = test_tracing::python_test_lock();
         Python::initialize();
         Python::attach(|py| {
             run_fake_load(py, false, true, None, |py, data, stats, before, result| {
@@ -2104,7 +2093,7 @@ data = FakeData()\n",
 
     #[test]
     fn exit_failure_and_rollback_failure_report_exact_partial_delta() -> Result<()> {
-        let _python = crate::utils::test_tracing::python_test_lock();
+        let _python = test_tracing::python_test_lock();
         Python::initialize();
         Python::attach(|py| {
             run_fake_load(
@@ -2175,7 +2164,7 @@ data = FakeData()\n",
     /// [`BlenderSession`](crate::runtime::BlenderSession) and project drive the production
     /// `append_objects` path. Child-process tests only: activation is process-global.
     fn install_fake_session_api(py: Python<'_>) -> Result<()> {
-        let code = std::ffi::CString::new(
+        let code = CString::new(
             r"import sys, types
 bpy = sys.modules['bpy']
 bpy.stats['factory_loads'] = 0
@@ -2201,16 +2190,16 @@ bpy.ops = types.SimpleNamespace(wm=types.SimpleNamespace(read_factory_settings=r
 
     /// A caller conversion that replaces the current document, as any user code may.
     struct ReentrantName<'session> {
-        session: &'session crate::runtime::BlenderSession,
+        session: &'session BlenderSession,
         name: String,
         conversions: Cell<usize>,
-        replacement: std::cell::RefCell<Option<Result<crate::project::BlendProject>>>,
+        replacement: RefCell<Option<Result<BlendProject>>>,
     }
 
     impl AsRef<str> for ReentrantName<'_> {
         fn as_ref(&self) -> &str {
             self.conversions.set(self.conversions.get() + 1);
-            let replacement = crate::project::BlendProject::empty(self.session);
+            let replacement = BlendProject::empty(self.session);
             self.replacement.borrow_mut().get_or_insert(replacement);
             &self.name
         }
@@ -2219,8 +2208,8 @@ bpy.ops = types.SimpleNamespace(wm=types.SimpleNamespace(read_factory_settings=r
     #[test]
     fn reentrant_name_conversion_fails_stale_before_the_library_load() -> Result<()> {
         const CHILD: &str = "BLR_LIBRARY_REENTRANT_NAME_CHILD";
-        if std::env::var_os(CHILD).is_none() {
-            crate::utils::test_child::run_exact_child(
+        if env::var_os(CHILD).is_none() {
+            test_child::run_exact_child(
                 "library::tests::reentrant_name_conversion_fails_stale_before_the_library_load",
                 CHILD,
                 "1",
@@ -2232,15 +2221,15 @@ bpy.ops = types.SimpleNamespace(wm=types.SimpleNamespace(read_factory_settings=r
         Python::attach(|py| -> Result<()> {
             let (_fake, data, stats) = install_fake_bpy(py, false, false, None)?;
             install_fake_session_api(py)?;
-            let session = crate::runtime::BlenderSession::from_attached(py)?;
-            let project = crate::project::BlendProject::empty(&session)?;
+            let session = BlenderSession::from_attached(py)?;
+            let project = BlendProject::empty(&session)?;
             let file = NamedTempFile::new()?;
             let before = snapshot_identity_sets(&data)?;
             let name = ReentrantName {
                 session: &session,
                 name: String::from("Wanted"),
                 conversions: Cell::new(0),
-                replacement: std::cell::RefCell::new(None),
+                replacement: RefCell::new(None),
             };
 
             let result = project.append_objects(file.path(), &[&name]);
@@ -2268,7 +2257,7 @@ bpy.ops = types.SimpleNamespace(wm=types.SimpleNamespace(read_factory_settings=r
 
             // A panicking conversion unwinds before entry: the runtime and the replacement
             // project stay usable, and no library context was constructed.
-            let unwind = std::panic::catch_unwind(AssertUnwindSafe(|| {
+            let unwind = panic::catch_unwind(AssertUnwindSafe(|| {
                 let _ = replacement.append_objects(file.path(), &[PanickingName]);
             }));
             assert!(unwind.is_err(), "custom name conversion must panic");

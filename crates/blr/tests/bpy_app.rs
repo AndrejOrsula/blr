@@ -5,17 +5,23 @@ use blr::error::BlError;
 use blr::project::BlendProject;
 use blr::result::BlResult;
 use blr::runtime::BlenderSession;
-use pyo3::Python;
-use pyo3::intern;
+#[cfg(unix)]
+use blr::utils::app;
 use pyo3::types::PyDict;
+use pyo3::{Python, intern};
+#[cfg(unix)]
+use std::env;
 use std::ffi::CString;
 #[cfg(unix)]
 use std::ffi::OsString;
+#[cfg(unix)]
+use std::fs;
 use std::path::Path;
 #[cfg(unix)]
 use std::path::PathBuf;
-use std::sync::Mutex;
-use std::sync::MutexGuard;
+#[cfg(unix)]
+use std::process::Command;
+use std::sync::{Mutex, MutexGuard};
 
 #[path = "test_support/native_child.rs"]
 mod native_child;
@@ -28,8 +34,7 @@ fn python_test_lock() -> MutexGuard<'static, ()> {
 
 #[test]
 fn set_binary_path_passes_a_utf8_string_to_python() -> BlResult<()> {
-    use pyo3::types::PyAnyMethods;
-    use pyo3::types::PyDictMethods;
+    use pyo3::types::{PyAnyMethods, PyDictMethods};
 
     let _python = python_test_lock();
     Python::initialize();
@@ -113,21 +118,21 @@ fn live_binary_path_assignment_and_autodetection_round_trip() -> BlResult<()> {
     use tempfile::tempdir;
 
     const CHILD: &str = "BLR_TEST_BINARY_PATH_CHILD";
-    if std::env::var_os(CHILD).is_none() {
+    if env::var_os(CHILD).is_none() {
         let temp = tempdir()?;
         let fake_binary = temp.path().join("blender");
-        std::fs::write(&fake_binary, b"#!/bin/sh\n")?;
-        let mut permissions = std::fs::metadata(&fake_binary)?.permissions();
+        fs::write(&fake_binary, b"#!/bin/sh\n")?;
+        let mut permissions = fs::metadata(&fake_binary)?.permissions();
         permissions.set_mode(0o755);
-        std::fs::set_permissions(&fake_binary, permissions)?;
+        fs::set_permissions(&fake_binary, permissions)?;
         let mut search_path = vec![temp.path().to_path_buf()];
-        if let Some(path) = std::env::var_os("PATH") {
-            search_path.extend(std::env::split_paths(&path));
+        if let Some(path) = env::var_os("PATH") {
+            search_path.extend(env::split_paths(&path));
         }
-        let new_path = std::env::join_paths(search_path)
+        let new_path = env::join_paths(search_path)
             .map_err(|error| BlError::ValueError(format!("unable to construct PATH: {error}")))?;
         // The child starts with PATH configured before either Python or Blender starts threads.
-        let child = std::process::Command::new(std::env::current_exe()?)
+        let child = Command::new(env::current_exe()?)
             .args([
                 "--exact",
                 "live_binary_path_assignment_and_autodetection_round_trip",
@@ -145,7 +150,7 @@ fn live_binary_path_assignment_and_autodetection_round_trip() -> BlResult<()> {
         .unwrap_or_else(|error| panic!("{error}"));
         return Ok(());
     }
-    let fake_binary = PathBuf::from(std::env::var_os(CHILD).expect("child binary path"));
+    let fake_binary = PathBuf::from(env::var_os(CHILD).expect("child binary path"));
     Python::initialize();
     Python::attach(|py| -> BlResult<()> {
         let session = BlenderSession::from_attached(py)?;
@@ -158,7 +163,7 @@ fn live_binary_path_assignment_and_autodetection_round_trip() -> BlResult<()> {
             assert_eq!(actual.as_path(), direct);
 
             let access = session.access(py)?;
-            blr::utils::app::try_autoupdate_app_binary_path(access)?;
+            app::try_autoupdate_app_binary_path(access)?;
             assert_eq!(bpy::app::binary_path(py)?, fake_binary);
             Ok(())
         })();

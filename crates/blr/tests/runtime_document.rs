@@ -1,16 +1,20 @@
+//! Runtime document epochs in fresh Blender child processes: opening, raw loads and failed loads
+//! advance the epoch, embedded scripts never auto-run, and handler tampering invalidates safe access.
+
 use blr::{BlError, BlResult, BlendProject, BlenderSession};
 use pyo3::Python;
 use pyo3::prelude::PyAnyMethods;
 use pyo3::types::PyDict;
+use std::cell::Cell;
 use std::process::Command;
-use tempfile::tempdir;
+use std::{env, fs};
 
 fn run_isolated_live_test(test_name: &str, child_variable: &str) {
-    if std::env::var_os(child_variable).is_some() {
+    if env::var_os(child_variable).is_some() {
         return;
     }
 
-    let output = Command::new(std::env::current_exe().expect("test binary path"))
+    let output = Command::new(env::current_exe().expect("test binary path"))
         .args(["--exact", test_name, "--ignored"])
         .env(child_variable, "1")
         .output()
@@ -47,7 +51,7 @@ fn run_isolated_live_test(test_name: &str, child_variable: &str) {
 #[ignore = "requires a live bpy runtime; run in the Blender 5.2 container"]
 fn empty_open_and_failed_load_update_document_epoch() -> BlResult<()> {
     const CHILD: &str = "BLR_RUNTIME_DOCUMENT_SAFE_LOAD_CHILD";
-    if std::env::var_os(CHILD).is_none() {
+    if env::var_os(CHILD).is_none() {
         run_isolated_live_test("empty_open_and_failed_load_update_document_epoch", CHILD);
         return Ok(());
     }
@@ -64,7 +68,7 @@ fn empty_open_and_failed_load_update_document_epoch() -> BlResult<()> {
                 "{list_name} callback must retain Blender's None persistent marker"
             );
         }
-        let directory = tempdir()?;
+        let directory = tempfile::tempdir()?;
         let source = directory.path().join("epoch-source.blend");
         first.save(&source)?;
 
@@ -79,7 +83,7 @@ fn empty_open_and_failed_load_update_document_epoch() -> BlResult<()> {
         second.save(&current_path)?;
 
         let invalid = directory.path().join("invalid.blend");
-        std::fs::write(&invalid, b"not a Blender file")?;
+        fs::write(&invalid, b"not a Blender file")?;
         assert!(BlendProject::open(&session, &invalid).is_err());
         assert!(matches!(
             second.save(&current_path),
@@ -104,7 +108,7 @@ fn empty_open_and_failed_load_update_document_epoch() -> BlResult<()> {
 #[ignore = "requires a live bpy runtime; run in the Blender 5.2 container"]
 fn raw_load_stales_projects_and_can_be_attached_once() -> BlResult<()> {
     const CHILD: &str = "BLR_RUNTIME_DOCUMENT_RAW_LOAD_CHILD";
-    if std::env::var_os(CHILD).is_none() {
+    if env::var_os(CHILD).is_none() {
         run_isolated_live_test("raw_load_stales_projects_and_can_be_attached_once", CHILD);
         return Ok(());
     }
@@ -113,7 +117,7 @@ fn raw_load_stales_projects_and_can_be_attached_once() -> BlResult<()> {
     Python::attach(|py| {
         let session = BlenderSession::from_attached(py)?;
         let first = BlendProject::empty(&session)?;
-        let directory = tempdir()?;
+        let directory = tempfile::tempdir()?;
         let source = directory.path().join("raw-load-source.blend");
         first.save(&source)?;
 
@@ -149,7 +153,7 @@ fn raw_load_stales_projects_and_can_be_attached_once() -> BlResult<()> {
 #[ignore = "requires a live bpy runtime; run in the Blender 5.2 container"]
 fn raw_failed_load_invalidates_then_allows_attachment() -> BlResult<()> {
     const CHILD: &str = "BLR_RUNTIME_DOCUMENT_RAW_FAILED_LOAD_CHILD";
-    if std::env::var_os(CHILD).is_none() {
+    if env::var_os(CHILD).is_none() {
         run_isolated_live_test("raw_failed_load_invalidates_then_allows_attachment", CHILD);
         return Ok(());
     }
@@ -158,9 +162,9 @@ fn raw_failed_load_invalidates_then_allows_attachment() -> BlResult<()> {
     Python::attach(|py| {
         let session = BlenderSession::from_attached(py)?;
         let project = BlendProject::empty(&session)?;
-        let directory = tempdir()?;
+        let directory = tempfile::tempdir()?;
         let invalid = directory.path().join("raw-invalid.blend");
-        std::fs::write(&invalid, b"not a Blender file")?;
+        fs::write(&invalid, b"not a Blender file")?;
         let kwargs = PyDict::new(py);
         kwargs.set_item(
             "filepath",
@@ -192,7 +196,7 @@ fn raw_failed_load_invalidates_then_allows_attachment() -> BlResult<()> {
 #[ignore = "requires a live bpy runtime; run in the Blender 5.2 container"]
 fn open_never_auto_runs_embedded_scripts() -> BlResult<()> {
     const CHILD: &str = "BLR_RUNTIME_DOCUMENT_NO_AUTORUN_CHILD";
-    if std::env::var_os(CHILD).is_none() {
+    if env::var_os(CHILD).is_none() {
         run_isolated_live_test("open_never_auto_runs_embedded_scripts", CHILD);
         return Ok(());
     }
@@ -211,7 +215,7 @@ text.use_module = True
             None,
             None,
         )?;
-        let directory = tempdir()?;
+        let directory = tempfile::tempdir()?;
         let source = directory.path().join("autorun-source.blend");
         project.save(&source)?;
 
@@ -247,7 +251,7 @@ text.use_module = True
 #[ignore = "requires a live bpy runtime; run in the Blender 5.2 container"]
 fn persistent_handler_marker_change_invalidates_safe_access() -> BlResult<()> {
     const CHILD: &str = "BLR_RUNTIME_DOCUMENT_HANDLER_MARKER_CHILD";
-    if std::env::var_os(CHILD).is_none() {
+    if env::var_os(CHILD).is_none() {
         run_isolated_live_test(
             "persistent_handler_marker_change_invalidates_safe_access",
             CHILD,
@@ -269,7 +273,7 @@ registry._blr_load_pre_callback._bpy_persistent = True\n",
             None,
         )?;
 
-        let entered = std::cell::Cell::new(false);
+        let entered = Cell::new(false);
         let result = session.with_python(|_| {
             entered.set(true);
             Ok::<(), BlError>(())
@@ -295,7 +299,7 @@ registry._blr_load_pre_callback._bpy_persistent = True\n",
 #[ignore = "requires a live bpy runtime; run in the Blender 5.2 container"]
 fn replacing_handler_terminally_invalidates_safe_access() -> BlResult<()> {
     const CHILD: &str = "BLR_RUNTIME_DOCUMENT_HANDLER_REPLACEMENT_CHILD";
-    if std::env::var_os(CHILD).is_none() {
+    if env::var_os(CHILD).is_none() {
         run_isolated_live_test(
             "replacing_handler_terminally_invalidates_safe_access",
             CHILD,
@@ -313,7 +317,7 @@ fn replacing_handler_terminally_invalidates_safe_access() -> BlResult<()> {
             None,
         )?;
 
-        let entered = std::cell::Cell::new(false);
+        let entered = Cell::new(false);
         let result = session.with_python(|_| {
             entered.set(true);
             Ok::<(), BlError>(())
@@ -335,7 +339,7 @@ fn replacing_handler_terminally_invalidates_safe_access() -> BlResult<()> {
 #[ignore = "requires a live bpy runtime; run in the Blender 5.2 container"]
 fn duplicating_handler_terminally_invalidates_safe_access() -> BlResult<()> {
     const CHILD: &str = "BLR_RUNTIME_DOCUMENT_HANDLER_DUPLICATION_CHILD";
-    if std::env::var_os(CHILD).is_none() {
+    if env::var_os(CHILD).is_none() {
         run_isolated_live_test(
             "duplicating_handler_terminally_invalidates_safe_access",
             CHILD,
@@ -353,7 +357,7 @@ fn duplicating_handler_terminally_invalidates_safe_access() -> BlResult<()> {
             None,
         )?;
 
-        let entered = std::cell::Cell::new(false);
+        let entered = Cell::new(false);
         let result = session.with_python(|_| {
             entered.set(true);
             Ok::<(), BlError>(())
@@ -375,7 +379,7 @@ fn duplicating_handler_terminally_invalidates_safe_access() -> BlResult<()> {
 #[ignore = "requires a live bpy runtime; run in the Blender 5.2 container"]
 fn native_handler_binding_tamper_terminally_invalidates_safe_access() -> BlResult<()> {
     const CHILD: &str = "BLR_RUNTIME_DOCUMENT_NATIVE_BINDING_CHILD";
-    if std::env::var_os(CHILD).is_none() {
+    if env::var_os(CHILD).is_none() {
         run_isolated_live_test(
             "native_handler_binding_tamper_terminally_invalidates_safe_access",
             CHILD,
@@ -393,7 +397,7 @@ fn native_handler_binding_tamper_terminally_invalidates_safe_access() -> BlResul
             None,
         )?;
 
-        let entered = std::cell::Cell::new(false);
+        let entered = Cell::new(false);
         let result = session.with_python(|_| {
             entered.set(true);
             Ok::<(), BlError>(())
@@ -415,7 +419,7 @@ fn native_handler_binding_tamper_terminally_invalidates_safe_access() -> BlResul
 #[ignore = "requires a live bpy runtime; run in the Blender 5.2 container"]
 fn extra_load_post_from_persistent_handler_is_ambiguous() -> BlResult<()> {
     const CHILD: &str = "BLR_RUNTIME_DOCUMENT_EXTRA_POST_CHILD";
-    if std::env::var_os(CHILD).is_none() {
+    if env::var_os(CHILD).is_none() {
         run_isolated_live_test(
             "extra_load_post_from_persistent_handler_is_ambiguous",
             CHILD,

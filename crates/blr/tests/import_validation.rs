@@ -1,27 +1,24 @@
+//! Importer builders use typed options, keep Rust-side defaults and emit Blender's exact
+//! wire tokens; path and axis preflight run before any operator call.
+
 use blr::BlError;
 use blr::domain::OperatorValue;
-use blr::enums::AxisEnum;
-use blr::enums::DirectionXYZ;
-use blr::enums::GltfBoneHeuristic;
-use blr::enums::GltfImportShading;
-use blr::enums::GltfLightingMode;
-use blr::enums::PlyImportColors;
-use blr::enums::UsdMaterialCollisionMode;
-use blr::enums::UsdTextureCollisionMode;
-use blr::enums::UsdTextureImportMode;
-use blr::enums::VertexColorMode;
-use blr::import::BlendImport;
-use blr::import::FbxImporter;
-use blr::import::GltfImporter;
-use blr::import::PlyImporter;
-use blr::import::UsdImporter;
-use std::path::Path;
-use std::path::PathBuf;
+use blr::enums::{
+    AxisEnum, DirectionXYZ, GltfBoneHeuristic, GltfImportShading, GltfLightingMode,
+    PlyImportColors, UsdMaterialCollisionMode, UsdTextureCollisionMode, UsdTextureImportMode,
+    VertexColorMode,
+};
+use blr::import::{BlendImport, FbxImporter, GltfImporter, PlyImporter, UsdImporter};
+use std::fmt::{Debug, Display};
+use std::path::{Path, PathBuf};
+use std::str::FromStr;
+use std::{any, fs};
+use tempfile::TempDir;
 
-fn asset_path() -> (tempfile::TempDir, PathBuf) {
+fn asset_path() -> (TempDir, PathBuf) {
     let directory = tempfile::tempdir().expect("temporary directory must be created");
     let path = directory.path().join("scene");
-    std::fs::write(&path, b"asset").expect("temporary asset must be written");
+    fs::write(&path, b"asset").expect("temporary asset must be written");
     (directory, path)
 }
 
@@ -47,8 +44,8 @@ fn assert_wire_token(importer: &impl BlendImport, field: &str, token: &str) {
 
 fn assert_tokens_parse<E>(options: &[(E, &str)])
 where
-    E: Copy + std::fmt::Display + std::str::FromStr + PartialEq + std::fmt::Debug,
-    E::Err: std::fmt::Debug,
+    E: Copy + Display + FromStr + PartialEq + Debug,
+    E::Err: Debug,
 {
     for (option, token) in options {
         assert_eq!(option.to_string(), *token);
@@ -57,7 +54,7 @@ where
     assert!(
         "INVALID".parse::<E>().is_err(),
         "{} parser accepted an invalid Blender token",
-        std::any::type_name::<E>()
+        any::type_name::<E>()
     );
 }
 
@@ -248,7 +245,7 @@ fn ply_importer_keeps_numeric_axis_and_path_preflight() {
     assert_wire_token(&PlyImporter::default(), "import_colors", "SRGB");
 
     let wrong_extension = path.with_extension("obj");
-    std::fs::write(&wrong_extension, b"asset").expect("wrong-extension asset");
+    fs::write(&wrong_extension, b"asset").expect("wrong-extension asset");
     let error = PlyImporter::default()
         .operator_request(&wrong_extension)
         .expect_err("wrong importer extension must fail preflight");

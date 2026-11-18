@@ -1,5 +1,9 @@
+//! Conversions between `BlError` and Python exceptions keep the runtime error mapping and nested
+//! primary and cleanup causes.
+
 use blr::BlError;
-use pyo3::{exceptions::PyValueError, prelude::*};
+use pyo3::exceptions::{PyRuntimeError, PyValueError};
+use pyo3::prelude::*;
 
 #[test]
 fn python_errors_preserve_runtime_mapping_and_nested_causes() {
@@ -30,19 +34,19 @@ fn python_errors_preserve_runtime_mapping_and_nested_causes() {
     });
 
     Python::attach(|py| {
-        assert!(dependency.is_instance_of::<pyo3::exceptions::PyRuntimeError>(py));
+        assert!(dependency.is_instance_of::<PyRuntimeError>(py));
         assert_eq!(dependency.value(py).to_string(), "runtime invalidated");
 
         let cause = paired.cause(py).expect("paired Python error is the cause");
         assert!(cause.is_instance_of::<PyValueError>(py));
         assert_eq!(cause.value(py).to_string(), "paired python failure");
 
-        assert!(partial.is_instance_of::<pyo3::exceptions::PyRuntimeError>(py));
+        assert!(partial.is_instance_of::<PyRuntimeError>(py));
         let cause = partial.cause(py).expect("nested Python error is the cause");
         assert!(cause.is_instance_of::<PyValueError>(py));
         assert_eq!(cause.value(py).to_string(), "partial python failure");
 
-        assert!(cleanup_only.is_instance_of::<pyo3::exceptions::PyRuntimeError>(py));
+        assert!(cleanup_only.is_instance_of::<PyRuntimeError>(py));
         assert!(cleanup_only.cause(py).is_none());
         assert!(
             cleanup_only

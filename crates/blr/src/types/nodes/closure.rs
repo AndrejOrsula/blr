@@ -45,25 +45,24 @@
 //!     Ok(())
 //! }
 //! ```
-use super::items::{
-    ItemKind, NodeItemCollection, NodeItemKey, SocketItemType, items_clear, items_collection,
-    items_move, items_new, items_remove, items_remove_at,
-};
-use super::tree::add_paired_zone;
-use crate::{error::BlError, result::Result, runtime::SessionAccess};
+use super::items::{ItemKind, NodeItemCollection, NodeItemKey, SocketItemType};
+use crate::error::BlError;
+use crate::result::Result;
+use crate::runtime::SessionAccess;
 use blr_sys::PyObjectBase;
 use blr_sys::bpy::types::{
-    GeometryNodeClosureToListMethods, NodeClosureInputMethods, NodeClosureOutputMethods,
-    NodeEvaluateClosureMethods, NodeTreeMethods,
+    GeometryNodeClosureToListMethods, GeometryNodeTree, NodeClosureInputMethods,
+    NodeClosureOutputMethods, NodeEvaluateClosureMethods, NodeTree, NodeTreeMethods,
+    ShaderNodeTree,
 };
-use blr_sys::bpy::types::{GeometryNodeTree, NodeTree, ShaderNodeTree};
 
 // Re-exported (publicly) so callers can name the node/item types via `blr::types::...`.
-pub use blr_sys::bpy::types::GeometryNodeClosureToList;
-pub use blr_sys::bpy::types::NodeClosureInput;
-pub use blr_sys::bpy::types::NodeClosureOutput;
-pub use blr_sys::bpy::types::NodeEvaluateClosure;
-pub use blr_sys::bpy::types::NodeSocketClosure;
+use super::items;
+use super::tree;
+pub use blr_sys::bpy::types::{
+    GeometryNodeClosureToList, NodeClosureInput, NodeClosureOutput, NodeEvaluateClosure,
+    NodeSocketClosure,
+};
 
 /// Closure-zone creation on geometry, shader, or dynamically typed node trees.
 pub trait NodeTreeClosureExt {
@@ -86,7 +85,7 @@ fn add_closure_zone<T: NodeTreeMethods>(
     tree: &T,
     access: SessionAccess<'_, '_>,
 ) -> Result<(NodeClosureInput, NodeClosureOutput)> {
-    add_paired_zone(
+    tree::add_paired_zone(
         tree,
         access,
         "add closure zone",
@@ -285,7 +284,7 @@ pub trait NodeClosureOutputExt {
 impl<T: NodeClosureOutputMethods> NodeClosureOutputExt for T {
     fn input_items(&self, access: SessionAccess<'_, '_>) -> Result<NodeItemCollection> {
         let py = access.checked_python()?;
-        items_collection(
+        items::items_collection(
             self.__pyo3_obj().bind(py),
             "input_items",
             ItemKind::NodeClosureInput,
@@ -294,7 +293,7 @@ impl<T: NodeClosureOutputMethods> NodeClosureOutputExt for T {
 
     fn output_items(&self, access: SessionAccess<'_, '_>) -> Result<NodeItemCollection> {
         let py = access.checked_python()?;
-        items_collection(
+        items::items_collection(
             self.__pyo3_obj().bind(py),
             "output_items",
             ItemKind::NodeClosureOutput,
@@ -308,7 +307,7 @@ impl<T: NodeClosureOutputMethods> NodeClosureOutputExt for T {
         name: &str,
     ) -> Result<NodeItemKey> {
         let py = access.checked_python()?;
-        items_new(
+        items::items_new(
             access,
             self.__pyo3_obj().bind(py),
             py,
@@ -326,7 +325,7 @@ impl<T: NodeClosureOutputMethods> NodeClosureOutputExt for T {
         name: &str,
     ) -> Result<NodeItemKey> {
         let py = access.checked_python()?;
-        items_new(
+        items::items_new(
             access,
             self.__pyo3_obj().bind(py),
             py,
@@ -339,7 +338,7 @@ impl<T: NodeClosureOutputMethods> NodeClosureOutputExt for T {
 
     fn remove_input_item(&self, access: SessionAccess<'_, '_>, item: &NodeItemKey) -> Result<()> {
         let py = access.checked_python()?;
-        items_remove(
+        items::items_remove(
             access,
             self.__pyo3_obj().bind(py),
             py,
@@ -351,7 +350,7 @@ impl<T: NodeClosureOutputMethods> NodeClosureOutputExt for T {
 
     fn remove_output_item(&self, access: SessionAccess<'_, '_>, item: &NodeItemKey) -> Result<()> {
         let py = access.checked_python()?;
-        items_remove(
+        items::items_remove(
             access,
             self.__pyo3_obj().bind(py),
             py,
@@ -363,7 +362,7 @@ impl<T: NodeClosureOutputMethods> NodeClosureOutputExt for T {
 
     fn remove_input_item_at(&self, access: SessionAccess<'_, '_>, index: usize) -> Result<()> {
         let py = access.checked_python()?;
-        items_remove_at(
+        items::items_remove_at(
             access,
             self.__pyo3_obj().bind(py),
             py,
@@ -375,7 +374,7 @@ impl<T: NodeClosureOutputMethods> NodeClosureOutputExt for T {
 
     fn remove_output_item_at(&self, access: SessionAccess<'_, '_>, index: usize) -> Result<()> {
         let py = access.checked_python()?;
-        items_remove_at(
+        items::items_remove_at(
             access,
             self.__pyo3_obj().bind(py),
             py,
@@ -387,7 +386,7 @@ impl<T: NodeClosureOutputMethods> NodeClosureOutputExt for T {
 
     fn clear_input_items(&self, access: SessionAccess<'_, '_>) -> Result<()> {
         let py = access.checked_python()?;
-        items_clear(
+        items::items_clear(
             access,
             self.__pyo3_obj().bind(py),
             py,
@@ -398,7 +397,7 @@ impl<T: NodeClosureOutputMethods> NodeClosureOutputExt for T {
 
     fn clear_output_items(&self, access: SessionAccess<'_, '_>) -> Result<()> {
         let py = access.checked_python()?;
-        items_clear(
+        items::items_clear(
             access,
             self.__pyo3_obj().bind(py),
             py,
@@ -414,7 +413,7 @@ impl<T: NodeClosureOutputMethods> NodeClosureOutputExt for T {
         to_index: usize,
     ) -> Result<()> {
         let py = access.checked_python()?;
-        items_move(
+        items::items_move(
             access,
             self.__pyo3_obj().bind(py),
             py,
@@ -432,7 +431,7 @@ impl<T: NodeClosureOutputMethods> NodeClosureOutputExt for T {
         to_index: usize,
     ) -> Result<()> {
         let py = access.checked_python()?;
-        items_move(
+        items::items_move(
             access,
             self.__pyo3_obj().bind(py),
             py,
@@ -590,7 +589,7 @@ pub trait NodeEvaluateClosureExt {
 impl<T: NodeEvaluateClosureMethods> NodeEvaluateClosureExt for T {
     fn input_items(&self, access: SessionAccess<'_, '_>) -> Result<NodeItemCollection> {
         let py = access.checked_python()?;
-        items_collection(
+        items::items_collection(
             self.__pyo3_obj().bind(py),
             "input_items",
             ItemKind::NodeEvaluateClosureInput,
@@ -599,7 +598,7 @@ impl<T: NodeEvaluateClosureMethods> NodeEvaluateClosureExt for T {
 
     fn output_items(&self, access: SessionAccess<'_, '_>) -> Result<NodeItemCollection> {
         let py = access.checked_python()?;
-        items_collection(
+        items::items_collection(
             self.__pyo3_obj().bind(py),
             "output_items",
             ItemKind::NodeEvaluateClosureOutput,
@@ -613,7 +612,7 @@ impl<T: NodeEvaluateClosureMethods> NodeEvaluateClosureExt for T {
         name: &str,
     ) -> Result<NodeItemKey> {
         let py = access.checked_python()?;
-        items_new(
+        items::items_new(
             access,
             self.__pyo3_obj().bind(py),
             py,
@@ -631,7 +630,7 @@ impl<T: NodeEvaluateClosureMethods> NodeEvaluateClosureExt for T {
         name: &str,
     ) -> Result<NodeItemKey> {
         let py = access.checked_python()?;
-        items_new(
+        items::items_new(
             access,
             self.__pyo3_obj().bind(py),
             py,
@@ -644,7 +643,7 @@ impl<T: NodeEvaluateClosureMethods> NodeEvaluateClosureExt for T {
 
     fn remove_input_item(&self, access: SessionAccess<'_, '_>, item: &NodeItemKey) -> Result<()> {
         let py = access.checked_python()?;
-        items_remove(
+        items::items_remove(
             access,
             self.__pyo3_obj().bind(py),
             py,
@@ -656,7 +655,7 @@ impl<T: NodeEvaluateClosureMethods> NodeEvaluateClosureExt for T {
 
     fn remove_output_item(&self, access: SessionAccess<'_, '_>, item: &NodeItemKey) -> Result<()> {
         let py = access.checked_python()?;
-        items_remove(
+        items::items_remove(
             access,
             self.__pyo3_obj().bind(py),
             py,
@@ -668,7 +667,7 @@ impl<T: NodeEvaluateClosureMethods> NodeEvaluateClosureExt for T {
 
     fn remove_input_item_at(&self, access: SessionAccess<'_, '_>, index: usize) -> Result<()> {
         let py = access.checked_python()?;
-        items_remove_at(
+        items::items_remove_at(
             access,
             self.__pyo3_obj().bind(py),
             py,
@@ -680,7 +679,7 @@ impl<T: NodeEvaluateClosureMethods> NodeEvaluateClosureExt for T {
 
     fn remove_output_item_at(&self, access: SessionAccess<'_, '_>, index: usize) -> Result<()> {
         let py = access.checked_python()?;
-        items_remove_at(
+        items::items_remove_at(
             access,
             self.__pyo3_obj().bind(py),
             py,
@@ -692,7 +691,7 @@ impl<T: NodeEvaluateClosureMethods> NodeEvaluateClosureExt for T {
 
     fn clear_input_items(&self, access: SessionAccess<'_, '_>) -> Result<()> {
         let py = access.checked_python()?;
-        items_clear(
+        items::items_clear(
             access,
             self.__pyo3_obj().bind(py),
             py,
@@ -703,7 +702,7 @@ impl<T: NodeEvaluateClosureMethods> NodeEvaluateClosureExt for T {
 
     fn clear_output_items(&self, access: SessionAccess<'_, '_>) -> Result<()> {
         let py = access.checked_python()?;
-        items_clear(
+        items::items_clear(
             access,
             self.__pyo3_obj().bind(py),
             py,
@@ -719,7 +718,7 @@ impl<T: NodeEvaluateClosureMethods> NodeEvaluateClosureExt for T {
         to_index: usize,
     ) -> Result<()> {
         let py = access.checked_python()?;
-        items_move(
+        items::items_move(
             access,
             self.__pyo3_obj().bind(py),
             py,
@@ -737,7 +736,7 @@ impl<T: NodeEvaluateClosureMethods> NodeEvaluateClosureExt for T {
         to_index: usize,
     ) -> Result<()> {
         let py = access.checked_python()?;
-        items_move(
+        items::items_move(
             access,
             self.__pyo3_obj().bind(py),
             py,
@@ -825,7 +824,7 @@ pub trait GeometryNodeClosureToListExt {
 impl<T: GeometryNodeClosureToListMethods> GeometryNodeClosureToListExt for T {
     fn list_items(&self, access: SessionAccess<'_, '_>) -> Result<NodeItemCollection> {
         let py = access.checked_python()?;
-        items_collection(
+        items::items_collection(
             self.__pyo3_obj().bind(py),
             "list_items",
             ItemKind::GeometryNodeClosureToList,
@@ -839,7 +838,7 @@ impl<T: GeometryNodeClosureToListMethods> GeometryNodeClosureToListExt for T {
         name: &str,
     ) -> Result<NodeItemKey> {
         let py = access.checked_python()?;
-        items_new(
+        items::items_new(
             access,
             self.__pyo3_obj().bind(py),
             py,
@@ -852,7 +851,7 @@ impl<T: GeometryNodeClosureToListMethods> GeometryNodeClosureToListExt for T {
 
     fn remove_list_item(&self, access: SessionAccess<'_, '_>, item: &NodeItemKey) -> Result<()> {
         let py = access.checked_python()?;
-        items_remove(
+        items::items_remove(
             access,
             self.__pyo3_obj().bind(py),
             py,
@@ -864,7 +863,7 @@ impl<T: GeometryNodeClosureToListMethods> GeometryNodeClosureToListExt for T {
 
     fn remove_list_item_at(&self, access: SessionAccess<'_, '_>, index: usize) -> Result<()> {
         let py = access.checked_python()?;
-        items_remove_at(
+        items::items_remove_at(
             access,
             self.__pyo3_obj().bind(py),
             py,
@@ -876,7 +875,7 @@ impl<T: GeometryNodeClosureToListMethods> GeometryNodeClosureToListExt for T {
 
     fn clear_list_items(&self, access: SessionAccess<'_, '_>) -> Result<()> {
         let py = access.checked_python()?;
-        items_clear(
+        items::items_clear(
             access,
             self.__pyo3_obj().bind(py),
             py,
@@ -892,7 +891,7 @@ impl<T: GeometryNodeClosureToListMethods> GeometryNodeClosureToListExt for T {
         to_index: usize,
     ) -> Result<()> {
         let py = access.checked_python()?;
-        items_move(
+        items::items_move(
             access,
             self.__pyo3_obj().bind(py),
             py,

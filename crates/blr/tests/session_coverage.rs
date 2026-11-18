@@ -3,6 +3,8 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use std::collections::BTreeMap;
+use std::{io, mem};
 use syn::visit::{self, Visit};
 use syn::{
     Attribute, Expr, ExprCall, ExprMethodCall, FnArg, ImplItem, Item, ItemFn, ItemImpl, ItemMod,
@@ -217,7 +219,7 @@ struct RawPythonScope {
 #[derive(Default)]
 struct RawPythonCallFinder {
     scope: String,
-    scopes: std::collections::BTreeMap<String, RawPythonScope>,
+    scopes: BTreeMap<String, RawPythonScope>,
 }
 
 fn raw_python_token_count(tokens: &str) -> usize {
@@ -280,7 +282,7 @@ fn adjacent_raw_python_clone_binding(statements: &[Stmt]) -> usize {
 
 impl RawPythonCallFinder {
     fn in_scope(&mut self, scope: String, visit: impl FnOnce(&mut Self)) {
-        let previous = std::mem::replace(&mut self.scope, scope);
+        let previous = mem::replace(&mut self.scope, scope);
         visit(self);
         self.scope = previous;
     }
@@ -439,8 +441,8 @@ fn raw_python_documentation_violations(relative_file: &Path, source: &str) -> Ve
         .collect()
 }
 
-struct PublicSurfaceVisitor<'a> {
-    relative_file: &'a Path,
+struct PublicSurfaceVisitor<'path> {
+    relative_file: &'path Path,
     violations: Vec<String>,
 }
 
@@ -493,7 +495,7 @@ fn rust_sources(root: &Path) -> Vec<PathBuf> {
     fn visit_dir(directory: &Path, output: &mut Vec<PathBuf>) {
         let mut entries = fs::read_dir(directory)
             .unwrap_or_else(|error| panic!("failed to read {}: {error}", directory.display()))
-            .collect::<std::io::Result<Vec<_>>>()
+            .collect::<io::Result<Vec<_>>>()
             .expect("failed to enumerate Rust source directory");
         entries.sort_unstable_by_key(fs::DirEntry::path);
         for entry in entries {

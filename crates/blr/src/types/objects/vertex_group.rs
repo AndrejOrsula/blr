@@ -44,6 +44,7 @@ use pyo3::types::PyAnyMethods;
 use crate::error::BlError;
 use crate::result::Result;
 use crate::runtime::SessionAccess;
+use crate::types::objects::mesh_geometry;
 
 const VERTEX_NOT_IN_GROUP: &str = "Vertex not in group";
 const BLENDER_VERTEX_NOT_IN_GROUP: &str = "Error: Vertex not in group\n";
@@ -132,7 +133,7 @@ impl VertexGroupExt for VertexGroup {
         dispatch_assignment(weight, || {
             let py = access.checked_python()?;
             let index_list: Vec<i64> = indices.iter().copied().map(i64::from).collect();
-            let result = crate::types::objects::mesh_geometry::fenced(|| {
+            let result = mesh_geometry::fenced(|| {
                 self.bind(py)
                     .call_method1(intern!(py, "add"), (index_list, weight, mode.as_py_name()))
             });
@@ -144,7 +145,7 @@ impl VertexGroupExt for VertexGroup {
     fn remove_vertices(&self, access: SessionAccess<'_, '_>, indices: &[u32]) -> Result<()> {
         let py = access.checked_python()?;
         let index_list: Vec<i64> = indices.iter().copied().map(i64::from).collect();
-        let result = crate::types::objects::mesh_geometry::fenced(|| {
+        let result = mesh_geometry::fenced(|| {
             self.bind(py)
                 .call_method1(intern!(py, "remove"), (index_list,))
         });

@@ -11,12 +11,13 @@ use crate::enums::Alignment;
 use crate::error::BlError;
 use crate::result::Result;
 use crate::runtime::SessionAccess;
-use crate::types::objects::creation;
-use crate::types::objects::physics;
-use crate::utils::python_helpers;
-use crate::utils::transaction;
+use crate::types::objects::{creation, physics};
+use crate::utils::{python_helpers, transaction};
 
 use super::context;
+use crate::runtime;
+use crate::types::objects::mesh_geometry;
+use crate::types::objects::primitives::mesh;
 
 fn transform_kwargs(
     py: Python<'_>,
@@ -37,9 +38,7 @@ fn with_object_transform_preflight<T>(
     rotation: [f64; 3],
     apply: impl FnOnce() -> Result<T>,
 ) -> Result<T> {
-    crate::types::objects::primitives::mesh::validate_transform(
-        operation, location, rotation, [1.0; 3],
-    )?;
+    mesh::validate_transform(operation, location, rotation, [1.0; 3])?;
     apply()
 }
 
@@ -213,7 +212,7 @@ pub(super) fn delete(object: Object, access: SessionAccess<'_, '_>) -> Result<()
     // removed the ID, so classify attempted-dispatch and postcondition failures structurally.
     let removal = transaction::run("object.delete", |runner| {
         runner.irreversible_dispatch(|| {
-            crate::types::objects::mesh_geometry::fenced_outcome(|| {
+            mesh_geometry::fenced_outcome(|| {
                 objects
                     .bind(py)
                     .call_method(intern!(py, "remove"), (object.bind(py),), Some(&kwargs))
@@ -224,7 +223,7 @@ pub(super) fn delete(object: Object, access: SessionAccess<'_, '_>) -> Result<()
         // epoch check while allowing either Ready ownership kind; `ensure_document_epoch` is
         // intentionally stricter and accepts only Project ownership.
         access.ensure_live()?;
-        let actual_epoch = crate::runtime::current_document_epoch()?;
+        let actual_epoch = runtime::current_document_epoch()?;
         if actual_epoch != token.document_epoch {
             return Err(BlError::StaleDocument {
                 expected_epoch: token.document_epoch,
@@ -308,6 +307,7 @@ mod tests {
     use pyo3::prelude::*;
     use pyo3::types::PyDict;
     use std::cell::Cell;
+    use std::env;
     use std::process::Command;
 
     #[test]
@@ -348,7 +348,7 @@ mod tests {
     #[test]
     fn object_name_lookup_errors_and_absence_do_not_import_bpy() {
         const CHILD: &str = "BLR_OBJECT_LOOKUP_CHILD";
-        if std::env::var_os(CHILD).is_some() {
+        if env::var_os(CHILD).is_some() {
             Python::initialize();
             Python::attach(|py| {
                 let audit = PyModule::from_code(
@@ -409,7 +409,7 @@ mod tests {
             return;
         }
 
-        let executable = std::env::current_exe().expect("resolve the test executable");
+        let executable = env::current_exe().expect("resolve the test executable");
         let ordinary = Command::new(&executable)
             .args(["--exact", "types::objects::object::lifecycle::tests::object_name_lookup_errors_and_absence_do_not_import_bpy", "--nocapture"])
             .env(CHILD, "ordinary")

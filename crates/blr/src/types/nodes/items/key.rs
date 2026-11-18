@@ -1,22 +1,18 @@
 //! Stable node item keys and checked collection mutations.
 
-use super::identity::{
-    CollectionGeneration, CollectionIdentity, ItemCapability, NodeLocator,
-    capture_collection_identity, collection_generation, collection_item_identities,
-    collection_item_index, exact_created_item, item_identity, item_pointer, reacquire_node,
-    remove_created_item, retired_node_error, validate_item_collection, validate_item_creation,
-    validate_item_kind,
-};
-use super::{ItemKind, SocketItemType, StructureType};
+use super::identity::{CollectionGeneration, CollectionIdentity, ItemCapability, NodeLocator};
+use super::{ItemKind, SocketItemType, StructureType, identity};
 use crate::error::BlError;
 use crate::result::Result;
 use crate::runtime;
 use crate::runtime::SessionAccess;
 use crate::types::SimulationStateItem_attribute_domain;
-use crate::utils::python_helpers;
-use crate::utils::transaction;
+use crate::types::objects::mesh_geometry;
+use crate::utils::transaction::RollbackRunner;
+use crate::utils::{python_helpers, transaction};
 use pyo3::intern;
 use pyo3::prelude::*;
+use pyo3::types::PyString;
 use std::sync::Arc;
 
 /// Opaque, generation-checked identity for one dynamic node item.
@@ -42,12 +38,12 @@ pub(super) fn dispatch_item_property<F>(set: F) -> Result<()>
 where
     F: FnOnce() -> Result<()>,
 {
-    crate::types::objects::mesh_geometry::ensure_evaluated_mesh_registry_healthy()?;
-    crate::types::objects::mesh_geometry::fenced(set)
+    mesh_geometry::ensure_evaluated_mesh_registry_healthy()?;
+    mesh_geometry::fenced(set)
 }
 
 pub(super) fn register_item_property_rollback<'a, Restore, VerifyRestore>(
-    runner: &mut transaction::RollbackRunner<'a>,
+    runner: &mut RollbackRunner<'a>,
     operation: &'static str,
     integrity: impl Fn() -> Result<()> + Copy + 'a,
     restore: Restore,
@@ -171,7 +167,7 @@ where
 pub(super) fn set_item_attribute<'py, T>(
     item: &Bound<'py, PyAny>,
     integrity: impl Fn() -> Result<()> + Copy,
-    attribute: &Bound<'py, pyo3::types::PyString>,
+    attribute: &Bound<'py, PyString>,
     operation: &'static str,
     requested: &T,
 ) -> Result<()>
@@ -235,10 +231,10 @@ impl NodeItemKey {
         }
         // Checked before the map lookup, which would otherwise replace the retired entry.
         if self.state.is_retired() {
-            return Err(retired_node_error("node item key"));
+            return Err(identity::retired_node_error("node item key"));
         }
 
-        let current_state = collection_generation(collection_identity)?;
+        let current_state = identity::collection_generation(collection_identity)?;
         if !Arc::ptr_eq(&current_state, &self.state) {
             return Err(BlError::ValueError(
                 "node item key belongs to a collection with different generation state".into(),
@@ -284,8 +280,8 @@ impl NodeItemKey {
                 "node item key owner tree identity changed".into(),
             ));
         }
-        let node = reacquire_node(tree, &self.locator)?;
-        validate_item_kind(&node, self.collection_identity.attribute.name(), self.kind)?;
+        let node = identity::reacquire_node(tree, &self.locator)?;
+        identity::validate_item_kind(&node, self.collection_identity.attribute.name(), self.kind)?;
         let collection = node.getattr(self.collection_identity.attribute.name())?;
         Ok(collection.get_item(self.index)?)
     }
@@ -515,12 +511,13 @@ pub(crate) fn items_new(
     name: &str,
     kind: ItemKind,
 ) -> Result<NodeItemKey> {
-    let (collection_identity, locator, owner_tree) = capture_collection_identity(node, attr, kind)?;
-    let state = collection_generation(&collection_identity)?;
+    let (collection_identity, locator, owner_tree) =
+        identity::capture_collection_identity(node, attr, kind)?;
+    let state = identity::collection_generation(&collection_identity)?;
 
     let collection = node.getattr(attr)?;
-    let before = collection_item_identities(&collection)?;
-    crate::types::objects::mesh_geometry::ensure_evaluated_mesh_registry_healthy()?;
+    let before = identity::collection_item_identities(&collection)?;
+    mesh_geometry::ensure_evaluated_mesh_registry_healthy()?;
     transaction::run("add node item", |runner| {
         // All read-only collection inspection and mesh-registry health checks above are
         // preflight. Preserve held keys when validation fails, then invalidate them after the
@@ -528,7 +525,7 @@ pub(crate) fn items_new(
         let generation = state.bump()?;
         let created = runner.irreversible_dispatch(|| {
             // `new` is a graph mutation even when Blender reports an error after committing it.
-            crate::types::objects::mesh_geometry::fenced_outcome(|| {
+            mesh_geometry::fenced_outcome(|| {
                 collection.call_method1(intern!(py, "new"), (socket_type.token(), name))
             })
             .map_attempted(|result| {
@@ -548,7 +545,7 @@ pub(crate) fn items_new(
         let rollback_item = created.clone().unbind();
         let rollback_expected = before.clone();
         runner.register_rollback(move || {
-            remove_created_item(
+            identity::remove_created_item(
                 &rollback_collection,
                 &rollback_item,
                 &rollback_expected,
@@ -556,14 +553,15 @@ pub(crate) fn items_new(
             )
         });
 
-        let returned_pointer = runner.non_restorable_step(|| item_pointer(&created))?;
-        let returned_identity = runner.non_restorable_step(|| item_identity(&created))?;
-        let after = runner.non_restorable_step(|| collection_item_identities(&collection))?;
+        let returned_pointer = runner.non_restorable_step(|| identity::item_pointer(&created))?;
+        let returned_identity = runner.non_restorable_step(|| identity::item_identity(&created))?;
+        let after =
+            runner.non_restorable_step(|| identity::collection_item_identities(&collection))?;
         runner.non_restorable_step(|| {
-            validate_item_creation(&before, &after, &returned_identity)?;
+            identity::validate_item_creation(&before, &after, &returned_identity)?;
             // The stable descriptor proves the collection change; the returned RNA pointer is an
             // additional immediate-handle check that the exact object from `new()` is present.
-            exact_created_item(
+            identity::exact_created_item(
                 &collection,
                 &before,
                 &returned_identity,
@@ -581,7 +579,7 @@ pub(crate) fn items_new(
                     socket_type.token()
                 )));
             }
-            collection_item_index(&collection, &created)
+            identity::collection_item_index(&collection, &created)
         })?;
 
         Ok(NodeItemKey {
@@ -617,7 +615,7 @@ pub(crate) fn items_remove(
     }
     item.validate_collection(&item.collection_identity, Some(kind))?;
     let (collection_identity, locator, _owner_tree) =
-        capture_collection_identity(node, attr, kind)?;
+        identity::capture_collection_identity(node, attr, kind)?;
     item.validate_collection(&collection_identity, Some(kind))?;
     if locator != item.locator {
         return Err(BlError::ValueError(
@@ -625,24 +623,26 @@ pub(crate) fn items_remove(
         ));
     }
     let collection = node.getattr(attr)?;
-    let before = collection_item_identities(&collection)?;
+    let before = identity::collection_item_identities(&collection)?;
     let current_item = collection.get_item(item.index)?;
     let mut expected = before;
     expected.remove(item.index);
-    let state = collection_generation(&collection_identity)?;
-    crate::types::objects::mesh_geometry::ensure_evaluated_mesh_registry_healthy()?;
+    let state = identity::collection_generation(&collection_identity)?;
+    mesh_geometry::ensure_evaluated_mesh_registry_healthy()?;
     state.bump()?;
     transaction::run("remove node item", |runner| {
         runner.irreversible_dispatch(|| {
-            crate::types::objects::mesh_geometry::fenced_outcome(|| {
+            mesh_geometry::fenced_outcome(|| {
                 collection.call_method1(intern!(py, "remove"), (current_item,))
             })
             .map_attempted(|result| {
                 python_helpers::finish_with_cleanup(result, access.ensure_live())
             })
         })?;
-        let after = runner.non_restorable_step(|| collection_item_identities(&collection))?;
-        runner.non_restorable_step(|| validate_item_collection(&expected, &after, "remove"))
+        let after =
+            runner.non_restorable_step(|| identity::collection_item_identities(&collection))?;
+        runner
+            .non_restorable_step(|| identity::validate_item_collection(&expected, &after, "remove"))
     })
 }
 
@@ -655,22 +655,21 @@ pub(crate) fn items_clear(
     kind: ItemKind,
 ) -> Result<()> {
     let (collection_identity, _locator, _owner_tree) =
-        capture_collection_identity(node, attr, kind)?;
+        identity::capture_collection_identity(node, attr, kind)?;
     let collection = node.getattr(attr)?;
-    let state = collection_generation(&collection_identity)?;
-    crate::types::objects::mesh_geometry::ensure_evaluated_mesh_registry_healthy()?;
+    let state = identity::collection_generation(&collection_identity)?;
+    mesh_geometry::ensure_evaluated_mesh_registry_healthy()?;
     state.bump()?;
     transaction::run("clear node items", |runner| {
         runner.irreversible_dispatch(|| {
-            crate::types::objects::mesh_geometry::fenced_outcome(|| {
-                collection.call_method0(intern!(py, "clear"))
-            })
-            .map_attempted(|result| {
-                python_helpers::finish_with_cleanup(result, access.ensure_live())
-            })
+            mesh_geometry::fenced_outcome(|| collection.call_method0(intern!(py, "clear")))
+                .map_attempted(|result| {
+                    python_helpers::finish_with_cleanup(result, access.ensure_live())
+                })
         })?;
-        let after = runner.non_restorable_step(|| collection_item_identities(&collection))?;
-        runner.non_restorable_step(|| validate_item_collection(&[], &after, "clear"))
+        let after =
+            runner.non_restorable_step(|| identity::collection_item_identities(&collection))?;
+        runner.non_restorable_step(|| identity::validate_item_collection(&[], &after, "clear"))
     })
 }
 
@@ -687,9 +686,9 @@ pub(crate) fn items_move(
     let from_index = checked_i64_index(from_index, "from_index")?;
     let to_index = checked_i64_index(to_index, "to_index")?;
     let (collection_identity, _locator, _owner_tree) =
-        capture_collection_identity(node, attr, kind)?;
+        identity::capture_collection_identity(node, attr, kind)?;
     let collection = node.getattr(attr)?;
-    let before = collection_item_identities(&collection)?;
+    let before = identity::collection_item_identities(&collection)?;
     let from_index_usize = usize::try_from(from_index).map_err(|_| {
         BlError::ValueError(format!(
             "from_index {from_index} is invalid for this collection"
@@ -709,20 +708,21 @@ pub(crate) fn items_move(
     let mut expected = before;
     let moved = expected.remove(from_index_usize);
     expected.insert(to_index_usize, moved);
-    let state = collection_generation(&collection_identity)?;
-    crate::types::objects::mesh_geometry::ensure_evaluated_mesh_registry_healthy()?;
+    let state = identity::collection_generation(&collection_identity)?;
+    mesh_geometry::ensure_evaluated_mesh_registry_healthy()?;
     state.bump()?;
     transaction::run("move node item", |runner| {
         runner.irreversible_dispatch(|| {
-            crate::types::objects::mesh_geometry::fenced_outcome(|| {
+            mesh_geometry::fenced_outcome(|| {
                 collection.call_method1(intern!(py, "move"), (from_index, to_index))
             })
             .map_attempted(|result| {
                 python_helpers::finish_with_cleanup(result, access.ensure_live())
             })
         })?;
-        let after = runner.non_restorable_step(|| collection_item_identities(&collection))?;
-        runner.non_restorable_step(|| validate_item_collection(&expected, &after, "move"))
+        let after =
+            runner.non_restorable_step(|| identity::collection_item_identities(&collection))?;
+        runner.non_restorable_step(|| identity::validate_item_collection(&expected, &after, "move"))
     })
 }
 
@@ -738,26 +738,28 @@ pub(crate) fn items_remove_at(
     kind: ItemKind,
 ) -> Result<()> {
     let (collection_identity, _locator, _owner_tree) =
-        capture_collection_identity(node, attr, kind)?;
+        identity::capture_collection_identity(node, attr, kind)?;
     let collection = node.getattr(attr)?;
-    let before = collection_item_identities(&collection)?;
+    let before = identity::collection_item_identities(&collection)?;
     let item = collection.get_item(index)?;
     let mut expected = before;
     expected.remove(index);
-    let state = collection_generation(&collection_identity)?;
-    crate::types::objects::mesh_geometry::ensure_evaluated_mesh_registry_healthy()?;
+    let state = identity::collection_generation(&collection_identity)?;
+    mesh_geometry::ensure_evaluated_mesh_registry_healthy()?;
     state.bump()?;
     transaction::run("remove node item", |runner| {
         runner.irreversible_dispatch(|| {
-            crate::types::objects::mesh_geometry::fenced_outcome(|| {
+            mesh_geometry::fenced_outcome(|| {
                 collection.call_method1(intern!(py, "remove"), (item,))
             })
             .map_attempted(|result| {
                 python_helpers::finish_with_cleanup(result, access.ensure_live())
             })
         })?;
-        let after = runner.non_restorable_step(|| collection_item_identities(&collection))?;
-        runner.non_restorable_step(|| validate_item_collection(&expected, &after, "remove"))
+        let after =
+            runner.non_restorable_step(|| identity::collection_item_identities(&collection))?;
+        runner
+            .non_restorable_step(|| identity::validate_item_collection(&expected, &after, "remove"))
     })
 }
 

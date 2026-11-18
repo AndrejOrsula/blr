@@ -4,17 +4,16 @@
 //! used by the real render dispatch and RNA property setters, so assertions cover Rust cleanup
 //! behavior rather than Blender handler logging.
 
-use blr::SceneExt;
-use blr::ViewLayerExt;
 use blr::observation::{ObservationPasses, RenderObservationOptions};
-use blr::prelude::PyObjectBase;
-use blr::prelude::{BlError, BlendProject, BlenderSession, Object, bpy};
+use blr::prelude::{BlError, BlendProject, BlenderSession, Object, PyObjectBase, bpy};
 use blr::pyo3::intern;
 use blr::pyo3::prelude::{Bound, PyAny, PyAnyMethods, PyModule, PyResult, Python};
-use blr::raw::blr_sys::bpy::types::SceneMethods;
-use blr::raw::blr_sys::bpy::types::ViewLayerMethods;
+use blr::raw::blr_sys::bpy::types::{SceneMethods, ViewLayerMethods};
 use blr::types::{Scene, ViewLayer};
+use blr::{SceneExt, ViewLayerExt};
 use std::collections::HashSet;
+use std::f64::consts::FRAC_PI_2;
+use std::io::ErrorKind;
 
 struct Fixture<'py> {
     session: BlenderSession,
@@ -83,12 +82,8 @@ fn fixture(py: Python<'_>) -> PyResult<Fixture<'_>> {
         layer.use_pass_normal(py).expect("normal flag"),
         layer.use_pass_object_index(py).expect("index flag"),
     ];
-    let camera = Object::new_camera(
-        access,
-        [0.0, -6.0, 0.0],
-        [std::f64::consts::FRAC_PI_2, 0.0, 0.0],
-    )
-    .expect("camera");
+    let camera =
+        Object::new_camera(access, [0.0, -6.0, 0.0], [FRAC_PI_2, 0.0, 0.0]).expect("camera");
     scene.set_camera(py, Some(camera)).expect("active camera");
     Ok(Fixture {
         session,
@@ -275,7 +270,7 @@ fn finished_render_without_exr_is_an_io_error_and_restores_state() {
             .expect("restore ops namespace");
 
         assert!(
-            matches!(&error, BlError::IoError(error) if error.kind() == std::io::ErrorKind::NotFound),
+            matches!(&error, BlError::IoError(error) if error.kind() == ErrorKind::NotFound),
             "expected missing output path error, got {error:?}"
         );
         assert_eq!(
@@ -387,9 +382,7 @@ fn object_index_change_during_render_rejects_observation_and_restores_state() {
 #[test]
 #[ignore = "requires Blender 5.2.2; run in an isolated native test process"]
 fn pixel_budget_preflight_preserves_held_evaluated_mesh() {
-    use blr::MeshGeometryExt;
-    use blr::ObjectExt;
-    use blr::ObjectPrimitivesExt;
+    use blr::{MeshGeometryExt, ObjectExt, ObjectPrimitivesExt};
     Python::initialize();
     Python::attach(|py| {
         let f = fixture(py).expect("fixture");

@@ -18,6 +18,7 @@ use blr::types::Object;
 use blr::types::Object_rotation_mode;
 use std::error::Error;
 use std::fmt;
+use std::fmt::{Display, Formatter};
 use std::process::ExitCode;
 
 const OBJECT_NAME: &str = "EditCube";
@@ -57,8 +58,8 @@ impl From<BlError> for RecoveryFailure {
     }
 }
 
-impl fmt::Display for RecoveryFailure {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+impl Display for RecoveryFailure {
+    fn fmt(&self, formatter: &mut Formatter<'_>) -> fmt::Result {
         match self {
             Self::Error(error) => write!(formatter, "{error}"),
             Self::RetryAndInspection { retry, inspection } => write!(
@@ -84,8 +85,8 @@ impl From<BlError> for ObjectEditError {
     }
 }
 
-impl fmt::Display for ObjectEditError {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+impl Display for ObjectEditError {
+    fn fmt(&self, formatter: &mut Formatter<'_>) -> fmt::Result {
         match self {
             Self::Blender(error) => write!(formatter, "{error}"),
             Self::PartialRecovery { original, recovery } => write!(

@@ -1,6 +1,7 @@
 //! Compile/runtime guard for stable, convenience, and explicit raw facade tiers.
 #![expect(
     unused_qualifications,
+    clippy::absolute_paths,
     reason = "fully qualified paths assert that the root, prelude, and raw facade paths remain public"
 )]
 

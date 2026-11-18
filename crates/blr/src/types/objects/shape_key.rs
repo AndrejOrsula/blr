@@ -54,7 +54,8 @@ use pyo3::types::PyAnyMethods;
 use crate::error::BlError;
 use crate::result::Result;
 use crate::runtime::SessionAccess;
-use crate::utils::python_helpers;
+use crate::types::objects::mesh_geometry;
+use crate::utils::{python_helpers, transaction};
 
 fn validate_positions(positions: &[[f32; 3]]) -> Result<()> {
     for (vertex, position) in positions.iter().enumerate() {
@@ -78,9 +79,9 @@ fn write_positions<'py>(
     py: Python<'py>,
     flat: Bound<'py, PyAny>,
 ) -> Result<()> {
-    crate::utils::transaction::run("set shape-key positions", |runner| {
+    transaction::run("set shape-key positions", |runner| {
         runner.non_restorable_dispatch(|| {
-            crate::types::objects::mesh_geometry::fenced_outcome(|| {
+            mesh_geometry::fenced_outcome(|| {
                 data.call_method1(intern!(py, "foreach_set"), ("co", flat))
                     .map(|_| ())
             })
@@ -151,13 +152,16 @@ impl ShapeKeyExt for ShapeKey {
 mod tests {
     use super::{validate_positions, write_positions};
     use crate::error::BlError;
+    use crate::result;
+    use crate::utils::test_tracing;
     use pyo3::prelude::*;
+    use pyo3::types::PyList;
 
     #[test]
-    fn failed_dispatched_position_write_is_partial_mutation() -> crate::result::Result<()> {
-        let _python = crate::utils::test_tracing::python_test_lock();
+    fn failed_dispatched_position_write_is_partial_mutation() -> result::Result<()> {
+        let _python = test_tracing::python_test_lock();
         Python::initialize();
-        Python::attach(|py| -> crate::result::Result<()> {
+        Python::attach(|py| -> result::Result<()> {
             let module = PyModule::from_code(
                 py,
                 c"class Data:
@@ -170,7 +174,7 @@ mod tests {
                 c"shape_key_write_test",
             )?;
             let data = module.getattr("Data")?.call0()?;
-            let flat = pyo3::types::PyList::new(py, [1.0_f32, 2.0, 3.0])?.into_any();
+            let flat = PyList::new(py, [1.0_f32, 2.0, 3.0])?.into_any();
             let error = write_positions(&data, py, flat)
                 .expect_err("a failed dispatched foreach_set must be reported");
             assert!(

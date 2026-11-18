@@ -7,6 +7,7 @@ use blr::pyo3::prelude::Python;
 use blr::pyo3::types::{PyDict, PyList};
 use blr::types::CameraProjection;
 use std::env;
+use std::f64::consts::FRAC_PI_2;
 use std::fs::{self, File, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -226,11 +227,7 @@ fn run(path: &Path) -> BlResult<()> {
             let cube =
                 Object::new_mesh_primitive_cube(access, 1.0, true, [0.0; 3], [0.0; 3], [1.0; 3])?;
             cube.bind(py).setattr(pyo3::intern!(py, "pass_index"), 7)?;
-            let camera = Object::new_camera(
-                access,
-                [0.0, -6.0, 0.0],
-                [std::f64::consts::FRAC_PI_2, 0.0, 0.0],
-            )?;
+            let camera = Object::new_camera(access, [0.0, -6.0, 0.0], [FRAC_PI_2, 0.0, 0.0])?;
             scene.set_active_camera(access, Some(&camera))?;
             let sun =
                 Object::new_light(access, Light_type::Sun, [-3.0, -4.0, 5.0], [0.5, 0.0, 0.8])?;

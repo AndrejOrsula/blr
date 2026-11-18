@@ -11,8 +11,7 @@ use blr_sys::PyObjectBase;
 use blr_sys::bpy::types::Scene;
 use pyo3::intern;
 use pyo3::prelude::{Bound, PyAny, PyModule, PyResult, Python};
-use pyo3::types::PyAnyMethods;
-use pyo3::types::{PyDict, PyType};
+use pyo3::types::{PyAnyMethods, PyDict, PyType};
 use std::collections::BTreeSet;
 
 fn start_project(py: Python<'_>) -> BlResult<(BlenderSession, BlendProject)> {
@@ -395,9 +394,7 @@ fn checked_transform_applies_noops_conflicts_and_preserves_context_for_all_rotat
 #[test]
 #[ignore = "requires live Blender; run this case in its own native test process"]
 fn preflight_and_noop_preserve_held_evaluated_mesh_before_setter_invalidation() -> BlResult<()> {
-    use blr::MeshGeometryExt;
-    use blr::ObjectExt;
-    use blr::ObjectPrimitivesExt;
+    use blr::{MeshGeometryExt, ObjectExt, ObjectPrimitivesExt};
 
     Python::initialize();
     Python::attach(|py| -> BlResult<()> {
@@ -471,9 +468,7 @@ fn preflight_and_noop_preserve_held_evaluated_mesh_before_setter_invalidation() 
 #[test]
 #[ignore = "requires live Blender; run this case in its own native test process"]
 fn failed_setter_attempt_is_partial_and_invalidates_held_evaluated_mesh() -> BlResult<()> {
-    use blr::MeshGeometryExt;
-    use blr::ObjectExt;
-    use blr::ObjectPrimitivesExt;
+    use blr::{MeshGeometryExt, ObjectExt, ObjectPrimitivesExt};
 
     Python::initialize();
     Python::attach(|py| -> BlResult<()> {

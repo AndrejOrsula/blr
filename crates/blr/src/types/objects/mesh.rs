@@ -235,12 +235,11 @@ fn populate_mesh_from_data_with_preflight(
     // preflight checks, so a clear/from_pydata/validate exception or callback cannot leave an
     // evaluated temporary available for a stale read. Rejected receivers return above without
     // touching unrelated reservations.
-    crate::types::objects::mesh_geometry::fenced(|| {
-        populate_mesh_from_data(py, bound, name, vertices, edges, faces)
-    })
+    mesh_geometry::fenced(|| populate_mesh_from_data(py, bound, name, vertices, edges, faces))
 }
 
 // Re-exported so callers get the generated RNA accessors (vertices, polygons, ...) in scope.
+use crate::types::objects::mesh_geometry;
 pub use blr_sys::bpy::types::MeshMethods;
 
 /// Ergonomic extension methods for the generated [`Mesh`] newtype.
@@ -497,7 +496,9 @@ mod tests {
         populate_mesh_from_data_with_preflight, validate_mesh_input,
     };
     use crate::error::BlError;
-    use pyo3::{intern, prelude::*};
+    use crate::result;
+    use pyo3::intern;
+    use pyo3::prelude::*;
     use std::collections::HashSet;
 
     #[test]
@@ -618,10 +619,9 @@ mod tests {
         clippy::too_many_lines,
         reason = "one inline fake-mesh fixture is checked through each injected failure phase"
     )]
-    fn mesh_population_preserves_partial_errors_and_validation_keywords()
-    -> crate::result::Result<()> {
+    fn mesh_population_preserves_partial_errors_and_validation_keywords() -> result::Result<()> {
         Python::initialize();
-        Python::attach(|py| -> crate::result::Result<()> {
+        Python::attach(|py| -> result::Result<()> {
             let module = PyModule::from_code(
                 py,
                 c"class FakeMesh:
@@ -763,9 +763,9 @@ mod tests {
     }
 
     #[test]
-    fn mesh_receiver_preflight_rejects_unsafe_state_before_clear() -> crate::result::Result<()> {
+    fn mesh_receiver_preflight_rejects_unsafe_state_before_clear() -> result::Result<()> {
         Python::initialize();
-        Python::attach(|py| -> crate::result::Result<()> {
+        Python::attach(|py| -> result::Result<()> {
             let module = PyModule::from_code(
                 py,
                 c"class FakeMesh:

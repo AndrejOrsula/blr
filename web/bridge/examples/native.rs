@@ -1,15 +1,19 @@
+//! Native parity check for the browser scene bridge: runs the bridge recipes in a real Blender
+//! process and checks their scene output against the Python reference and repeated runs.
+
 use blr::raw::pyo3::exceptions::{PyAssertionError, PyImportError};
 use blr::raw::pyo3::prelude::{Bound, PyAny, PyResult, Python};
 use blr::raw::pyo3::types::{PyAnyMethods, PyDict, PyDictMethods};
 use blr::{BlError, BlResult};
 use serde_json::Value;
 use std::ffi::CString;
+use std::{array, env};
 
 const POSITION_TOLERANCE: f64 = 1.0e-5;
 const COLOR_TOLERANCE: f64 = 1.0e-7;
 
 fn main() -> BlResult<()> {
-    let argument = std::env::args().nth(1);
+    let argument = env::args().nth(1);
     let cleanup_failure_only = argument.as_deref() == Some("--gui-cleanup-failure-only");
     let rust_load_only = argument.as_deref() == Some("--rust-load-reentrant-only");
     let shared_headless_only = argument.as_deref() == Some("--shared-headless-cleanup-only");
@@ -2561,7 +2565,7 @@ fn ensure_outward_winding(object: &Value) -> PyResult<()> {
     let count = f64::from(u32::try_from(positions.len()).map_err(|_| {
         PyAssertionError::new_err("cube vertex count exceeds the winding-check limit")
     })?);
-    let center = std::array::from_fn::<_, 3, _>(|axis| {
+    let center = array::from_fn::<_, 3, _>(|axis| {
         positions.iter().map(|point| point[axis]).sum::<f64>() / count
     });
     for (triangle_index, triangle) in triangles.iter().enumerate() {
@@ -2595,14 +2599,14 @@ fn ensure_outward_winding(object: &Value) -> PyResult<()> {
         let points: [[f64; 3]; 3] = points.try_into().map_err(|_| {
             PyAssertionError::new_err(format!("cube triangle {triangle_index} is malformed"))
         })?;
-        let ab = std::array::from_fn::<_, 3, _>(|axis| points[1][axis] - points[0][axis]);
-        let ac = std::array::from_fn::<_, 3, _>(|axis| points[2][axis] - points[0][axis]);
+        let ab = array::from_fn::<_, 3, _>(|axis| points[1][axis] - points[0][axis]);
+        let ac = array::from_fn::<_, 3, _>(|axis| points[2][axis] - points[0][axis]);
         let normal = [
             ab[1] * ac[2] - ab[2] * ac[1],
             ab[2] * ac[0] - ab[0] * ac[2],
             ab[0] * ac[1] - ab[1] * ac[0],
         ];
-        let triangle_center = std::array::from_fn::<_, 3, _>(|axis| {
+        let triangle_center = array::from_fn::<_, 3, _>(|axis| {
             (points[0][axis] + points[1][axis] + points[2][axis]) / 3.0
         });
         let outward = (0..3)

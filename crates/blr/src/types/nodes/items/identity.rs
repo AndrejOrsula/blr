@@ -5,12 +5,17 @@ use super::key::NodeItemKey;
 use crate::error::BlError;
 use crate::result::Result;
 use crate::runtime;
+use crate::types::objects::mesh_geometry;
 use crate::utils::python_helpers;
+use pyo3::exceptions::{PyIndexError, PyTypeError};
 use pyo3::intern;
 use pyo3::prelude::*;
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, Weak};
+
+#[cfg(any(test, blr_perf_probe))]
+use pyo3::types::PyDict;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ItemKind {
@@ -363,7 +368,7 @@ pub(super) fn stale_key_runtime_oracle_impl(py: Python<'_>) -> Result<()> {
     let initial_epoch = session.current_document_epoch()?;
     assert_eq!(initial_epoch, 1);
 
-    let globals = pyo3::types::PyDict::new(py);
+    let globals = PyDict::new(py);
     py.run(
         c"calls = []\nclass Trap:\n    def __getattribute__(self, name):\n        calls.append(name)\n        return object.__getattribute__(self, name)\ntrap = Trap()\n",
         Some(&globals),
@@ -530,9 +535,9 @@ pub(super) fn locate_node<'py>(
         match nodes.get_item(hint) {
             Ok(candidate) if node_matches(&candidate, locator)? => return Ok((hint, candidate)),
             Ok(_) => {}
-            Err(error) if error.is_instance_of::<pyo3::exceptions::PyIndexError>(py) => {}
+            Err(error) if error.is_instance_of::<PyIndexError>(py) => {}
             Err(error)
-                if error.is_instance_of::<pyo3::exceptions::PyTypeError>(py)
+                if error.is_instance_of::<PyTypeError>(py)
                     && error.to_string().contains("not subscriptable") => {}
             Err(error) => return Err(error.into()),
         }
@@ -752,10 +757,9 @@ pub(super) fn remove_created_item(
         &returned_identity,
         returned_pointer,
     )?;
-    crate::types::objects::mesh_geometry::ensure_evaluated_mesh_registry_healthy()?;
-    let result = crate::types::objects::mesh_geometry::fenced(|| {
-        collection.call_method1(intern!(py, "remove"), (&target,))
-    });
+    mesh_geometry::ensure_evaluated_mesh_registry_healthy()?;
+    let result =
+        mesh_geometry::fenced(|| collection.call_method1(intern!(py, "remove"), (&target,)));
     python_helpers::finish_with_cleanup(result, integrity())?;
 
     let after = collection_item_identities(collection)?;

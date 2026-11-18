@@ -17,9 +17,9 @@
 //!   relocations, and the embedded interpreter's C extensions resolve Python C-API
 //!   symbols from the host executable). Linux targets only: any other target OS fails
 //!   the build instead of receiving these Linux link flags.
-use std::env;
-use std::fs;
 use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::{env, fs};
 
 fn main() {
     let manifest_dir = PathBuf::from(
@@ -69,7 +69,7 @@ fn emit_build_identity() {
     }
     println!("cargo:rerun-if-env-changed=RUSTC");
     let rustc = env::var_os("RUSTC").expect("Cargo should supply RUSTC");
-    let output = std::process::Command::new(rustc)
+    let output = Command::new(rustc)
         .arg("--version")
         .output()
         .expect("Rust compiler identity should be readable");
@@ -197,16 +197,16 @@ fn parse_embed_nopie(value: Option<&str>) -> Result<bool, String> {
 #[cfg(test)]
 mod tests {
     use super::{embed_nopie_link_directives, parse_embed_nopie, workspace_root_readme};
-    use std::fs;
     use std::path::PathBuf;
     use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::{env, fs, process};
 
     static NEXT_FIXTURE: AtomicUsize = AtomicUsize::new(0);
 
     fn fixture_root() -> PathBuf {
-        std::env::temp_dir().join(format!(
+        env::temp_dir().join(format!(
             "blr-build-readme-{}-{}",
-            std::process::id(),
+            process::id(),
             NEXT_FIXTURE.fetch_add(1, Ordering::Relaxed)
         ))
     }

@@ -2,6 +2,7 @@
 //! not confine it, so relative components and absolute paths reach Blender unchanged.
 
 use blr::export::{BlendExport, ObjExporter};
+use std::env;
 use std::path::{Path, PathBuf};
 
 fn rejection(filepath: impl AsRef<Path>) -> String {
@@ -43,7 +44,7 @@ fn export_path_keeps_relative_components_and_appends_the_extension() {
 
 #[test]
 fn export_path_passes_an_absolute_path_through_unchanged() {
-    let absolute = std::env::temp_dir()
+    let absolute = env::temp_dir()
         .join("blr-export-path-boundary")
         .join("scene.OBJ");
     assert_eq!(

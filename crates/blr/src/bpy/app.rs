@@ -1,10 +1,10 @@
 //! Bindings for [`bpy.app`](https://docs.blender.org/api/latest/bpy.app.html).
+use crate::bpy;
 use crate::foundation::result::Result;
 use pyo3::intern;
 use pyo3::prelude::{Bound, PyAny, Python};
 use pyo3::types::PyAnyMethods;
-use std::path::Path;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// Borrows the `bpy.app` module.
 fn app(py: Python<'_>) -> Result<Bound<'_, PyAny>> {
@@ -29,7 +29,7 @@ pub fn binary_path(py: Python<'_>) -> Result<PathBuf> {
 /// checked before Python is touched, and [`BlError::PyError`](crate::BlError::PyError) if `bpy`
 /// cannot be imported or Blender rejects the assignment.
 pub fn set_binary_path(py: Python<'_>, path: &Path) -> Result<()> {
-    let path = crate::bpy::filepath_arg(path)?;
+    let path = bpy::filepath_arg(path)?;
     app(py)?.setattr(intern!(py, "binary_path"), path)?;
     Ok(())
 }

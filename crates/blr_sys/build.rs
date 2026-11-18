@@ -1,6 +1,8 @@
-use std::env;
-use std::fs;
+//! Build script: locates the generated bindings under `generated/`, copies them into `OUT_DIR`
+//! and applies the optional `BLR_SYS_EMBED_NOPIE` link configuration.
+
 use std::path::{Path, PathBuf};
+use std::{env, fs};
 
 const GENERATED_DIR: &str = "generated";
 const BINDINGS: &str = "blr.rs";

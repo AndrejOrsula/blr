@@ -6,20 +6,20 @@
 
 #[cfg(test)]
 mod tests {
-    use blr::NodeSocketFloat;
     use blr::blr_sys::PyObjectBase;
     use blr::blr_sys::bpy::types::{
         Material, NodeSocketColor, NodeSocketColorMethods, NodeSocketFloatFactor, NodeTreeMethods,
         ShaderNodeBackground, ShaderNodeBsdfPrincipled, ShaderNodeTexImage,
         ShaderNodeTexImageMethods, World,
     };
-    use blr::bpy;
     use blr::error::BlError;
     use blr::project::BlendProject;
     use blr::raw::blr_sys::bpy::types::NodeSocketMethods;
     use blr::result::BlResult;
     use blr::runtime::{BlenderSession, SessionAccess};
     use blr::types::{MaterialExt, NodeExt, NodeTreeExt, Object};
+    use blr::{NodeSocketFloat, bpy};
+    use blr_sys::bpy::types::ShaderNodeTree;
     use pyo3::exceptions::PyRuntimeError;
     use pyo3::intern;
     use pyo3::prelude::*;
@@ -123,7 +123,7 @@ mod tests {
             let access = session.access(py)?;
             let _blend = BlendProject::empty(&session)?;
 
-            let shader = blr::ShaderNodeTree::new(access, "ShaderZones")?;
+            let shader = ShaderNodeTree::new(access, "ShaderZones")?;
             let (repeat_input, repeat_output) = shader.add_repeat_zone(access)?;
             assert_eq!(
                 repeat_input.paired_output_node(access)?.name(py)?,
@@ -169,9 +169,8 @@ mod tests {
     #[test]
     #[ignore = "requires a live bpy runtime; run alone (one test per process) inside the bpy container"]
     fn material_base_color_invalidates_evaluated_reservations() -> BlResult<()> {
-        use blr::MeshGeometryExt;
-        use blr::ObjectPrimitivesExt;
         use blr::types::ObjectExt;
+        use blr::{MeshGeometryExt, ObjectPrimitivesExt};
 
         Python::initialize();
         Python::attach(|py| -> BlResult<()> {
@@ -556,7 +555,7 @@ mod tests {
             // Helper: read the colorspace name of a tree's (single) image-texture node.
             fn tex_colorspace(
                 access: SessionAccess<'_, '_>,
-                tree: &blr_sys::bpy::types::ShaderNodeTree,
+                tree: &ShaderNodeTree,
             ) -> BlResult<String> {
                 let py = access.raw_python();
                 let tex = tree.find_node_of::<ShaderNodeTexImage>(access)?;

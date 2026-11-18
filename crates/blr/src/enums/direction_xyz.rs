@@ -1,7 +1,13 @@
 //! Signed XYZ axis direction for Blender operator arguments.
 use crate::BlError;
+use crate::domain::OperatorValue;
 use crate::result::Result;
-use std::fmt;
+use pyo3::types::{PyAny, PyAnyMethods, PyString};
+use pyo3::{Borrowed, Bound, FromPyObject, IntoPyObject, PyErr, PyResult, Python};
+use std::convert::Infallible;
+use std::fmt::{Display, Formatter};
+use std::str::FromStr;
+use std::{fmt, result};
 
 /// Signed axis direction for IO operator arguments that spell negative axes `-X`, such as the
 /// FBX and X3D `axis_forward`/`axis_up` and FBX bone-axis fields.
@@ -77,7 +83,7 @@ impl TryFrom<&str> for DirectionXYZ {
     }
 }
 
-impl std::str::FromStr for DirectionXYZ {
+impl FromStr for DirectionXYZ {
     type Err = BlError;
 
     fn from_str(s: &str) -> Result<Self> {
@@ -85,41 +91,35 @@ impl std::str::FromStr for DirectionXYZ {
     }
 }
 
-impl fmt::Display for DirectionXYZ {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+impl Display for DirectionXYZ {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
         f.write_str(self.token())
     }
 }
 
-impl<'py> ::pyo3::FromPyObject<'_, 'py> for DirectionXYZ {
-    type Error = ::pyo3::PyErr;
-    fn extract(obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>) -> ::pyo3::PyResult<Self> {
-        let s: ::std::string::String = ::pyo3::types::PyAnyMethods::extract(&obj.to_owned())?;
-        Self::try_from(s.as_str()).map_err(::std::convert::Into::into)
+impl<'py> FromPyObject<'_, 'py> for DirectionXYZ {
+    type Error = PyErr;
+    fn extract(obj: Borrowed<'_, 'py, PyAny>) -> PyResult<Self> {
+        let s: String = PyAnyMethods::extract(&obj.to_owned())?;
+        Self::try_from(s.as_str()).map_err(Into::into)
     }
 }
 
-impl<'py> ::pyo3::IntoPyObject<'py> for DirectionXYZ {
-    type Target = ::pyo3::types::PyString;
-    type Output = ::pyo3::Bound<'py, ::pyo3::types::PyString>;
-    type Error = ::std::convert::Infallible;
-    fn into_pyobject(
-        self,
-        py: ::pyo3::Python<'py>,
-    ) -> ::std::result::Result<Self::Output, Self::Error> {
-        ::pyo3::IntoPyObject::into_pyobject(self.token(), py)
+impl<'py> IntoPyObject<'py> for DirectionXYZ {
+    type Target = PyString;
+    type Output = Bound<'py, PyString>;
+    type Error = Infallible;
+    fn into_pyobject(self, py: Python<'py>) -> result::Result<Self::Output, Self::Error> {
+        IntoPyObject::into_pyobject(self.token(), py)
     }
 }
 
-impl<'py> ::pyo3::IntoPyObject<'py> for &DirectionXYZ {
-    type Target = ::pyo3::types::PyString;
-    type Output = ::pyo3::Bound<'py, ::pyo3::types::PyString>;
-    type Error = ::std::convert::Infallible;
-    fn into_pyobject(
-        self,
-        py: ::pyo3::Python<'py>,
-    ) -> ::std::result::Result<Self::Output, Self::Error> {
-        ::pyo3::IntoPyObject::into_pyobject((*self).token(), py)
+impl<'py> IntoPyObject<'py> for &DirectionXYZ {
+    type Target = PyString;
+    type Output = Bound<'py, PyString>;
+    type Error = Infallible;
+    fn into_pyobject(self, py: Python<'py>) -> result::Result<Self::Output, Self::Error> {
+        IntoPyObject::into_pyobject((*self).token(), py)
     }
 }
 
@@ -136,37 +136,31 @@ impl From<DirectionXYZ> for AxisEnum {
     }
 }
 
-impl<'py> ::pyo3::IntoPyObject<'py> for AxisEnum {
-    type Target = ::pyo3::types::PyString;
-    type Output = ::pyo3::Bound<'py, ::pyo3::types::PyString>;
-    type Error = ::std::convert::Infallible;
-    fn into_pyobject(
-        self,
-        py: ::pyo3::Python<'py>,
-    ) -> ::std::result::Result<Self::Output, Self::Error> {
-        ::pyo3::IntoPyObject::into_pyobject(self.0.axis_enum_token(), py)
+impl<'py> IntoPyObject<'py> for AxisEnum {
+    type Target = PyString;
+    type Output = Bound<'py, PyString>;
+    type Error = Infallible;
+    fn into_pyobject(self, py: Python<'py>) -> result::Result<Self::Output, Self::Error> {
+        IntoPyObject::into_pyobject(self.0.axis_enum_token(), py)
     }
 }
 
-impl<'py> ::pyo3::IntoPyObject<'py> for &AxisEnum {
-    type Target = ::pyo3::types::PyString;
-    type Output = ::pyo3::Bound<'py, ::pyo3::types::PyString>;
-    type Error = ::std::convert::Infallible;
-    fn into_pyobject(
-        self,
-        py: ::pyo3::Python<'py>,
-    ) -> ::std::result::Result<Self::Output, Self::Error> {
-        ::pyo3::IntoPyObject::into_pyobject(self.0.axis_enum_token(), py)
+impl<'py> IntoPyObject<'py> for &AxisEnum {
+    type Target = PyString;
+    type Output = Bound<'py, PyString>;
+    type Error = Infallible;
+    fn into_pyobject(self, py: Python<'py>) -> result::Result<Self::Output, Self::Error> {
+        IntoPyObject::into_pyobject(self.0.axis_enum_token(), py)
     }
 }
 
-impl From<DirectionXYZ> for crate::domain::OperatorValue {
+impl From<DirectionXYZ> for OperatorValue {
     fn from(value: DirectionXYZ) -> Self {
         Self::String(value.token().to_owned())
     }
 }
 
-impl From<AxisEnum> for crate::domain::OperatorValue {
+impl From<AxisEnum> for OperatorValue {
     fn from(value: AxisEnum) -> Self {
         Self::String(value.0.as_axis_enum().to_owned())
     }
@@ -175,8 +169,7 @@ impl From<AxisEnum> for crate::domain::OperatorValue {
 #[cfg(test)]
 mod axis_enum_tests {
     use super::*;
-    use ::pyo3::IntoPyObject as _;
-    use ::pyo3::types::{PyAnyMethods as _, PyStringMethods as _};
+    use pyo3::types::PyStringMethods as _;
 
     #[test]
     fn axis_enum_wraps_and_reports_cpp_spelling() {
@@ -185,19 +178,19 @@ mod axis_enum_tests {
         // DirectionXYZ's own Display stays the FBX form.
         assert_eq!(DirectionXYZ::NegX.to_string(), "-X");
         assert_eq!(
-            crate::domain::OperatorValue::from(DirectionXYZ::NegX),
-            crate::domain::OperatorValue::String("-X".to_owned())
+            OperatorValue::from(DirectionXYZ::NegX),
+            OperatorValue::String("-X".to_owned())
         );
         assert_eq!(
-            crate::domain::OperatorValue::from(a),
-            crate::domain::OperatorValue::String("NEGATIVE_X".to_owned())
+            OperatorValue::from(a),
+            OperatorValue::String("NEGATIVE_X".to_owned())
         );
     }
 
     #[test]
     fn axis_enum_python_conversion_uses_cpp_spelling_for_all_variants() {
-        ::pyo3::Python::initialize();
-        ::pyo3::Python::attach(|py| {
+        Python::initialize();
+        Python::attach(|py| {
             for (direction, expected) in [
                 (DirectionXYZ::PosX, "X"),
                 (DirectionXYZ::PosY, "Y"),
@@ -213,8 +206,8 @@ mod axis_enum_tests {
                     .into_pyobject(py)
                     .expect("borrowed AxisEnum converts to a Python string");
 
-                assert!(owned.is_instance_of::<::pyo3::types::PyString>());
-                assert!(borrowed.is_instance_of::<::pyo3::types::PyString>());
+                assert!(owned.is_instance_of::<PyString>());
+                assert!(borrowed.is_instance_of::<PyString>());
                 assert_eq!(
                     owned.to_str().expect("converted axis is valid UTF-8"),
                     expected
@@ -231,8 +224,8 @@ mod axis_enum_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ::pyo3::IntoPyObject as _;
-    use ::pyo3::types::{PyAnyMethods as _, PyStringMethods as _};
+    use pyo3::exceptions::{PyTypeError, PyValueError};
+    use pyo3::types::PyStringMethods as _;
 
     #[test]
     fn direction_xyz_string_roundtrip() {
@@ -264,8 +257,8 @@ mod tests {
 
     #[test]
     fn direction_xyz_python_conversion_roundtrips_all_variants() {
-        ::pyo3::Python::initialize();
-        ::pyo3::Python::attach(|py| {
+        Python::initialize();
+        Python::attach(|py| {
             for (direction, expected, axis_expected) in [
                 (DirectionXYZ::PosX, "X", "X"),
                 (DirectionXYZ::PosY, "Y", "Y"),
@@ -281,8 +274,8 @@ mod tests {
                     .into_pyobject(py)
                     .expect("borrowed DirectionXYZ converts to a Python string");
 
-                assert!(owned.is_instance_of::<::pyo3::types::PyString>());
-                assert!(borrowed.is_instance_of::<::pyo3::types::PyString>());
+                assert!(owned.is_instance_of::<PyString>());
+                assert!(borrowed.is_instance_of::<PyString>());
                 assert_eq!(
                     owned.to_str().expect("converted axis is valid UTF-8"),
                     expected
@@ -304,12 +297,12 @@ mod tests {
                     direction
                 );
                 assert_eq!(
-                    crate::domain::OperatorValue::from(direction),
-                    crate::domain::OperatorValue::String(expected.to_owned())
+                    OperatorValue::from(direction),
+                    OperatorValue::String(expected.to_owned())
                 );
                 assert_eq!(
-                    crate::domain::OperatorValue::from(AxisEnum::from(direction)),
-                    crate::domain::OperatorValue::String(axis_expected.to_owned())
+                    OperatorValue::from(AxisEnum::from(direction)),
+                    OperatorValue::String(axis_expected.to_owned())
                 );
             }
         });
@@ -317,20 +310,20 @@ mod tests {
 
     #[test]
     fn direction_xyz_python_extraction_preserves_diagnostics() {
-        ::pyo3::Python::initialize();
-        ::pyo3::Python::attach(|py| {
+        Python::initialize();
+        Python::attach(|py| {
             let invalid = "nonsense"
                 .into_pyobject(py)
                 .expect("invalid-axis test string is representable in Python");
             let error = invalid.extract::<DirectionXYZ>().unwrap_err();
-            assert!(error.is_instance_of::<::pyo3::exceptions::PyValueError>(py));
+            assert!(error.is_instance_of::<PyValueError>(py));
             assert!(error.to_string().contains("Invalid axis: nonsense"));
 
             let not_a_string = 42_u8
                 .into_pyobject(py)
                 .expect("non-string test integer is representable in Python");
             let error = not_a_string.extract::<DirectionXYZ>().unwrap_err();
-            assert!(error.is_instance_of::<::pyo3::exceptions::PyTypeError>(py));
+            assert!(error.is_instance_of::<PyTypeError>(py));
         });
     }
 }

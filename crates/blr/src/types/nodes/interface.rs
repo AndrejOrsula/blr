@@ -7,11 +7,10 @@
 //! the prelude'd `NodeTreeInterfaceSocketMethods`.
 //! A dispatched socket creation or attribute configuration invalidates outstanding
 //! evaluated-mesh reservations; validation failures before dispatch preserve them.
-use blr_sys::PyObjectBase;
-use blr_sys::PyTypeMarker;
 use blr_sys::bpy::types::{
     NodeSocketMethods, NodeTreeInterface, NodeTreeInterfaceSocket, NodeTreeInterfaceSocketMethods,
 };
+use blr_sys::{PyObjectBase, PyTypeMarker};
 use std::cell::Cell;
 
 // Re-exported (publicly) so callers can name the interface-socket config enums without reaching
@@ -27,9 +26,10 @@ use crate::error::BlError;
 use crate::result::Result;
 use crate::runtime::SessionAccess;
 use crate::types::nodes;
+use crate::types::objects::mesh_geometry;
 use crate::utils::python_helpers;
-use crate::utils::python_helpers::finish_with_cleanup;
 use crate::utils::transaction::{self, RollbackRunner};
+use blr_sys::bpy::types::{NodeTreeInterfaceItem_item_type, NodeTreeInterfaceSocket_in_out};
 
 /// Calls bpy's `interface.new_socket` via kwargs — the generated binding requires the optional
 /// `parent` panel positionally and cannot express "no parent".
@@ -43,7 +43,7 @@ fn new_socket<'py>(
     let kwargs = PyDict::new(py);
     kwargs.set_item(intern!(py, "in_out"), in_out)?;
     kwargs.set_item(intern!(py, "socket_type"), socket_type)?;
-    crate::types::objects::mesh_geometry::fenced(|| {
+    mesh_geometry::fenced(|| {
         interface
             .bind(py)
             .call_method(intern!(py, "new_socket"), (name,), Some(&kwargs))
@@ -75,14 +75,14 @@ fn verify_socket_postcondition(
     expected_socket_type: &str,
 ) -> Result<()> {
     let py = socket.py();
-    let item_type: blr_sys::bpy::types::NodeTreeInterfaceItem_item_type =
+    let item_type: NodeTreeInterfaceItem_item_type =
         socket.getattr(intern!(py, "item_type"))?.extract()?;
-    if item_type != blr_sys::bpy::types::NodeTreeInterfaceItem_item_type::Socket {
+    if item_type != NodeTreeInterfaceItem_item_type::Socket {
         return Err(BlError::ValueError(
             "interface.new_socket returned a non-socket item".to_string(),
         ));
     }
-    let actual_in_out: blr_sys::bpy::types::NodeTreeInterfaceSocket_in_out =
+    let actual_in_out: NodeTreeInterfaceSocket_in_out =
         socket.getattr(intern!(py, "in_out"))?.extract()?;
     let actual_socket_type: String = socket.getattr(intern!(py, "bl_socket_idname"))?.extract()?;
     validate_socket_postcondition(
@@ -104,9 +104,9 @@ fn interface_socket_pointers(interface: &Bound<'_, PyAny>) -> Result<Vec<usize>>
     let mut pointers = Vec::new();
     for item in items.try_iter()? {
         let item = item?;
-        let item_type: blr_sys::bpy::types::NodeTreeInterfaceItem_item_type =
+        let item_type: NodeTreeInterfaceItem_item_type =
             item.getattr(intern!(py, "item_type"))?.extract()?;
-        if item_type == blr_sys::bpy::types::NodeTreeInterfaceItem_item_type::Socket {
+        if item_type == NodeTreeInterfaceItem_item_type::Socket {
             pointers.push(python_helpers::rna_pointer(item.as_any())?);
         }
     }
@@ -152,9 +152,9 @@ fn find_socket_by_pointer<'py>(
     let items = interface.getattr(intern!(py, "items_tree"))?;
     for item in items.try_iter()? {
         let item = item?;
-        let item_type: blr_sys::bpy::types::NodeTreeInterfaceItem_item_type =
+        let item_type: NodeTreeInterfaceItem_item_type =
             item.getattr(intern!(py, "item_type"))?.extract()?;
-        if item_type == blr_sys::bpy::types::NodeTreeInterfaceItem_item_type::Socket
+        if item_type == NodeTreeInterfaceItem_item_type::Socket
             && python_helpers::rna_pointer(item.as_any())? == expected_pointer
         {
             return Ok(Some(item));
@@ -174,7 +174,7 @@ fn remove_added_sockets(
     let py = interface.py();
     for pointer in added_pointers.iter().rev().copied() {
         if let Some(item) = find_socket_by_pointer(interface, pointer)? {
-            let result = crate::types::objects::mesh_geometry::fenced(|| {
+            let result = mesh_geometry::fenced(|| {
                 interface.call_method1(intern!(py, "remove"), (item, false))
             });
             result?;
@@ -264,10 +264,10 @@ fn register_socket_rollback<'a>(
 }
 
 #[derive(Clone, Copy)]
-struct SocketSpec<'a> {
-    name: &'a str,
-    in_out: &'a str,
-    socket_type: &'a str,
+struct SocketSpec<'spec> {
+    name: &'spec str,
+    in_out: &'spec str,
+    socket_type: &'spec str,
 }
 
 fn create_socket<'a>(
@@ -291,7 +291,7 @@ fn create_socket<'a>(
     );
     let socket = runner.irreversible_step(|| {
         let primary = new_socket(interface, py, spec.name, spec.in_out, spec.socket_type);
-        finish_with_cleanup(primary, integrity())
+        python_helpers::finish_with_cleanup(primary, integrity())
     })?;
     if socket.is_none() {
         return Err(BlError::ValueError(
@@ -532,9 +532,8 @@ fn set_attribute_domain_checked(
     py: Python<'_>,
     expected: NodeTreeInterfaceSocket_attribute_domain,
 ) -> Result<()> {
-    let result =
-        crate::types::objects::mesh_geometry::fenced(|| socket.set_attribute_domain(py, &expected));
-    finish_with_cleanup(result, access.ensure_live())?;
+    let result = mesh_geometry::fenced(|| socket.set_attribute_domain(py, &expected));
+    python_helpers::finish_with_cleanup(result, access.ensure_live())?;
     let actual = socket.attribute_domain(py)?;
     validate_attribute_domain_readback(expected, actual)
 }
@@ -545,10 +544,8 @@ fn set_default_attribute_name_checked(
     py: Python<'_>,
     expected: &str,
 ) -> Result<()> {
-    let result = crate::types::objects::mesh_geometry::fenced(|| {
-        socket.set_default_attribute_name(py, expected)
-    });
-    finish_with_cleanup(result, access.ensure_live())?;
+    let result = mesh_geometry::fenced(|| socket.set_default_attribute_name(py, expected));
+    python_helpers::finish_with_cleanup(result, access.ensure_live())?;
     let actual = socket.default_attribute_name(py)?;
     validate_default_attribute_name_readback(expected, &actual)
 }
@@ -607,6 +604,8 @@ mod tests {
     use std::rc::Rc;
 
     use super::*;
+    use crate::utils::test_tracing;
+    use std::ffi::CString;
 
     #[derive(Clone, Debug, PartialEq, Eq)]
     struct AttributeState {
@@ -854,10 +853,10 @@ mod tests {
         reason = "the embedded Python fake interface and its checks read clearest as one scenario"
     )]
     fn production_socket_creation_rolls_back_when_returned_pointer_read_fails() {
-        let _python = crate::utils::test_tracing::python_test_lock();
+        let _python = test_tracing::python_test_lock();
         Python::initialize();
         Python::attach(|py| {
-            let source = std::ffi::CString::new(
+            let source = CString::new(
                 r"
 class FakeSocket:
     item_type = 'SOCKET'
@@ -990,7 +989,7 @@ fake_interface = FakeInterface(fail_on_call, fail_remove)
         behavior: &str,
         fail_remove: bool,
     ) -> NodeTreeInterface {
-        let source = std::ffi::CString::new(
+        let source = CString::new(
             r"
 class FakeSocket:
     item_type = 'SOCKET'
@@ -1066,7 +1065,7 @@ fake_interface = FakeInterface(fail_on_call, behavior, fail_remove)
 
     #[test]
     fn production_creation_errors_use_only_unambiguous_socket_deltas() {
-        let _python = crate::utils::test_tracing::python_test_lock();
+        let _python = test_tracing::python_test_lock();
         Python::initialize();
         Python::attach(|py| {
             for (behavior, expected_pointers, expect_cleanup_error) in [
@@ -1112,7 +1111,7 @@ fake_interface = FakeInterface(fail_on_call, behavior, fail_remove)
 
     #[test]
     fn production_rollback_refuses_ambiguous_or_foreign_socket_identity() {
-        let _python = crate::utils::test_tracing::python_test_lock();
+        let _python = test_tracing::python_test_lock();
         Python::initialize();
         Python::attach(|py| {
             for (behavior, expected) in [
@@ -1155,7 +1154,7 @@ fake_interface = FakeInterface(fail_on_call, behavior, fail_remove)
 
     #[test]
     fn geometry_rollback_does_not_retry_a_failed_second_socket_removal() {
-        let _python = crate::utils::test_tracing::python_test_lock();
+        let _python = test_tracing::python_test_lock();
         Python::initialize();
         Python::attach(|py| {
             let interface = production_fake_interface(py, 2, "pointer_error", true);

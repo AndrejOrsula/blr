@@ -13,14 +13,16 @@ use pyo3::types::{PyAnyMethods, PyDict, PyDictMethods};
 use std::cell::Cell;
 use std::collections::HashMap;
 
-use super::group;
-use super::items;
+use super::{group, items};
 use crate::error::BlError;
 use crate::result::Result;
 use crate::runtime::SessionAccess;
+use crate::types::nodes;
 use crate::types::nodes::{NodeExt, NodeGroupInstance};
-use crate::utils::python_helpers::finish_with_cleanup;
-use crate::utils::transaction;
+use crate::types::objects::mesh_geometry;
+use crate::utils::transaction::DispatchOutcome;
+use crate::utils::{python_helpers, transaction};
+use blr_sys::bpy::types::{CompositorNodeTree, GeometryNodeTree, ShaderNodeTree, TextureNodeTree};
 
 /// Standalone node-group creation in `bpy.data.node_groups` for the concrete tree newtypes.
 ///
@@ -124,7 +126,7 @@ fn remove_created_tree(
             "node tree rollback target identity {created_identity:?} was not the sole addition (expected {expected_before:?}, got {before:?})"
         )));
     }
-    let result = crate::types::objects::mesh_geometry::fenced(|| {
+    let result = mesh_geometry::fenced(|| {
         node_groups.call_method1(intern!(py, "remove"), (created.bind(py),))
     });
     result?;
@@ -163,7 +165,7 @@ macro_rules! impl_node_tree_new {
                         })
                         .map_attempted(|result| {
                             let primary = result.map(|created| created.unbind()).map_err(Into::into);
-                            finish_with_cleanup(primary, access.ensure_live())
+                            python_helpers::finish_with_cleanup(primary, access.ensure_live())
                         })
                     })?;
 
@@ -194,10 +196,10 @@ macro_rules! impl_node_tree_new {
     )+};
 }
 impl_node_tree_new!(
-    blr_sys::bpy::types::GeometryNodeTree,
-    blr_sys::bpy::types::ShaderNodeTree,
-    blr_sys::bpy::types::CompositorNodeTree,
-    blr_sys::bpy::types::TextureNodeTree,
+    GeometryNodeTree,
+    ShaderNodeTree,
+    CompositorNodeTree,
+    TextureNodeTree,
 );
 
 /// Graph-building ergonomics for any node tree (blanket-implemented over the generated
@@ -244,8 +246,9 @@ pub trait NodeTreeExt: NodeTreeMethods {
             // Keep the raw return value before any generated-wrapper extraction. `nodes.new` can
             // have inserted a node even when converting that return value or downcasting it fails.
             let raw = runner.irreversible_dispatch(|| {
-                add_node_raw(tree, crate::types::nodes::bl_idname::<T>())
-                    .map_attempted(|primary| finish_with_cleanup(primary, access.ensure_live()))
+                add_node_raw(tree, nodes::bl_idname::<T>()).map_attempted(|primary| {
+                    python_helpers::finish_with_cleanup(primary, access.ensure_live())
+                })
             })?;
             // Register the guarded inverse before any pointer, collection, RNA, or wrapper
             // readback can fail. The cleanup helper repeats the exact sole-addition proof.
@@ -266,9 +269,8 @@ pub trait NodeTreeExt: NodeTreeMethods {
             runner.non_restorable_step(|| {
                 validate_node_creation(&before, &after, returned_pointer)
             })?;
-            runner.non_restorable_step(|| {
-                validate_node_rna(raw.bind(py), crate::types::nodes::bl_idname::<T>())
-            })?;
+            runner
+                .non_restorable_step(|| validate_node_rna(raw.bind(py), nodes::bl_idname::<T>()))?;
 
             let node = runner.non_restorable_step(|| Ok(raw.bind(py).extract::<Node>()?))?;
             runner.non_restorable_step(|| Ok(node.downcast::<T>(py)?))
@@ -294,8 +296,9 @@ pub trait NodeTreeExt: NodeTreeMethods {
             // As in `add_node`, retain the exact raw object before extracting the generated Node
             // wrapper so an insertion followed by extraction failure cannot orphan a node.
             let raw = runner.irreversible_dispatch(|| {
-                add_node_raw(tree, bl_idname)
-                    .map_attempted(|primary| finish_with_cleanup(primary, access.ensure_live()))
+                add_node_raw(tree, bl_idname).map_attempted(|primary| {
+                    python_helpers::finish_with_cleanup(primary, access.ensure_live())
+                })
             })?;
             // Register the guarded inverse before any pointer, collection, RNA, or wrapper
             // readback can fail. The cleanup helper repeats the exact sole-addition proof.
@@ -345,14 +348,14 @@ pub trait NodeTreeExt: NodeTreeMethods {
         let nodes = tree.getattr(intern!(py, "nodes"))?;
         // Invalidate and retire every collection generation before Blender can free or reuse the
         // node's RNA storage. A failed Python removal remains conservatively retired.
-        crate::types::objects::mesh_geometry::ensure_evaluated_mesh_registry_healthy()?;
+        mesh_geometry::ensure_evaluated_mesh_registry_healthy()?;
         items::invalidate_node_generations(&identity)?;
         transaction::run("remove node", |runner| {
             runner.irreversible_dispatch(|| {
-                crate::types::objects::mesh_geometry::fenced_outcome(|| {
-                    nodes.call_method1(intern!(py, "remove"), (node,))
-                })
-                .map_attempted(|result| finish_with_cleanup(result, access.ensure_live()))
+                mesh_geometry::fenced_outcome(|| nodes.call_method1(intern!(py, "remove"), (node,)))
+                    .map_attempted(|result| {
+                        python_helpers::finish_with_cleanup(result, access.ensure_live())
+                    })
             })?;
             runner.non_restorable_step(|| {
                 let after = node_collection_pointers(tree)?;
@@ -462,14 +465,16 @@ pub trait NodeTreeExt: NodeTreeMethods {
                 || {
                     // Link insertion can retag existing links before returning an error. Fence the
                     // dispatch boundary against evaluated meshes, including uncertain failures.
-                    crate::types::objects::mesh_geometry::fenced_outcome(|| {
+                    mesh_geometry::fenced_outcome(|| {
                         links.call_method(
                             intern!(py, "new"),
                             (to.bind(py), from.bind(py)),
                             Some(&kwargs),
                         )
                     })
-                    .map_attempted(|result| finish_with_cleanup(result, access.ensure_live()))
+                    .map_attempted(|result| {
+                        python_helpers::finish_with_cleanup(result, access.ensure_live())
+                    })
                 },
                 move || {
                     remove_new_links(
@@ -738,7 +743,7 @@ fn validate_group_tree_family<G: NodeGroupInstance>(
     parent_tree: &Bound<'_, PyAny>,
     sub_tree: &Bound<'_, PyAny>,
 ) -> Result<()> {
-    let expected_identifier = crate::types::nodes::bl_idname::<G::Tree>();
+    let expected_identifier = nodes::bl_idname::<G::Tree>();
     for (role, tree) in [("parent", parent_tree), ("sub", sub_tree)] {
         let actual_identifier = tree
             .getattr(intern!(tree.py(), "bl_rna"))?
@@ -755,21 +760,16 @@ fn validate_group_tree_family<G: NodeGroupInstance>(
 
 /// Calls the live node collection while retaining the exact raw return object. The caller must
 /// register its inverse before attempting any generated-wrapper extraction or downcast.
-fn add_node_raw(
-    tree: &Bound<'_, PyAny>,
-    bl_idname: &str,
-) -> transaction::DispatchOutcome<Py<PyAny>> {
+fn add_node_raw(tree: &Bound<'_, PyAny>, bl_idname: &str) -> DispatchOutcome<Py<PyAny>> {
     let py = tree.py();
     let nodes = match tree.getattr(intern!(py, "nodes")) {
         Ok(nodes) => nodes,
         Err(error) => {
-            return transaction::DispatchOutcome::Blocked(error.into());
+            return DispatchOutcome::Blocked(error.into());
         }
     };
-    crate::types::objects::mesh_geometry::fenced_outcome(|| {
-        nodes.call_method1(intern!(py, "new"), (bl_idname,))
-    })
-    .map_attempted(|result| result.map(Bound::unbind))
+    mesh_geometry::fenced_outcome(|| nodes.call_method1(intern!(py, "new"), (bl_idname,)))
+        .map_attempted(|result| result.map(Bound::unbind))
 }
 
 /// Removes one exact raw node returned by [`add_node_raw`]. This deliberately avoids generated
@@ -807,9 +807,8 @@ fn remove_node_raw(
     let identity = items::node_identity_for_tree(tree, node.bind(py))?;
     let nodes = tree.getattr(intern!(py, "nodes"))?;
     items::invalidate_node_generations(&identity)?;
-    let result = crate::types::objects::mesh_geometry::fenced(|| {
-        nodes.call_method1(intern!(py, "remove"), (node.bind(py),))
-    });
+    let result =
+        mesh_geometry::fenced(|| nodes.call_method1(intern!(py, "remove"), (node.bind(py),)));
     result?;
     let after = node_collection_pointers(tree)?;
     if after.contains(&pointer) {
@@ -958,9 +957,8 @@ where
         let rollback_output = output.clone_ref(py);
         runner.register_rollback(move || tree.remove_node(access, rollback_output.as_ref()));
 
-        let paired = runner.non_restorable_step(|| {
-            crate::types::objects::mesh_geometry::fenced(|| pair(py, &input, &output))
-        })?;
+        let paired =
+            runner.non_restorable_step(|| mesh_geometry::fenced(|| pair(py, &input, &output)))?;
         if !paired {
             return Err(BlError::ValueError(declined.to_owned()));
         }
@@ -1377,9 +1375,7 @@ fn remove_new_links(
             "node link rollback could not find returned link {returned_pointer}"
         )));
     };
-    let result = crate::types::objects::mesh_geometry::fenced(|| {
-        links.call_method1(intern!(py, "remove"), (&created,))
-    });
+    let result = mesh_geometry::fenced(|| links.call_method1(intern!(py, "remove"), (&created,)));
     result.map_err(|error| {
         link_rollback_partial(format!(
             "node link rollback could not remove returned link {returned_pointer}: {error}"
@@ -1564,7 +1560,12 @@ fn reject_virtual_socket(socket: &Bound<'_, PyAny>, role: &str) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::runtime::BlenderSession;
+    use crate::utils::{test_child, test_tracing};
+    use pyo3::exceptions::PyRuntimeError;
     use pyo3::types::PyTupleMethods;
+    use std::cell::RefCell;
+    use std::{env, result};
 
     #[test]
     fn link_set_oracle_rejects_unrelated_collateral() {
@@ -1639,7 +1640,7 @@ mod tests {
         use pyo3::types::PyDict;
         use std::ffi::CString;
 
-        let _python = crate::utils::test_tracing::python_test_lock();
+        let _python = test_tracing::python_test_lock();
         Python::initialize();
         Python::attach(|py| -> Result<()> {
             let globals = PyDict::new(py);
@@ -1777,7 +1778,7 @@ links = FakeLinks([FakeLink(11, FakeSocket(1), FakeSocket(10))])
             before: &[u64],
             after: &[u64],
             returned_pointer: u64,
-        ) -> std::result::Result<(), String> {
+        ) -> result::Result<(), String> {
             if before.contains(&returned_pointer) {
                 return Err(format!(
                     "node factory returned pre-existing identity {returned_pointer}"
@@ -1863,7 +1864,7 @@ links = FakeLinks([FakeLink(11, FakeSocket(1), FakeSocket(10))])
         use pyo3::types::PyDict;
         use std::ffi::CString;
 
-        let _python = crate::utils::test_tracing::python_test_lock();
+        let _python = test_tracing::python_test_lock();
         Python::initialize();
         Python::attach(|py| -> Result<()> {
             let globals = PyDict::new(py);
@@ -1946,7 +1947,7 @@ removal = [created]
         use pyo3::types::PyDict;
         use std::ffi::CString;
 
-        let _python = crate::utils::test_tracing::python_test_lock();
+        let _python = test_tracing::python_test_lock();
         Python::initialize();
         Python::attach(|py| -> Result<()> {
             let globals = PyDict::new(py);
@@ -2050,7 +2051,7 @@ groups = FakeGroups()
         use pyo3::types::PyDict;
         use std::ffi::CString;
 
-        let _python = crate::utils::test_tracing::python_test_lock();
+        let _python = test_tracing::python_test_lock();
         Python::initialize();
         Python::attach(|py| -> Result<()> {
             let globals = PyDict::new(py);
@@ -2126,7 +2127,7 @@ groups = FakeGroups()
     fn link_transaction_failure_at_each_step_is_partial_or_exactly_restored() {
         let requested = LinkEndpoint { from: 3, to: 30 };
         for fail_at in 0..2 {
-            let state = std::cell::RefCell::new(FakeLinks {
+            let state = RefCell::new(FakeLinks {
                 links: vec![LinkEndpoint { from: 1, to: 10 }],
                 fail_at,
                 ..FakeLinks::default()
@@ -2160,7 +2161,7 @@ groups = FakeGroups()
         use pyo3::types::PyDict;
         use std::ffi::CString;
 
-        let _python = crate::utils::test_tracing::python_test_lock();
+        let _python = test_tracing::python_test_lock();
         Python::initialize();
         Python::attach(|py| -> Result<()> {
             let globals = PyDict::new(py);
@@ -2252,7 +2253,7 @@ links = FakeLinks([existing, returned, collateral])
         use pyo3::types::PyDict;
         use std::ffi::CString;
 
-        let _python = crate::utils::test_tracing::python_test_lock();
+        let _python = test_tracing::python_test_lock();
         Python::initialize();
         Python::attach(|py| -> Result<()> {
             let globals = PyDict::new(py);
@@ -2322,8 +2323,8 @@ links = FakeLinks([FakeLink(11, 1, 10, True), FakeLink(33, 3, 30, False)])
         use std::ffi::CString;
 
         const CHILD: &str = "BLR_RAW_NODE_EXTRACTION_CHILD";
-        if std::env::var_os(CHILD).is_none() {
-            crate::utils::test_child::run_exact_child(
+        if env::var_os(CHILD).is_none() {
+            test_child::run_exact_child(
                 "types::nodes::tree::tests::raw_node_is_removed_when_post_insertion_extraction_fails",
                 CHILD,
                 "1",
@@ -2331,7 +2332,7 @@ links = FakeLinks([FakeLink(11, 1, 10, True), FakeLink(33, 3, 30, False)])
             return;
         }
 
-        let _python = crate::utils::test_tracing::python_test_lock();
+        let _python = test_tracing::python_test_lock();
         Python::initialize();
         Python::attach(|py| -> Result<()> {
             let globals = PyDict::new(py);
@@ -2404,7 +2405,7 @@ tree = FakeTree()
             )
             .expect("fake node source has no interior NUL");
             py.run(code.as_c_str(), Some(&globals), None)?;
-            let _session = crate::runtime::BlenderSession::from_attached(py)?;
+            let _session = BlenderSession::from_attached(py)?;
             let tree = globals
                 .get_item("tree")?
                 .ok_or_else(|| BlError::ValueError("fake tree was not created".to_owned()))?;
@@ -2607,15 +2608,15 @@ tree = FakeTree()
         reason = "the fake bpy module, re-entrant capture and reuse assertions form one scenario"
     )]
     fn creation_rollback_retires_item_collections_captured_for_the_removed_node() {
-        use crate::types::nodes::items::{ItemKind, NodeItemCollection, items_collection};
+        use crate::types::nodes::items::{ItemKind, NodeItemCollection};
         use blr_sys::bpy::types::GeometryNodeTree;
         use pyo3::types::{PyCFunction, PyDict, PyTuple};
         use std::ffi::CString;
         use std::sync::{Arc, Mutex};
 
         const CHILD: &str = "BLR_NODE_ROLLBACK_RETIREMENT_CHILD";
-        if std::env::var_os(CHILD).is_none() {
-            crate::utils::test_child::run_exact_child(
+        if env::var_os(CHILD).is_none() {
+            test_child::run_exact_child(
                 "types::nodes::tree::tests::creation_rollback_retires_item_collections_captured_for_the_removed_node",
                 CHILD,
                 "1",
@@ -2695,7 +2696,7 @@ tree = FakeTree()
             )
             .expect("fake node source has no interior NUL");
             py.run(code.as_c_str(), Some(&globals), None)?;
-            let session = crate::runtime::BlenderSession::from_attached(py)?;
+            let session = BlenderSession::from_attached(py)?;
             let access = session.access(py)?;
             let tree_object = globals
                 .get_item("tree")?
@@ -2717,11 +2718,9 @@ tree = FakeTree()
                       -> PyResult<()> {
                     let node = args.get_item(0)?;
                     let collection =
-                        items_collection(&node, "bundle_items", ItemKind::NodeCombineBundle);
+                        items::items_collection(&node, "bundle_items", ItemKind::NodeCombineBundle);
                     *capture.lock().map_err(|_| {
-                        pyo3::exceptions::PyRuntimeError::new_err(
-                            "node rollback capture lock poisoned",
-                        )
+                        PyRuntimeError::new_err("node rollback capture lock poisoned")
                     })? = Some(collection);
                     Ok(())
                 },

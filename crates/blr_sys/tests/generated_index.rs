@@ -17,9 +17,8 @@
 //! The index is derived navigation metadata only; `blr.rs` and `provenance.json`
 //! remain the sole authorities (see `generated/README.md`).
 
-use std::env;
-use std::fs;
 use std::path::Path;
+use std::{env, fs};
 
 /// Leading-space indentation width of a line.
 fn indent_of(line: &str) -> usize {

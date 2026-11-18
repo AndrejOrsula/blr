@@ -3,10 +3,9 @@
 //! Recipes contain values only: they own no Blender handles and create no cleanup leases.
 
 use std::error::Error;
-use std::fmt;
+use std::{fmt, slice, vec};
 
-use super::MeshPrimitive;
-use super::PrimitivePlacement;
+use super::{MeshPrimitive, PrimitivePlacement};
 
 /// A named mesh recipe with its primitive, placement, and object display color.
 #[derive(Clone, Debug, PartialEq)]
@@ -230,7 +229,7 @@ impl SceneRecipe {
     ///
     /// The iterator is double-ended, exact-size, and fused. It borrows the scene and does not
     /// clone its recipes.
-    pub fn iter(&self) -> std::slice::Iter<'_, MeshRecipe> {
+    pub fn iter(&self) -> slice::Iter<'_, MeshRecipe> {
         self.meshes.iter()
     }
 
@@ -249,7 +248,7 @@ impl SceneRecipe {
 
 impl<'a> IntoIterator for &'a SceneRecipe {
     type Item = &'a MeshRecipe;
-    type IntoIter = std::slice::Iter<'a, MeshRecipe>;
+    type IntoIter = slice::Iter<'a, MeshRecipe>;
 
     fn into_iter(self) -> Self::IntoIter {
         self.iter()
@@ -258,7 +257,7 @@ impl<'a> IntoIterator for &'a SceneRecipe {
 
 impl IntoIterator for SceneRecipe {
     type Item = MeshRecipe;
-    type IntoIter = std::vec::IntoIter<MeshRecipe>;
+    type IntoIter = vec::IntoIter<MeshRecipe>;
 
     fn into_iter(self) -> Self::IntoIter {
         self.meshes.into_iter()

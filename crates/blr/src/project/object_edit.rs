@@ -3,11 +3,15 @@
 use blr_sys::bpy::types::{Object, Object_rotation_mode, Object_type, ObjectMethods};
 use pyo3::{PyResult, Python};
 
+use crate::bpy;
+use crate::error::BlError;
+use crate::result::Result;
+use crate::runtime::SessionAccess;
 use crate::types::objects::mesh_geometry;
-use crate::{bpy, error::BlError, result::Result, runtime::SessionAccess};
 use std::collections::HashSet;
 
 use super::BlendProject;
+use crate::utils::transaction::DispatchOutcome;
 
 const MAX_INVENTORY_LIMIT: usize = 4096;
 const EDIT_OPERATION: &str = "BlendProject::set_object_transform";
@@ -725,10 +729,10 @@ fn dispatch_setter(
     let dispatched = mesh_geometry::fenced_outcome(setter);
     let epoch_check = project.ensure_current();
     match dispatched {
-        crate::utils::transaction::DispatchOutcome::Attempted(dispatched) => {
+        DispatchOutcome::Attempted(dispatched) => {
             classify_setter_result(completed, dispatched, epoch_check)
         }
-        crate::utils::transaction::DispatchOutcome::Blocked(error) => match epoch_check {
+        DispatchOutcome::Blocked(error) => match epoch_check {
             Ok(()) if completed == 0 => Err(error),
             Ok(()) => Err(partial_mutation(completed, error)),
             Err(validation) if completed == 0 => Err(BlError::PrimaryAndValidation {

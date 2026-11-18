@@ -1,25 +1,25 @@
 //! A complete procedural mesh, texture, save, GLB export and native CPU render workflow.
 
 use blr::gltf::{GlbConversionError, GlbExportReport, GlbPreset};
-use blr::prelude::PyObjectBase;
 use blr::prelude::{
     BlError, BlResult, BlendProject, BlenderSession, Image, ImageExt,
-    ImageFormatSettings_file_format, Light_type, MaterialExt, Object, ObjectExt, SceneExt,
-    SessionAccess, bpy, bpy_version,
+    ImageFormatSettings_file_format, Light_type, MaterialExt, Object, ObjectExt, PyObjectBase,
+    SceneExt, SessionAccess, bpy,
 };
 use blr::pyo3::prelude::{Bound, PyAnyMethods, PyDictMethods, PyListMethods, Python};
 use blr::pyo3::types::{PyBytes, PyDict, PyList};
-use blr::raw::blr_sys::bpy::types::CameraMethods;
-use blr::raw::blr_sys::bpy::types::IDMethods;
-use blr::raw::blr_sys::bpy::types::ImageMethods;
+use blr::raw::blr_sys::bpy::types::{CameraMethods, IDMethods, ImageMethods};
 use blr::{Material, Mesh, Scene};
 use std::collections::HashSet;
+use std::env;
+use std::f64::consts::TAU;
 use std::ffi::OsString;
 use std::fmt::Write as _;
 use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use std::str::FromStr;
 
 pub(crate) fn help(program: &str, segments: &str, radius: &str, resolution: &str) -> String {
     format!(
@@ -136,7 +136,7 @@ fn source_provenance() -> BlResult<(Option<&'static str>, Option<bool>)> {
     }
 }
 
-fn number<T: std::str::FromStr>(value: &OsString, name: &str) -> BlResult<T> {
+fn number<T: FromStr>(value: &OsString, name: &str) -> BlResult<T> {
     value
         .to_str()
         .and_then(|text| text.parse().ok())
@@ -154,7 +154,7 @@ fn geometry(options: &Options) -> Geometry {
     let mut vertices = Vec::with_capacity(2 * n);
     for top in [false, true] {
         for i in 0..options.segments {
-            let angle = std::f64::consts::TAU * f64::from(i) / f64::from(options.segments);
+            let angle = TAU * f64::from(i) / f64::from(options.segments);
             let radius = options.radius * if top { 0.7 } else { 1.0 };
             vertices.push([
                 radius * angle.cos() + if top { options.radius * 0.18 } else { 0.0 },
@@ -367,7 +367,7 @@ pub(crate) fn manifest_record<'py>(
     )?;
     record.set_item("source", source)?;
     let runtime = PyDict::new(py);
-    runtime.set_item("blender", bpy_version(access)?.to_string())?;
+    runtime.set_item("blender", blr::bpy_version(access)?.to_string())?;
     let build_hash: Vec<u8> = py
         .import("bpy")?
         .getattr("app")?
@@ -614,7 +614,7 @@ pub(crate) fn run_with_checkpoint(
 }
 
 fn main() -> ExitCode {
-    match Options::parse(std::env::args_os().skip(1)) {
+    match Options::parse(env::args_os().skip(1)) {
         Ok(None) => {
             println!(
                 "{}",

@@ -3,13 +3,13 @@
 
 #[cfg(test)]
 mod tests {
-    use blr::BlError;
-    use blr::ModeAwareKeyframeTransformOutcome;
-    use blr::ObjectExt;
-    use blr::prelude::PyObjectBase;
-    use blr::prelude::{BlResult, BlendProject, BlenderSession, Object, Object_rotation_mode, bpy};
+    use blr::prelude::{
+        BlResult, BlendProject, BlenderSession, Object, Object_rotation_mode, PyObjectBase, bpy,
+    };
     use blr::raw::blr_sys::bpy::types::ObjectMethods;
+    use blr::{BlError, ModeAwareKeyframeTransformOutcome, ObjectExt};
     use pyo3::prelude::{PyAnyMethods, PyModule, Python};
+    use pyo3::types::PyDict;
 
     type CurveKey = (f64, f64);
     type ActionCurve = (String, usize, Vec<CurveKey>);
@@ -58,7 +58,7 @@ mod tests {
     fn direct_keyframe(py: Python<'_>, object: &Object, path: &str, frame: i32) -> BlResult<()> {
         use pyo3::prelude::PyDictMethods;
 
-        let kwargs = pyo3::types::PyDict::new(py);
+        let kwargs = PyDict::new(py);
         kwargs.set_item("data_path", path)?;
         kwargs.set_item("frame", frame)?;
         object

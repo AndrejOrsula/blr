@@ -3,13 +3,11 @@ use crate::bpy;
 use crate::error::BlError;
 use crate::result::Result;
 use crate::runtime::SessionAccess;
-use crate::utils::python_helpers;
-use crate::utils::transaction;
+use crate::utils::{python_helpers, transaction};
 use blr_sys::bpy::types::{ViewLayer, Window};
 use blr_sys::{PyCollection, PyObjectBase, PyTypeMarker};
-use pyo3::Python;
-use pyo3::intern;
 use pyo3::types::{PyAnyMethods, PyDict};
+use pyo3::{Python, intern};
 
 // Re-exported so callers get the generated RNA accessors (objects, name, ...) in scope.
 pub use blr_sys::bpy::types::ViewLayerMethods;
@@ -405,7 +403,10 @@ impl ViewLayerExt for ViewLayer {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::runtime::BlenderSession;
+    use crate::utils::{test_child, test_tracing};
     use std::cell::RefCell;
+    use std::env;
     use std::ffi::CString;
     use std::rc::Rc;
 
@@ -811,8 +812,8 @@ sys.modules['bpy.types'] = fake_types
     #[test]
     fn production_view_layer_creation_uses_exact_identity_and_pairs_inverse_failures() {
         const CHILD: &str = "BLR_VIEW_LAYER_PRODUCTION_IDENTITY_CHILD";
-        if std::env::var_os(CHILD).is_none() {
-            crate::utils::test_child::run_exact_child(
+        if env::var_os(CHILD).is_none() {
+            test_child::run_exact_child(
                 "types::scene::view_layer::tests::production_view_layer_creation_uses_exact_identity_and_pairs_inverse_failures",
                 CHILD,
                 "1",
@@ -820,11 +821,11 @@ sys.modules['bpy.types'] = fake_types
             return;
         }
 
-        let _python = crate::utils::test_tracing::python_test_lock();
+        let _python = test_tracing::python_test_lock();
         Python::initialize();
         Python::attach(|py| -> Result<()> {
             install_view_layer_fake(py)?;
-            let session = crate::runtime::BlenderSession::from_attached(py)?;
+            let session = BlenderSession::from_attached(py)?;
             let access = session.access(py)?;
 
             // The newly-created layer intentionally shares the existing layer's name. The fake
@@ -878,8 +879,8 @@ sys.modules['bpy.types'] = fake_types
     #[test]
     fn production_view_layer_multi_create_removes_every_identified_layer() {
         const CHILD: &str = "BLR_VIEW_LAYER_MULTI_CREATE_CHILD";
-        if std::env::var_os(CHILD).is_none() {
-            crate::utils::test_child::run_exact_child(
+        if env::var_os(CHILD).is_none() {
+            test_child::run_exact_child(
                 "types::scene::view_layer::tests::production_view_layer_multi_create_removes_every_identified_layer",
                 CHILD,
                 "1",
@@ -887,11 +888,11 @@ sys.modules['bpy.types'] = fake_types
             return;
         }
 
-        let _python = crate::utils::test_tracing::python_test_lock();
+        let _python = test_tracing::python_test_lock();
         Python::initialize();
         Python::attach(|py| -> Result<()> {
             install_view_layer_fake(py)?;
-            let session = crate::runtime::BlenderSession::from_attached(py)?;
+            let session = BlenderSession::from_attached(py)?;
             let access = session.access(py)?;
 
             // An operator that adds more than one layer must have every new layer removed

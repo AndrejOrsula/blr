@@ -6,21 +6,11 @@ use blr_sys::bpy::types::{
     SoftBodySettings,
 };
 
-use super::ClothSpec;
-use super::CollisionSpec;
-use super::FluidDomainSpec;
-use super::FluidEffectorSpec;
-use super::FluidFlowSpec;
-use super::ForceFieldSpec;
-use super::ParticleSpec;
-use super::RigidBodyConstraintSpec;
-use super::RigidBodySpec;
-use super::SoftBodySpec;
-use super::fluid;
-use super::force_field;
-use super::particles;
-use super::rigid_body;
-use super::sim;
+use super::{
+    ClothSpec, CollisionSpec, FluidDomainSpec, FluidEffectorSpec, FluidFlowSpec, ForceFieldSpec,
+    ParticleSpec, RigidBodyConstraintSpec, RigidBodySpec, SoftBodySpec, fluid, force_field,
+    particles, rigid_body, sim,
+};
 
 /// Enable, read, and remove physics on an [`Object`].
 ///

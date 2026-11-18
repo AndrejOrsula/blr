@@ -8,15 +8,14 @@
 
 #[cfg(test)]
 mod tests {
-    use blr::BlError;
-    use blr::bpy;
-    use blr::prelude::PyObjectBase;
     use blr::prelude::{
         BlResult, BlendProject, BlenderSession, ImageFormatSettings_file_format, Light_type,
-        Object, Object_rotation_mode, ObjectExt, SceneExt, TempOverride,
+        Object, Object_rotation_mode, ObjectExt, PyObjectBase, SceneExt, TempOverride,
     };
-    use blr::{Material, Scene};
+    use blr::{BlError, Material, Scene, bpy};
     use pyo3::prelude::*;
+    use std::f64::consts::FRAC_PI_3;
+    use std::fs;
 
     fn action_data_paths(py: Python<'_>, object: &Object) -> BlResult<Vec<String>> {
         let animation_data = object
@@ -183,7 +182,7 @@ mod tests {
 
             let png = out.with_extension("png");
             assert!(png.exists(), "render did not write {}", png.display());
-            let bytes = std::fs::metadata(&png)
+            let bytes = fs::metadata(&png)
                 .expect("read rendered PNG metadata")
                 .len();
             assert!(bytes > 0, "rendered PNG is empty");
@@ -279,8 +278,7 @@ mod tests {
 
             let axis_angle = Object::new_mesh(access, [4.0, 0.0, 0.0], [0.0; 3])?;
             axis_angle.set_rotation_mode(py, &Object_rotation_mode::AxisAngle)?;
-            axis_angle
-                .set_rotation_axis_angle(py, &[std::f64::consts::FRAC_PI_3, 0.0, 0.0, 1.0])?;
+            axis_angle.set_rotation_axis_angle(py, &[FRAC_PI_3, 0.0, 0.0, 1.0])?;
             assert!(axis_angle.insert_keyframe(access, "rotation_axis_angle", Some(1))?);
             let axis_angle_paths = action_data_paths(py, &axis_angle)?;
             assert!(

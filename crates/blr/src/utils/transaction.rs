@@ -11,20 +11,18 @@
 //! This guarantee holds only while unwinding: a `panic = "abort"` build, or a second panic that
 //! escapes a destructor during an unwind, aborts the process before the remaining inverses run.
 
-use crate::{
-    error::BlError,
-    result::Result,
-    runtime::{BlenderSession, DocumentBinding},
-};
-use std::{
-    any::Any,
-    cell::Cell,
-    panic::{AssertUnwindSafe, resume_unwind},
-};
+use crate::error::BlError;
+use crate::result::Result;
+use crate::runtime::{BlenderSession, DocumentBinding};
+use std::any::Any;
+use std::cell::Cell;
+use std::panic::AssertUnwindSafe;
 
+use crate::runtime;
 pub(crate) use crate::runtime::DispatchOutcome;
+use std::{mem, panic};
 
-type RollbackAction<'a> = Box<dyn FnOnce() -> Result<()> + 'a>;
+type RollbackAction<'scope> = Box<dyn FnOnce() -> Result<()> + 'scope>;
 type PanicPayload = Box<dyn Any + Send>;
 
 /// Why a plan stopped before it committed.
@@ -58,7 +56,7 @@ impl DeferredUnwind {
 
     /// Runs `f` as its own unwind boundary, so a panic cannot skip the remaining rollback.
     fn contain(&mut self, f: impl FnOnce()) {
-        if let Err(payload) = std::panic::catch_unwind(AssertUnwindSafe(f)) {
+        if let Err(payload) = panic::catch_unwind(AssertUnwindSafe(f)) {
             self.defer(payload);
         }
     }
@@ -66,7 +64,7 @@ impl DeferredUnwind {
     /// Runs one inverse. Its panic is an uncertain cleanup: it is reported like a failed inverse
     /// and deferred, so the remaining inverses still run.
     fn inverse(&mut self, inverse: RollbackAction<'_>) -> Result<()> {
-        std::panic::catch_unwind(AssertUnwindSafe(inverse)).unwrap_or_else(|payload| {
+        panic::catch_unwind(AssertUnwindSafe(inverse)).unwrap_or_else(|payload| {
             let error = BlError::DependencyError(format!(
                 "rollback action panicked: {}",
                 panic_message(payload.as_ref()),
@@ -172,19 +170,19 @@ fn mark_uncertain() {
 /// would report a failed or partial rollback, so the runtime cannot stay valid over that outcome.
 fn resume_uncertain(payload: PanicPayload) -> ! {
     mark_uncertain();
-    resume_unwind(payload)
+    panic::resume_unwind(payload)
 }
 
 fn invalidate_runtime() {
-    if let Err(nested) = std::panic::catch_unwind(BlenderSession::invalidate_after_unwind) {
+    if let Err(nested) = panic::catch_unwind(BlenderSession::invalidate_after_unwind) {
         discard(nested);
     }
 }
 
 /// Drops a secondary panic payload without letting its destructor unwind.
 fn discard(payload: PanicPayload) {
-    if let Err(nested) = std::panic::catch_unwind(AssertUnwindSafe(move || drop(payload))) {
-        std::mem::forget(nested);
+    if let Err(nested) = panic::catch_unwind(AssertUnwindSafe(move || drop(payload))) {
+        mem::forget(nested);
     }
 }
 
@@ -199,16 +197,16 @@ fn panic_message(payload: &(dyn Any + Send)) -> &str {
 /// Fallible rollback runner used by bounded domain mutation plans.
 ///
 /// Only [`run`] builds a runner, so every plan has its unwind containment and run scope.
-pub(crate) struct RollbackRunner<'a> {
+pub(crate) struct RollbackRunner<'scope> {
     operation: &'static str,
     completed_steps: usize,
     irreversible_steps: usize,
-    rollback_actions: Vec<RollbackAction<'a>>,
+    rollback_actions: Vec<RollbackAction<'scope>>,
     /// The document the plan started against, or `None` when no process runtime existed then.
     document: Option<DocumentBinding>,
 }
 
-impl<'a> RollbackRunner<'a> {
+impl<'scope> RollbackRunner<'scope> {
     /// Binds the plan to the current document. Inverses hold handles from that document, so
     /// rollback refuses to run them once the document epoch has changed.
     fn new(operation: &'static str) -> Self {
@@ -217,14 +215,14 @@ impl<'a> RollbackRunner<'a> {
             completed_steps: 0,
             irreversible_steps: 0,
             rollback_actions: Vec::new(),
-            document: crate::runtime::document_binding_if_initialized(),
+            document: runtime::document_binding_if_initialized(),
         }
     }
 
     /// Whether the runtime now exposes a different document than the plan started against.
     fn document_changed(&self) -> bool {
         self.document
-            .is_some_and(|start| crate::runtime::document_binding_if_initialized() != Some(start))
+            .is_some_and(|start| runtime::document_binding_if_initialized() != Some(start))
     }
 
     /// Applies one reversible step.  The caller must register its inverse only after this returns
@@ -277,7 +275,7 @@ impl<'a> RollbackRunner<'a> {
     pub(crate) fn non_restorable_dispatch_with_rollback<T>(
         &mut self,
         apply: impl FnOnce() -> DispatchOutcome<T>,
-        rollback: impl FnOnce() -> Result<()> + 'a,
+        rollback: impl FnOnce() -> Result<()> + 'scope,
     ) -> Result<T> {
         let rollback_count = self.rollback_actions.len();
         self.register_rollback(rollback);
@@ -312,7 +310,7 @@ impl<'a> RollbackRunner<'a> {
 
     /// Registers an inverse or exact snapshot restore. A restore may be registered before an
     /// uncertain descriptor call when it is safe and idempotent against the pre-call state.
-    pub(crate) fn register_rollback(&mut self, rollback: impl FnOnce() -> Result<()> + 'a) {
+    pub(crate) fn register_rollback(&mut self, rollback: impl FnOnce() -> Result<()> + 'scope) {
         self.rollback_actions.push(Box::new(rollback));
     }
 
@@ -361,7 +359,7 @@ impl<'a> RollbackRunner<'a> {
             // An invalidated runtime, or a document replaced since the plan started (a step or an
             // inverse ran a handler that loaded a file), leaves every remaining inverse holding
             // handles it must not write through. Both skips report partial state.
-            let skip = match crate::runtime::ensure_live_if_initialized() {
+            let skip = match runtime::ensure_live_if_initialized() {
                 Err(liveness) => Some(RollbackSkip::NotLive(liveness)),
                 Ok(()) if self.document_changed() => Some(RollbackSkip::DocumentChanged),
                 Ok(()) => None,
@@ -462,7 +460,7 @@ where
     // Declared first so it drops last: after the rollback below has finished.
     let _scope = RunScope::enter();
     let mut runner = RollbackRunner::new(operation);
-    let primary = match std::panic::catch_unwind(AssertUnwindSafe(|| plan(&mut runner))) {
+    let primary = match panic::catch_unwind(AssertUnwindSafe(|| plan(&mut runner))) {
         Ok(Ok(value)) => return Ok(value),
         Ok(Err(primary)) => Abort::Error(primary),
         Err(payload) => Abort::Panic(payload),
@@ -502,8 +500,16 @@ fn combine_diagnostics(errors: Vec<BlError>) -> Option<BlError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::error::BlErrorKind;
+    use crate::utils::{test_child, test_tracing};
     use std::cell::RefCell;
+    use std::fmt::Debug;
     use std::rc::Rc;
+    use std::{env, panic};
+    use tracing::field::{Field, Visit};
+    use tracing::span::{Attributes, Id, Record};
+    use tracing::subscriber::Interest;
+    use tracing::{Event, Metadata, Subscriber, subscriber};
 
     #[test]
     fn blocked_dispatch_is_not_partial_without_prior_mutation() {
@@ -1025,14 +1031,10 @@ mod tests {
     /// Unwind tests observe the process-wide runtime registry, so each runs alone in a child.
     fn in_unwind_child(test: &str) -> bool {
         const CHILD: &str = "BLR_TRANSACTION_UNWIND_CHILD";
-        if std::env::var_os(CHILD).is_some() {
+        if env::var_os(CHILD).is_some() {
             return true;
         }
-        crate::utils::test_child::run_exact_child(
-            &format!("utils::transaction::tests::{test}"),
-            CHILD,
-            "1",
-        );
+        test_child::run_exact_child(&format!("utils::transaction::tests::{test}"), CHILD, "1");
         false
     }
 
@@ -1049,34 +1051,27 @@ mod tests {
     /// Panics on the one event whose message matches, leaving every other emission alone.
     struct PanicOnMessage(&'static str);
 
-    impl tracing::Subscriber for PanicOnMessage {
-        fn register_callsite(
-            &self,
-            _metadata: &'static tracing::Metadata<'static>,
-        ) -> tracing::subscriber::Interest {
-            tracing::subscriber::Interest::always()
+    impl Subscriber for PanicOnMessage {
+        fn register_callsite(&self, _metadata: &'static Metadata<'static>) -> Interest {
+            Interest::always()
         }
 
-        fn enabled(&self, _metadata: &tracing::Metadata<'_>) -> bool {
+        fn enabled(&self, _metadata: &Metadata<'_>) -> bool {
             true
         }
 
-        fn new_span(&self, _attributes: &tracing::span::Attributes<'_>) -> tracing::span::Id {
-            tracing::span::Id::from_u64(1)
+        fn new_span(&self, _attributes: &Attributes<'_>) -> Id {
+            Id::from_u64(1)
         }
 
-        fn record(&self, _span: &tracing::span::Id, _values: &tracing::span::Record<'_>) {}
+        fn record(&self, _span: &Id, _values: &Record<'_>) {}
 
-        fn record_follows_from(&self, _span: &tracing::span::Id, _follows: &tracing::span::Id) {}
+        fn record_follows_from(&self, _span: &Id, _follows: &Id) {}
 
-        fn event(&self, event: &tracing::Event<'_>) {
+        fn event(&self, event: &Event<'_>) {
             struct Message(Option<String>);
-            impl tracing::field::Visit for Message {
-                fn record_debug(
-                    &mut self,
-                    field: &tracing::field::Field,
-                    value: &dyn std::fmt::Debug,
-                ) {
+            impl Visit for Message {
+                fn record_debug(&mut self, field: &Field, value: &dyn Debug) {
                     if field.name() == "message" {
                         self.0 = Some(format!("{value:?}"));
                     }
@@ -1090,9 +1085,9 @@ mod tests {
             );
         }
 
-        fn enter(&self, _span: &tracing::span::Id) {}
+        fn enter(&self, _span: &Id) {}
 
-        fn exit(&self, _span: &tracing::span::Id) {}
+        fn exit(&self, _span: &Id) {}
     }
 
     #[test]
@@ -1102,8 +1097,8 @@ mod tests {
         }
         let invalidated = BlenderSession::install_process_runtime_for_test();
         let order = Order::default();
-        let (unwind, log) = crate::utils::test_tracing::with_capture(|| {
-            std::panic::catch_unwind(AssertUnwindSafe(|| {
+        let (unwind, log) = test_tracing::with_capture(|| {
+            panic::catch_unwind(AssertUnwindSafe(|| {
                 run("panicking plan", |runner| -> Result<()> {
                     runner.step(|| Ok(()))?;
                     runner.register_rollback(record(&order, "first"));
@@ -1154,8 +1149,8 @@ mod tests {
         );
 
         let order = Order::default();
-        let (unwind, log) = crate::utils::test_tracing::with_capture(|| {
-            std::panic::catch_unwind(AssertUnwindSafe(|| {
+        let (unwind, log) = test_tracing::with_capture(|| {
+            panic::catch_unwind(AssertUnwindSafe(|| {
                 run("panicking inverse", |runner| -> Result<()> {
                     runner.register_rollback(record(&order, "first"));
                     let panicking = Rc::clone(&order);
@@ -1202,16 +1197,15 @@ mod tests {
         }
         let invalidated = BlenderSession::install_process_runtime_for_test();
         let order = Order::default();
-        let unwind =
-            tracing::subscriber::with_default(PanicOnMessage("mutation rollback started"), || {
-                std::panic::catch_unwind(AssertUnwindSafe(|| {
-                    run("traced rollback", |runner| -> Result<()> {
-                        runner.register_rollback(record(&order, "first"));
-                        runner.register_rollback(record(&order, "second"));
-                        Err(BlError::ValueError("plan failed".to_owned()))
-                    })
-                }))
-            });
+        let unwind = subscriber::with_default(PanicOnMessage("mutation rollback started"), || {
+            panic::catch_unwind(AssertUnwindSafe(|| {
+                run("traced rollback", |runner| -> Result<()> {
+                    runner.register_rollback(record(&order, "first"));
+                    runner.register_rollback(record(&order, "second"));
+                    Err(BlError::ValueError("plan failed".to_owned()))
+                })
+            }))
+        });
 
         let payload = unwind.expect_err("the subscriber panic must propagate");
         assert_eq!(*order.borrow(), ["second", "first"]);
@@ -1249,7 +1243,7 @@ mod tests {
         let invalidated: Rc<dyn Fn() -> bool> =
             Rc::new(BlenderSession::install_process_runtime_for_test());
         let observed = Observed::default();
-        let unwind = std::panic::catch_unwind(AssertUnwindSafe(|| {
+        let unwind = panic::catch_unwind(AssertUnwindSafe(|| {
             run("outer plan", |outer| -> Result<()> {
                 outer.register_rollback(observe(&observed, &invalidated, "outer"));
                 run("inner plan", |inner| -> Result<()> {
@@ -1277,7 +1271,7 @@ mod tests {
         let invalidated: Rc<dyn Fn() -> bool> =
             Rc::new(BlenderSession::install_process_runtime_for_test());
         let observed = Observed::default();
-        let unwind = std::panic::catch_unwind(AssertUnwindSafe(|| {
+        let unwind = panic::catch_unwind(AssertUnwindSafe(|| {
             run("outer plan", |outer| -> Result<()> {
                 outer.register_rollback(observe(&observed, &invalidated, "first"));
                 let inner_inverse = observe(&observed, &invalidated, "inner");
@@ -1304,8 +1298,8 @@ mod tests {
     #[test]
     fn invalidated_runtime_stops_later_rollback_actions_and_reports_partial_state() {
         const CHILD: &str = "BLR_TRANSACTION_POISON_ROLLBACK_CHILD";
-        if std::env::var_os(CHILD).is_none() {
-            crate::utils::test_child::run_exact_child(
+        if env::var_os(CHILD).is_none() {
+            test_child::run_exact_child(
                 "utils::transaction::tests::invalidated_runtime_stops_later_rollback_actions_and_reports_partial_state",
                 CHILD,
                 "1",
@@ -1401,7 +1395,7 @@ mod tests {
             ),
             "half-restored state must be reported as a partial mutation: {primary:?}"
         );
-        assert_eq!(primary.kind(), crate::error::BlErrorKind::PartialMutation);
+        assert_eq!(primary.kind(), BlErrorKind::PartialMutation);
         assert!(
             matches!(&*cleanup, BlError::ValueError(message) if message == "rollback input failed")
         );
@@ -1442,9 +1436,9 @@ mod tests {
             return;
         }
         let invalidated = BlenderSession::install_process_runtime_for_test();
-        let epoch_before = crate::runtime::current_document_epoch().expect("a ready document");
+        let epoch_before = runtime::current_document_epoch().expect("a ready document");
         let calls = Cell::new(0);
-        let (result, log) = crate::utils::test_tracing::with_capture(|| {
+        let (result, log) = test_tracing::with_capture(|| {
             run("replaced document", |runner| {
                 runner.step(|| Ok(()))?;
                 let calls = &calls;
@@ -1462,7 +1456,7 @@ mod tests {
         });
 
         assert_ne!(
-            crate::runtime::current_document_epoch().ok(),
+            runtime::current_document_epoch().ok(),
             Some(epoch_before),
             "the fake load must move the document epoch"
         );
@@ -1585,8 +1579,8 @@ mod tests {
     #[test]
     fn rollback_without_initialized_runtime_still_runs_inverses() {
         const CHILD: &str = "BLR_TRANSACTION_NO_RUNTIME_CHILD";
-        if std::env::var_os(CHILD).is_none() {
-            crate::utils::test_child::run_exact_child(
+        if env::var_os(CHILD).is_none() {
+            test_child::run_exact_child(
                 "utils::transaction::tests::rollback_without_initialized_runtime_still_runs_inverses",
                 CHILD,
                 "1",
@@ -1594,7 +1588,7 @@ mod tests {
             return;
         }
 
-        crate::runtime::ensure_live_if_initialized().expect("no runtime permits Rust rollback");
+        runtime::ensure_live_if_initialized().expect("no runtime permits Rust rollback");
         let calls = Cell::new(0);
         let result = run("runtime-free rollback", |runner| {
             let calls = &calls;

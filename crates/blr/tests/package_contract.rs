@@ -6,8 +6,10 @@
 
 mod common;
 
-use std::fs;
+use std::io::ErrorKind;
+use std::path::Path;
 use std::process::Command;
+use std::{env, fs};
 
 // Cargo never runs a build script's own `#[cfg(test)]` module. Compiling both build scripts into
 // this harness runs those unit tests (`*_build_script::tests::*`), including the Linux-only
@@ -40,7 +42,7 @@ fn repo_meta_excluded() -> bool {
     let marker = root.join(DOCKER_META_MARKER);
     let metadata = match fs::symlink_metadata(&marker) {
         Ok(metadata) => metadata,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return false,
+        Err(error) if error.kind() == ErrorKind::NotFound => return false,
         Err(error) => panic!("failed to inspect Docker metadata marker: {error}"),
     };
     assert!(
@@ -117,7 +119,7 @@ fn readme_doctest_is_staged_into_out_dir() {
 /// must be the real READMEs; an empty root stage would drop every root example silently.
 #[test]
 fn staged_readmes_are_the_checkout_readmes() {
-    let out_dir = std::path::Path::new(env!("OUT_DIR"));
+    let out_dir = Path::new(env!("OUT_DIR"));
     for (staged, source) in [
         ("README.md", "crates/blr/README.md"),
         ("ROOT_README.md", "README.md"),
@@ -521,7 +523,7 @@ fn extracted_package_gate_compiles_a_blr_only_downstream_consumer() {
 fn package_gate_consumer_is_its_own_workspace_root() {
     require_repo_meta!();
     let consumer = common::repo_root().join("scripts/package_gate_consumer");
-    let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
+    let cargo = env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
     let output = Command::new(cargo)
         .args([
             "metadata",

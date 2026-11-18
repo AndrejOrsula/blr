@@ -38,12 +38,13 @@ use crate::result::Result;
 use crate::runtime::SessionAccess;
 use blr_sys::PyObjectBase;
 use pyo3::intern;
-use pyo3::types::PyAnyMethods;
-use pyo3::types::PyDict;
+use pyo3::types::{PyAnyMethods, PyDict};
 use std::path::Path;
 
 // Re-exported (publicly) so callers can name the type via `blr::types::Image`; the `pub use` also
 // brings `Image` into scope for use within this module.
+use crate::bpy;
+use crate::utils::python_helpers;
 pub use blr_sys::bpy::types::Image;
 
 /// Ergonomic extension methods for the generated [`Image`] newtype.
@@ -245,7 +246,7 @@ impl ImageExt for Image {
             .getattr(intern!(py, "images"))?
             .call_method(
                 intern!(py, "load"),
-                (crate::bpy::filepath_arg(filepath.as_ref())?,),
+                (bpy::filepath_arg(filepath.as_ref())?,),
                 Some(&kwargs),
             )?
             .extract()?)
@@ -257,14 +258,14 @@ impl ImageExt for Image {
             .import(intern!(py, "bpy"))?
             .getattr(intern!(py, "data"))?
             .getattr(intern!(py, "images"))?;
-        crate::utils::python_helpers::get_opt(&images, py, name)
+        python_helpers::get_opt(&images, py, name)
     }
 
     fn read_pixels(&self, access: SessionAccess<'_, '_>) -> Result<Vec<f32>> {
         let py = access.checked_python()?;
         let pixels = self.bind(py).getattr(intern!(py, "pixels"))?;
         let n = pixels.len()?;
-        crate::utils::python_helpers::foreach_get_f32(&pixels, py, None, n)
+        python_helpers::foreach_get_f32(&pixels, py, None, n)
     }
 
     fn write_pixels(&self, access: SessionAccess<'_, '_>, pixels: &[f32]) -> Result<()> {
@@ -277,7 +278,7 @@ impl ImageExt for Image {
                 pixels.len()
             )));
         }
-        let values = crate::utils::python_helpers::native_f32_array(py, pixels)?;
+        let values = python_helpers::native_f32_array(py, pixels)?;
         pixel_array.call_method1(intern!(py, "foreach_set"), (values,))?;
         Ok(())
     }
@@ -294,7 +295,7 @@ impl ImageExt for Image {
         let kwargs = PyDict::new(py);
         kwargs.set_item(
             intern!(py, "filepath"),
-            crate::bpy::filepath_arg(filepath.as_ref())?,
+            bpy::filepath_arg(filepath.as_ref())?,
         )?;
         kwargs.set_item(intern!(py, "save_copy"), true)?;
         self.bind(py)

@@ -21,6 +21,9 @@ use crate::utils::python_helpers;
 use crate::utils::transaction::{self, RollbackRunner};
 
 use super::{numeric, transactional};
+use crate::runtime;
+use crate::runtime::invalidation;
+use crate::runtime::invalidation::DocumentCache;
 
 /// Common force-field settings, applied by [`crate::ObjectPhysicsExt::set_force_field`].
 #[derive(Clone, Debug)]
@@ -195,10 +198,7 @@ static SURFACE_MODIFIER_OWNERS: OnceLock<Mutex<SurfaceModifierOwners>> = OnceLoc
 
 fn surface_modifier_owners() -> &'static Mutex<SurfaceModifierOwners> {
     SURFACE_MODIFIER_OWNERS.get_or_init(|| {
-        crate::runtime::invalidation::register_document_cache(
-            crate::runtime::invalidation::DocumentCache::Physics,
-            clear_document_cache,
-        );
+        invalidation::register_document_cache(DocumentCache::Physics, clear_document_cache);
         Mutex::new(HashMap::new())
     })
 }
@@ -208,7 +208,7 @@ fn lock_surface_modifier_owners() -> Result<MutexGuard<'static, SurfaceModifierO
         Ok(owners) => Ok(owners),
         Err(poisoned) => {
             // Publish terminal state before dropping a possibly half-mutated ownership map.
-            crate::runtime::mark_runtime_poisoned();
+            runtime::mark_runtime_poisoned();
             drop(poisoned);
             Err(BlError::DependencyError(
                 "Surface modifier ownership state is poisoned; runtime invalidated".to_owned(),
@@ -219,7 +219,7 @@ fn lock_surface_modifier_owners() -> Result<MutexGuard<'static, SurfaceModifierO
 
 fn surface_modifier_owner_key(object: &Object, py: Python<'_>) -> Result<SurfaceModifierOwnerKey> {
     Ok(SurfaceModifierOwnerKey {
-        document_epoch: crate::runtime::current_document_epoch()?,
+        document_epoch: runtime::current_document_epoch()?,
         object_session_uid: object.session_uid(py)?,
     })
 }
@@ -256,7 +256,7 @@ pub(crate) fn clear_document_cache() -> Result<()> {
         match owners.lock() {
             Ok(mut owners) => owners.clear(),
             Err(poisoned) => {
-                crate::runtime::mark_runtime_poisoned();
+                runtime::mark_runtime_poisoned();
                 drop(poisoned);
                 return Err(BlError::DependencyError(
                     "Surface modifier ownership state is poisoned; runtime invalidated".to_owned(),
@@ -1071,6 +1071,9 @@ mod tests {
     use std::rc::Rc;
 
     use super::*;
+    use crate::runtime::BlenderSession;
+    use crate::utils::test_child;
+    use std::{env, thread};
 
     #[derive(Debug, Default, PartialEq, Eq)]
     struct FakeSharedPd {
@@ -1082,8 +1085,8 @@ mod tests {
     fn poisoned_surface_modifier_ownership_is_never_recovered() {
         const CHILD: &str = "BLR_SURFACE_OWNER_POISON_CHILD";
         let test_name = "types::objects::physics::force_field::tests::poisoned_surface_modifier_ownership_is_never_recovered";
-        if std::env::var_os(CHILD).is_none() {
-            crate::utils::test_child::run_exact_child(test_name, CHILD, "1");
+        if env::var_os(CHILD).is_none() {
+            test_child::run_exact_child(test_name, CHILD, "1");
             return;
         }
 
@@ -1114,11 +1117,11 @@ mod tests {
             .expect("fake bpy source has no interior NUL");
             py.run(fake_bpy.as_c_str(), None, None)
                 .expect("fake bpy runtime fixture must install");
-            let session = crate::runtime::BlenderSession::from_attached(py)
+            let session = BlenderSession::from_attached(py)
                 .expect("fake bpy must activate a runtime session");
 
             let invalidated_access = session.with_python(|access| {
-                let _ = std::thread::spawn(|| {
+                let _ = thread::spawn(|| {
                     let _owners = surface_modifier_owners()
                         .lock()
                         .expect("ownership map starts unpoisoned");
@@ -1149,7 +1152,7 @@ mod tests {
                 Err(BlError::DependencyError(_))
             ));
             assert!(matches!(
-                crate::runtime::BlenderSession::from_attached(py),
+                BlenderSession::from_attached(py),
                 Err(BlError::DependencyError(_))
             ));
         });

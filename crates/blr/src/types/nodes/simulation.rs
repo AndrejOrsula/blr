@@ -42,19 +42,19 @@
 //!     Ok(())
 //! }
 //! ```
-use super::items::{
-    ItemKind, NodeItemCollection, NodeItemKey, SocketItemType, items_clear, items_collection,
-    items_move, items_new, items_remove, items_remove_at,
-};
-use super::tree::add_paired_zone;
-use crate::{error::BlError, result::Result, runtime::SessionAccess};
+use super::items::{ItemKind, NodeItemCollection, NodeItemKey, SocketItemType};
+use crate::error::BlError;
+use crate::result::Result;
+use crate::runtime::SessionAccess;
 use blr_sys::PyObjectBase;
 use blr_sys::bpy::types::{
-    GeometryNodeSimulationInputMethods, GeometryNodeSimulationOutputMethods, NodeTreeMethods,
+    GeometryNodeSimulationInputMethods, GeometryNodeSimulationOutputMethods, GeometryNodeTree,
+    NodeTree, NodeTreeMethods,
 };
-use blr_sys::bpy::types::{GeometryNodeTree, NodeTree};
 
 // Re-exported (publicly) so callers can name the node/item types via `blr::types::...`.
+use super::items;
+use super::tree;
 pub use blr_sys::bpy::types::{
     GeometryNodeSimulationInput, GeometryNodeSimulationOutput, SimulationStateItem_attribute_domain,
 };
@@ -84,7 +84,7 @@ fn add_simulation_zone<T: NodeTreeMethods>(
     tree: &T,
     access: SessionAccess<'_, '_>,
 ) -> Result<(GeometryNodeSimulationInput, GeometryNodeSimulationOutput)> {
-    add_paired_zone(
+    tree::add_paired_zone(
         tree,
         access,
         "add simulation zone",
@@ -223,7 +223,7 @@ pub trait GeometryNodeSimulationOutputExt {
 impl<T: GeometryNodeSimulationOutputMethods> GeometryNodeSimulationOutputExt for T {
     fn state_items(&self, access: SessionAccess<'_, '_>) -> Result<NodeItemCollection> {
         let py = access.checked_python()?;
-        items_collection(
+        items::items_collection(
             self.__pyo3_obj().bind(py),
             "state_items",
             ItemKind::SimulationState,
@@ -237,7 +237,7 @@ impl<T: GeometryNodeSimulationOutputMethods> GeometryNodeSimulationOutputExt for
         name: &str,
     ) -> Result<NodeItemKey> {
         let py = access.checked_python()?;
-        items_new(
+        items::items_new(
             access,
             self.__pyo3_obj().bind(py),
             py,
@@ -250,7 +250,7 @@ impl<T: GeometryNodeSimulationOutputMethods> GeometryNodeSimulationOutputExt for
 
     fn remove_state_item(&self, access: SessionAccess<'_, '_>, item: &NodeItemKey) -> Result<()> {
         let py = access.checked_python()?;
-        items_remove(
+        items::items_remove(
             access,
             self.__pyo3_obj().bind(py),
             py,
@@ -262,7 +262,7 @@ impl<T: GeometryNodeSimulationOutputMethods> GeometryNodeSimulationOutputExt for
 
     fn remove_state_item_at(&self, access: SessionAccess<'_, '_>, index: usize) -> Result<()> {
         let py = access.checked_python()?;
-        items_remove_at(
+        items::items_remove_at(
             access,
             self.__pyo3_obj().bind(py),
             py,
@@ -274,7 +274,7 @@ impl<T: GeometryNodeSimulationOutputMethods> GeometryNodeSimulationOutputExt for
 
     fn clear_state_items(&self, access: SessionAccess<'_, '_>) -> Result<()> {
         let py = access.checked_python()?;
-        items_clear(
+        items::items_clear(
             access,
             self.__pyo3_obj().bind(py),
             py,
@@ -290,7 +290,7 @@ impl<T: GeometryNodeSimulationOutputMethods> GeometryNodeSimulationOutputExt for
         to_index: usize,
     ) -> Result<()> {
         let py = access.checked_python()?;
-        items_move(
+        items::items_move(
             access,
             self.__pyo3_obj().bind(py),
             py,

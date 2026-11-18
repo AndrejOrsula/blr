@@ -1,8 +1,12 @@
+//! `MeshSnapshot::polygon_indices` borrows loop slices in polygon order, exposes the standard
+//! iterator bounds and rejects malformed polygon ranges before it returns an iterator.
+
 use std::iter::FusedIterator;
 use std::path::Path;
 
 use blr::types::objects::mesh_geometry::MeshCoordinateSpace;
 use blr::{BlError, MeshPolygonRange, MeshSnapshot};
+use std::{fs, ptr};
 
 fn snapshot(loop_vertices: Vec<u32>, polygon_loop_ranges: Vec<MeshPolygonRange>) -> MeshSnapshot {
     MeshSnapshot {
@@ -47,7 +51,7 @@ fn polygon_indices_borrows_slices_in_order_and_exposes_standard_iterator_bounds(
     let first = polygons.next().expect("first polygon");
     assert_eq!(first, [4, 7]);
     assert!(
-        std::ptr::eq(first.as_ptr(), snapshot.loop_vertices[0..2].as_ptr()),
+        ptr::eq(first.as_ptr(), snapshot.loop_vertices[0..2].as_ptr()),
         "first polygon should borrow loop_vertices[0..2]"
     );
     assert_eq!(polygons.next_back(), Some(&snapshot.loop_vertices[2..4]));
@@ -105,7 +109,7 @@ fn polygon_indices_rejects_malformed_ranges_before_returning_iterator() {
 #[test]
 fn typed_mesh_vertex_reads_use_the_generated_accessor() {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/types/objects/mesh_geometry.rs");
-    let source = std::fs::read_to_string(&path)
+    let source = fs::read_to_string(&path)
         .unwrap_or_else(|error| panic!("failed to read {}: {error}", path.display()));
     let dynamic: Vec<&str> = source
         .lines()

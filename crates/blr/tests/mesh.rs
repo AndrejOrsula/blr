@@ -8,19 +8,15 @@ mod common;
 
 #[cfg(test)]
 mod tests {
-    use crate::common::rna_pointer;
-    use blr::MeshExt;
-    use blr::MeshGeometryExt;
-    use blr::ObjectExt;
+    use crate::common;
     use blr::prelude::PyObjectBase;
     use blr::{
-        BlError, BlResult, BlendProject, BlenderSession, Collection, Mesh, Object, Object_mode,
-        SessionAccess, bpy,
+        BlError, BlResult, BlendProject, BlenderSession, Collection, Mesh, MeshExt,
+        MeshGeometryExt, Object, Object_mode, ObjectExt, SessionAccess, bpy,
     };
     use pyo3::intern;
     use pyo3::prelude::{Bound, PyAny, PyModule, Python};
-    use pyo3::types::PyAnyMethods;
-    use pyo3::types::PyDict;
+    use pyo3::types::{PyAnyMethods, PyDict};
     use std::collections::HashSet;
 
     #[derive(Debug, Eq, PartialEq)]
@@ -32,11 +28,11 @@ mod tests {
     fn context_snapshot(py: Python<'_>) -> BlResult<ContextSnapshot> {
         let selected = bpy::context_manifest::selected_objects(py)?
             .iter()
-            .map(|object| rna_pointer(object.bind(py).as_any()))
+            .map(|object| common::rna_pointer(object.bind(py).as_any()))
             .collect::<BlResult<HashSet<_>>>()?;
         let active = bpy::context_manifest::active_object(py)?
             .as_ref()
-            .map(|object| rna_pointer(object.bind(py).as_any()))
+            .map(|object| common::rna_pointer(object.bind(py).as_any()))
             .transpose()?;
         Ok(ContextSnapshot { selected, active })
     }
@@ -82,14 +78,14 @@ mod tests {
     }
 
     fn mesh_is_present(mesh: &Mesh, py: Python<'_>) -> BlResult<bool> {
-        let receiver_pointer = rna_pointer(mesh.bind(py).as_any())?;
+        let receiver_pointer = common::rna_pointer(mesh.bind(py).as_any())?;
         let name: String = mesh.bind(py).getattr(intern!(py, "name"))?.extract()?;
         let found = py
             .import(intern!(py, "bpy"))?
             .getattr(intern!(py, "data"))?
             .getattr(intern!(py, "meshes"))?
             .call_method1(intern!(py, "get"), (name,))?;
-        Ok(!found.is_none() && rna_pointer(&found)? == receiver_pointer)
+        Ok(!found.is_none() && common::rna_pointer(&found)? == receiver_pointer)
     }
 
     fn link_mesh_object<'py>(
@@ -159,7 +155,7 @@ mod tests {
         session.with_python(|access| {
             let py = access.raw_python();
             let before = mesh_counts(&mesh, py)?;
-            let receiver_pointer_before = rna_pointer(mesh.bind(py).as_any())?;
+            let receiver_pointer_before = common::rna_pointer(mesh.bind(py).as_any())?;
 
             let error = mesh
                 .from_data(
@@ -178,7 +174,7 @@ mod tests {
             );
             assert!(mesh_is_present(&mesh, py)?);
             assert_eq!(
-                rna_pointer(mesh.bind(py).as_any())?,
+                common::rna_pointer(mesh.bind(py).as_any())?,
                 receiver_pointer_before
             );
 
@@ -199,7 +195,7 @@ mod tests {
             );
             assert!(mesh_is_present(&mesh, py)?);
             assert_eq!(
-                rna_pointer(mesh.bind(py).as_any())?,
+                common::rna_pointer(mesh.bind(py).as_any())?,
                 receiver_pointer_before
             );
             Ok(())
@@ -328,7 +324,7 @@ mod tests {
                 .getattr(intern!(py, "meshes"))?;
             mesh.set_custom_property(access, "receiver_marker", "keep")?;
             let mesh_count_before = meshes.len()?;
-            let receiver_pointer_before = rna_pointer(mesh.bind(py).as_any())?;
+            let receiver_pointer_before = common::rna_pointer(mesh.bind(py).as_any())?;
 
             let error = mesh
                 .from_data(
@@ -350,7 +346,7 @@ mod tests {
             assert_eq!(meshes.len()?, mesh_count_before);
             assert!(mesh_is_present(&mesh, py)?);
             assert_eq!(
-                rna_pointer(mesh.bind(py).as_any())?,
+                common::rna_pointer(mesh.bind(py).as_any())?,
                 receiver_pointer_before,
                 "malformed input must not replace the borrowed receiver"
             );
@@ -398,7 +394,7 @@ mod tests {
                 .getattr(intern!(py, "data"))?
                 .getattr(intern!(py, "meshes"))?
                 .len()?;
-            let receiver_pointer_before = rna_pointer(mesh.bind(py).as_any())?;
+            let receiver_pointer_before = common::rna_pointer(mesh.bind(py).as_any())?;
 
             let oversized = 1e308_f64;
             assert!(oversized.is_finite());
@@ -421,11 +417,11 @@ mod tests {
                 users_before
             );
             assert_eq!(
-                rna_pointer(mesh.bind(py).as_any())?,
+                common::rna_pointer(mesh.bind(py).as_any())?,
                 receiver_pointer_before
             );
             assert_eq!(
-                rna_pointer(&parent.getattr(intern!(py, "data"))?)?,
+                common::rna_pointer(&parent.getattr(intern!(py, "data"))?)?,
                 receiver_pointer_before,
                 "prevalidation must not detach the existing parent"
             );
@@ -453,7 +449,7 @@ mod tests {
             assert!(matches!(error, BlError::ValueError(message) if message.contains("edge 0")));
             assert_eq!(mesh_counts(&mesh, py)?, state_before);
             assert_eq!(
-                rna_pointer(mesh.bind(py).as_any())?,
+                common::rna_pointer(mesh.bind(py).as_any())?,
                 receiver_pointer_before
             );
             assert_eq!(
@@ -478,12 +474,12 @@ mod tests {
                 vec![vec![0, 1, 2]],
             )?;
             assert_eq!(
-                rna_pointer(returned.bind(py).as_any())?,
+                common::rna_pointer(returned.bind(py).as_any())?,
                 receiver_pointer_before,
                 "replacement must return the borrowed receiver"
             );
             assert_eq!(
-                rna_pointer(mesh.bind(py).as_any())?,
+                common::rna_pointer(mesh.bind(py).as_any())?,
                 receiver_pointer_before,
                 "replacement must retain the borrowed receiver identity"
             );
@@ -497,7 +493,7 @@ mod tests {
                 users_before
             );
             assert_eq!(
-                rna_pointer(&parent.getattr(intern!(py, "data"))?)?,
+                common::rna_pointer(&parent.getattr(intern!(py, "data"))?)?,
                 receiver_pointer_before,
                 "replacement must retain every parent object's data identity"
             );
@@ -596,7 +592,7 @@ def load_linked_mesh(path, name):
                 .getattr(intern!(py, "data"))?
                 .getattr(intern!(py, "meshes"))?
                 .len()?;
-            let receiver_pointer_before = rna_pointer(linked.bind(py).as_any())?;
+            let receiver_pointer_before = common::rna_pointer(linked.bind(py).as_any())?;
 
             let error = linked
                 .from_data(
@@ -615,7 +611,7 @@ def load_linked_mesh(path, name):
             assert!(mesh_is_present(&linked, py)?);
             assert!(!linked.bind(py).getattr(intern!(py, "library"))?.is_none());
             assert_eq!(
-                rna_pointer(linked.bind(py).as_any())?,
+                common::rna_pointer(linked.bind(py).as_any())?,
                 receiver_pointer_before,
                 "linked rejection must not replace the receiver"
             );
@@ -653,7 +649,7 @@ def load_linked_mesh(path, name):
                 "library override must retain override metadata"
             );
             assert!(overridden.is_editable(py)?, "library override must be editable");
-            let override_pointer_before = rna_pointer(overridden.bind(py).as_any())?;
+            let override_pointer_before = common::rna_pointer(overridden.bind(py).as_any())?;
             let override_state_before = mesh_counts(&overridden, py)?;
             let override_positions_before = mesh_positions(&overridden, py)?;
             let override_users_before: i32 = overridden
@@ -685,7 +681,7 @@ def load_linked_mesh(path, name):
                 "library override rejection must not clear geometry"
             );
             assert_eq!(
-                rna_pointer(overridden.bind(py).as_any())?,
+                common::rna_pointer(overridden.bind(py).as_any())?,
                 override_pointer_before,
                 "library override rejection must retain its receiver"
             );
@@ -733,7 +729,7 @@ def load_linked_mesh(path, name):
             let positions_before = mesh_positions(&mesh, py)?;
             let shape_keys = mesh.bind(py).getattr(intern!(py, "shape_keys"))?;
             assert!(!shape_keys.is_none());
-            let shape_keys_pointer_before = rna_pointer(&shape_keys)?;
+            let shape_keys_pointer_before = common::rna_pointer(&shape_keys)?;
             let shape_key_names_before: Vec<String> = shape_keys
                 .getattr(intern!(py, "key_blocks"))?
                 .try_iter()?
@@ -767,7 +763,10 @@ def load_linked_mesh(path, name):
             assert_eq!(mesh_counts(&mesh, py)?, state_before);
             assert_eq!(mesh_positions(&mesh, py)?, positions_before);
             let shape_keys_after = mesh.bind(py).getattr(intern!(py, "shape_keys"))?;
-            assert_eq!(rna_pointer(&shape_keys_after)?, shape_keys_pointer_before);
+            assert_eq!(
+                common::rna_pointer(&shape_keys_after)?,
+                shape_keys_pointer_before
+            );
             let shape_key_names_after: Vec<String> = shape_keys_after
                 .getattr(intern!(py, "key_blocks"))?
                 .try_iter()?
@@ -814,8 +813,8 @@ def load_linked_mesh(path, name):
                 .getattr(intern!(py, "actions"))?
                 .call_method1(intern!(py, "new"), ("MeshReceiverAction",))?;
             animation_data.setattr(intern!(py, "action"), &action)?;
-            let animation_data_pointer_before = rna_pointer(&animation_data)?;
-            let action_pointer_before = rna_pointer(&action)?;
+            let animation_data_pointer_before = common::rna_pointer(&animation_data)?;
+            let action_pointer_before = common::rna_pointer(&action)?;
             let state_before = mesh_counts(&mesh, py)?;
             let positions_before = mesh_positions(&mesh, py)?;
             let users_before: i32 = mesh.bind(py).getattr(intern!(py, "users"))?.extract()?;
@@ -842,11 +841,11 @@ def load_linked_mesh(path, name):
             assert_eq!(mesh_positions(&mesh, py)?, positions_before);
             let animation_data_after = mesh.bind(py).getattr(intern!(py, "animation_data"))?;
             assert_eq!(
-                rna_pointer(&animation_data_after)?,
+                common::rna_pointer(&animation_data_after)?,
                 animation_data_pointer_before
             );
             let action_after = animation_data_after.getattr(intern!(py, "action"))?;
-            assert_eq!(rna_pointer(&action_after)?, action_pointer_before);
+            assert_eq!(common::rna_pointer(&action_after)?, action_pointer_before);
             assert_eq!(
                 mesh.bind(py)
                     .getattr(intern!(py, "users"))?
@@ -881,7 +880,7 @@ def load_linked_mesh(path, name):
             let first = link_mesh_object(py, &mesh, "MeshReceiverA")?;
             let second = link_mesh_object(py, &mesh, "MeshReceiverB")?;
             let users_before: i32 = mesh.bind(py).getattr(intern!(py, "users"))?.extract()?;
-            let receiver_pointer_before = rna_pointer(mesh.bind(py).as_any())?;
+            let receiver_pointer_before = common::rna_pointer(mesh.bind(py).as_any())?;
             assert!(users_before >= 2);
             // This mutator intentionally performs no cleanup or datablock deletion. The shared
             // receiver remains caller-owned even when Blender repairs malformed geometry.
@@ -905,7 +904,7 @@ def load_linked_mesh(path, name):
             ));
             assert!(mesh_is_present(&mesh, py)?);
             assert_eq!(
-                rna_pointer(mesh.bind(py).as_any())?,
+                common::rna_pointer(mesh.bind(py).as_any())?,
                 receiver_pointer_before,
                 "repair must not replace the shared receiver"
             );
@@ -923,11 +922,11 @@ def load_linked_mesh(path, name):
                 users_before
             );
             assert_eq!(
-                rna_pointer(&first.getattr(intern!(py, "data"))?)?,
+                common::rna_pointer(&first.getattr(intern!(py, "data"))?)?,
                 receiver_pointer_before
             );
             assert_eq!(
-                rna_pointer(&second.getattr(intern!(py, "data"))?)?,
+                common::rna_pointer(&second.getattr(intern!(py, "data"))?)?,
                 receiver_pointer_before
             );
             assert_eq!(mesh_counts(&mesh, py)?, (3, 3, 1));
@@ -941,7 +940,7 @@ def load_linked_mesh(path, name):
         let (session, mesh) = setup()?;
         session.with_python(|access| {
             let py = access.raw_python();
-            let receiver_pointer = rna_pointer(mesh.bind(py).as_any())?;
+            let receiver_pointer = common::rna_pointer(mesh.bind(py).as_any())?;
             let returned = mesh.from_data(
                 access,
                 "valid",
@@ -950,7 +949,7 @@ def load_linked_mesh(path, name):
                 vec![vec![0, 1, 2]],
             )?;
             assert_eq!(
-                rna_pointer(returned.bind(py).as_any())?,
+                common::rna_pointer(returned.bind(py).as_any())?,
                 receiver_pointer,
                 "successful mutation must return the same receiver"
             );
@@ -1030,7 +1029,7 @@ def load_linked_mesh(path, name):
             let py = access.raw_python();
             mesh.bind(py)
                 .setattr(intern!(py, "name"), "BorrowedGeometryActualName")?;
-            let receiver_pointer = rna_pointer(mesh.bind(py).as_any())?;
+            let receiver_pointer = common::rna_pointer(mesh.bind(py).as_any())?;
             let vertices = vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]];
             let edges = vec![[0, 1], [1, 2], [2, 0]];
             let faces = vec![vec![0, 1, 2]];
@@ -1041,7 +1040,7 @@ def load_linked_mesh(path, name):
             assert_eq!(faces, [vec![0, 1, 2]]);
             assert_eq!(mesh_positions(&mesh, py)?, vertices);
             assert_eq!(
-                rna_pointer(mesh.bind(py).as_any())?,
+                common::rna_pointer(mesh.bind(py).as_any())?,
                 receiver_pointer,
                 "borrowed replacement must preserve receiver identity"
             );
@@ -1059,7 +1058,7 @@ def load_linked_mesh(path, name):
                 } if matches!(&*source, BlError::ValueError(message) if message.contains("Mesh 'BorrowedGeometryActualName'"))
             ));
             assert_eq!(
-                rna_pointer(mesh.bind(py).as_any())?,
+                common::rna_pointer(mesh.bind(py).as_any())?,
                 receiver_pointer,
                 "a repair must retain the borrowed receiver"
             );
@@ -1095,12 +1094,12 @@ def load_linked_mesh(path, name):
             let isolated = context_snapshot(py)?;
             assert_eq!(
                 isolated.selected,
-                HashSet::from([rna_pointer(parent.bind(py).as_any())?]),
+                HashSet::from([common::rna_pointer(parent.bind(py).as_any())?]),
                 "edit-mode entry must select only the visible parent"
             );
             assert_eq!(
                 isolated.active,
-                Some(rna_pointer(parent.bind(py).as_any())?),
+                Some(common::rna_pointer(parent.bind(py).as_any())?),
                 "edit-mode entry must activate the visible parent"
             );
             parent.set_mode(access, Object_mode::Object)?;

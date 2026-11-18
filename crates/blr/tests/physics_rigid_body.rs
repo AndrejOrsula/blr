@@ -7,7 +7,6 @@ use blr::prelude::{
     ObjectPrimitivesExt, PyObjectBase, RigidBodyConstraint_type, RigidBodyConstraintSpec,
     RigidBodyObject_type, RigidBodySpec,
 };
-use common::{restore_ops, rna_pointer};
 use pyo3::intern;
 use pyo3::prelude::*;
 use pyo3::types::PyDict;
@@ -23,11 +22,11 @@ struct ContextSnapshot {
 fn context_snapshot(py: Python<'_>) -> BlResult<ContextSnapshot> {
     let selected = bpy::context_manifest::selected_objects(py)?
         .iter()
-        .map(|object| rna_pointer(object.bind(py).as_any()))
+        .map(|object| common::rna_pointer(object.bind(py).as_any()))
         .collect::<BlResult<HashSet<_>>>()?;
     let active = bpy::context_manifest::active_object(py)?
         .as_ref()
-        .map(|object| rna_pointer(object.bind(py).as_any()))
+        .map(|object| common::rna_pointer(object.bind(py).as_any()))
         .transpose()?;
     Ok(ContextSnapshot { selected, active })
 }
@@ -435,7 +434,7 @@ fn injected_rigid_body_operator_failures_preserve_selection_and_active() {
 
         let original_ops = install_failing_rigidbody_ops(py)?;
         let body_error = third.enable_rigid_body(access, &RigidBodySpec::default());
-        restore_ops(py, &original_ops)?;
+        common::restore_ops(py, &original_ops)?;
         let body_error = body_error.expect_err("injected body operator must fail");
         assert!(
             matches!(
@@ -463,7 +462,7 @@ fn injected_rigid_body_operator_failures_preserve_selection_and_active() {
             &first,
             &second,
         );
-        restore_ops(py, &original_ops)?;
+        common::restore_ops(py, &original_ops)?;
         let constraint_error =
             constraint_error.expect_err("injected constraint operator must fail");
         assert!(
@@ -493,7 +492,7 @@ fn injected_rigid_body_operator_failures_preserve_selection_and_active() {
         )?;
         let original_ops = install_failing_rigidbody_remove_ops(py)?;
         let remove_constraint_error = first.remove_rigid_body_constraint(access);
-        restore_ops(py, &original_ops)?;
+        common::restore_ops(py, &original_ops)?;
         let remove_constraint_error = remove_constraint_error
             .expect_err("injected constraint_remove operator must fail");
         assert!(
@@ -517,7 +516,7 @@ fn injected_rigid_body_operator_failures_preserve_selection_and_active() {
 
         let original_ops = install_failing_rigidbody_remove_ops(py)?;
         let remove_body_error = first.remove_rigid_body(access);
-        restore_ops(py, &original_ops)?;
+        common::restore_ops(py, &original_ops)?;
         let remove_body_error = remove_body_error
             .expect_err("injected object_remove operator must fail");
         assert!(
@@ -568,7 +567,7 @@ fn failed_rigid_body_world_add_cleans_exact_new_identity() -> BlResult<()> {
 
         let original_ops = install_failing_rigidbody_world_add_ops(py)?;
         let result = scene.ensure_rigidbody_world(access);
-        restore_ops(py, &original_ops)?;
+        common::restore_ops(py, &original_ops)?;
         let error = result.expect_err("injected rigid-body world_add must fail");
         assert!(
             matches!(
@@ -617,7 +616,7 @@ fn failed_rigid_body_composition_retains_new_world_after_body_rollback() -> BlRe
         // observable while the newly created shared world remains a deliberate partial side effect.
         let original_ops = install_failing_rigidbody_ops(py)?;
         let result = cube.enable_rigid_body(access, &RigidBodySpec::default());
-        restore_ops(py, &original_ops)?;
+        common::restore_ops(py, &original_ops)?;
         let error = result.expect_err("injected body failure must fail composition");
         assert!(
             matches!(
@@ -677,7 +676,7 @@ fn failed_rigid_body_constraint_composition_retains_new_world_after_constraint_r
             &first,
             &second,
         );
-        restore_ops(py, &original_ops)?;
+        common::restore_ops(py, &original_ops)?;
         let error = result.expect_err("injected constraint failure must fail composition");
         assert!(
             matches!(

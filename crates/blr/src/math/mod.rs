@@ -48,6 +48,7 @@ pub mod glam_conv;
 mod tests {
     use super::*;
     use nalgebra::Vector3;
+    use std::f64::consts::FRAC_1_SQRT_2;
 
     fn approx(a: f64, b: f64) {
         assert!((a - b).abs() < 1e-12, "expected {b}, got {a}");
@@ -124,8 +125,8 @@ mod tests {
         let max = f64::MAX;
         let (angle, axis) = axis_angle_from([2.75, max, -max, 0.0]);
         approx(angle, 2.75);
-        approx(axis.x, std::f64::consts::FRAC_1_SQRT_2);
-        approx(axis.y, -std::f64::consts::FRAC_1_SQRT_2);
+        approx(axis.x, FRAC_1_SQRT_2);
+        approx(axis.y, -FRAC_1_SQRT_2);
         approx(axis.z, 0.0);
         approx(axis.norm(), 1.0);
 

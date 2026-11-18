@@ -3,12 +3,11 @@
 
 #[cfg(test)]
 mod tests {
-    use blr::ObjectPrimitivesExt;
-    use blr::ShapeKeyExt;
-    use blr::prelude::PyObjectBase;
-    use blr::prelude::{BlError, BlResult, BlendProject, BlenderSession, Object, ObjectExt};
-    use pyo3::Python;
-    use pyo3::intern;
+    use blr::prelude::{
+        BlError, BlResult, BlendProject, BlenderSession, Object, ObjectExt, PyObjectBase,
+    };
+    use blr::{ObjectPrimitivesExt, ShapeKeyExt};
+    use pyo3::{Python, intern};
 
     #[test]
     #[ignore = "requires a live bpy interpreter; run in the bpy container"]

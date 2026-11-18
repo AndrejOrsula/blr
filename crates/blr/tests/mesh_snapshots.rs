@@ -12,7 +12,8 @@ mod tests {
     use blr::types::objects::mesh_geometry::{
         MeshCoordinateSpace, MeshPolygonRange, MeshSnapshotNormals, MeshSnapshotOptions,
     };
-    use pyo3::{intern, prelude::*};
+    use pyo3::intern;
+    use pyo3::prelude::*;
 
     #[test]
     #[ignore = "requires a live bpy interpreter; run through scripts/run_live_tests.sh"]

@@ -17,18 +17,17 @@
 //! - a `RollbackRunner` is built only inside `utils/transaction.rs`, so every mutation plan runs
 //!   under `transaction::run`'s unwind containment, and its constructor stays private there.
 
-use std::{
-    fs,
-    path::{Path, PathBuf},
-    time::{SystemTime, UNIX_EPOCH},
-};
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::time::{SystemTime, UNIX_EPOCH};
 
-use syn::{
-    Attribute, ImplItem, Item, Macro,
-    ext::IdentExt,
-    parse::{ParseStream, Parser},
-    visit::{self, Visit},
-};
+use std::{env, io, process};
+use syn::ext::IdentExt;
+use syn::parse::{ParseStream, Parser};
+use syn::punctuated::Punctuated;
+use syn::token::{Brace, Bracket, Paren};
+use syn::visit::{self, Visit};
+use syn::{Attribute, ImplItem, Item, Macro};
 
 /// The runtime fence and the evaluated-mesh registry it invalidates through a registered hook.
 const FENCE_OWNERS: &[&str] = &["runtime/invalidation.rs", "types/objects/mesh_geometry.rs"];
@@ -61,7 +60,7 @@ fn is_test_only(attributes: &[Attribute]) -> bool {
         let syn::Meta::List(list) = &attribute.meta else {
             return false;
         };
-        let predicates = syn::punctuated::Punctuated::<syn::Meta, syn::Token![,]>::parse_terminated
+        let predicates = Punctuated::<syn::Meta, syn::Token![,]>::parse_terminated
             .parse2(list.tokens.clone())
             .unwrap_or_default();
         predicates.len() == 1 && cfg_requires_test(&predicates[0])
@@ -73,17 +72,15 @@ fn cfg_requires_test(meta: &syn::Meta) -> bool {
     match meta {
         syn::Meta::Path(path) => path.is_ident("test"),
         syn::Meta::List(list) if list.path.is_ident("all") => {
-            let predicates =
-                syn::punctuated::Punctuated::<syn::Meta, syn::Token![,]>::parse_terminated
-                    .parse2(list.tokens.clone())
-                    .unwrap_or_default();
+            let predicates = Punctuated::<syn::Meta, syn::Token![,]>::parse_terminated
+                .parse2(list.tokens.clone())
+                .unwrap_or_default();
             predicates.iter().any(cfg_requires_test)
         }
         syn::Meta::List(list) if list.path.is_ident("any") => {
-            let predicates =
-                syn::punctuated::Punctuated::<syn::Meta, syn::Token![,]>::parse_terminated
-                    .parse2(list.tokens.clone())
-                    .unwrap_or_default();
+            let predicates = Punctuated::<syn::Meta, syn::Token![,]>::parse_terminated
+                .parse2(list.tokens.clone())
+                .unwrap_or_default();
             !predicates.is_empty() && predicates.iter().all(cfg_requires_test)
         }
         syn::Meta::List(list) if list.path.is_ident("not") => false,
@@ -133,9 +130,9 @@ impl ProductionNames {
         let mut previous: Vec<String> = Vec::new();
         while !input.is_empty() {
             let content;
-            if input.peek(syn::token::Brace) {
+            if input.peek(Brace) {
                 syn::braced!(content in input);
-            } else if input.peek(syn::token::Paren) {
+            } else if input.peek(Paren) {
                 syn::parenthesized!(content in input);
                 // `.name(` inside a macro body is a method call.
                 if let [.., dot, name] = previous.as_slice()
@@ -143,7 +140,7 @@ impl ProductionNames {
                 {
                     self.method_calls.push(name.clone());
                 }
-            } else if input.peek(syn::token::Bracket) {
+            } else if input.peek(Bracket) {
                 syn::bracketed!(content in input);
             } else {
                 if input.peek(syn::Ident::peek_any) {
@@ -284,7 +281,7 @@ fn rust_sources(root: &Path) -> Vec<PathBuf> {
     fn visit_dir(directory: &Path, output: &mut Vec<PathBuf>) {
         let mut entries = fs::read_dir(directory)
             .unwrap_or_else(|error| panic!("failed to read {}: {error}", directory.display()))
-            .collect::<std::io::Result<Vec<_>>>()
+            .collect::<io::Result<Vec<_>>>()
             .expect("failed to enumerate Rust source directory");
         entries.sort_unstable_by_key(fs::DirEntry::path);
         for entry in entries {
@@ -422,78 +419,83 @@ fn production_sources() -> Vec<(String, ProductionNames)> {
     production_sources_from(&Path::new(env!("CARGO_MANIFEST_DIR")).join("src"))
 }
 
-fn use_tree_imports_mesh_geometry(tree: &syn::UseTree, prefix: &mut Vec<String>) -> bool {
+/// Whether `tree` imports the module at `module` (for example `crate::runtime`) under its own name.
+fn use_tree_imports_module(tree: &syn::UseTree, module: &[&str], prefix: &mut Vec<String>) -> bool {
+    let names_module =
+        |prefix: &[String]| prefix.iter().map(String::as_str).eq(module.iter().copied());
     match tree {
         syn::UseTree::Path(path) => {
             prefix.push(path.ident.to_string());
-            let imports = use_tree_imports_mesh_geometry(&path.tree, prefix);
+            let imports = use_tree_imports_module(&path.tree, module, prefix);
             prefix.pop();
             imports
         }
         syn::UseTree::Name(name) => {
             prefix.push(name.ident.to_string());
-            let imports = prefix.len() == 4
-                && prefix[0] == "crate"
-                && prefix[1] == "types"
-                && prefix[2] == "objects"
-                && prefix[3] == "mesh_geometry";
+            let imports = names_module(prefix);
             prefix.pop();
             imports
         }
         syn::UseTree::Rename(rename) => {
             prefix.push(rename.ident.to_string());
-            let imports = prefix.len() == 4
-                && prefix[0] == "crate"
-                && prefix[1] == "types"
-                && prefix[2] == "objects"
-                && prefix[3] == "mesh_geometry"
-                && rename.rename == "mesh_geometry";
+            let imports =
+                names_module(prefix) && module.last().is_some_and(|last| rename.rename == last);
             prefix.pop();
             imports
         }
         syn::UseTree::Group(group) => group
             .items
             .iter()
-            .any(|item| use_tree_imports_mesh_geometry(item, prefix)),
+            .any(|item| use_tree_imports_module(item, module, prefix)),
         syn::UseTree::Glob(_) => false,
     }
 }
 
-fn imports_mesh_geometry_module(syntax: &syn::File) -> bool {
-    syntax.items.iter().any(|item| {
-        let Item::Use(item) = item else {
-            return false;
-        };
-        use_tree_imports_mesh_geometry(&item.tree, &mut Vec::new())
+/// The two modules that own the canonical fences, as imported by their callers.
+const FENCE_MODULES: [&[&str]; 2] = [
+    &["crate", "runtime"],
+    &["crate", "types", "objects", "mesh_geometry"],
+];
+
+/// Which fence modules a file imports at its top level, in `FENCE_MODULES` order.
+#[derive(Clone, Copy, Debug)]
+struct FenceImports {
+    runtime: bool,
+    mesh_geometry: bool,
+}
+
+fn fence_module_imports(syntax: &syn::File) -> FenceImports {
+    let imports = |module: &[&str]| {
+        syntax.items.iter().any(|item| {
+            let Item::Use(item) = item else {
+                return false;
+            };
+            use_tree_imports_module(&item.tree, module, &mut Vec::new())
+        })
+    };
+    FenceImports {
+        runtime: imports(FENCE_MODULES[0]),
+        mesh_geometry: imports(FENCE_MODULES[1]),
+    }
+}
+
+/// A fence call is canonical when it names `fenced` or `fenced_outcome` through its full
+/// `crate::` path, or through the owning module's last segment when the file imports that module.
+fn canonical_fence_path(path: &[String], imports: FenceImports) -> bool {
+    let Some((fence, module)) = path.split_last() else {
+        return false;
+    };
+    if !matches!(fence.as_str(), "fenced" | "fenced_outcome") {
+        return false;
+    }
+    let module: Vec<&str> = module.iter().map(String::as_str).collect();
+    let imported = [imports.runtime, imports.mesh_geometry];
+    FENCE_MODULES.iter().zip(imported).any(|(owner, imported)| {
+        module == *owner || (imported && module == owner[owner.len() - 1..])
     })
 }
 
-fn canonical_fence_path(relative: &str, path: &[String], mesh_geometry_alias: bool) -> bool {
-    let Some(fence) = path.last().map(String::as_str) else {
-        return false;
-    };
-    if !matches!(fence, "fenced" | "fenced_outcome") {
-        return false;
-    }
-    (path.len() == 3 && path[0] == "crate" && path[1] == "runtime" && path[2] == fence)
-        || (path.len() == 5
-            && path[0] == "crate"
-            && path[1] == "types"
-            && path[2] == "objects"
-            && path[3] == "mesh_geometry"
-            && path[4] == fence)
-        || (mesh_geometry_alias
-            && matches!(relative, "project/object_edit.rs" | "types/curve.rs")
-            && path.len() == 2
-            && path[0] == "mesh_geometry"
-            && path[1] == fence)
-}
-
-fn canonical_fence_wrapper(
-    relative: &str,
-    function: &syn::ItemFn,
-    mesh_geometry_alias: bool,
-) -> bool {
+fn canonical_fence_wrapper(function: &syn::ItemFn, imports: FenceImports) -> bool {
     let [statement] = function.block.stmts.as_slice() else {
         return false;
     };
@@ -509,23 +511,19 @@ fn canonical_fence_wrapper(
         .iter()
         .map(|segment| segment.ident.to_string())
         .collect();
-    canonical_fence_path(relative, &segments, mesh_geometry_alias)
+    canonical_fence_path(&segments, imports)
         && call.args.len() == 1
         && matches!(call.args.first(), Some(syn::Expr::Path(argument))
             if argument.path.is_ident("dispatch"))
 }
 
-fn fencing_site_count(
-    relative: &str,
-    names: &ProductionNames,
-    source: &str,
-) -> (usize, usize, usize) {
+fn fencing_site_count(names: &ProductionNames, source: &str) -> (usize, usize, usize) {
     let syntax = syn::parse_file(source).expect("source must parse");
-    let mesh_geometry_alias = imports_mesh_geometry_module(&syntax);
+    let imports = fence_module_imports(&syntax);
     let direct = names
         .call_paths
         .iter()
-        .filter(|path| canonical_fence_path(relative, path, mesh_geometry_alias))
+        .filter(|path| canonical_fence_path(path, imports))
         .count();
     let wrapper_names: Vec<_> = syntax
         .items
@@ -534,7 +532,7 @@ fn fencing_site_count(
             Item::Fn(function)
                 if !is_test_only(&function.attrs)
                     && function.sig.ident == "dispatch_and_invalidate"
-                    && canonical_fence_wrapper(relative, function, mesh_geometry_alias) =>
+                    && canonical_fence_wrapper(function, imports) =>
             {
                 Some(function.sig.ident.to_string())
             }
@@ -580,7 +578,7 @@ fn fenced_macro_expansion_count(source: &str, macro_name: &str) -> usize {
         .filter_map(|item| match item {
             Item::Macro(item) if item.ident.is_none() && item.mac.path.is_ident(macro_name) => {
                 Some(
-                    syn::punctuated::Punctuated::<syn::Path, syn::Token![,]>::parse_terminated
+                    Punctuated::<syn::Path, syn::Token![,]>::parse_terminated
                         .parse2(item.mac.tokens.clone())
                         .expect("the inventoried macro arguments must remain paths")
                         .len(),
@@ -665,7 +663,7 @@ fn evaluated_mesh_invalidation_is_fenced_at_every_dispatch() {
     for (relative, names) in &sources {
         let source = fs::read_to_string(root.join(relative))
             .unwrap_or_else(|error| panic!("failed to read {relative}: {error}"));
-        let (sites, wrappers, calls) = fencing_site_count(relative, names, &source);
+        let (sites, wrappers, calls) = fencing_site_count(names, &source);
         fenced_sites += sites;
         verified_wrappers += wrappers;
         wrapper_calls += calls;
@@ -829,6 +827,53 @@ mod tests {
 }
 
 #[test]
+fn module_qualified_fences_count_only_through_canonical_imports() {
+    let valid = r"
+fn dispatch_and_invalidate(dispatch: impl FnOnce() -> Result<(), ()>) -> Result<(), ()> {
+    crate::types::objects::mesh_geometry::fenced(dispatch)
+}
+fn run() {
+    dispatch_and_invalidate(|| Ok(()));
+}
+";
+    let module_wrapper = valid.replace(
+        "crate::types::objects::mesh_geometry::fenced(",
+        "mesh_geometry::fenced(",
+    );
+    let imported = format!("use crate::types::objects::mesh_geometry;\n{module_wrapper}");
+    let names = production_names(&imported);
+    assert_eq!(
+        fencing_site_count(&names, &imported),
+        (1, 1, 1),
+        "a module-qualified fence counts when the file imports the canonical module"
+    );
+    let names = production_names(&module_wrapper);
+    assert_eq!(
+        fencing_site_count(&names, &module_wrapper),
+        (0, 0, 0),
+        "a module-qualified fence without the canonical import must not count"
+    );
+    let runtime_wrapper = valid.replace(
+        "crate::types::objects::mesh_geometry::fenced(",
+        "runtime::fenced(",
+    );
+    let imported = format!("use crate::runtime;\n{runtime_wrapper}");
+    let names = production_names(&imported);
+    assert_eq!(
+        fencing_site_count(&names, &imported),
+        (1, 1, 1),
+        "`runtime::fenced` counts when the file imports `crate::runtime`"
+    );
+    let misimported = format!("use other::runtime;\n{runtime_wrapper}");
+    let names = production_names(&misimported);
+    assert_eq!(
+        fencing_site_count(&names, &misimported),
+        (0, 0, 0),
+        "a `runtime` module imported from elsewhere must not count"
+    );
+}
+
+#[test]
 fn fencing_coverage_counts_calls_and_only_verified_wrappers() {
     let valid = r"
 fn dispatch_and_invalidate(dispatch: impl FnOnce() -> Result<(), ()>) -> Result<(), ()> {
@@ -839,15 +884,12 @@ fn run() {
 }
 ";
     let names = production_names(valid);
-    assert_eq!(
-        fencing_site_count("types/curve.rs", &names, valid),
-        (1, 1, 1)
-    );
+    assert_eq!(fencing_site_count(&names, valid), (1, 1, 1));
 
     let outcome_wrapper = valid.replace("mesh_geometry::fenced(", "mesh_geometry::fenced_outcome(");
     let names = production_names(&outcome_wrapper);
     assert_eq!(
-        fencing_site_count("types/collection.rs", &names, &outcome_wrapper),
+        fencing_site_count(&names, &outcome_wrapper),
         (1, 1, 1),
         "the outcome-preserving fence seam must count through the same verified wrapper"
     );
@@ -862,7 +904,7 @@ fn run() {
 ";
     let names = production_names(missing_fence);
     assert_eq!(
-        fencing_site_count("types/curve.rs", &names, missing_fence),
+        fencing_site_count(&names, missing_fence),
         (0, 0, 0),
         "an unfenced wrapper must not contribute coverage"
     );
@@ -877,7 +919,7 @@ fn run() {
 ";
     let names = production_names(unrelated_names);
     assert_eq!(
-        fencing_site_count("types/curve.rs", &names, unrelated_names),
+        fencing_site_count(&names, unrelated_names),
         (0, 0, 0),
         "unrelated namespace suffixes must not satisfy either canonical path"
     );
@@ -888,7 +930,7 @@ fn run() {
     );
     let names = production_names(&qualified_wrapper_use);
     assert_eq!(
-        fencing_site_count("types/curve.rs", &names, &qualified_wrapper_use),
+        fencing_site_count(&names, &qualified_wrapper_use),
         (0, 1, 0),
         "a qualified lookalike must not count as a call through the local wrapper"
     );
@@ -906,7 +948,7 @@ fn run() { dispatch_and_invalidate(|| Ok(())); }
 ";
     let names = production_names(test_only_wrapper);
     assert_eq!(
-        fencing_site_count("types/curve.rs", &names, test_only_wrapper),
+        fencing_site_count(&names, test_only_wrapper),
         (0, 0, 0),
         "a cfg(test) fence wrapper must not verify its production counterpart"
     );
@@ -948,10 +990,7 @@ fn external_cfg_test_modules_are_excluded_from_production_sources() {
         .duration_since(UNIX_EPOCH)
         .expect("clock must be after the Unix epoch")
         .as_nanos();
-    let root = std::env::temp_dir().join(format!(
-        "blr-mutation-fencing-{}-{nonce}",
-        std::process::id()
-    ));
+    let root = env::temp_dir().join(format!("blr-mutation-fencing-{}-{nonce}", process::id()));
     fs::create_dir_all(&root).expect("fixture source root must be created");
     fs::write(
         root.join("lib.rs"),

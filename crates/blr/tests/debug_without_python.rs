@@ -17,16 +17,19 @@
 //!   types, standard containers and scalars, `PhantomData`, or `pyo3::Py<T>`, whose `Debug`
 //!   prints only the object pointer (pyo3 0.30). Any other call, macro or type fails closed.
 
-use std::collections::BTreeMap;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
-use std::path::Path;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use blr::raw::pyo3::Python;
-use syn::visit;
+use blr::runtime::BlenderOperatorExecutor;
+use blr::types::nodes::{NodeItemCollection, NodeItemKey};
+use blr::{BMesh, BMeshScope, BmGeom, EvaluatedMesh, SessionAccess, TempOverride};
+use std::{io, slice};
 use syn::visit::Visit;
-use syn::{Attribute, Expr, ImplItem, ImplItemFn, ItemEnum, ItemImpl, ItemMod, ItemStruct, Type};
+use syn::{
+    Attribute, Expr, ImplItem, ImplItemFn, ItemEnum, ItemImpl, ItemMod, ItemStruct, Type, visit,
+};
 
 /// The types the changelog names, in its order.
 const CLAIMED_TYPES: &[&str] = &[
@@ -109,15 +112,15 @@ fn claimed_types_implement_debug() {
 
     fn assert_debug<T: Debug + ?Sized>() {}
 
-    assert_debug::<blr::BMesh>();
-    assert_debug::<blr::BmGeom>();
-    assert_debug::<blr::BMeshScope<'static>>();
-    assert_debug::<blr::runtime::BlenderOperatorExecutor<'static, 'static>>();
-    assert_debug::<blr::SessionAccess<'static, 'static>>();
-    assert_debug::<blr::types::nodes::NodeItemCollection>();
-    assert_debug::<blr::types::nodes::NodeItemKey>();
-    assert_debug::<blr::EvaluatedMesh>();
-    assert_debug::<blr::TempOverride>();
+    assert_debug::<BMesh>();
+    assert_debug::<BmGeom>();
+    assert_debug::<BMeshScope<'static>>();
+    assert_debug::<BlenderOperatorExecutor<'static, 'static>>();
+    assert_debug::<SessionAccess<'static, 'static>>();
+    assert_debug::<NodeItemCollection>();
+    assert_debug::<NodeItemKey>();
+    assert_debug::<EvaluatedMesh>();
+    assert_debug::<TempOverride>();
 }
 
 #[test]
@@ -127,7 +130,7 @@ fn bm_geom_formats_without_initializing_python() {
         "this test binary must never initialize Python"
     );
 
-    let geometry = blr::BmGeom::default();
+    let geometry = BmGeom::default();
     let formatted = format!("{geometry:?}");
     assert_eq!(
         formatted,
@@ -288,7 +291,7 @@ fn crate_sources() -> Vec<String> {
     fn visit_dir(directory: &Path, output: &mut Vec<PathBuf>) {
         let mut entries = fs::read_dir(directory)
             .unwrap_or_else(|error| panic!("failed to read {}: {error}", directory.display()))
-            .collect::<std::io::Result<Vec<_>>>()
+            .collect::<io::Result<Vec<_>>>()
             .expect("failed to enumerate Rust source directory");
         entries.sort_unstable_by_key(fs::DirEntry::path);
         for entry in entries {
@@ -688,7 +691,7 @@ fn debug_checker_rejects_python_access_cleanup_and_unknown_types() {
             "`Handle` (reached from the changelog claim) has no derived or hand-written Debug",
         ),
     ] {
-        let (problems, _) = debug_problems(std::slice::from_ref(&source), &["Handle"]);
+        let (problems, _) = debug_problems(slice::from_ref(&source), &["Handle"]);
         assert!(
             problems.iter().any(|problem| problem.contains(expected)),
             "fixture must be rejected with {expected:?}:\n{source}\ngot: {problems:#?}"

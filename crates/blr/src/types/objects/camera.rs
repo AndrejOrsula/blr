@@ -9,17 +9,19 @@ use crate::result::Result;
 use crate::runtime;
 use crate::runtime::SessionAccess;
 use crate::types::{Object, Scene};
-use crate::utils::python_helpers::finish_with_cleanup;
 use crate::utils::transaction;
 use blr_sys::PyObjectBase;
-use pyo3::Bound;
-use pyo3::intern;
 use pyo3::types::{PyAny, PyAnyMethods, PyDict};
+use pyo3::{Bound, intern};
 
 // Re-exported (publicly) so callers can name the type / enum and reach the generated intrinsic
 // setters via `blr::types::*` without importing from `blr_sys`; the `pub use` of `CameraMethods`
 // also brings its setters into scope for the combos below.
+use crate::bpy;
+use crate::types::objects::mesh_geometry;
+use crate::utils::python_helpers;
 pub use blr_sys::bpy::types::{Camera, Camera_type, CameraMethods};
+use std::array;
 
 /// Ergonomic extension methods for the generated [`Camera`] data-block newtype.
 pub trait CameraExt: Sized {
@@ -52,12 +54,10 @@ impl CameraExt for Camera {
         let py = access.checked_python()?;
         transaction::run("Camera::set_clip", |runner| {
             runner.irreversible_dispatch(|| {
-                crate::types::objects::mesh_geometry::fenced_outcome(|| {
-                    self.set_clip_start(py, start)
-                })
+                mesh_geometry::fenced_outcome(|| self.set_clip_start(py, start))
             })?;
             runner.irreversible_dispatch(|| {
-                crate::types::objects::mesh_geometry::fenced_outcome(|| self.set_clip_end(py, end))
+                mesh_geometry::fenced_outcome(|| self.set_clip_end(py, end))
             })?;
             Ok(())
         })
@@ -67,14 +67,10 @@ impl CameraExt for Camera {
         let py = access.checked_python()?;
         transaction::run("Camera::set_sensor", |runner| {
             runner.irreversible_dispatch(|| {
-                crate::types::objects::mesh_geometry::fenced_outcome(|| {
-                    self.set_sensor_width(py, width)
-                })
+                mesh_geometry::fenced_outcome(|| self.set_sensor_width(py, width))
             })?;
             runner.irreversible_dispatch(|| {
-                crate::types::objects::mesh_geometry::fenced_outcome(|| {
-                    self.set_sensor_height(py, height)
-                })
+                mesh_geometry::fenced_outcome(|| self.set_sensor_height(py, height))
             })?;
             Ok(())
         })
@@ -203,8 +199,8 @@ impl CameraCalibration {
             let bpy = py.import(intern!(py, "bpy"))?;
             let context = bpy.getattr(intern!(py, "context"))?;
             let current_scene = context.getattr(intern!(py, "scene"))?;
-            if crate::utils::python_helpers::rna_pointer(&current_scene)?
-                != crate::utils::python_helpers::rna_pointer(scene.bind(py))?
+            if python_helpers::rna_pointer(&current_scene)?
+                != python_helpers::rna_pointer(scene.bind(py))?
             {
                 return Err(BlError::ValueError(
                     "camera calibration scene must be the current context scene".to_owned(),
@@ -217,11 +213,11 @@ impl CameraCalibration {
                     "camera calibration requires a camera object".to_owned(),
                 ));
             }
-            let object_pointer = crate::utils::python_helpers::rna_pointer(object_value)?;
+            let object_pointer = python_helpers::rna_pointer(object_value)?;
             let scene_objects = scene.bind(py).getattr(intern!(py, "objects"))?;
             let mut belongs_to_scene = false;
             for candidate in scene_objects.try_iter()? {
-                if crate::utils::python_helpers::rna_pointer(&candidate?)? == object_pointer {
+                if python_helpers::rna_pointer(&candidate?)? == object_pointer {
                     belongs_to_scene = true;
                     break;
                 }
@@ -305,17 +301,15 @@ impl CameraCalibration {
                 .import(intern!(py, "bpy"))?
                 .getattr(intern!(py, "context"))?;
             let view_layer = context.getattr(intern!(py, "view_layer"))?;
-            crate::types::objects::mesh_geometry::fenced(|| {
-                view_layer.call_method0(intern!(py, "update"))
-            })
+            mesh_geometry::fenced(|| view_layer.call_method0(intern!(py, "update")))
         };
         let integrity = access.ensure_document_epoch(epoch);
-        finish_with_cleanup(update, integrity)?;
+        python_helpers::finish_with_cleanup(update, integrity)?;
 
         let scene_value = scene.bind(py);
         let object_value = object.bind(py);
         // Re-evaluation can run depsgraph handlers; the raw-tier helper fences it.
-        let depsgraph = crate::bpy::evaluated_depsgraph_get(py)?;
+        let depsgraph = bpy::evaluated_depsgraph_get(py)?;
         let evaluated =
             object_value.call_method1(intern!(py, "evaluated_get"), (depsgraph.bind(py),))?;
         let camera_data = evaluated.getattr(intern!(py, "data"))?;
@@ -433,7 +427,7 @@ impl CameraCalibration {
         for value in world {
             ensure_finite(value, "world point")?;
         }
-        let local: [f64; 3] = std::array::from_fn(|row| {
+        let local: [f64; 3] = array::from_fn(|row| {
             self.world_to_camera[row][0] * world[0]
                 + self.world_to_camera[row][1] * world[1]
                 + self.world_to_camera[row][2] * world[2]
@@ -523,11 +517,11 @@ fn validate_orthogonal_camera_basis(basis: [[f64; 3]; 3], label: &str) -> Result
 fn validate_world_to_camera(matrix: [[f64; 4]; 4]) -> Result<()> {
     validate_affine_camera_matrix(matrix, "camera world_to_camera")?;
     let stored_basis_rows: [[f64; 3]; 3] =
-        std::array::from_fn(|row| std::array::from_fn(|column| matrix[row][column]));
+        array::from_fn(|row| array::from_fn(|column| matrix[row][column]));
     // inverse_camera_transform stores the normalized source columns as rows of this matrix.
     // Validate that same orientation so its accepted shear tolerance carries through inversion.
     let source_basis_columns: [[f64; 3]; 3] =
-        std::array::from_fn(|row| std::array::from_fn(|column| stored_basis_rows[column][row]));
+        array::from_fn(|row| array::from_fn(|column| stored_basis_rows[column][row]));
     for row in &stored_basis_rows {
         let norm = row[0].hypot(row[1]).hypot(row[2]);
         if (norm - 1.0).abs() > CAMERA_UNIT_LENGTH_TOLERANCE {
@@ -578,7 +572,7 @@ fn inverse_camera_transform(matrix: [[f64; 4]; 4]) -> Result<[[f64; 4]; 4]> {
                 "camera world matrix has a singular basis".to_owned(),
             ));
         }
-        let scaled: [f64; 3] = std::array::from_fn(|row| matrix[row][column] / max_component);
+        let scaled: [f64; 3] = array::from_fn(|row| matrix[row][column] / max_component);
         let scaled_norm = scaled.iter().map(|value| value * value).sum::<f64>().sqrt();
         if !scaled_norm.is_finite() || scaled_norm == 0.0 {
             return Err(BlError::ValueError(
@@ -706,6 +700,7 @@ fn orthographic_projection(
 #[cfg(test)]
 mod calibration_tests {
     use super::*;
+    use std::f64::consts::FRAC_1_SQRT_2;
 
     #[test]
     #[allow(
@@ -762,7 +757,7 @@ mod calibration_tests {
                 [off_diagonal, diagonal + off_diagonal, off_diagonal],
                 [off_diagonal, off_diagonal, diagonal + off_diagonal],
             ];
-            let half_turn = std::f64::consts::FRAC_1_SQRT_2;
+            let half_turn = FRAC_1_SQRT_2;
             let rotation = [
                 [half_turn, -half_turn, 0.0],
                 [half_turn, half_turn, 0.0],

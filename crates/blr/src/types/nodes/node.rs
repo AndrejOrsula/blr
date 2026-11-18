@@ -14,6 +14,9 @@ use pyo3::prelude::{IntoPyObject, Python};
 use crate::error::BlError;
 use crate::result::Result;
 use crate::runtime::SessionAccess;
+use crate::types::objects::mesh_geometry;
+use crate::utils::python_helpers;
+use crate::utils::transaction::DispatchOutcome;
 
 /// Finds a socket by name in a typed `inputs`/`outputs` collection (first match, like bpy);
 /// unknown names produce a `ValueError` listing the available socket names.
@@ -68,33 +71,31 @@ fn dispatch_socket_default_value<'py, V: IntoPyObject<'py>>(
     py: Python<'py>,
     socket: &NodeSocket,
     value: V,
-) -> Result<crate::utils::transaction::DispatchOutcome<()>> {
+) -> Result<DispatchOutcome<()>> {
     use blr_sys::PyObjectBase;
     use pyo3::conversion::IntoPyObjectExt;
     use pyo3::types::PyAnyMethods;
 
     let value = value.into_bound_py_any(py)?;
-    Ok(crate::types::objects::mesh_geometry::fenced_outcome(|| {
+    Ok(mesh_geometry::fenced_outcome(|| {
         socket.bind(py).setattr(intern!(py, "default_value"), value)
     }))
 }
 
 fn finish_socket_default_dispatch(
-    dispatch: crate::utils::transaction::DispatchOutcome<()>,
+    dispatch: DispatchOutcome<()>,
     liveness: Result<()>,
 ) -> Result<()> {
     match dispatch {
-        crate::utils::transaction::DispatchOutcome::Blocked(primary) => {
-            crate::utils::python_helpers::finish_with_cleanup(Err(primary), liveness)
+        DispatchOutcome::Blocked(primary) => {
+            python_helpers::finish_with_cleanup(Err(primary), liveness)
         }
-        crate::utils::transaction::DispatchOutcome::Attempted(Ok(())) => {
-            liveness.map_err(|source| BlError::PartialMutation {
-                operation: "set node input default",
-                completed_steps: 1,
-                source: Box::new(source),
-            })
-        }
-        crate::utils::transaction::DispatchOutcome::Attempted(Err(source)) => {
+        DispatchOutcome::Attempted(Ok(())) => liveness.map_err(|source| BlError::PartialMutation {
+            operation: "set node input default",
+            completed_steps: 1,
+            source: Box::new(source),
+        }),
+        DispatchOutcome::Attempted(Err(source)) => {
             let primary = match source {
                 BlError::PrimaryAndCleanup { .. } | BlError::PartialMutation { .. } => source,
                 source => BlError::PartialMutation {
@@ -103,7 +104,7 @@ fn finish_socket_default_dispatch(
                     source: Box::new(source),
                 },
             };
-            crate::utils::python_helpers::finish_with_cleanup(Err(primary), liveness)
+            python_helpers::finish_with_cleanup(Err(primary), liveness)
         }
     }
 }
@@ -254,6 +255,8 @@ mod tests {
     use crate::error::BlError;
     use crate::types::nodes::NodeSocket;
     use crate::types::objects::mesh_geometry::EvaluatedMeshReservation;
+    use crate::utils::test_tracing;
+    use crate::utils::transaction::DispatchOutcome;
     use blr_sys::{PyObjectBase, PyTypeMarker};
     use pyo3::exceptions::PyValueError;
     use pyo3::prelude::{Bound, IntoPyObject, PyAny, PyErr, PyResult, Python};
@@ -291,7 +294,7 @@ mod tests {
 
     #[test]
     fn setter_mutation_then_error_is_typed_partial_and_invalidates_reservation() {
-        let _python = crate::utils::test_tracing::python_test_lock();
+        let _python = test_tracing::python_test_lock();
         Python::initialize();
         Python::attach(|py| {
             let socket = fake_socket(
@@ -351,7 +354,7 @@ socket = FakeSocket()
 
     #[test]
     fn conversion_failure_does_not_dispatch_or_invalidate_reservation() {
-        let _python = crate::utils::test_tracing::python_test_lock();
+        let _python = test_tracing::python_test_lock();
         Python::initialize();
         Python::attach(|py| {
             let socket = fake_socket(
@@ -391,7 +394,7 @@ socket = FakeSocket()
 
     #[test]
     fn dispatched_success_with_dead_access_is_partial_mutation() {
-        let _python = crate::utils::test_tracing::python_test_lock();
+        let _python = test_tracing::python_test_lock();
         Python::initialize();
         Python::attach(|py| {
             let socket = fake_socket(
@@ -437,9 +440,7 @@ socket = FakeSocket()
     #[test]
     fn blocked_leading_fence_is_not_partial_mutation() {
         let result = finish_socket_default_dispatch(
-            crate::utils::transaction::DispatchOutcome::Blocked(BlError::DependencyError(
-                "leading fence failed".to_owned(),
-            )),
+            DispatchOutcome::Blocked(BlError::DependencyError("leading fence failed".to_owned())),
             Ok(()),
         );
         assert!(matches!(
@@ -451,7 +452,7 @@ socket = FakeSocket()
     #[test]
     fn dispatch_and_liveness_failures_preserve_both_errors() {
         let result = finish_socket_default_dispatch(
-            crate::utils::transaction::DispatchOutcome::Attempted(Err(BlError::PartialMutation {
+            DispatchOutcome::Attempted(Err(BlError::PartialMutation {
                 operation: "set node input default",
                 completed_steps: 0,
                 source: Box::new(BlError::ValueError("dispatch failed".to_owned())),

@@ -45,6 +45,7 @@ rust_2018_idioms = { level = "warn", priority = -1 }
 unused_qualifications = "warn"
 redundant_imports = "warn"
 missing_debug_implementations = "warn"
+missing_docs = "warn"
 
 [workspace.lints.clippy]
 # Pedantic coverage has no workspace exception. Deliberate heuristic findings carry a local
@@ -59,6 +60,10 @@ pedantic = { level = "warn", priority = -1 }
 # and the generator build script retain their separate panic conventions.
 unwrap_used = "warn"
 use_self = "warn"
+# Google Rust Style Guide: import types and traits and name them bare; call free functions through
+# their module (`env::var_os`). Common names (`io::Error`, `fmt::Result`, `slice::Iter`) stay
+# module-qualified.
+absolute_paths = "warn"
 todo = "warn"
 unimplemented = "warn"
 exit = "warn"

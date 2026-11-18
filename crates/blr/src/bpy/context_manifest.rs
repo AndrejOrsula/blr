@@ -29,14 +29,13 @@ use blr_sys::bpy::types::{
 use pyo3::exceptions::PyAttributeError;
 use pyo3::intern;
 use pyo3::prelude::{Bound, PyAny, Python};
-use pyo3::types::PyAnyMethods;
-use pyo3::types::PyString;
+use pyo3::types::{PyAnyMethods, PyString};
 
 /// Resolves `bpy.context.<name>`, mapping both Python `None` and a missing attribute to `None`.
 ///
 /// `name` must be an interned [`PyString`] (use `intern!(py, "…")` at the call site) to avoid
 /// allocating a transient Python string object on every invocation.
-fn ctx_attr<'py>(
+fn context_attribute<'py>(
     py: Python<'py>,
     name: &Bound<'py, PyString>,
 ) -> Result<Option<Bound<'py, PyAny>>> {
@@ -62,7 +61,7 @@ macro_rules! ctx_opt {
         /// anything other than `AttributeError`, or if the value cannot be extracted as the
         /// expected element type.
         pub fn $fn(py: Python<'_>) -> Result<Option<$ty>> {
-            match ctx_attr(py, intern!(py, $key))? {
+            match context_attribute(py, intern!(py, $key))? {
                 Some(value) => Ok(Some(value.extract::<$ty>()?)),
                 None => Ok(None),
             }
@@ -81,7 +80,7 @@ macro_rules! ctx_vec {
         /// anything other than `AttributeError`, if the value is not iterable, or if an item cannot
         /// be extracted as the expected element type.
         pub fn $fn(py: Python<'_>) -> Result<Vec<$ty>> {
-            match ctx_attr(py, intern!(py, $key))? {
+            match context_attribute(py, intern!(py, $key))? {
                 Some(value) => {
                     let mut out = Vec::new();
                     for item in value.try_iter()? {
@@ -105,7 +104,7 @@ macro_rules! ctx_stub {
         /// Propagates the Python error if `bpy` cannot be imported or if reading the member raises
         /// anything other than `AttributeError`.
         pub fn $fn(py: Python<'_>) -> Result<Option<Bound<'_, PyAny>>> {
-            ctx_attr(py, intern!(py, $key))
+            context_attribute(py, intern!(py, $key))
         }
     };
 }

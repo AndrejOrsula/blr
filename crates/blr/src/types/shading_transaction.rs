@@ -3,27 +3,27 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use blr_sys::PyObjectBase;
-use blr_sys::PyTypeMarker;
 use blr_sys::bpy::types::{
     Image, Node, NodeSocketColor, NodeSocketColorMethods, NodeSocketFloat, NodeSocketFloatFactor,
     NodeSocketFloatFactorMethods, NodeSocketFloatMethods, ShaderNodeNormalMap,
     ShaderNodeTexEnvironment, ShaderNodeTexImage, ShaderNodeTree,
 };
+use blr_sys::{PyObjectBase, PyTypeMarker};
 use pyo3::intern;
 use pyo3::prelude::{Bound, Py, PyAny, PyResult, Python};
 use pyo3::types::{PyAnyMethods, PyDict, PyDictMethods};
 
+use crate::error::BlError;
 use crate::result::Result;
 use crate::runtime::SessionAccess;
-use crate::types::nodes::NodeExt;
-use crate::types::nodes::NodeTreeExt;
-use crate::utils::python_helpers;
-use crate::utils::transaction;
+use crate::types::nodes::{NodeExt, NodeTreeExt};
+use crate::types::objects::mesh_geometry;
+use crate::utils::transaction::DispatchOutcome;
+use crate::utils::{python_helpers, transaction};
+use std::fmt::Debug;
+use std::result;
 
 pub(crate) fn validate_shader_inputs(values: &[f64]) -> Result<()> {
-    use crate::error::BlError;
-
     if values.iter().all(|value| value.is_finite()) {
         Ok(())
     } else {
@@ -80,11 +80,11 @@ struct LoadedImage<I> {
 }
 
 /// Preserve the fact that an image-load call crossed Blender's mutation boundary.
-fn partial_image_load(source: crate::error::BlError) -> crate::error::BlError {
-    if matches!(&source, crate::error::BlError::PartialMutation { .. }) {
+fn partial_image_load(source: BlError) -> BlError {
+    if matches!(&source, BlError::PartialMutation { .. }) {
         source
     } else {
-        crate::error::BlError::PartialMutation {
+        BlError::PartialMutation {
             operation: "load shader image",
             completed_steps: 0,
             source: Box::new(source),
@@ -142,7 +142,7 @@ fn remove_raw_image(images: &Bound<'_, PyAny>, image: &Py<PyAny>) -> Result<()> 
     let pointer = python_helpers::rna_pointer(image.bind(py))?;
     let before = snapshot_images(images)?;
     if !before.contains_key(&pointer) {
-        return Err(crate::error::BlError::ValueError(format!(
+        return Err(BlError::ValueError(format!(
             "image rollback target {pointer} was absent before removal"
         )));
     }
@@ -151,7 +151,7 @@ fn remove_raw_image(images: &Bound<'_, PyAny>, image: &Py<PyAny>) -> Result<()> 
     images.call_method1(intern!(py, "remove"), (image.bind(py),))?;
     let after = snapshot_images(images)?;
     if after.contains_key(&pointer) {
-        return Err(crate::error::BlError::ValueError(format!(
+        return Err(BlError::ValueError(format!(
             "image rollback target {pointer} remained after removal"
         )));
     }
@@ -162,7 +162,7 @@ fn remove_raw_image(images: &Bound<'_, PyAny>, image: &Py<PyAny>) -> Result<()> 
     if !same_membership {
         let expected_pointers: Vec<_> = expected.keys().copied().collect();
         let actual_pointers: Vec<_> = after.keys().copied().collect();
-        return Err(crate::error::BlError::ValueError(format!(
+        return Err(BlError::ValueError(format!(
             "image rollback changed unrelated identity (expected {expected_pointers:?}, got {actual_pointers:?})"
         )));
     }
@@ -171,13 +171,13 @@ fn remove_raw_image(images: &Bound<'_, PyAny>, image: &Py<PyAny>) -> Result<()> 
 
 fn image_load_error(
     images: &Bound<'_, PyAny>,
-    primary: crate::error::BlError,
+    primary: BlError,
     owned_image: Option<Py<PyAny>>,
-) -> crate::error::BlError {
+) -> BlError {
     let error = match owned_image {
         Some(image) => match remove_raw_image(images, &image) {
             Ok(()) => primary,
-            Err(cleanup) => crate::error::BlError::PrimaryAndCleanup {
+            Err(cleanup) => BlError::PrimaryAndCleanup {
                 primary: Box::new(primary),
                 cleanup: Box::new(cleanup),
             },
@@ -193,10 +193,6 @@ fn image_load_error(
 /// datablock before reporting the exception. A single pointer in the post-call collection that
 /// was absent before the call is the only fallback ownership proof when no raw return object is
 /// available. Ambiguous deltas are never removed.
-#[expect(
-    clippy::too_many_lines,
-    reason = "each load outcome needs its own exact-ownership proof and cleanup branch"
-)]
 fn load_image_with_ownership<'py, I>(
     images: &Bound<'py, PyAny>,
     path: &str,
@@ -214,7 +210,7 @@ fn load_image_with_ownership<'py, I>(
     let loaded = match loaded {
         Ok(loaded) => loaded,
         Err(error) => {
-            let primary = crate::error::BlError::from(error);
+            let primary = BlError::from(error);
             return match after {
                 Ok(after) => {
                     let delta = image_identity_delta(&before, &after);
@@ -231,12 +227,10 @@ fn load_image_with_ownership<'py, I>(
                         ))
                     }
                 }
-                Err(snapshot_error) => Err(partial_image_load(
-                    crate::error::BlError::PrimaryAndCleanup {
-                        primary: Box::new(primary),
-                        cleanup: Box::new(snapshot_error),
-                    },
-                )),
+                Err(snapshot_error) => Err(partial_image_load(BlError::PrimaryAndCleanup {
+                    primary: Box::new(primary),
+                    cleanup: Box::new(snapshot_error),
+                })),
             };
         }
     };
@@ -244,12 +238,10 @@ fn load_image_with_ownership<'py, I>(
     let loaded_pointer = python_helpers::rna_pointer(loaded.bind(py));
     let (loaded_pointer, after) = match (loaded_pointer, after) {
         (Err(pointer_error), Err(snapshot_error)) => {
-            return Err(partial_image_load(
-                crate::error::BlError::PrimaryAndCleanup {
-                    primary: Box::new(pointer_error),
-                    cleanup: Box::new(snapshot_error),
-                },
-            ));
+            return Err(partial_image_load(BlError::PrimaryAndCleanup {
+                primary: Box::new(pointer_error),
+                cleanup: Box::new(snapshot_error),
+            }));
         }
         (loaded_pointer, Err(snapshot_error)) => {
             // The mutating call succeeded, but the post-call ownership read is incomplete. An
@@ -269,20 +261,16 @@ fn load_image_with_ownership<'py, I>(
     };
     let delta = image_identity_delta(&before, &after);
     if !delta.removed.is_empty() {
-        return Err(partial_image_load(crate::error::BlError::ValueError(
-            format!(
-                "image load removed pre-existing image identity {:?}",
-                delta.removed
-            ),
-        )));
+        return Err(partial_image_load(BlError::ValueError(format!(
+            "image load removed pre-existing image identity {:?}",
+            delta.removed
+        ))));
     }
     if delta.added.len() > 1 {
-        return Err(partial_image_load(crate::error::BlError::ValueError(
-            format!(
-                "image load produced {} new image datablocks; ownership is ambiguous",
-                delta.added.len()
-            ),
-        )));
+        return Err(partial_image_load(BlError::ValueError(format!(
+            "image load produced {} new image datablocks; ownership is ambiguous",
+            delta.added.len()
+        ))));
     }
 
     let owned_image = match loaded_pointer {
@@ -297,23 +285,19 @@ fn load_image_with_ownership<'py, I>(
         }
         Ok(pointer) if before.contains_key(&pointer) => {
             if !delta.added.is_empty() {
-                return Err(partial_image_load(crate::error::BlError::ValueError(
-                    format!(
-                        "image load returned existing identity {pointer}, but added {:?}",
-                        delta.added
-                    ),
-                )));
+                return Err(partial_image_load(BlError::ValueError(format!(
+                    "image load returned existing identity {pointer}, but added {:?}",
+                    delta.added
+                ))));
             }
             None
         }
         Ok(pointer) if delta.added == [pointer] => Some(loaded.clone_ref(py)),
         Ok(pointer) => {
-            return Err(partial_image_load(crate::error::BlError::ValueError(
-                format!(
-                    "image load returned identity {pointer}, expected sole addition {:?}",
-                    delta.added
-                ),
-            )));
+            return Err(partial_image_load(BlError::ValueError(format!(
+                "image load returned identity {pointer}, expected sole addition {:?}",
+                delta.added
+            ))));
         }
     };
 
@@ -361,7 +345,7 @@ where
         }
 
         if plan.data_map() && !newly_created {
-            let error = crate::error::BlError::ValueError(
+            let error = BlError::ValueError(
                 "cannot assign Non-Color to a pre-existing image datablock".to_owned(),
             );
             return runner.non_restorable_step(|| Err(error));
@@ -426,7 +410,7 @@ fn set_image_non_color(image: &Bound<'_, PyAny>) -> Result<()> {
     colorspace.setattr(intern!(py, "name"), "Non-Color")?;
     let actual: String = colorspace.getattr(intern!(py, "name"))?.extract()?;
     if actual != "Non-Color" {
-        return Err(crate::error::BlError::ValueError(format!(
+        return Err(BlError::ValueError(format!(
             "shader image colorspace readback mismatch: expected \"Non-Color\", got {actual:?}"
         )));
     }
@@ -444,7 +428,7 @@ fn bind_image_with_readback(node: &Bound<'_, PyAny>, image: &Bound<'_, PyAny>) -
         Some(python_helpers::rna_pointer(&assigned)?)
     };
     if actual != Some(expected) {
-        return Err(crate::error::BlError::ValueError(format!(
+        return Err(BlError::ValueError(format!(
             "shader image binding readback mismatch: expected {expected}, got {actual:?}"
         )));
     }
@@ -550,18 +534,18 @@ impl TextureMutationBackend for BlenderTextureBackend<'_, '_, '_> {
 /// after stale evaluated temporaries can no longer be used. [`ShaderInputWrite`] routes every
 /// shader-socket write and restoration through this helper, so no shader setter can skip it.
 pub(crate) fn dispatch_and_invalidate<T, E>(
-    dispatch: impl FnOnce() -> std::result::Result<T, E>,
-) -> transaction::DispatchOutcome<T>
+    dispatch: impl FnOnce() -> result::Result<T, E>,
+) -> DispatchOutcome<T>
 where
-    crate::error::BlError: From<E>,
+    BlError: From<E>,
 {
-    crate::types::objects::mesh_geometry::fenced_outcome(dispatch)
+    mesh_geometry::fenced_outcome(dispatch)
 }
 
 /// A shader socket whose unlinked default value can be assigned and read back.
 pub(crate) trait ShaderSocketDefault {
     /// Rust representation of the socket's `default_value`.
-    type Value: ShaderReadbackValue + std::fmt::Debug;
+    type Value: ShaderReadbackValue + Debug;
 
     fn read_default(&self, py: Python<'_>) -> PyResult<Self::Value>;
     fn write_default(&self, py: Python<'_>, value: &Self::Value) -> PyResult<()>;
@@ -614,22 +598,22 @@ impl ShaderSocketDefault for NodeSocketFloat {
 /// constructors run each dispatch through [`dispatch_and_invalidate`], so every attempted write or
 /// restoration invalidates outstanding evaluated-mesh reservations before its result or readback is
 /// handled; a setter cannot opt out by constructing its closures differently.
-pub(crate) struct ShaderInputWrite<'a> {
-    apply: Box<dyn FnOnce() -> transaction::DispatchOutcome<()> + 'a>,
-    rollback: Box<dyn FnOnce() -> Result<()> + 'a>,
+pub(crate) struct ShaderInputWrite<'scope> {
+    apply: Box<dyn FnOnce() -> DispatchOutcome<()> + 'scope>,
+    rollback: Box<dyn FnOnce() -> Result<()> + 'scope>,
 }
 
-impl<'a> ShaderInputWrite<'a> {
+impl<'scope> ShaderInputWrite<'scope> {
     /// Builds a write from its assignment dispatches and their readback postconditions.
     ///
     /// `write` and `restore` are the closures that call into Blender; `verify_write` and
     /// `verify_restore` run only after the matching dispatch returned successfully and the
     /// evaluated-mesh reservations were invalidated.
     pub(crate) fn new(
-        write: impl FnOnce() -> Result<()> + 'a,
-        verify_write: impl FnOnce() -> Result<()> + 'a,
-        restore: impl FnOnce() -> Result<()> + 'a,
-        verify_restore: impl FnOnce() -> Result<()> + 'a,
+        write: impl FnOnce() -> Result<()> + 'scope,
+        verify_write: impl FnOnce() -> Result<()> + 'scope,
+        restore: impl FnOnce() -> Result<()> + 'scope,
+        verify_restore: impl FnOnce() -> Result<()> + 'scope,
     ) -> Self {
         Self {
             apply: Box::new(move || {
@@ -649,8 +633,8 @@ impl<'a> ShaderInputWrite<'a> {
     /// `operation` labels the write's readback diagnostics and `restore_operation` the
     /// restoration's; `name` is the socket name used in both.
     pub(crate) fn socket<S>(
-        py: Python<'a>,
-        socket: &'a S,
+        py: Python<'scope>,
+        socket: &'scope S,
         operation: &'static str,
         restore_operation: &'static str,
         name: &'static str,
@@ -659,7 +643,7 @@ impl<'a> ShaderInputWrite<'a> {
     ) -> Self
     where
         S: ShaderSocketDefault,
-        S::Value: Copy + 'a,
+        S::Value: Copy + 'scope,
     {
         Self::new(
             move || Ok(socket.write_default(py, &value)?),
@@ -742,12 +726,12 @@ pub(crate) fn require_shader_readback<T>(
     actual: T,
 ) -> Result<()>
 where
-    T: ShaderReadbackValue + std::fmt::Debug,
+    T: ShaderReadbackValue + Debug,
 {
     if T::matches(expected, &actual) {
         return Ok(());
     }
-    Err(crate::error::BlError::ValueError(format!(
+    Err(BlError::ValueError(format!(
         "{operation} {socket} readback mismatch: expected {expected:?}, got {actual:?}"
     )))
 }
@@ -760,7 +744,7 @@ pub(crate) fn install_texture(
     plan: TexturePlan,
 ) -> Result<()> {
     let path = image_path.to_str().ok_or_else(|| {
-        crate::error::BlError::ValueError(format!(
+        BlError::ValueError(format!(
             "Texture path is not valid UTF-8: {}",
             image_path.display()
         ))
@@ -794,14 +778,14 @@ pub(crate) fn install_borrowed_base_color_image(
 
 #[cfg(test)]
 mod tests {
-    use std::cell::Cell;
-    use std::cell::RefCell;
+    use std::cell::{Cell, RefCell};
     use std::collections::BTreeSet;
 
-    use crate::error::BlError;
     use crate::types::objects::mesh_geometry::EvaluatedMeshReservation;
 
     use super::*;
+    use crate::utils::test_tracing;
+    use std::{mem, thread};
 
     #[test]
     fn blocked_shader_write_discards_its_unneeded_inverse() {
@@ -809,7 +793,7 @@ mod tests {
         let calls = &rollback_calls;
         let write = ShaderInputWrite {
             apply: Box::new(|| {
-                transaction::DispatchOutcome::Blocked(BlError::DependencyError(
+                DispatchOutcome::Blocked(BlError::DependencyError(
                     "leading fence failed".to_owned(),
                 ))
             }),
@@ -1209,7 +1193,7 @@ mod tests {
         use pyo3::types::PyDict;
         use std::ffi::CString;
 
-        let _python = crate::utils::test_tracing::python_test_lock();
+        let _python = test_tracing::python_test_lock();
         Python::initialize();
         Python::attach(|py| -> Result<()> {
             let globals = PyDict::new(py);
@@ -1514,7 +1498,7 @@ def make_images(mode):
         use pyo3::types::PyDict;
         use std::ffi::CString;
 
-        let _python = crate::utils::test_tracing::python_test_lock();
+        let _python = test_tracing::python_test_lock();
         Python::initialize();
         Python::attach(|py| -> Result<()> {
             let globals = PyDict::new(py);
@@ -1730,7 +1714,7 @@ sys.modules['bpy.types'] = fake_types
         }
 
         fn restore(&mut self) -> PyResult<()> {
-            if std::mem::replace(&mut self.attempted, true) {
+            if mem::replace(&mut self.attempted, true) {
                 return Ok(());
             }
             for (name, previous) in &self.previous {
@@ -1769,7 +1753,7 @@ sys.modules['bpy.types'] = fake_types
     fn with_fake_shader_sockets(
         test: impl for<'py> FnOnce(Python<'py>, &Bound<'py, PyAny>) -> Result<()>,
     ) {
-        let _python = crate::utils::test_tracing::python_test_lock();
+        let _python = test_tracing::python_test_lock();
         with_fake_shader_sockets_locked(test);
     }
 
@@ -1832,9 +1816,9 @@ sys.modules['bpy.types'] = fake_types
 
     #[test]
     fn fake_socket_fixture_restores_modules_when_its_test_panics() {
-        let python_guard = crate::utils::test_tracing::python_test_lock();
+        let python_guard = test_tracing::python_test_lock();
         let before = bpy_module_identities_locked();
-        let worker = std::thread::spawn(|| {
+        let worker = thread::spawn(|| {
             with_fake_shader_sockets_locked(|_py, _make_sockets| {
                 panic!("injected fixture test panic")
             });
@@ -1857,7 +1841,7 @@ sys.modules['bpy.types'] = fake_types
             "a panicking fixture test must not leak the fake bpy modules"
         );
         drop(python_guard);
-        let _reacquired = crate::utils::test_tracing::python_test_lock();
+        let _reacquired = test_tracing::python_test_lock();
     }
 
     #[test]
@@ -2268,7 +2252,7 @@ sys.modules['bpy.types'] = fake_types
                 let failed_write = outstanding_reservation(slot);
                 assert!(matches!(
                     apply(),
-                    transaction::DispatchOutcome::Attempted(Err(BlError::PyError(_)))
+                    DispatchOutcome::Attempted(Err(BlError::PyError(_)))
                 ));
                 assert!(
                     !failed_write
@@ -2301,7 +2285,7 @@ sys.modules['bpy.types'] = fake_types
             let clamped = outstanding_reservation(40);
             assert!(matches!(
                 apply(),
-                transaction::DispatchOutcome::Attempted(Err(
+                DispatchOutcome::Attempted(Err(
                     BlError::ValueError(message)
                 ))
                     if message.contains("set material PBR Metallic readback mismatch")

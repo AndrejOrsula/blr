@@ -1,3 +1,6 @@
+//! Build script: applies the opt-in `BLR_SYS_EMBED_NOPIE` link configuration for a relocated,
+//! statically built `CPython` on Linux targets.
+
 use std::env;
 
 fn main() {

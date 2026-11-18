@@ -1,12 +1,10 @@
 //! Bindings for [`bpy.utils`](https://docs.blender.org/api/latest/bpy.utils.html).
+use crate::bpy;
 use crate::foundation::result::Result;
 use pyo3::intern;
 use pyo3::prelude::{Bound, PyAny, Python};
-use pyo3::types::PyAnyMethods;
-use pyo3::types::PyDict;
-use pyo3::types::PySet;
-use std::path::Path;
-use std::path::PathBuf;
+use pyo3::types::{PyAnyMethods, PyDict, PySet};
+use std::path::{Path, PathBuf};
 
 /// Borrows the `bpy.utils` module.
 fn utils(py: Python<'_>) -> Result<Bound<'_, PyAny>> {
@@ -306,7 +304,7 @@ pub fn execfile<'py>(
 ) -> Result<Bound<'py, PyAny>> {
     use pyo3::types::PyDictMethods;
 
-    let filepath = crate::bpy::filepath_arg(filepath)?;
+    let filepath = bpy::filepath_arg(filepath)?;
     let kwargs = PyDict::new(py);
     kwargs.set_item(intern!(py, "mod"), r#mod)?;
     Ok(utils(py)?.call_method(intern!(py, "execfile"), (filepath,), Some(&kwargs))?)

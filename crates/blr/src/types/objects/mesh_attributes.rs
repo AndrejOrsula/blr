@@ -61,6 +61,7 @@ use pyo3::types::{PyAnyMethods, PyDict};
 use crate::error::BlError;
 use crate::result::Result;
 use crate::runtime::SessionAccess;
+use crate::types::objects::mesh_geometry;
 use crate::utils::transaction::{DispatchOutcome, RollbackRunner};
 use crate::utils::{python_helpers, transaction};
 
@@ -112,10 +113,10 @@ pub struct MeshAttributeSnapshot {
 const F32_READBACK_TOLERANCE: f32 = 1.0e-6;
 
 #[derive(Clone, Copy)]
-enum ForeachReadback<'a> {
-    F32(&'a [f32]),
-    I32(&'a [i32]),
-    Bool(&'a [bool]),
+enum ForeachReadback<'buffer> {
+    F32(&'buffer [f32]),
+    I32(&'buffer [i32]),
+    Bool(&'buffer [bool]),
 }
 
 /// Rejects non-finite components before a setter enters a transaction or accesses Blender. Blender
@@ -379,7 +380,7 @@ fn upsert_in_group<'py>(
         // generated `Attribute` wrapper is fallible, while the raw RNA handle is enough to
         // remove this specific attribute if extraction or a later write fails.
         let created = runner.non_restorable_dispatch(|| {
-            crate::types::objects::mesh_geometry::fenced_outcome(|| {
+            mesh_geometry::fenced_outcome(|| {
                 group.call_method1(
                     intern!(py, "new"),
                     (name, data_type.as_py_name(), domain.as_py_name()),
@@ -388,7 +389,7 @@ fn upsert_in_group<'py>(
         })?;
         let rollback_attribute = created.clone().unbind();
         runner.register_rollback(move || {
-            let result = crate::types::objects::mesh_geometry::fenced(|| {
+            let result = mesh_geometry::fenced(|| {
                 group.call_method1(intern!(py, "remove"), (rollback_attribute.bind(py),))
             });
             result?;
@@ -564,26 +565,25 @@ fn write_foreach_data<'py, V>(
 where
     V: IntoPyObject<'py>,
 {
-    crate::types::objects::mesh_geometry::fenced_outcome(|| {
-        data.call_method1(intern!(py, "foreach_set"), (elem, flat))
-    })
-    .map_attempted(|result| {
-        result?;
-        match readback {
-            ForeachReadback::F32(expected) => {
-                let actual = python_helpers::foreach_get_f32(data, py, Some(elem), expected.len())?;
-                validate_f32_readback(elem, expected, &actual)
+    mesh_geometry::fenced_outcome(|| data.call_method1(intern!(py, "foreach_set"), (elem, flat)))
+        .map_attempted(|result| {
+            result?;
+            match readback {
+                ForeachReadback::F32(expected) => {
+                    let actual =
+                        python_helpers::foreach_get_f32(data, py, Some(elem), expected.len())?;
+                    validate_f32_readback(elem, expected, &actual)
+                }
+                ForeachReadback::I32(expected) => {
+                    let actual = foreach_get_i32(data, py, elem, expected.len())?;
+                    validate_i32_readback(elem, expected, &actual)
+                }
+                ForeachReadback::Bool(expected) => {
+                    let actual = foreach_get_bool(data, py, elem, expected.len())?;
+                    validate_bool_readback(elem, expected, &actual)
+                }
             }
-            ForeachReadback::I32(expected) => {
-                let actual = foreach_get_i32(data, py, elem, expected.len())?;
-                validate_i32_readback(elem, expected, &actual)
-            }
-            ForeachReadback::Bool(expected) => {
-                let actual = foreach_get_bool(data, py, elem, expected.len())?;
-                validate_bool_readback(elem, expected, &actual)
-            }
-        }
-    })
+        })
 }
 
 fn dispatch_after_preflight<T>(
@@ -1348,7 +1348,7 @@ impl MeshAttributeExt for Mesh {
         let attributes = self.bind(py).getattr(intern!(py, "attributes"))?;
         transaction::run("add mesh attribute", |runner| {
             let created = runner.non_restorable_dispatch(|| {
-                crate::types::objects::mesh_geometry::fenced_outcome(|| {
+                mesh_geometry::fenced_outcome(|| {
                     attributes.call_method1(
                         intern!(py, "new"),
                         (name, data_type.as_py_name(), domain.as_py_name()),
@@ -1357,7 +1357,7 @@ impl MeshAttributeExt for Mesh {
             })?;
             let rollback_attribute = created.clone().unbind();
             runner.register_rollback(move || {
-                let result = crate::types::objects::mesh_geometry::fenced(|| {
+                let result = mesh_geometry::fenced(|| {
                     attributes.call_method1(intern!(py, "remove"), (rollback_attribute.bind(py),))
                 });
                 result?;
@@ -1380,7 +1380,7 @@ impl MeshAttributeExt for Mesh {
                     // may be arbitrarily large). If Blender reports an error after this call has
                     // started, preserve that uncertainty as structural PartialMutation.
                     runner.non_restorable_dispatch(|| {
-                        crate::types::objects::mesh_geometry::fenced_outcome(|| {
+                        mesh_geometry::fenced_outcome(|| {
                             group
                                 .bind(py)
                                 .call_method1(intern!(py, "remove"), (existing.bind(py),))
@@ -1554,7 +1554,7 @@ impl MeshAttributeExt for Mesh {
             })?;
 
             runner.non_restorable_dispatch(|| {
-                crate::types::objects::mesh_geometry::fenced_outcome(|| {
+                mesh_geometry::fenced_outcome(|| {
                     color_attributes.setattr(intern!(py, "active_color"), attr.bind(py))
                 })
             })?;
@@ -1668,7 +1668,7 @@ impl MeshAttributeExt for Mesh {
                 let kwargs = PyDict::new(py);
                 kwargs.set_item(intern!(py, "name"), name)?;
                 let created = runner.non_restorable_dispatch(|| {
-                    crate::types::objects::mesh_geometry::fenced_outcome(|| {
+                    mesh_geometry::fenced_outcome(|| {
                         uv_layers.call_method(intern!(py, "new"), (), Some(&kwargs))
                     })
                 })?;
@@ -1677,7 +1677,7 @@ impl MeshAttributeExt for Mesh {
                 // Register the inverse from the actual returned layer, not from `name` (which
                 // Blender is free to uniquify).
                 register_uv_remove(runner, move || {
-                    let result = crate::types::objects::mesh_geometry::fenced(|| {
+                    let result = mesh_geometry::fenced(|| {
                         rollback_layers
                             .call_method1(intern!(py, "remove"), (rollback_layer.bind(py),))
                     });
@@ -1690,9 +1690,7 @@ impl MeshAttributeExt for Mesh {
             };
 
             runner.non_restorable_dispatch(|| {
-                crate::types::objects::mesh_geometry::fenced_outcome(|| {
-                    layer.setattr(intern!(py, "active_render"), true)
-                })
+                mesh_geometry::fenced_outcome(|| layer.setattr(intern!(py, "active_render"), true))
             })?;
             let flat = python_helpers::flatten(uvs);
             runner.non_restorable_dispatch(|| {
@@ -1763,6 +1761,7 @@ impl MeshAttributeExt for Mesh {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::utils::test_tracing;
     use std::cell::RefCell;
     use std::rc::Rc;
 
@@ -2246,7 +2245,7 @@ mod tests {
 
     #[test]
     fn typed_foreach_readback_accepts_float_storage_and_exact_integer_values() -> Result<()> {
-        let _python = crate::utils::test_tracing::python_test_lock();
+        let _python = test_tracing::python_test_lock();
         Python::initialize();
         Python::attach(|py| -> Result<()> {
             let module = PyModule::from_code(

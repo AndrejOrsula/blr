@@ -202,8 +202,8 @@
       "source": "guest:blr_demo.rs",
       "target": "blr_demo.rs",
       "publicHelper": true,
-      "size": 16692,
-      "sha256": "3d76ed61a185ad6b6e3921c8b6b5c1580c0e041643a7d0628b9d13f66a49c91e"
+      "size": 16735,
+      "sha256": "7496f80dd2b7efeb4689e2cf8596cec90b9f9496ca777dc20b412c3cbdc4b939"
     },
     {
       "source": "site:coi-serviceworker.js",
@@ -518,15 +518,15 @@
       "source": "guest:examples.json",
       "target": "examples.json",
       "publicHelper": false,
-      "size": 16899,
-      "sha256": "c5d0db401627e5737b0b244b6c54e2b72032708f0904a3d9d09e9210fc461007"
+      "size": 16619,
+      "sha256": "ade2d705b49b8847ce9a7f572a6237b7a33feeee6b6268735ad3c9fc33cfb696"
     },
     {
       "source": "guest:libblr.rlib",
       "target": "libblr.rlib",
       "publicAuthoringLibrary": true,
-      "size": 550372,
-      "sha256": "d4fa2c99cf257b2e45271e1188dbc1961f2f3750e5e9de2c9c9a065293076112"
+      "size": 551272,
+      "sha256": "e5c404a9e061dceb9fcc8e83571e3d10a97577daad507e41c507347e29ec3817"
     },
     {
       "source": "site:gui-capability-worker.js",

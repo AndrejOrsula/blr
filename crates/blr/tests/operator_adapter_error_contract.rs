@@ -9,8 +9,11 @@ use blr::export::{BlendExport, ObjExporter};
 use blr::import::{BlendImport, ObjImporter};
 use blr::runtime::OperatorExecutionError;
 use common::RecordingOperatorExecutor;
+use pyo3::PyErr;
+use pyo3::exceptions::{PyRuntimeError, PyValueError};
 use std::error::Error;
 use std::fmt::{Display, Formatter, Result as FmtResult};
+use std::{fs, io, iter, thread};
 
 #[derive(Debug)]
 struct AdapterError {
@@ -28,7 +31,7 @@ impl Error for AdapterError {}
 /// A custom adapter failure caused by a lower-level error, to prove the facade keeps the chain.
 #[derive(Debug)]
 struct ChainedAdapterError {
-    cause: std::io::Error,
+    cause: io::Error,
 }
 
 impl Display for ChainedAdapterError {
@@ -98,7 +101,7 @@ fn assert_rejected_returned_outcome(
 fn import_and_export_preserve_typed_rejected_returned_outcomes() {
     let dir = tempfile::tempdir().expect("temp dir must be created");
     let import_path = dir.path().join("asset.obj");
-    std::fs::write(&import_path, b"obj").expect("import fixture must be written");
+    fs::write(&import_path, b"obj").expect("import fixture must be written");
 
     let mut cancelled = RecordingOperatorExecutor::new_with_outcome(
         OperatorOutcome::from_statuses(["CANCELLED"]).expect("cancelled is a known status"),
@@ -210,10 +213,9 @@ fn facade_bounds_a_cyclic_adapter_source_chain_at_64_snapshots() {
         .export_with(&mut executor, "cyclic.obj")
         .expect_err("custom adapter failure must reach the facade");
 
-    let chain: Vec<String> =
-        std::iter::successors(Error::source(&error), |error| (*error).source())
-            .map(ToString::to_string)
-            .collect();
+    let chain: Vec<String> = iter::successors(Error::source(&error), |error| (*error).source())
+        .map(ToString::to_string)
+        .collect();
     assert_eq!(
         chain.len(),
         64,
@@ -231,7 +233,7 @@ fn facade_bounds_a_cyclic_adapter_source_chain_at_64_snapshots() {
 fn facade_preserves_custom_adapter_source_chain() {
     let mut executor = RecordingOperatorExecutor::new_with_error(
         OperatorExecutionError::preflight_adapter(ChainedAdapterError {
-            cause: std::io::Error::other("exporter socket closed"),
+            cause: io::Error::other("exporter socket closed"),
         }),
     );
     let error = ObjExporter::default()
@@ -242,10 +244,9 @@ fn facade_preserves_custom_adapter_source_chain() {
         matches!(&error, BlError::OperatorAdapter(_)),
         "a preflight adapter failure stays unwrapped: {error:?}"
     );
-    let chain: Vec<String> =
-        std::iter::successors(Error::source(&error), |error| (*error).source())
-            .map(ToString::to_string)
-            .collect();
+    let chain: Vec<String> = iter::successors(Error::source(&error), |error| (*error).source())
+        .map(ToString::to_string)
+        .collect();
     assert_eq!(
         chain,
         [
@@ -443,7 +444,7 @@ fn bl_error_kind_covers_every_variant_and_blerror_remains_send_sync() {
     fn assert_send_sync<T: Send + Sync>() {}
     assert_send_sync::<BlError>();
 
-    let current = std::thread::current().id();
+    let current = thread::current().id();
     // `OperatorAdapterError` has no public constructor; the facade produces it from an adapter.
     let mut executor = RecordingOperatorExecutor::new_with_error(
         OperatorExecutionError::preflight_adapter(AdapterError { detail: "adapter" }),
@@ -456,8 +457,8 @@ fn bl_error_kind_covers_every_variant_and_blerror_remains_send_sync() {
             "value",
         )),
         BlError::DependencyError("missing".to_owned()),
-        BlError::IoError(std::io::Error::other("io")),
-        BlError::PyError(pyo3::exceptions::PyValueError::new_err("python")),
+        BlError::IoError(io::Error::other("io")),
+        BlError::PyError(PyValueError::new_err("python")),
         BlError::TypeError("type".to_owned()),
         BlError::ResourceClosed { resource: "test" },
         BlError::WrongOwner {
@@ -515,10 +516,9 @@ fn pyerr_conversion_keeps_operator_display_and_python_cause_behavior() {
         outcome.to_string(),
         "Value error: Blender operator returned an empty status set"
     );
-    let converted: pyo3::PyErr = outcome.into();
+    let converted: PyErr = outcome.into();
     pyo3::Python::attach(|py| {
-        let python_error_owner =
-            BlError::PyError(pyo3::exceptions::PyValueError::new_err("python cause"));
+        let python_error_owner = BlError::PyError(PyValueError::new_err("python cause"));
         assert!(
             python_error_owner.to_string().contains("python cause"),
             "wrapped Python error must preserve its display text"
@@ -529,7 +529,7 @@ fn pyerr_conversion_keeps_operator_display_and_python_cause_behavior() {
         );
 
         assert!(
-            converted.is_instance_of::<pyo3::exceptions::PyValueError>(py),
+            converted.is_instance_of::<PyValueError>(py),
             "empty operator outcome converts to Python ValueError"
         );
         let converted_text = converted
@@ -556,10 +556,10 @@ fn pyerr_conversion_keeps_operator_display_and_python_cause_behavior() {
             actual_epoch: Some(5),
         }),
     };
-    let paired_python: pyo3::PyErr = paired.into();
+    let paired_python: PyErr = paired.into();
     pyo3::Python::attach(|py| {
         assert!(
-            paired_python.is_instance_of::<pyo3::exceptions::PyRuntimeError>(py),
+            paired_python.is_instance_of::<PyRuntimeError>(py),
             "paired primary and validation errors convert to RuntimeError"
         );
         let text = paired_python

@@ -2,8 +2,9 @@
 
 use std::borrow::Cow;
 use std::collections::HashSet;
-use std::fmt;
+use std::iter::FusedIterator;
 use std::path::PathBuf;
+use std::{error, fmt, mem, slice, vec};
 
 /// Stable identity of a Blender operator (`bpy.ops.<module>.<name>`).
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -262,7 +263,7 @@ impl fmt::Display for OperatorOutcomeError {
     }
 }
 
-impl std::error::Error for OperatorOutcomeError {}
+impl error::Error for OperatorOutcomeError {}
 
 /// Internal policy used when deciding whether a parsed operator outcome is acceptable.
 ///
@@ -444,7 +445,7 @@ pub struct OperatorArguments {
 /// Borrowed iterator over operator argument names and values in insertion order.
 #[derive(Clone, Debug)]
 pub struct OperatorArgumentsIter<'arguments> {
-    inner: std::slice::Iter<'arguments, (Cow<'static, str>, OperatorValue)>,
+    inner: slice::Iter<'arguments, (Cow<'static, str>, OperatorValue)>,
 }
 
 impl OperatorArguments {
@@ -467,7 +468,7 @@ impl OperatorArguments {
             .iter_mut()
             .find(|(current_name, _)| current_name == &name)
         {
-            return Some(std::mem::replace(current, value));
+            return Some(mem::replace(current, value));
         }
         self.values.push((name, value));
         None
@@ -541,7 +542,7 @@ impl ExactSizeIterator for OperatorArgumentsIter<'_> {
     }
 }
 
-impl std::iter::FusedIterator for OperatorArgumentsIter<'_> {}
+impl FusedIterator for OperatorArgumentsIter<'_> {}
 
 impl<'arguments> IntoIterator for &'arguments OperatorArguments {
     type Item = (&'arguments str, &'arguments OperatorValue);
@@ -554,7 +555,7 @@ impl<'arguments> IntoIterator for &'arguments OperatorArguments {
 
 impl IntoIterator for OperatorArguments {
     type Item = (Cow<'static, str>, OperatorValue);
-    type IntoIter = std::vec::IntoIter<Self::Item>;
+    type IntoIter = vec::IntoIter<Self::Item>;
 
     fn into_iter(self) -> Self::IntoIter {
         self.values.into_iter()
@@ -618,6 +619,7 @@ impl OperatorRequest {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::{iter, ptr};
 
     #[test]
     fn arguments_replace_in_place_and_preserve_domain_values() {
@@ -677,7 +679,7 @@ mod tests {
         assert_eq!(iter.len(), 3);
         let (name, value) = iter.next().expect("first argument");
         assert_eq!(name, "first");
-        assert!(std::ptr::eq(
+        assert!(ptr::eq(
             value,
             arguments
                 .get("first")
@@ -697,7 +699,7 @@ mod tests {
 
     #[test]
     fn argument_collections_handle_empty_and_move_owned_values() {
-        let empty = std::iter::empty::<(String, i32)>().collect::<OperatorArguments>();
+        let empty = iter::empty::<(String, i32)>().collect::<OperatorArguments>();
         assert!(empty.is_empty());
         assert_eq!(empty.into_iter().next(), None);
 
@@ -727,7 +729,7 @@ mod tests {
     #[test]
     fn operator_outcome_parser_rejects_empty_and_malformed_statuses() {
         assert!(matches!(
-            OperatorOutcome::from_statuses(std::iter::empty::<&str>()),
+            OperatorOutcome::from_statuses(iter::empty::<&str>()),
             Err(OperatorOutcomeError::EmptyStatusSet)
         ));
         assert!(matches!(

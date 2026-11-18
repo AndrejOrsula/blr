@@ -2,6 +2,7 @@
 
 use crate::error::BlError;
 use crate::result::Result;
+use crate::utils::transaction;
 use crate::utils::transaction::RollbackRunner;
 
 /// Runs an already-dispatched allocation whose outcome may leave Blender's shared `Object.pd`
@@ -62,7 +63,7 @@ where
     Remove: FnOnce(T) -> Result<()> + 'rollback,
     Configure: FnOnce(&mut RollbackRunner<'rollback>, &T) -> Result<R>,
 {
-    crate::utils::transaction::run(operation, |runner| {
+    transaction::run(operation, |runner| {
         let resource = create(runner)?;
         let rollback_resource = clone_resource(&resource);
         runner.register_rollback(move || remove(rollback_resource));
@@ -80,7 +81,7 @@ where
     Restore: FnOnce() -> Result<()> + 'rollback,
     Configure: FnOnce(&mut RollbackRunner<'rollback>) -> Result<T>,
 {
-    crate::utils::transaction::run(operation, |runner| {
+    transaction::run(operation, |runner| {
         // Descriptor errors can occur after mutation, so the exact snapshot restore is safe to
         // register before the first write.
         runner.register_rollback(restore);
@@ -211,7 +212,7 @@ mod tests {
     fn shared_pd_success_without_post_probe_is_partial() {
         let cleaned = Rc::new(RefCell::new(false));
         let rollback = Rc::clone(&cleaned);
-        let result = crate::utils::transaction::run("record shared pd", |runner| {
+        let result = transaction::run("record shared pd", |runner| {
             run_first_shared_pd_allocation(
                 runner,
                 || Ok(()),

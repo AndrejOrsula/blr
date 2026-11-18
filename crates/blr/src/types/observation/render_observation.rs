@@ -1,28 +1,18 @@
 use super::exr;
 
+use super::exr::Pass;
 use crate::error::BlError;
 use crate::result::Result;
 use crate::runtime;
 use crate::runtime::SessionAccess;
-use crate::types::CameraCalibration;
-use crate::types::Object;
-use crate::types::Scene;
-use crate::types::SceneExt;
+use crate::types::{CameraCalibration, Object, Scene, SceneExt};
 use crate::utils::python_helpers;
 use blr_sys::PyObjectBase;
-use blr_sys::bpy::types::NodeTree;
-use blr_sys::bpy::types::SceneMethods;
-use blr_sys::bpy::types::ViewLayer;
-use blr_sys::bpy::types::ViewLayerMethods;
-use pyo3::Bound;
-use pyo3::Python;
-use pyo3::intern;
-use pyo3::types::PyAny;
-use pyo3::types::PyAnyMethods;
-use pyo3::types::PyDict;
-use pyo3::types::PyDictMethods;
-use std::path::Path;
-use std::path::PathBuf;
+use blr_sys::bpy::types::{NodeTree, SceneMethods, ViewLayer, ViewLayerMethods};
+use pyo3::types::{PyAny, PyAnyMethods, PyDict, PyDictMethods};
+use pyo3::{Bound, Python, intern};
+use std::ffi::CString;
+use std::path::{Path, PathBuf};
 use tempfile::TempDir;
 
 const DEFAULT_MAX_PIXELS: usize = 4_194_304;
@@ -60,12 +50,12 @@ impl ObservationPasses {
         self.color || self.depth || self.normal || self.object_index
     }
 
-    fn requested(self) -> impl Iterator<Item = exr::Pass> {
+    fn requested(self) -> impl Iterator<Item = Pass> {
         [
-            (self.color, exr::Pass::Color),
-            (self.depth, exr::Pass::Depth),
-            (self.normal, exr::Pass::Normal),
-            (self.object_index, exr::Pass::ObjectIndex),
+            (self.color, Pass::Color),
+            (self.depth, Pass::Depth),
+            (self.normal, Pass::Normal),
+            (self.object_index, Pass::ObjectIndex),
         ]
         .into_iter()
         .filter_map(|(enabled, pass)| enabled.then_some(pass))
@@ -340,10 +330,10 @@ pub(crate) fn capture_scene(
                 )));
             }
             match pass {
-                exr::Pass::Color => observation.color = Some(to_rgba(values, count)?),
-                exr::Pass::Depth => observation.depth = Some(validate_finite(values, "depth")?),
-                exr::Pass::Normal => observation.normals = Some(to_xyz(values, count)?),
-                exr::Pass::ObjectIndex => observation.object_indices = Some(to_indices(values)?),
+                Pass::Color => observation.color = Some(to_rgba(values, count)?),
+                Pass::Depth => observation.depth = Some(validate_finite(values, "depth")?),
+                Pass::Normal => observation.normals = Some(to_xyz(values, count)?),
+                Pass::ObjectIndex => observation.object_indices = Some(to_indices(values)?),
             }
         }
         validate_scene_snapshot(
@@ -585,7 +575,7 @@ fn create_observation_group<'py>(
     .filter_map(|(enabled, name, kind)| enabled.then_some((name, kind, name)))
     .collect();
     locals.set_item("requested", requested)?;
-    let code = std::ffi::CString::new(concat!(
+    let code = CString::new(concat!(
         "import bpy\n",
         "obs_group = bpy.data.node_groups.new('BLR Render Observation', 'CompositorNodeTree')\n",
         "obs_layers = obs_group.nodes.new('CompositorNodeRLayers')\n",
@@ -614,7 +604,7 @@ fn create_observation_group<'py>(
         .ok_or_else(|| BlError::ValueError("temporary compositor group was not created".to_owned()))
 }
 
-fn pass_path(directory: &Path, pass: exr::Pass) -> PathBuf {
+fn pass_path(directory: &Path, pass: Pass) -> PathBuf {
     directory.join(format!("{}.exr", pass.file_stem()))
 }
 

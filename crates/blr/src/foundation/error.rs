@@ -3,8 +3,10 @@ use crate::domain::OperatorOutcomeError;
 use crate::domain::execution::{OperatorExecutionError, OperatorExecutionPhase};
 use derive_builder::UninitializedFieldError;
 use pyo3::PyErr;
+use pyo3::exceptions::{PyIOError, PyRuntimeError, PyTypeError, PyValueError};
 use std::fmt::{Display, Formatter, Result as FmtResult};
 use std::thread::ThreadId;
+use std::{error, io, iter};
 use thiserror::Error;
 
 /// Stable classification of a [`BlError`] variant.
@@ -64,7 +66,7 @@ pub enum BlError {
 
     /// An I/O error from the standard library.
     #[error(transparent)]
-    IoError(#[from] std::io::Error),
+    IoError(#[from] io::Error),
 
     /// A Python-level error propagated via `pyo3`.
     #[error(transparent)]
@@ -195,7 +197,7 @@ impl BlError {
         let mut pending = Vec::new();
         push_bl_error_children(self, &mut pending);
 
-        std::iter::from_fn(move || {
+        iter::from_fn(move || {
             let error = pending.pop()?;
             push_bl_error_children(error, &mut pending);
             Some(error)
@@ -240,7 +242,7 @@ impl OperatorAdapterError {
     /// Bounds snapshotting of pathological or cyclic `source()` chains.
     const MAX_CHAIN: usize = 64;
 
-    fn capture(error: &(dyn std::error::Error + 'static)) -> Self {
+    fn capture(error: &(dyn error::Error + 'static)) -> Self {
         let mut messages = Vec::new();
         let mut current = Some(error);
         while let Some(error) = current {
@@ -273,11 +275,11 @@ impl Display for OperatorAdapterError {
     }
 }
 
-impl std::error::Error for OperatorAdapterError {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+impl error::Error for OperatorAdapterError {
+    fn source(&self) -> Option<&(dyn error::Error + 'static)> {
         self.source
             .as_deref()
-            .map(|source| source as &(dyn std::error::Error + 'static))
+            .map(|source| source as &(dyn error::Error + 'static))
     }
 }
 
@@ -328,7 +330,7 @@ pub(crate) fn operator_execution_error(
     }
 }
 
-fn adapter_error(error: Box<dyn std::error::Error + 'static>) -> BlError {
+fn adapter_error(error: Box<dyn error::Error + 'static>) -> BlError {
     match error.downcast::<BlError>() {
         Ok(error) => *error,
         Err(error) => match error.downcast::<PyErr>() {
@@ -366,31 +368,29 @@ impl BlError {
     /// message only, because it is not what caused the primary failure.
     pub(crate) fn to_py_err(&self) -> PyErr {
         match self {
-            Self::BuilderUninitializedFieldError(e) => {
-                pyo3::exceptions::PyValueError::new_err(e.to_string())
-            }
-            Self::DependencyError(e) => pyo3::exceptions::PyRuntimeError::new_err(e.clone()),
-            Self::IoError(e) => pyo3::exceptions::PyIOError::new_err(e.to_string()),
+            Self::BuilderUninitializedFieldError(e) => PyValueError::new_err(e.to_string()),
+            Self::DependencyError(e) => PyRuntimeError::new_err(e.clone()),
+            Self::IoError(e) => PyIOError::new_err(e.to_string()),
             Self::PyError(e) => pyo3::Python::attach(|py| e.clone_ref(py)),
-            Self::TypeError(e) => pyo3::exceptions::PyTypeError::new_err(e.clone()),
-            Self::ResourceClosed { resource } => pyo3::exceptions::PyRuntimeError::new_err(
-                format!("Resource `{resource}` is already closed"),
-            ),
+            Self::TypeError(e) => PyTypeError::new_err(e.clone()),
+            Self::ResourceClosed { resource } => {
+                PyRuntimeError::new_err(format!("Resource `{resource}` is already closed"))
+            }
             Self::WrongOwner {
                 resource,
                 owner,
                 current,
-            } => pyo3::exceptions::PyRuntimeError::new_err(format!(
+            } => PyRuntimeError::new_err(format!(
                 "Resource `{resource}` belongs to thread {owner:?}, but the current thread is {current:?}"
             )),
             Self::StaleDocument {
                 expected_epoch,
                 actual_epoch,
-            } => pyo3::exceptions::PyRuntimeError::new_err(format!(
+            } => PyRuntimeError::new_err(format!(
                 "stale Blender document handle: expected epoch {expected_epoch}, current epoch {actual_epoch:?}"
             )),
             Self::PrimaryAndCleanup { primary, cleanup } => with_python_cause(
-                pyo3::exceptions::PyRuntimeError::new_err(format!(
+                PyRuntimeError::new_err(format!(
                     "primary operation failed: {primary}; cleanup also failed: {cleanup}"
                 )),
                 nested_python_error(primary),
@@ -398,7 +398,7 @@ impl BlError {
             Self::PrimaryAndValidation {
                 primary,
                 validation,
-            } => pyo3::exceptions::PyRuntimeError::new_err(format!(
+            } => PyRuntimeError::new_err(format!(
                 "operation failed: {primary}; state validation failed: {validation}"
             )),
             Self::PartialMutation {
@@ -406,16 +406,16 @@ impl BlError {
                 completed_steps,
                 source,
             } => with_python_cause(
-                pyo3::exceptions::PyRuntimeError::new_err(format!(
+                PyRuntimeError::new_err(format!(
                     "{operation} failed after {completed_steps} completed mutation step(s): {source}"
                 )),
                 nested_python_error(source),
             ),
-            Self::OperatorOutcome(e) => pyo3::exceptions::PyValueError::new_err(e.to_string()),
+            Self::OperatorOutcome(e) => PyValueError::new_err(e.to_string()),
             Self::OperatorAdapter(e) => {
-                pyo3::exceptions::PyRuntimeError::new_err(format!("Operator adapter failed: {e}"))
+                PyRuntimeError::new_err(format!("Operator adapter failed: {e}"))
             }
-            Self::ValueError(e) => pyo3::exceptions::PyValueError::new_err(e.clone()),
+            Self::ValueError(e) => PyValueError::new_err(e.clone()),
         }
     }
 }

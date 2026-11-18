@@ -41,12 +41,12 @@
 //! }
 //! ```
 use blr_sys::bpy::types::IDMethods;
-use pyo3::intern;
 use pyo3::types::PyAnyMethods;
-use pyo3::{FromPyObject, IntoPyObject};
+use pyo3::{FromPyObject, IntoPyObject, intern};
 
 use crate::result::Result;
 use crate::runtime::SessionAccess;
+use crate::utils::python_helpers;
 
 /// Custom-property (ID-property) access for any Blender datablock (blanket-implemented
 /// over the generated [`IDMethods`]).
@@ -86,7 +86,7 @@ pub trait IdExt: IDMethods {
         let py = access.checked_python()?;
         // bpy's `.get(key)` returns Python `None` when absent (id-properties never store
         // a real `None`), which avoids `KeyError` handling.
-        crate::utils::python_helpers::get_opt::<T>(self.__pyo3_obj().bind(py), py, key)
+        python_helpers::get_opt::<T>(self.__pyo3_obj().bind(py), py, key)
     }
 
     /// Returns whether custom property `key` is set (`key in id`).

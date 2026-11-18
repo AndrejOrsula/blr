@@ -14,10 +14,9 @@ mod tests {
         CompositorNodeBlur, CompositorNodeGroup, CompositorNodeRLayers, NodeGroupOutput,
         NodeSocketColor, Scene, TextureNodeTree,
     };
-    use blr::prelude::PyObjectBase;
     use blr::prelude::{
         BlResult, BlendProject, BlenderSession, NodeExt, NodeTreeExt, NodeTreeInterfaceExt,
-        NodeTreeNewExt, SceneExt,
+        NodeTreeNewExt, PyObjectBase, SceneExt,
     };
     use pyo3::intern;
     use pyo3::prelude::Python;
@@ -28,8 +27,7 @@ mod tests {
     fn compositor_build_assign_and_texture_smoke() -> BlResult<()> {
         Python::initialize();
         Python::attach(|py| -> BlResult<()> {
-            use blr::blr_sys::bpy::types::NodeLinkMethods;
-            use blr::blr_sys::bpy::types::NodeTreeMethods;
+            use blr::blr_sys::bpy::types::{NodeLinkMethods, NodeTreeMethods};
 
             let session = BlenderSession::from_attached(py)?;
             let _blend = BlendProject::empty(&session)?;

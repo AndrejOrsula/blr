@@ -12,26 +12,17 @@
 #![allow(dead_code)] // included by two independent targets; each uses a subset
 
 use std::collections::BTreeMap;
-use std::env;
 use std::ffi::OsStr;
-use std::fs;
-use std::fs::DirBuilder;
-use std::fs::File;
-use std::fs::OpenOptions;
-use std::io;
-use std::io::ErrorKind;
-use std::io::Seek;
-use std::io::SeekFrom;
-use std::path::Component;
-use std::path::Path;
-use std::path::PathBuf;
-use std::process::Command;
-use std::process::Output;
-use std::sync::atomic::AtomicU64;
-use std::sync::atomic::Ordering;
+use std::fs::{DirBuilder, File, OpenOptions};
+use std::io::{ErrorKind, Seek, SeekFrom};
+use std::path::{Component, Path, PathBuf};
+use std::process::{Command, Output};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::{env, fs, io};
 
 pub type ValidationResult<T> = Result<T, String>;
 
+use std::ffi::OsString;
 #[cfg(unix)]
 use std::os::unix::fs::DirBuilderExt;
 #[cfg(unix)]
@@ -40,6 +31,7 @@ use std::os::unix::fs::MetadataExt;
 use std::os::unix::fs::OpenOptionsExt;
 #[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
+use std::process;
 
 const EXPECTED_MANIFEST_VERSION: u64 = 1;
 const EXPECTED_GENERATOR_REPOSITORY: &str = "https://github.com/AndrejOrsula/pyo3_bindgen";
@@ -206,7 +198,7 @@ impl SecureTempDir {
         );
 
         let parent = env::temp_dir();
-        let pid = std::process::id();
+        let pid = process::id();
         let serial = TEMP_DIRECTORY_COUNTER.fetch_add(1, Ordering::Relaxed);
         for attempt in 0..128_u32 {
             let path = parent.join(format!(".{prefix}-{pid}-{serial}-{attempt}"));
@@ -392,7 +384,7 @@ impl AtomicOutput {
         };
 
         let serial = TEMP_DIRECTORY_COUNTER.fetch_add(1, Ordering::Relaxed);
-        let pid = std::process::id();
+        let pid = process::id();
         for attempt in 0..128_u32 {
             let path = parent.join(format!(".blr-output-{pid}-{serial}-{attempt}"));
             let mut options = OpenOptions::new();
@@ -914,8 +906,8 @@ fn resolve_manifest_file(root: &Path, raw: &str, label: &str) -> PathBuf {
 }
 
 /// The interpreter used by the provenance helpers.
-pub fn python_interpreter() -> std::ffi::OsString {
-    env::var_os("PYO3_PYTHON").unwrap_or_else(|| std::ffi::OsString::from("python3"))
+pub fn python_interpreter() -> OsString {
+    env::var_os("PYO3_PYTHON").unwrap_or_else(|| OsString::from("python3"))
 }
 
 /// SHA-256 of a file, via Python's stdlib `hashlib` (lowercase hex).
@@ -945,8 +937,8 @@ pub fn sha256_file(path: &Path) -> String {
     try_sha256_file(path).unwrap_or_else(|error| panic!("{error}"))
 }
 
-fn try_cargo_executable() -> ValidationResult<std::ffi::OsString> {
-    let candidate = env::var_os("CARGO").unwrap_or_else(|| std::ffi::OsString::from("cargo"));
+fn try_cargo_executable() -> ValidationResult<OsString> {
+    let candidate = env::var_os("CARGO").unwrap_or_else(|| OsString::from("cargo"));
     let path = Path::new(&candidate);
     let name = path.file_name().and_then(OsStr::to_str).ok_or_else(|| {
         format!(

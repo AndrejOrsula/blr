@@ -8,16 +8,15 @@
 #[cfg(test)]
 mod tests {
     use blr::nalgebra::{Quaternion, UnitQuaternion};
-    use blr::prelude::PyObjectBase;
     use blr::prelude::{
-        BlendProject, BlenderSession, Light_type, Object, Object_mode, ObjectExt, bpy,
+        BlendProject, BlenderSession, Light_type, Object, Object_mode, ObjectExt, PyObjectBase, bpy,
     };
     use blr::raw::blr_sys::bpy::types::ObjectMethods;
     use blr::{BlError, BlResult};
-    use pyo3::Python;
-    use pyo3::intern;
     use pyo3::types::PyAnyMethods;
+    use pyo3::{Python, intern};
     use std::collections::BTreeSet;
+    use std::f64::consts::FRAC_PI_2;
 
     #[derive(Debug, Eq, PartialEq)]
     struct ContextOracle {
@@ -81,7 +80,7 @@ mod tests {
             );
 
             // Apply a 90-degree rotation about +Z.
-            let q = UnitQuaternion::from_euler_angles(0.0, 0.0, std::f64::consts::FRAC_PI_2);
+            let q = UnitQuaternion::from_euler_angles(0.0, 0.0, FRAC_PI_2);
             obj.rotate_quaternion(access, q).expect("rotate_quaternion");
 
             // rotate_quaternion must switch the mode to QUATERNION so Blender honours the write.

@@ -27,13 +27,12 @@
 #[path = "../tests/support/provenance.rs"]
 mod provenance;
 
-use std::env;
 use std::error::Error;
 use std::ffi::OsString;
 use std::fmt::{self, Display, Formatter};
-use std::io;
 use std::path::PathBuf;
 use std::process::Command;
+use std::{env, io};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Mode {

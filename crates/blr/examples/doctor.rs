@@ -2,6 +2,7 @@
 
 use blr::pyo3::{PyErr, Python};
 use blr::{BlResult, BlenderSession};
+use std::env;
 use std::ffi::OsString;
 use std::process::ExitCode;
 
@@ -130,7 +131,7 @@ fn diagnose() -> Report {
         "BLR_SYS_PYLIB_DIR",
         "BLR_SYS_EMBED_NOPIE",
     ] {
-        if let Some(value) = std::env::var_os(name) {
+        if let Some(value) = env::var_os(name) {
             let key = match name {
                 "PYO3_PYTHON" => "launch.PYO3_PYTHON",
                 "PYTHONHOME" => "launch.PYTHONHOME",
@@ -178,7 +179,7 @@ fn help_requested(args: impl IntoIterator<Item = OsString>) -> Result<bool, ()> 
 }
 
 fn main() -> ExitCode {
-    match help_requested(std::env::args_os().skip(1)) {
+    match help_requested(env::args_os().skip(1)) {
         Ok(true) => {
             println!("{HELP}");
             ExitCode::SUCCESS
@@ -211,7 +212,7 @@ mod tests {
     #[test]
     fn diagnostic_preserves_startup_failures_in_fresh_processes() {
         const CASE: &str = "BLR_DOCTOR_TEST_CASE";
-        if let Ok(case) = std::env::var(CASE) {
+        if let Ok(case) = env::var(CASE) {
             Python::initialize();
             Python::attach(|py| {
                 let code = match case.as_str() {
@@ -239,7 +240,7 @@ mod tests {
             return;
         }
         for case in ["missing", "version", "activation"] {
-            let output = Command::new(std::env::current_exe().expect("test binary"))
+            let output = Command::new(env::current_exe().expect("test binary"))
                 .args([
                     "--exact",
                     "tests::diagnostic_preserves_startup_failures_in_fresh_processes",

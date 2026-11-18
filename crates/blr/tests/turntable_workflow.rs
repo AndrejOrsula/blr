@@ -1,3 +1,7 @@
+//! Runs the `camera_turntable` example recipe as a workflow regression: its output preflight
+//! rejects path collisions before Blender starts, and the live run reopens the keyed poses and
+//! reproduces the rendered pixels.
+
 #[expect(
     dead_code,
     reason = "this target uses only part of the included example, never its `main`"
@@ -9,8 +13,8 @@ mod workflow_support;
 use blr::project::BlendProject;
 use blr::result::BlResult;
 use blr::runtime::BlenderSession;
-use std::fs;
 use std::path::Path;
+use std::{env, fs};
 
 #[test]
 fn turntable_rejects_output_collisions_before_startup() -> BlResult<()> {
@@ -72,8 +76,8 @@ assert sum(errors)/len(errors) <= 0.25/255
 #[test]
 #[ignore = "requires a live bpy runtime; recipe phases run in fresh child processes"]
 fn turntable_workflow_reopens_keyed_poses_and_reproduces_pixels() -> BlResult<()> {
-    if let Ok(phase) = std::env::var("BLR_WORKFLOW_PHASE") {
-        let output = std::env::var_os("BLR_WORKFLOW_OUTPUT").expect("output");
+    if let Ok(phase) = env::var("BLR_WORKFLOW_PHASE") {
+        let output = env::var_os("BLR_WORKFLOW_OUTPUT").expect("output");
         let output = Path::new(&output);
         let options = recipe::Options::parse(workflow_support::args(output))?.expect("options");
         return match phase.as_str() {

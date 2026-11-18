@@ -2,6 +2,7 @@
 //! `blr_sys` import). Its assertion is compilation itself — the body never runs.
 
 use blr::prelude::*;
+use std::any;
 
 fn _prelude_types_reachable() {
     let _: Option<Object_mode> = None;
@@ -13,5 +14,5 @@ fn _prelude_types_reachable() {
     let _: Option<OriginType> = None;
     let _: Option<OriginCenter> = None;
     let _: Option<TempOverride> = None;
-    let _pyo3_reachable = std::any::type_name::<pyo3::Python<'_>>();
+    let _pyo3_reachable = any::type_name::<pyo3::Python<'_>>();
 }

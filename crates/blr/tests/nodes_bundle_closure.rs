@@ -362,10 +362,9 @@ mod tests {
     #[test]
     #[ignore = "requires a live bpy runtime; run with `--ignored` inside the bpy container"]
     fn bundle_closure_end_to_end() -> BlResult<()> {
-        use blr::MeshGeometryExt;
-        use blr::NodeTreeInterfaceExt;
         use blr::prelude::{ObjectExt, ObjectPrimitivesExt};
         use blr::raw::blr_sys::bpy::types::NodeTreeMethods;
+        use blr::{MeshGeometryExt, NodeTreeInterfaceExt};
 
         Python::initialize();
         Python::attach(|py| -> BlResult<()> {

@@ -4,18 +4,17 @@
 
 #[cfg(test)]
 mod tests {
-    use blr::prelude::PyObjectBase;
     use blr::prelude::{
-        BlendProject, BlenderSession, Modifier_type, Object, ObjectExt, SessionAccess, bpy,
+        BlendProject, BlenderSession, Modifier_type, Object, ObjectExt, PyObjectBase,
+        SessionAccess, bpy,
     };
     use blr::{
         BlError, BlResult, MeshCoordinateSpace, MeshSnapshotNormals, MeshSnapshotOptions,
         MeshSnapshotSource,
     };
-    use pyo3::Python;
-    use pyo3::intern;
     use pyo3::prelude::PyAnyMethods;
     use pyo3::types::PyDict;
+    use pyo3::{Python, intern};
 
     fn cube(access: SessionAccess<'_, '_>) -> Object {
         use blr::prelude::ObjectPrimitivesExt;

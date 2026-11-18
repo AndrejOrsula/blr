@@ -1,12 +1,11 @@
 //! Native-process coverage for animated observed GLB export and import.
 
-use blr::BlendProject;
-use blr::BlenderSession;
 use blr::gltf::GlbPreset;
 use blr::import::GltfImporter;
-use blr::pyo3::PyResult;
-use blr::pyo3::Python;
 use blr::pyo3::types::PyAnyMethods;
+use blr::pyo3::{PyResult, Python};
+use blr::{BlendProject, BlenderSession};
+use std::cmp;
 
 const TRANSFORM_TOLERANCE: f64 = 1e-4;
 const GEOMETRY_TOLERANCE: f64 = 1e-4;
@@ -72,9 +71,9 @@ fn assert_mesh_close(actual: &EvaluatedMesh, expected: &EvaluatedMesh, frame: i3
                 .zip(right)
                 .find_map(|(left, right)| {
                     let order = left.total_cmp(right);
-                    (order != std::cmp::Ordering::Equal).then_some(order)
+                    (order != cmp::Ordering::Equal).then_some(order)
                 })
-                .unwrap_or(std::cmp::Ordering::Equal)
+                .unwrap_or(cmp::Ordering::Equal)
         });
         unique.dedup_by(|left, right| {
             left.iter()

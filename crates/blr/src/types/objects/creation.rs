@@ -8,11 +8,12 @@ use crate::bpy;
 use crate::error::BlError;
 use crate::result::Result;
 use crate::runtime::SessionAccess;
-use crate::utils::python_helpers::finish_with_cleanup;
-use crate::utils::python_helpers::{rna_pointer, scene_master_collection};
-use crate::utils::transaction;
+use crate::types::objects::mesh_geometry;
+use crate::utils::transaction::RollbackRunner;
+use crate::utils::{python_helpers, transaction};
 use blr_sys::PyObjectBase;
 use blr_sys::bpy::types::{Armature, Collection, Object};
+use pyo3::PyResult;
 use std::collections::BTreeSet;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -26,7 +27,7 @@ struct DatablockIdentity {
 /// let rollback re-find only that exact ID if Blender has refreshed the collection wrapper.
 fn datablock_identity(value: &Bound<'_, PyAny>) -> Result<DatablockIdentity> {
     Ok(DatablockIdentity {
-        pointer: rna_pointer(value)?,
+        pointer: python_helpers::rna_pointer(value)?,
         session_uid: value
             .getattr(intern!(value.py(), "session_uid"))?
             .extract()?,
@@ -37,10 +38,10 @@ fn datablock_identity(value: &Bound<'_, PyAny>) -> Result<DatablockIdentity> {
 fn checked_dispatch<T>(
     access: SessionAccess<'_, '_>,
     document_epoch: u64,
-    dispatch: impl FnOnce() -> pyo3::PyResult<T>,
+    dispatch: impl FnOnce() -> PyResult<T>,
 ) -> Result<T> {
-    let primary = crate::types::objects::mesh_geometry::fenced(dispatch);
-    finish_with_cleanup(primary, access.ensure_document_epoch(document_epoch))
+    let primary = mesh_geometry::fenced(dispatch);
+    python_helpers::finish_with_cleanup(primary, access.ensure_document_epoch(document_epoch))
 }
 
 fn find_datablock(
@@ -103,7 +104,7 @@ fn remove_owned_datablock_with_check(
     };
     let kwargs = PyDict::new(py);
     kwargs.set_item(intern!(py, "do_unlink"), true)?;
-    crate::types::objects::mesh_geometry::fenced(|| {
+    mesh_geometry::fenced(|| {
         collection.call_method(intern!(py, "remove"), (value.bind(py),), Some(&kwargs))
     })?;
     check()?;
@@ -135,7 +136,7 @@ pub(crate) fn remove_owned_datablock_for_access(
 /// The proof remains a non-restorable step so an unavailable pointer/UID becomes an explicit
 /// partial mutation while the already-registered cleanup still gets one attempt.
 pub(crate) fn register_datablock_rollback<'a, 'py>(
-    runner: &mut transaction::RollbackRunner<'a>,
+    runner: &mut RollbackRunner<'a>,
     py: Python<'py>,
     collection: &Bound<'py, PyAny>,
     raw: &Bound<'py, PyAny>,
@@ -153,7 +154,7 @@ where
 }
 
 fn register_datablock_rollback_for_access<'a, 'py>(
-    runner: &mut transaction::RollbackRunner<'a>,
+    runner: &mut RollbackRunner<'a>,
     access: SessionAccess<'a, 'py>,
     document_epoch: u64,
     py: Python<'py>,
@@ -282,7 +283,8 @@ pub(crate) fn collection_instance(
         .import(intern!(py, "bpy"))?
         .getattr(intern!(py, "data"))?
         .getattr(intern!(py, "objects"))?;
-    let scene_objects = scene_master_collection(py)?.getattr(intern!(py, "objects"))?;
+    let scene_objects =
+        python_helpers::scene_master_collection(py)?.getattr(intern!(py, "objects"))?;
     let view_layer = bpy::context::view_layer(py)?.ok_or_else(|| {
         BlError::ValueError(
             "Blender context has no view layer to synchronize a new collection instance".to_owned(),
@@ -348,7 +350,8 @@ pub(crate) fn armature_object(
         .getattr(intern!(py, "data"))?;
     let armatures = data.getattr(intern!(py, "armatures"))?;
     let objects = data.getattr(intern!(py, "objects"))?;
-    let scene_objects = scene_master_collection(py)?.getattr(intern!(py, "objects"))?;
+    let scene_objects =
+        python_helpers::scene_master_collection(py)?.getattr(intern!(py, "objects"))?;
     let view_layer = bpy::context::view_layer(py)?.ok_or_else(|| {
         BlError::ValueError(
             "Blender context has no view layer to synchronize a new armature object".to_owned(),
@@ -416,6 +419,7 @@ mod tests {
     use pyo3::types::PyDictMethods;
 
     use super::*;
+    use crate::utils::test_tracing;
 
     #[derive(Debug)]
     struct FakeObject {
@@ -504,7 +508,7 @@ mod tests {
     #[test]
     fn owned_datablock_cleanup_rejects_noop_or_collateral_removal() {
         use std::ffi::CString;
-        let _python = crate::utils::test_tracing::python_test_lock();
+        let _python = test_tracing::python_test_lock();
 
         Python::initialize();
         Python::attach(|py| -> Result<()> {

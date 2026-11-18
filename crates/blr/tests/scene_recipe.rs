@@ -2,14 +2,15 @@
 
 #[cfg(test)]
 mod iteration_tests {
-    use blr::domain::{MeshRecipe, SceneRecipe};
+    use blr::domain::{MeshPrimitive, MeshRecipe, SceneRecipe};
     use std::iter::FusedIterator;
+    use std::ptr;
 
     #[must_use]
     fn cube(name: impl Into<String>) -> MeshRecipe {
         MeshRecipe::new(
             name,
-            blr::domain::MeshPrimitive::Cube {
+            MeshPrimitive::Cube {
                 size: 1.0,
                 calc_uvs: false,
             },
@@ -43,17 +44,17 @@ mod iteration_tests {
         let recipes = scene.meshes();
         let mut iter = scene.iter();
         assert_standard_iterator(&iter);
-        assert!(std::ptr::eq(
+        assert!(ptr::eq(
             iter.next().expect("first and middle recipes remain"),
-            std::ptr::from_ref(&recipes[0])
+            ptr::from_ref(&recipes[0])
         ));
-        assert!(std::ptr::eq(
+        assert!(ptr::eq(
             iter.next_back().expect("last recipe remains"),
-            std::ptr::from_ref(&recipes[2])
+            ptr::from_ref(&recipes[2])
         ));
-        assert!(std::ptr::eq(
+        assert!(ptr::eq(
             iter.next().expect("middle recipe remains"),
-            std::ptr::from_ref(&recipes[1])
+            ptr::from_ref(&recipes[1])
         ));
         assert_eq!(iter.len(), 0);
         assert!(iter.next().is_none());
@@ -89,6 +90,7 @@ mod iteration_tests {
 #[cfg(test)]
 mod authoring_tests {
     use blr::domain::{MeshPrimitive, MeshRecipe, PrimitivePlacement, RecipeError, SceneRecipe};
+    use std::{error, iter};
 
     #[must_use]
     fn cube(name: impl Into<String>) -> MeshRecipe {
@@ -151,7 +153,7 @@ mod authoring_tests {
         );
 
         scene
-            .try_extend(std::iter::empty())
+            .try_extend(iter::empty())
             .expect("empty batch is valid");
         assert_eq!(scene.len(), 5);
     }
@@ -245,7 +247,7 @@ mod authoring_tests {
         for (mesh, expected) in cases {
             let error = scene.add(mesh).expect_err("invalid recipe is rejected");
             assert_eq!(error.to_string(), expected);
-            assert!(std::error::Error::source(&error).is_none());
+            assert!(error::Error::source(&error).is_none());
         }
         assert_eq!(scene.len(), 1);
     }

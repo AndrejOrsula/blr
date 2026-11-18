@@ -12,6 +12,7 @@ use crate::error::BlError;
 use crate::macros::{enum_wrap_inner_fn, into_builder, operator_config};
 use crate::result::Result;
 use crate::runtime::{BlenderOperatorExecutor, OperatorExecutor, SessionAccess};
+use crate::{bpy, error};
 use derive_builder::Builder;
 use pyo3::prelude::{Bound, Python};
 use pyo3::types::PyDict;
@@ -73,7 +74,7 @@ pub trait BlendExport: Sized {
     /// Python dictionary raises.
     fn to_kwargs_raw<'py>(&self, py: Python<'py>) -> Result<Bound<'py, PyDict>> {
         self.validate()?;
-        crate::bpy::arguments_to_kwargs(py, &self.operator_arguments())
+        bpy::arguments_to_kwargs(py, &self.operator_arguments())
     }
 
     /// Validates and normalizes `filepath`, returning its effective path and an inspectable,
@@ -119,7 +120,7 @@ pub trait BlendExport: Sized {
         let _entered = span.enter();
         let outcome = executor
             .execute(&request)
-            .map_err(|error| crate::error::operator_execution_error("asset export", error))?;
+            .map_err(|error| error::operator_execution_error("asset export", error))?;
         outcome
             .require_finished()
             .map_err(|error| BlError::PartialMutation {
@@ -1533,7 +1534,7 @@ mod tests {
     use super::*;
     use crate::domain::OperatorOutcome;
     use crate::runtime::{OperatorExecutionError, OperatorResult};
-    use crate::utils::test_tracing::with_capture;
+    use crate::utils::test_tracing;
     use tracing::Level;
 
     struct ScriptedExporter;
@@ -1594,7 +1595,8 @@ mod tests {
         let mut executor = ScriptedExecutor {
             script: Script::Finish,
         };
-        let (result, log) = with_capture(|| ScriptedExporter.export_with(&mut executor, &filepath));
+        let (result, log) =
+            test_tracing::with_capture(|| ScriptedExporter.export_with(&mut executor, &filepath));
         assert_eq!(
             result.expect("scripted export must finish"),
             filepath,
@@ -1652,7 +1654,8 @@ mod tests {
         let mut executor = ScriptedExecutor {
             script: Script::AdapterError,
         };
-        let (result, log) = with_capture(|| ScriptedExporter.export_with(&mut executor, &filepath));
+        let (result, log) =
+            test_tracing::with_capture(|| ScriptedExporter.export_with(&mut executor, &filepath));
         drop(result.expect_err("adapter failure must propagate"));
         assert_eq!(log.spans.len(), 1, "the export span is still created");
         assert!(

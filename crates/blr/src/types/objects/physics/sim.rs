@@ -21,8 +21,7 @@ use blr_sys::bpy::types::{
 };
 use blr_sys::{PyObjectBase, PyTypeMarker};
 
-use super::numeric;
-use super::transactional;
+use super::{numeric, transactional};
 
 /// Common cloth settings.
 #[derive(Clone, Debug)]
@@ -820,6 +819,7 @@ mod tests {
     use std::rc::Rc;
 
     use super::*;
+    use crate::utils::transaction;
 
     #[derive(Debug, Default, PartialEq, Eq)]
     struct FakeCollisionPd {
@@ -834,7 +834,7 @@ mod tests {
         let cleanup_state = Rc::clone(&state);
         let probe_state = Rc::clone(&state);
         let configuration_state = Rc::clone(&state);
-        let result = crate::utils::transaction::run("enable collision physics", |runner| {
+        let result = transaction::run("enable collision physics", |runner| {
             transactional::run_first_shared_pd_allocation(
                 runner,
                 move || {
@@ -880,7 +880,7 @@ mod tests {
         let state = Rc::new(RefCell::new(FakeCollisionPd::default()));
         let probe_state = Rc::clone(&state);
         let cleanup_state = Rc::clone(&state);
-        let result = crate::utils::transaction::run("enable collision physics", |runner| {
+        let result = transaction::run("enable collision physics", |runner| {
             transactional::run_first_shared_pd_allocation(
                 runner,
                 || {
@@ -914,7 +914,7 @@ mod tests {
         let allocation_state = Rc::clone(&state);
         let probe_state = Rc::clone(&state);
         let cleanup_state = Rc::clone(&state);
-        let result = crate::utils::transaction::run("enable collision physics", |runner| {
+        let result = transaction::run("enable collision physics", |runner| {
             transactional::run_first_shared_pd_allocation(
                 runner,
                 move || {
