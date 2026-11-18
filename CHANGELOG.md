@@ -26,7 +26,8 @@ change increments the minor version.
   `OperatorOutcomeError`, `GlbConversionStage`, `ObjectNameSelection`, `CameraProjection` and
   `RecipeError`) stay exhaustive so a `match` can rely on every case; changing their variants is
   breaking. Error enums that grow with new failure shapes (`BlError`, `BlErrorKind`) and open
-  value families (`OperatorValue`, `MeshAttributeData`) are `#[non_exhaustive]`: adding a variant
+  value families (`OperatorValue`, `MeshAttributeData`, and the format and preset families
+  `BlendExporter`, `BlendImporter` and `GlbPreset`) are `#[non_exhaustive]`: adding a variant
   is not breaking, and matches outside `blr` need a wildcard arm.
 
 ## blr [0.2.0] - unreleased
@@ -36,6 +37,9 @@ change increments the minor version.
 - `enums::gltf` and `enums::io` declare one private leaf module per enum, named after it, instead
   of inline wrapper modules, and share one `impl_string_conversions!` macro from `enums`; every
   public path and conversion is unchanged.
+
+- **Breaking:** `BlendExporter`, `BlendImporter` and `gltf::GlbPreset` are `#[non_exhaustive]`, so
+  a new format or preset is not breaking; a `match` outside `blr` needs a wildcard arm.
 
 - **Breaking:** bmesh operator flags are two-variant enums instead of `bool` parameters, so a call
   site names each choice. `BMesh::dissolve_faces` and `dissolve_edges` take `LeftoverVerts`

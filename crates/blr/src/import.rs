@@ -202,6 +202,7 @@ pub trait BlendImport: Sized {
 /// Construct via [`BlendImporter::from_filepath_extension`] to auto-select the right format, or
 /// construct a variant directly to configure specific options.
 #[derive(Clone, Debug)]
+#[non_exhaustive]
 pub enum BlendImporter {
     /// Alembic importer.
     Abc(AbcImporter),
