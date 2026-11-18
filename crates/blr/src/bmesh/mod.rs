@@ -13,10 +13,12 @@
 //! token), then write it into an existing [`blr_sys::bpy::types::Mesh`] data-block with [`BMesh::to_mesh`].
 
 mod owned;
-pub use owned::{BMesh, BmGeom, BmVert};
+pub use owned::{BMesh, BmGeom, BmVert, ElementCounts};
 
 mod ops;
-pub use ops::{Affect, DeleteContext, NgonMethod, QuadMethod};
+pub use ops::{
+    Affect, BoundaryTear, DeleteContext, FaceSplit, LeftoverVerts, NgonMethod, QuadMethod, SpinCopy,
+};
 
 mod bmesh_scope;
 pub use bmesh_scope::BMeshScope;

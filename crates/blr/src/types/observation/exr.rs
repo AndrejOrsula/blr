@@ -196,7 +196,7 @@ pub(super) fn read_pass(
             output.extend_from_slice(values);
         }
     }
-    debug_assert_eq!(output.len(), output_len);
+    debug_assert_eq!(output.len(), output_len, "pass must fill its output");
     Ok(output)
 }
 

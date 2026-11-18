@@ -1,6 +1,9 @@
 //! Borrowed access to a [`BMesh`] inside [`BMesh::with`].
 
-use super::{Affect, BMesh, BmGeom, BmVert, DeleteContext, NgonMethod, QuadMethod};
+use super::{
+    Affect, BMesh, BmGeom, BmVert, BoundaryTear, DeleteContext, FaceSplit, LeftoverVerts,
+    NgonMethod, QuadMethod, SpinCopy,
+};
 use crate::result::Result;
 use crate::runtime::SessionAccess;
 use std::ops::Deref;
@@ -186,7 +189,7 @@ impl<'owner> BMeshScope<'owner> {
         &mut self,
         access: SessionAccess<'_, '_>,
         geom: &BmGeom,
-        use_verts: bool,
+        use_verts: LeftoverVerts,
     ) -> Result<BmGeom> {
         self.bmesh.dissolve_faces(access, geom, use_verts)
     }
@@ -204,8 +207,8 @@ impl<'owner> BMeshScope<'owner> {
         &mut self,
         access: SessionAccess<'_, '_>,
         geom: &BmGeom,
-        use_verts: bool,
-        use_face_split: bool,
+        use_verts: LeftoverVerts,
+        use_face_split: FaceSplit,
     ) -> Result<BmGeom> {
         self.bmesh
             .dissolve_edges(access, geom, use_verts, use_face_split)
@@ -224,8 +227,8 @@ impl<'owner> BMeshScope<'owner> {
         &mut self,
         access: SessionAccess<'_, '_>,
         geom: &BmGeom,
-        use_face_split: bool,
-        use_boundary_tear: bool,
+        use_face_split: FaceSplit,
+        use_boundary_tear: BoundaryTear,
     ) -> Result<()> {
         self.bmesh
             .dissolve_verts(access, geom, use_face_split, use_boundary_tear)
@@ -333,7 +336,7 @@ impl<'owner> BMeshScope<'owner> {
         axis: [f64; 3],
         angle: f64,
         steps: i32,
-        use_duplicate: bool,
+        use_duplicate: SpinCopy,
     ) -> Result<BmGeom> {
         self.bmesh
             .spin(access, geom, center, axis, angle, steps, use_duplicate)

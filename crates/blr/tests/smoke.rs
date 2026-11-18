@@ -11,8 +11,8 @@
 
 use blr::domain::{OperatorOutcome, OperatorOutcomeError, OperatorStatus};
 use blr::export::{
-    AbcExporter, BlendExport, BlendExporter, DaeExporter, FbxExporter, GltfExporter, ObjExporter,
-    PlyExporter, StlExporter, UsdExporter, X3dExporter,
+    AbcExporter, BlendExport, BlendExporter, DaeExporter, ExportRequest, FbxExporter, GltfExporter,
+    ObjExporter, PlyExporter, StlExporter, UsdExporter, X3dExporter,
 };
 use blr::import::{
     BlendImport, BlendImporter, DaeImporter, ObjImporter, PlyImporter, SvgImporter, X3dImporter,
@@ -54,9 +54,14 @@ fn assert_valid_export<E: BlendExport>(exporter: &E, extension: &str) {
         .expect("valid exporter configuration must dispatch");
     assert_eq!(
         path.extension().and_then(|value| value.to_str()),
-        Some(extension)
+        Some(extension),
+        "exported path must retain the requested extension"
     );
-    assert_eq!(executor.requests.len(), 1);
+    assert_eq!(
+        executor.requests.len(),
+        1,
+        "valid export must dispatch exactly one operator request"
+    );
 }
 
 struct CustomExporter;
@@ -122,9 +127,15 @@ fn smoke_object(py: Python<'_>) -> BlResult<()> {
     let by_name = Object::from_name(access, "Cube")?;
     let optional_by_name = Object::try_from_name(access, "Cube")?.expect("existing object");
     let missing_optional = Object::try_from_name(access, "MissingOptionalLookup")?;
-    assert!(missing_optional.is_none());
+    assert!(
+        missing_optional.is_none(),
+        "optional lookup must return none for a missing object"
+    );
     let missing_required = Object::from_name(access, "MissingRequiredLookup");
-    assert!(matches!(missing_required, Err(BlError::ValueError(_))));
+    assert!(
+        matches!(missing_required, Err(BlError::ValueError(_))),
+        "required lookup must return a value error for a missing object"
+    );
     let _same_object = optional_by_name;
     // Smoke: Mesh::from_name compiles and accepts the same lookup key type as Object::from_name.
     let _mesh_by_name = Mesh::from_name(access, "Cube")?;
@@ -236,7 +247,10 @@ fn gltf_export_format_accepts_only_blender_tokens_at_builder_and_request() {
             .export_format(format)
             .build()
             .expect("Blender's glTF export_format tokens must build");
-        let (path, request) = exporter
+        let ExportRequest {
+            filepath: path,
+            request,
+        } = exporter
             .operator_request("scene.gltf")
             .expect("valid glTF export_format must produce a request");
         assert_eq!(

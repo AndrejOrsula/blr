@@ -35,8 +35,8 @@
 mod conversions;
 
 pub use conversions::{
-    axis_angle_from, axis_angle_to, euler_xyz_from, euler_xyz_to, mat4_from_rows, mat4_to_rows,
-    quat_from_wxyz, quat_to_wxyz, rgb_to_vec3, rgba_to_vec4, vec3_from, vec3_to,
+    AxisAngle, axis_angle_from, axis_angle_to, euler_xyz_from, euler_xyz_to, mat4_from_rows,
+    mat4_to_rows, quat_from_wxyz, quat_to_wxyz, rgb_to_vec3, rgba_to_vec4, vec3_from, vec3_to,
 };
 
 /// `glam` (f64) conversions, gated behind the `glam` feature.
@@ -111,9 +111,9 @@ mod tests {
 
     #[test]
     fn math_axis_angle_roundtrip() {
-        let (angle, axis) = axis_angle_from([1.2, 0.0, 0.0, 1.0]);
-        approx(angle, 1.2);
-        let aa = axis_angle_to(angle, &axis);
+        let rotation = axis_angle_from([1.2, 0.0, 0.0, 1.0]);
+        approx(rotation.angle, 1.2);
+        let aa = axis_angle_to(&rotation);
         approx(aa[0], 1.2);
         approx(aa[1], 0.0);
         approx(aa[2], 0.0);
@@ -123,7 +123,7 @@ mod tests {
     #[test]
     fn math_axis_angle_normalizes_extreme_finite_axes() {
         let max = f64::MAX;
-        let (angle, axis) = axis_angle_from([2.75, max, -max, 0.0]);
+        let AxisAngle { angle, axis } = axis_angle_from([2.75, max, -max, 0.0]);
         approx(angle, 2.75);
         approx(axis.x, FRAC_1_SQRT_2);
         approx(axis.y, -FRAC_1_SQRT_2);
@@ -131,7 +131,8 @@ mod tests {
         approx(axis.norm(), 1.0);
 
         let min_subnormal = f64::from_bits(1);
-        let (angle, axis) = axis_angle_from([-3.5, min_subnormal, min_subnormal, -min_subnormal]);
+        let AxisAngle { angle, axis } =
+            axis_angle_from([-3.5, min_subnormal, min_subnormal, -min_subnormal]);
         approx(angle, -3.5);
         approx(axis.x, 1.0 / 3.0_f64.sqrt());
         approx(axis.y, 1.0 / 3.0_f64.sqrt());
@@ -145,10 +146,10 @@ mod tests {
         reason = "zero components divided by an infinite norm are exactly zero"
     )]
     fn math_axis_angle_keeps_raw_invalid_axis_behavior() {
-        let (_, zero_axis) = axis_angle_from([1.0, 0.0, 0.0, 0.0]);
+        let zero_axis = axis_angle_from([1.0, 0.0, 0.0, 0.0]).axis;
         assert!(zero_axis.iter().all(|component| component.is_nan()));
 
-        let (_, nonfinite_axis) = axis_angle_from([1.0, f64::INFINITY, 0.0, 0.0]);
+        let nonfinite_axis = axis_angle_from([1.0, f64::INFINITY, 0.0, 0.0]).axis;
         assert!(nonfinite_axis.x.is_nan());
         assert_eq!(nonfinite_axis.y, 0.0);
         assert_eq!(nonfinite_axis.z, 0.0);

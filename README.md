@@ -351,8 +351,8 @@ fn transfer(project: &BlendProject, input: &Path, output: &Path) -> BlResult<()>
 `BlendImport` and `BlendExport` methods, `BlendImporter`/`BlendExporter` forwarding, and observed
 GLB calls also borrow their configuration. Custom trait implementations use `&self`; callers add
 `&` where an earlier by-value configuration argument was used. `operator_request` validates and
-returns an owned, wire-neutral `OperatorRequest`, so callers can inspect dispatch without creating
-an executor. `OperatorValue` accepts its stored numeric widths directly through `From<i64>`,
+returns an owned, wire-neutral `OperatorRequest` (for exports, an `ExportRequest` that also names
+the effective output path), so callers can inspect dispatch without creating an executor. `OperatorValue` accepts its stored numeric widths directly through `From<i64>`,
 `From<u64>` and `From<f64>`; these conversions preserve the values without narrowing.
 
 The finite import/export options described above are enum-typed in direct struct literals and
@@ -565,8 +565,8 @@ do not change the fluid live-test quarantine or the existing rollback and partia
 `BMesh::to_mesh` resolves the method before write dispatch: lookup failures preserve evaluated-mesh
 reservations, while attempted writes invalidate them on success or failure. A failed call returns
 `PartialMutation` with zero confirmed steps and the original error; it does not promise rollback.
-Raw `math::axis_angle_from` scales finite nonzero axes before normalization to avoid overflow or
-underflow. Its documented raw behavior for zero/nonfinite inputs remains unchanged.
+Raw `math::axis_angle_from` returns a named `math::AxisAngle` and scales finite nonzero axes before
+normalization to avoid overflow or underflow. Its documented raw behavior for zero/nonfinite inputs remains unchanged.
 
 Supported physics specs expose pure `validate()` methods, repeated at the mutation boundary even
 for direct public struct construction. Force-field, particle, rigid-body, rigid-body constraint,

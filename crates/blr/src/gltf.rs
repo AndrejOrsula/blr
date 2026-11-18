@@ -3,7 +3,7 @@
 use crate::domain::OperatorValue;
 use crate::enums::{GltfAnimationMode, GltfFormat, GltfMaterialMode};
 use crate::error::BlError;
-use crate::export::{BlendExport, GltfExporter};
+use crate::export::{BlendExport, ExportRequest, GltfExporter};
 use crate::import::{BlendImport, GltfImporter};
 use crate::result::Result;
 use crate::runtime::{BlenderOperatorExecutor, SessionAccess};
@@ -457,8 +457,10 @@ fn observe_source_unchanged(path: &Path, before: SourceFingerprint) -> Result<()
 
 fn validate_export<E: BlendExport>(exporter: &E, filepath: &Path) -> Result<PathBuf> {
     // `operator_request` validates the exporter before checking the path.
-    let request = exporter.operator_request(filepath)?;
-    let (path, request) = request;
+    let ExportRequest {
+        filepath: path,
+        request,
+    } = exporter.operator_request(filepath)?;
     let format = request.arguments().get("export_format").map(operator_value);
     if format.as_deref() != Some("GLB") {
         return Err(BlError::ValueError(

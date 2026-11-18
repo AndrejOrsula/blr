@@ -117,7 +117,9 @@ unsafe extern "C" {
 #[pyfunction]
 fn run_cube_probe(py: Python<'_>, size: f64) -> PyResult<(f64, usize, usize, usize)> {
     match panic::catch_unwind(AssertUnwindSafe(|| run_cube_probe_inner(py, size))) {
-        Ok(result) => result.map_err(Into::into),
+        Ok(result) => result
+            .map(|report| (report.size, report.vertices, report.edges, report.triangles))
+            .map_err(Into::into),
         Err(payload) => Err(PyRuntimeError::new_err(format!(
             "cube probe panicked: {}",
             panic_message(payload.as_ref()),
@@ -125,7 +127,7 @@ fn run_cube_probe(py: Python<'_>, size: f64) -> PyResult<(f64, usize, usize, usi
     }
 }
 
-fn run_cube_probe_inner(py: Python<'_>, size: f64) -> BlResult<(f64, usize, usize, usize)> {
+fn run_cube_probe_inner(py: Python<'_>, size: f64) -> BlResult<CubeReport> {
     if RUNTIME_CLEANUP_UNCERTAIN.load(Ordering::Acquire) {
         return Err(BlError::DependencyError(
             "a previous cube cleanup was uncertain; restart the Blender process before another probe"
@@ -134,6 +136,19 @@ fn run_cube_probe_inner(py: Python<'_>, size: f64) -> BlResult<(f64, usize, usiz
     }
     let session = BlenderSession::from_attached(py)?;
     run_cube_recipe(&session, size)
+}
+
+/// What the cube recipe observed before it removed the cube.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CubeReport {
+    /// The accepted cube size in Blender units.
+    pub size: f64,
+    /// Vertex count of the observed mesh snapshot.
+    pub vertices: usize,
+    /// Edge count of the observed mesh snapshot.
+    pub edges: usize,
+    /// Triangle count of the observed mesh snapshot.
+    pub triangles: usize,
 }
 
 /// Executes the validated cube recipe from an initialized session.
@@ -147,10 +162,7 @@ fn run_cube_probe_inner(py: Python<'_>, size: f64) -> BlResult<(f64, usize, usiz
     clippy::too_many_lines,
     reason = "one transaction creates, observes and removes the cube with exact-identity rollback"
 )]
-pub fn run_cube_recipe(
-    session: &BlenderSession,
-    size: f64,
-) -> BlResult<(f64, usize, usize, usize)> {
+pub fn run_cube_recipe(session: &BlenderSession, size: f64) -> BlResult<CubeReport> {
     if RUNTIME_CLEANUP_UNCERTAIN.load(Ordering::Acquire) {
         return Err(BlError::DependencyError(
             "a previous cube cleanup was uncertain; restart the Blender process before another probe"
@@ -265,7 +277,12 @@ pub fn run_cube_recipe(
         }
 
         match (observation, cleanup) {
-            (Ok((vertices, edges, triangles)), Ok(())) => Ok((size, vertices, edges, triangles)),
+            (Ok((vertices, edges, triangles)), Ok(())) => Ok(CubeReport {
+                size,
+                vertices,
+                edges,
+                triangles,
+            }),
             (Err(primary), Err(cleanup)) => Err(BlError::PrimaryAndCleanup {
                 primary: Box::new(primary),
                 cleanup: Box::new(cleanup),

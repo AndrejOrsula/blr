@@ -4,6 +4,31 @@
 //! the checked hand layer's operator option enums, whose tokens are serialized into operator
 //! arguments, plus shared convenience enums such as [`Alignment`].
 
+/// Implements `From<Enum>` and `From<&Enum>` for `String` and `From<Enum>` for
+/// [`OperatorValue`](crate::domain::OperatorValue) from each enum's `Display` token.
+macro_rules! impl_string_conversions {
+    ($enum:ty) => {
+        impl From<$enum> for String {
+            fn from(value: $enum) -> Self {
+                value.to_string()
+            }
+        }
+
+        impl From<&$enum> for String {
+            fn from(value: &$enum) -> Self {
+                value.to_string()
+            }
+        }
+
+        impl From<$enum> for crate::domain::OperatorValue {
+            fn from(value: $enum) -> Self {
+                Self::String(value.to_string())
+            }
+        }
+    };
+}
+pub(crate) use impl_string_conversions;
+
 pub mod alignment;
 pub mod direction_xyz;
 pub mod gltf;

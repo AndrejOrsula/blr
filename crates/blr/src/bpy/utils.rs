@@ -67,20 +67,43 @@ pub fn unregister_manual_map(py: Python<'_>, manual_hook: &Bound<'_, PyAny>) -> 
     Ok(())
 }
 
-/// `bpy.utils.register_classes_factory(classes)` — returns `(register_fn, unregister_fn)` callables for a list of classes.
+/// The `register` and `unregister` callables a `bpy.utils` registration factory returns.
+#[derive(Clone, Debug)]
+pub struct RegistrationFunctions<'py> {
+    /// Registers every class or submodule the factory covers, in order.
+    pub register: Bound<'py, PyAny>,
+    /// Unregisters them in reverse order.
+    pub unregister: Bound<'py, PyAny>,
+}
+
+impl<'py> RegistrationFunctions<'py> {
+    fn extract(pair: &Bound<'py, PyAny>) -> Result<Self> {
+        let (register, unregister) = pair.extract()?;
+        Ok(Self {
+            register,
+            unregister,
+        })
+    }
+}
+
+/// `bpy.utils.register_classes_factory(classes)` — returns the `register` and `unregister`
+/// callables for a list of classes.
 ///
 /// # Errors
 ///
-/// Returns `BlError::PyError` if `bpy.utils` cannot be imported or the factory call raises a
-/// Python exception for `classes`.
+/// Returns `BlError::PyError` if `bpy.utils` cannot be imported, the factory call raises a
+/// Python exception for `classes`, or its result cannot be extracted as a pair of Python objects.
 pub fn register_classes_factory<'py>(
     py: Python<'py>,
     classes: &Bound<'py, PyAny>,
-) -> Result<Bound<'py, PyAny>> {
-    Ok(utils(py)?.call_method1(intern!(py, "register_classes_factory"), (classes,))?)
+) -> Result<RegistrationFunctions<'py>> {
+    RegistrationFunctions::extract(
+        &utils(py)?.call_method1(intern!(py, "register_classes_factory"), (classes,))?,
+    )
 }
 
-/// `bpy.utils.register_submodule_factory(module_name, submodule_names)` — returns `(register_fn, unregister_fn)` for a set of submodules.
+/// `bpy.utils.register_submodule_factory(module_name, submodule_names)` — returns the `register`
+/// and `unregister` callables for a set of submodules.
 ///
 /// # Errors
 ///
@@ -90,13 +113,76 @@ pub fn register_submodule_factory<'py>(
     py: Python<'py>,
     module_name: &str,
     submodule_names: Vec<&str>,
-) -> Result<(Bound<'py, PyAny>, Bound<'py, PyAny>)> {
-    Ok(utils(py)?
-        .call_method1(
-            intern!(py, "register_submodule_factory"),
-            (module_name, submodule_names),
-        )?
-        .extract()?)
+) -> Result<RegistrationFunctions<'py>> {
+    RegistrationFunctions::extract(&utils(py)?.call_method1(
+        intern!(py, "register_submodule_factory"),
+        (module_name, submodule_names),
+    )?)
+}
+
+/// Whether [`register_tool`] draws a separator before the tool (`separator=…`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ToolSeparator {
+    /// No separator (`separator=False`, Blender's default).
+    #[default]
+    Omit,
+    /// Draw a separator before the tool (`separator=True`).
+    Before,
+}
+
+impl ToolSeparator {
+    fn is_enabled(self) -> bool {
+        matches!(self, Self::Before)
+    }
+}
+
+/// Whether [`register_tool`] groups the tool with the previous one (`group=…`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ToolGrouping {
+    /// A tool of its own (`group=False`, Blender's default).
+    #[default]
+    Standalone,
+    /// Group the tool with the previous tool (`group=True`).
+    WithPrevious,
+}
+
+impl ToolGrouping {
+    fn is_enabled(self) -> bool {
+        matches!(self, Self::WithPrevious)
+    }
+}
+
+/// Whether [`load_scripts`] unregisters loaded scripts before loading them again
+/// (`reload_scripts=…`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ScriptReload {
+    /// Leave loaded scripts registered (`reload_scripts=False`, Blender's default).
+    #[default]
+    Keep,
+    /// Call every script's `unregister` before loading (`reload_scripts=True`).
+    Reload,
+}
+
+impl ScriptReload {
+    fn is_enabled(self) -> bool {
+        matches!(self, Self::Reload)
+    }
+}
+
+/// Which scripts [`load_scripts`] loads (`refresh_scripts=…`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ScriptRefresh {
+    /// Load every script (`refresh_scripts=False`, Blender's default).
+    #[default]
+    All,
+    /// Load only scripts not already loaded as modules (`refresh_scripts=True`).
+    NewOnly,
+}
+
+impl ScriptRefresh {
+    fn is_enabled(self) -> bool {
+        matches!(self, Self::NewOnly)
+    }
 }
 
 /// `bpy.utils.register_tool(tool_cls, *, separator, group)` — registers a tool class.
@@ -111,14 +197,14 @@ pub fn register_submodule_factory<'py>(
 pub fn register_tool(
     py: Python<'_>,
     tool_cls: &Bound<'_, PyAny>,
-    separator: bool,
-    group: bool,
+    separator: ToolSeparator,
+    group: ToolGrouping,
 ) -> Result<()> {
     use pyo3::types::PyDictMethods;
 
     let kwargs = PyDict::new(py);
-    kwargs.set_item(intern!(py, "separator"), separator)?;
-    kwargs.set_item(intern!(py, "group"), group)?;
+    kwargs.set_item(intern!(py, "separator"), separator.is_enabled())?;
+    kwargs.set_item(intern!(py, "group"), group.is_enabled())?;
     utils(py)?.call_method(intern!(py, "register_tool"), (tool_cls,), Some(&kwargs))?;
     Ok(())
 }
@@ -225,12 +311,16 @@ pub fn modules_from_path<'py>(py: Python<'py>, path: &Path) -> Result<Vec<Bound<
 ///
 /// Returns `BlError::PyError` if the keyword arguments cannot be built, `bpy.utils` cannot be
 /// imported, or loading the scripts raises a Python exception.
-pub fn load_scripts(py: Python<'_>, reload_scripts: bool, refresh_scripts: bool) -> Result<()> {
+pub fn load_scripts(
+    py: Python<'_>,
+    reload_scripts: ScriptReload,
+    refresh_scripts: ScriptRefresh,
+) -> Result<()> {
     use pyo3::types::PyDictMethods;
 
     let kwargs = PyDict::new(py);
-    kwargs.set_item(intern!(py, "reload_scripts"), reload_scripts)?;
-    kwargs.set_item(intern!(py, "refresh_scripts"), refresh_scripts)?;
+    kwargs.set_item(intern!(py, "reload_scripts"), reload_scripts.is_enabled())?;
+    kwargs.set_item(intern!(py, "refresh_scripts"), refresh_scripts.is_enabled())?;
     utils(py)?.call_method(intern!(py, "load_scripts"), (), Some(&kwargs))?;
     Ok(())
 }
@@ -308,4 +398,76 @@ pub fn execfile<'py>(
     let kwargs = PyDict::new(py);
     kwargs.set_item(intern!(py, "mod"), r#mod)?;
     Ok(utils(py)?.call_method(intern!(py, "execfile"), (filepath,), Some(&kwargs))?)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{RegistrationFunctions, ScriptRefresh, ScriptReload, ToolGrouping, ToolSeparator};
+    use crate::error::BlError;
+    use crate::foundation::result;
+    use pyo3::prelude::Python;
+    use pyo3::types::{PyAnyMethods, PyString, PyTuple};
+
+    #[test]
+    fn flags_default_to_blender_defaults_and_map_to_their_keyword() {
+        assert!(
+            !ToolSeparator::default().is_enabled(),
+            "separator defaults to False"
+        );
+        assert!(
+            ToolSeparator::Before.is_enabled(),
+            "Before passes separator=True"
+        );
+        assert!(
+            !ToolGrouping::default().is_enabled(),
+            "group defaults to False"
+        );
+        assert!(
+            ToolGrouping::WithPrevious.is_enabled(),
+            "WithPrevious passes group=True"
+        );
+        assert!(
+            !ScriptReload::default().is_enabled(),
+            "reload_scripts defaults to False"
+        );
+        assert!(
+            ScriptReload::Reload.is_enabled(),
+            "Reload passes reload_scripts=True"
+        );
+        assert!(
+            !ScriptRefresh::default().is_enabled(),
+            "refresh_scripts defaults to False"
+        );
+        assert!(
+            ScriptRefresh::NewOnly.is_enabled(),
+            "NewOnly passes refresh_scripts=True"
+        );
+    }
+
+    #[test]
+    fn registration_functions_name_the_factory_pair_in_order() {
+        Python::initialize();
+        Python::attach(|py| -> result::Result<()> {
+            let pair = PyTuple::new(py, ["register", "unregister"])?;
+            let functions = RegistrationFunctions::extract(pair.as_any())?;
+            assert_eq!(functions.register.extract::<String>()?, "register");
+            assert_eq!(functions.unregister.extract::<String>()?, "unregister");
+
+            let single = PyTuple::new(py, ["register"])?;
+            assert!(
+                matches!(
+                    RegistrationFunctions::extract(single.as_any()),
+                    Err(BlError::PyError(_))
+                ),
+                "a factory result that is not a pair must fail extraction"
+            );
+            let text = PyString::new(py, "ab");
+            assert!(
+                RegistrationFunctions::extract(text.as_any()).is_err(),
+                "a string is not a pair of callables even though it has two items"
+            );
+            Ok(())
+        })
+        .expect("registration pair extraction");
+    }
 }

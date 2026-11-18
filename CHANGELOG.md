@@ -33,6 +33,32 @@ change increments the minor version.
 
 ### Changed
 
+- `enums::gltf` and `enums::io` declare one private leaf module per enum, named after it, instead
+  of inline wrapper modules, and share one `impl_string_conversions!` macro from `enums`; every
+  public path and conversion is unchanged.
+
+- **Breaking:** bmesh operator flags are two-variant enums instead of `bool` parameters, so a call
+  site names each choice. `BMesh::dissolve_faces` and `dissolve_edges` take `LeftoverVerts`
+  (`Keep`, `Dissolve`) for `use_verts`; `dissolve_edges` and `dissolve_verts` take `FaceSplit`
+  (`Merge`, `Split`) for `use_face_split`; `dissolve_verts` takes `BoundaryTear` (`Merge`, `Tear`)
+  for `use_boundary_tear`; `BMesh::spin` takes `SpinCopy` (`Extrude`, `Duplicate`) for
+  `use_duplicate`. `BMeshScope` forwards the same types. Each `Default` is Blender's default
+  (`False`), and all four are re-exported at the crate root and in the prelude.
+
+- **Breaking:** `bpy::utils::register_tool` takes `ToolSeparator` (`Omit`, `Before`) and
+  `ToolGrouping` (`Standalone`, `WithPrevious`), and `bpy::utils::load_scripts` takes
+  `ScriptReload` (`Keep`, `Reload`) and `ScriptRefresh` (`All`, `NewOnly`), instead of `bool`
+  keyword flags; each `Default` is Blender's `False`.
+
+- **Breaking:** public functions that returned anonymous tuples now return named structs, following
+  the Google Rust Style Guide. `math::axis_angle_from` returns `math::AxisAngle { angle, axis }` and
+  `math::axis_angle_to` takes `&AxisAngle`. `BmGeom::counts` returns
+  `ElementCounts { vertices, edges, faces }`, re-exported at the crate root and in the prelude.
+  `bpy::utils::register_classes_factory` and `register_submodule_factory` both return
+  `bpy::utils::RegistrationFunctions { register, unregister }`; the classes factory previously
+  returned the raw Python pair. `BlendExport::operator_request` and
+  `BlendExporter::operator_request` return `export::ExportRequest { filepath, request }`.
+
 - **Breaking:** PyO3 moves from 0.29.3 to 0.30.1, so the `blr::pyo3` alias and every PyO3 type in
   the public API follow. The move comes with the generator re-pin recorded under `blr_sys` below.
   The hand layer needed no source change. The browser scene bridge pins `=0.30.1`, and its notice

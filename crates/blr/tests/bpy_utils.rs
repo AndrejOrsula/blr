@@ -11,6 +11,9 @@ mod native_child;
 #[cfg(test)]
 mod tests {
     use blr::bpy;
+    use blr::bpy::utils::{
+        RegistrationFunctions, ScriptRefresh, ScriptReload, ToolGrouping, ToolSeparator,
+    };
     use blr::error::BlError;
     use blr::project::BlendProject;
     use blr::result::BlResult;
@@ -125,8 +128,8 @@ fake_bpy.utils = Utils()
             modules.set_item("bpy", &fake_bpy)?;
 
             let result = (|| -> BlResult<()> {
-                bpy::utils::load_scripts(py, true, false)?;
-                bpy::utils::load_scripts(py, false, true)?;
+                bpy::utils::load_scripts(py, ScriptReload::Reload, ScriptRefresh::All)?;
+                bpy::utils::load_scripts(py, ScriptReload::Keep, ScriptRefresh::NewOnly)?;
                 let calls = fake_utils
                     .getattr(intern!(py, "calls"))?
                     .extract::<Vec<(bool, bool)>>()?;
@@ -220,12 +223,12 @@ def unregister():
 
             // Refresh skips modules already present in sys.modules, leaving the fixture's
             // registration state untouched.
-            bpy::utils::load_scripts(py, false, true)?;
+            bpy::utils::load_scripts(py, ScriptReload::Keep, ScriptRefresh::NewOnly)?;
             assert_eq!(read_events()?, ["register"]);
 
             // Reload first unregisters the prior module, then registers it again after the
             // source scan. The fixture writes only from these callbacks.
-            bpy::utils::load_scripts(py, true, false)?;
+            bpy::utils::load_scripts(py, ScriptReload::Reload, ScriptRefresh::All)?;
             assert_eq!(read_events()?, ["register", "unregister", "register"]);
             Ok(())
         })
@@ -408,15 +411,13 @@ classes = (BlrQaOperator,)
                 "unregistered class should be absent from bpy.types",
             );
 
-            let factory = bpy::utils::register_classes_factory(py, &classes)?;
-            let register = factory.get_item(0)?;
-            let unregister = factory.get_item(1)?;
-            register.call0()?;
+            let functions = bpy::utils::register_classes_factory(py, &classes)?;
+            functions.register.call0()?;
             assert!(
                 types.getattr(registered_type_name).is_ok(),
                 "registered class should appear in bpy.types",
             );
-            unregister.call0()?;
+            functions.unregister.call0()?;
             assert!(
                 types.getattr(registered_type_name).is_err(),
                 "unregistered class should be absent from bpy.types",
@@ -467,8 +468,10 @@ def unregister():
             })?;
             sys_path.call_method1(intern!(py, "insert"), (0, directory_string))?;
 
-            let (register, unregister) =
-                bpy::utils::register_submodule_factory(py, package_name, vec!["first", "second"])?;
+            let RegistrationFunctions {
+                register,
+                unregister,
+            } = bpy::utils::register_submodule_factory(py, package_name, vec!["first", "second"])?;
             register.call0()?;
 
             let modules_object = sys.getattr(intern!(py, "modules"))?;
@@ -618,7 +621,12 @@ def tool_tail_shape():
             })?;
             let before = tool_ids.call0()?.extract::<Vec<String>>()?;
 
-            bpy::utils::register_tool(py, &tool, true, true)?;
+            bpy::utils::register_tool(
+                py,
+                &tool,
+                ToolSeparator::Before,
+                ToolGrouping::WithPrevious,
+            )?;
             let after = tool_ids.call0()?.extract::<Vec<String>>()?;
             assert_eq!(after, {
                 let mut expected = before.clone();

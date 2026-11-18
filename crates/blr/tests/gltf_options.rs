@@ -11,8 +11,8 @@ use blr::enums::{
     UsdTextureExportMode, UsdTextureImportMode, VertexColorMode,
 };
 use blr::export::{
-    AbcExporter, BlendExport, FbxExporter, GltfExporter, ObjExporter, PlyExporter, StlExporter,
-    UsdExporter,
+    AbcExporter, BlendExport, ExportRequest, FbxExporter, GltfExporter, ObjExporter, PlyExporter,
+    StlExporter, UsdExporter,
 };
 use blr::import::{BlendImport, FbxImporter, GltfImporter, PlyImporter, UsdImporter};
 use std::fmt::Debug;
@@ -62,7 +62,7 @@ macro_rules! check_field {
 }
 
 fn assert_option(exporter: &GltfExporter, field: &str, token: &str) {
-    let (_, request) = exporter
+    let ExportRequest { request, .. } = exporter
         .operator_request("asset.glb")
         .expect("valid glTF options must produce an operator request");
     assert_eq!(
@@ -154,7 +154,7 @@ fn typed_image_material_and_animation_values_preserve_blender_tokens() {
 #[test]
 fn typed_builders_and_direct_enum_fields_preserve_wire_tokens() {
     let default = GltfExporter::default();
-    let (_, request) = default
+    let ExportRequest { request, .. } = default
         .operator_request("asset.glb")
         .expect("default glTF options must remain valid");
     for (field, token) in [
@@ -177,7 +177,7 @@ fn typed_builders_and_direct_enum_fields_preserve_wire_tokens() {
         .build()
         .expect("typed builder inputs must build");
     assert_eq!(exporter.extension(), "gltf");
-    let (_, request) = exporter
+    let ExportRequest { request, .. } = exporter
         .operator_request("asset.glb")
         .expect("typed builder values must remain valid");
     for (field, token) in [
@@ -199,7 +199,7 @@ fn typed_builders_and_direct_enum_fields_preserve_wire_tokens() {
         export_animation_mode: GltfAnimationMode::Scene,
         ..GltfExporter::default()
     };
-    let (_, request) = exporter
+    let ExportRequest { request, .. } = exporter
         .operator_request("asset.gltf")
         .expect("direct enum fields remain valid");
     for (field, token) in [

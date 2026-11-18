@@ -54,7 +54,7 @@ mod probe {
     use blr::pyo3::types::{
         PyAnyMethods, PyDict, PyDictMethods, PyList, PyModule, PySet, PySetMethods,
     };
-    use blr::{Mesh, bpy};
+    use blr::{ElementCounts, Mesh, bpy};
     use pyo3::exceptions::PyValueError;
     use std::ffi::CString;
     use std::path::Path;
@@ -700,7 +700,8 @@ mod probe {
         operation_ns: u128,
         checksum: usize,
     ) {
-        let (rss, hwm) = perf::rss_hwm_kb().map_or((None, None), |(r, h)| (Some(r), Some(h)));
+        let usage = perf::memory_usage();
+        let (rss, hwm) = (usage.map(|u| u.rss_kib), usage.map(|u| u.hwm_kib));
         println!(
             "{{\"row\":\"{row}\",\"variant\":\"{variant}\",\"cell\":\"{cell}\",\"repetition\":{repetition},\"setup_ns\":{setup_ns},\"op_ns\":{operation_ns},\"checksum\":{checksum},\"vm_rss_kb\":{},\"vm_hwm_kb\":{},\"revision\":\"{}\",\"dirty\":\"{}\"}}",
             rss.map_or("null".to_owned(), |value| value.to_string()),
@@ -901,7 +902,10 @@ mod probe {
                         perf07_assert_matches(&expected, &out, &cell, variant)?;
                         let checksum = hint::black_box(&out);
                         let checksum = perf07_content_checksum(checksum);
-                        debug_assert_eq!(checksum, expected_checksum);
+                        debug_assert_eq!(
+                            checksum, expected_checksum,
+                            "candidate matches baseline checksum"
+                        );
                         emit(
                             context,
                             "BLR-PERF-07",
@@ -1253,7 +1257,7 @@ mod probe {
             .and_then(|data| data.getattr(intern!(py, "meshes")))
             .map_err(|error| error.to_string())?;
         let before = meshes.len().map_err(|error| error.to_string())?;
-        let rss_before_kb = perf::rss_hwm_kb().map(|(rss, _)| rss);
+        let rss_before_kb = perf::memory_usage().map(|usage| usage.rss_kib);
         let setup_start = Instant::now();
         let mut mesh = None;
         let mut retention_observation = None;
@@ -1347,12 +1351,12 @@ mod probe {
                 result_capacity_bytes: perf01_retained_bytes(&retained),
                 retained_result_count: retained.len(),
                 rss_before_kb,
-                rss_held_kb: perf::rss_hwm_kb().map(|(rss, _)| rss),
+                rss_held_kb: perf::memory_usage().map(|usage| usage.rss_kib),
                 rss_after_release_kb: None,
             };
             perf01_release_retained(&mut retained, expected.len(), &cell)?;
             retention_observation = Some(Perf01RetentionObservation {
-                rss_after_release_kb: perf::rss_hwm_kb().map(|(rss, _)| rss),
+                rss_after_release_kb: perf::memory_usage().map(|usage| usage.rss_kib),
                 ..observation
             });
 
@@ -1430,7 +1434,7 @@ mod probe {
                 observation.rss_before_kb,
                 observation.rss_held_kb,
                 observation.rss_after_release_kb,
-                perf::rss_hwm_kb().map(|(rss, _)| rss),
+                perf::memory_usage().map(|usage| usage.rss_kib),
                 before,
                 before,
             );
@@ -1461,7 +1465,7 @@ mod probe {
                 .and_then(|data| data.getattr(intern!(py, "images")))
                 .map_err(|error| error.to_string())?;
             let before = images.len().map_err(|error| error.to_string())?;
-            let rss_before_kb = perf::rss_hwm_kb().map(|(rss, _)| rss);
+            let rss_before_kb = perf::memory_usage().map(|usage| usage.rss_kib);
             let setup_start = Instant::now();
             let count = size as usize * size as usize * 4;
             let pixels = perf01_expected_image(count);
@@ -1505,12 +1509,12 @@ mod probe {
                     result_capacity_bytes: perf01_retained_bytes(&retained),
                     retained_result_count: retained.len(),
                     rss_before_kb,
-                    rss_held_kb: perf::rss_hwm_kb().map(|(rss, _)| rss),
+                    rss_held_kb: perf::memory_usage().map(|usage| usage.rss_kib),
                     rss_after_release_kb: None,
                 };
                 perf01_release_retained(&mut retained, pixels.len(), &cell)?;
                 retention_observation = Some(Perf01RetentionObservation {
-                    rss_after_release_kb: perf::rss_hwm_kb().map(|(rss, _)| rss),
+                    rss_after_release_kb: perf::memory_usage().map(|usage| usage.rss_kib),
                     ..observation
                 });
 
@@ -1598,7 +1602,7 @@ mod probe {
                     observation.rss_before_kb,
                     observation.rss_held_kb,
                     observation.rss_after_release_kb,
-                    perf::rss_hwm_kb().map(|(rss, _)| rss),
+                    perf::memory_usage().map(|usage| usage.rss_kib),
                     before,
                     before,
                 );
@@ -1664,7 +1668,7 @@ mod probe {
                 .and_then(|data| data.getattr(intern!(py, "images")))
                 .map_err(|error| error.to_string())?;
             let before = images.len().map_err(|error| error.to_string())?;
-            let rss_before_kb = perf::rss_hwm_kb().map(|(rss, _)| rss);
+            let rss_before_kb = perf::memory_usage().map(|usage| usage.rss_kib);
             let setup_start = Instant::now();
             let count = size as usize * size as usize * 4;
             let pixels = perf01_expected_image(count);
@@ -1714,12 +1718,12 @@ mod probe {
                     result_capacity_bytes: perf01_retained_bytes(&retained),
                     retained_result_count: retained.len(),
                     rss_before_kb,
-                    rss_held_kb: perf::rss_hwm_kb().map(|(rss, _)| rss),
+                    rss_held_kb: perf::memory_usage().map(|usage| usage.rss_kib),
                     rss_after_release_kb: None,
                 };
                 perf01_release_retained(&mut retained, pixels.len(), &cell)?;
                 retention_observation = Some(Perf01RetentionObservation {
-                    rss_after_release_kb: perf::rss_hwm_kb().map(|(rss, _)| rss),
+                    rss_after_release_kb: perf::memory_usage().map(|usage| usage.rss_kib),
                     ..observation
                 });
 
@@ -1821,7 +1825,7 @@ mod probe {
                     observation.rss_before_kb,
                     observation.rss_held_kb,
                     observation.rss_after_release_kb,
-                    perf::rss_hwm_kb().map(|(rss, _)| rss),
+                    perf::memory_usage().map(|usage| usage.rss_kib),
                     before,
                     before,
                 );
@@ -2234,13 +2238,6 @@ mod probe {
     const PERF03_GRIDS: &[usize] = &[64, 256, 512];
     const PERF03_RETAINED: &[usize] = &[0, 1, 4, 8];
 
-    #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-    struct Perf03Counts {
-        vertices: usize,
-        edges: usize,
-        faces: usize,
-    }
-
     #[derive(Clone, Copy, Debug, Eq, PartialEq)]
     enum Perf03Kind {
         Verts,
@@ -2267,26 +2264,26 @@ mod probe {
             }
         }
 
-        fn expected_snapshot(self, n: usize) -> Perf03Counts {
+        fn expected_snapshot(self, n: usize) -> ElementCounts {
             match self {
-                Self::Verts => Perf03Counts {
+                Self::Verts => ElementCounts {
                     vertices: self.expected_count(n),
-                    ..Perf03Counts::default()
+                    ..ElementCounts::default()
                 },
-                Self::Edges => Perf03Counts {
+                Self::Edges => ElementCounts {
                     edges: self.expected_count(n),
-                    ..Perf03Counts::default()
+                    ..ElementCounts::default()
                 },
-                Self::Faces => Perf03Counts {
+                Self::Faces => ElementCounts {
                     faces: self.expected_count(n),
-                    ..Perf03Counts::default()
+                    ..ElementCounts::default()
                 },
             }
         }
     }
 
-    fn perf03_expected_grid_counts(n: usize) -> Perf03Counts {
-        Perf03Counts {
+    fn perf03_expected_grid_counts(n: usize) -> ElementCounts {
+        ElementCounts {
             vertices: Perf03Kind::Verts.expected_count(n),
             edges: Perf03Kind::Edges.expected_count(n),
             faces: Perf03Kind::Faces.expected_count(n),
@@ -2296,14 +2293,9 @@ mod probe {
     fn perf03_assert_counts(
         n: usize,
         kind: Perf03Kind,
-        actual: (usize, usize, usize),
+        actual: ElementCounts,
         context: &str,
     ) -> Result<(), String> {
-        let actual = Perf03Counts {
-            vertices: actual.0,
-            edges: actual.1,
-            faces: actual.2,
-        };
         let expected = kind.expected_snapshot(n);
         if actual != expected {
             return Err(format!(
@@ -2384,15 +2376,15 @@ mod probe {
                     BMesh::from_mesh(access, &mesh).map_err(|error| error.to_string())?;
                 let setup_ns = setup_start.elapsed().as_nanos();
 
-                let mut initial_counts = Perf03Counts::default();
+                let mut initial_counts = ElementCounts::default();
                 for kind in Perf03Kind::ALL {
                     let snapshot =
                         perf03_snapshot(&bmesh, access, kind).map_err(|error| error.to_string())?;
                     let counts = snapshot.counts();
                     perf03_assert_counts(n, kind, counts, "initial snapshot")?;
-                    initial_counts.vertices += counts.0;
-                    initial_counts.edges += counts.1;
-                    initial_counts.faces += counts.2;
+                    initial_counts.vertices += counts.vertices;
+                    initial_counts.edges += counts.edges;
+                    initial_counts.faces += counts.faces;
                     drop(snapshot);
                 }
                 let expected = perf03_expected_grid_counts(n);
@@ -2479,16 +2471,16 @@ mod probe {
                         if !selected_fixture(selection, "perf03", "bmesh", &dimensions) {
                             continue;
                         }
-                        let before = perf::rss_hwm_kb().map(|(rss, _)| rss);
+                        let before = perf::memory_usage().map(|usage| usage.rss_kib);
                         let held: Vec<_> = (0..retained)
                             .map(|_| perf03_subset(&full, access, kind))
                             .collect();
-                        let peak = perf::rss_hwm_kb();
+                        let peak = perf::memory_usage();
                         let mut elements = 0;
                         for set in &held {
                             perf03_assert_counts(n, kind, set.counts(), "retention aggregate")?;
-                            let (verts, edges, faces) = set.counts();
-                            elements += verts + edges + faces;
+                            let counts = set.counts();
+                            elements += counts.vertices + counts.edges + counts.faces;
                         }
                         let expected_elements = retained * kind.expected_count(n);
                         if elements != expected_elements {
@@ -2498,9 +2490,9 @@ mod probe {
                             ));
                         }
                         drop(held);
-                        let after = perf::rss_hwm_kb().map(|(rss, _)| rss);
+                        let after = perf::memory_usage().map(|usage| usage.rss_kib);
                         let (peak_rss, peak_hwm) =
-                            peak.map_or((None, None), |(rss, hwm)| (Some(rss), Some(hwm)));
+                            (peak.map(|u| u.rss_kib), peak.map(|u| u.hwm_kib));
                         println!(
                             "{{\"row\":\"BLR-PERF-03\",\"variant\":\"retention-{}\",\"cell\":\"grid={n},K={retained}\",\"repetition\":0,\"setup_ns\":{setup_ns},\"op_ns\":0,\"checksum\":{elements},\"vm_rss_kb\":{},\"vm_hwm_kb\":{},\"rss_before_kb\":{},\"rss_after_kb\":{},\"revision\":\"{}\",\"dirty\":\"{}\"}}",
                             kind.label(),
@@ -2945,7 +2937,10 @@ mod probe {
         let scenario = perf04_variant(cell.variant)
             .ok_or_else(|| format!("invalid PERF-04 variant {}", cell.variant))?;
         let plan = perf04_fixture_plan(object_count, selected_count, scenario)?;
-        debug_assert_eq!(plan.membership, scenario.membership);
+        debug_assert_eq!(
+            plan.membership, scenario.membership,
+            "fixture plan keeps its membership"
+        );
 
         Python::initialize();
         Python::attach(|py| -> Result<(), String> {
@@ -4220,9 +4215,17 @@ mod probe {
                 })?;
                 let operation_ns = start.elapsed().as_nanos();
                 let checksum = perf06_contention_checksum(threads, successes)?;
-                assert_eq!(perf06::generation_of(&held), 0);
+                assert_eq!(
+                    perf06::generation_of(&held),
+                    0,
+                    "held handle keeps generation 0"
+                );
                 let reused = perf06_acquire_held(1, 7, 0, 0)?;
-                assert_eq!(perf06::generation_of(&reused), 0);
+                assert_eq!(
+                    perf06::generation_of(&reused),
+                    0,
+                    "reused handle keeps generation 0"
+                );
                 drop(reused);
                 emit(
                     context,
@@ -4237,10 +4240,10 @@ mod probe {
             }
             drop(held);
             let cleanup = perf06_acquire_held(1, 7, u64::MAX, 0)?;
-            assert_eq!(perf06_map_len()?, 1);
+            assert_eq!(perf06_map_len()?, 1, "cleanup handle is the only map entry");
             drop(cleanup);
             perf06_clear()?;
-            assert_eq!(perf06_map_len()?, 0);
+            assert_eq!(perf06_map_len()?, 0, "clear empties the map");
         }
         perf06_clear()?;
         Ok(())
@@ -4704,7 +4707,7 @@ mod probe {
             for (n, expected) in [
                 (
                     64,
-                    Perf03Counts {
+                    ElementCounts {
                         vertices: 4096,
                         edges: 8064,
                         faces: 3969,
@@ -4712,7 +4715,7 @@ mod probe {
                 ),
                 (
                     256,
-                    Perf03Counts {
+                    ElementCounts {
                         vertices: 65536,
                         edges: 130560,
                         faces: 65025,
@@ -4720,7 +4723,7 @@ mod probe {
                 ),
                 (
                     512,
-                    Perf03Counts {
+                    ElementCounts {
                         vertices: 262144,
                         edges: 523264,
                         faces: 261121,

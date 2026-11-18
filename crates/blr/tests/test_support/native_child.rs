@@ -168,17 +168,23 @@ mod tests {
             "phase",
         )
         .expect_err("failed child must be rejected");
-        assert!(failed.contains("exit status: 101"));
-        assert!(failed.contains("child stderr detail"));
+        assert!(
+            failed.contains("exit status: 101"),
+            "diagnostic must carry the exit status: {failed}"
+        );
+        assert!(
+            failed.contains("child stderr detail"),
+            "diagnostic must carry the child stderr: {failed}"
+        );
 
-        let ignored = super::validate(
+        super::validate(
             true,
             "exit status: 0",
             "test tests::wanted ... ignored\ntest result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 4 filtered out\n",
             "",
             "tests::wanted",
             "phase",
-        );
-        assert!(ignored.is_err());
+        )
+        .expect_err("a child whose wanted test was ignored must be rejected");
     }
 }

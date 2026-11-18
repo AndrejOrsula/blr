@@ -64,6 +64,9 @@ use_self = "warn"
 # their module (`env::var_os`). Common names (`io::Error`, `fmt::Result`, `slice::Iter`) stay
 # module-qualified.
 absolute_paths = "warn"
+# Google Rust Style Guide: give assertions a context string, and build strings with `push_str`.
+missing_assert_message = "warn"
+string_add = "warn"
 todo = "warn"
 unimplemented = "warn"
 exit = "warn"

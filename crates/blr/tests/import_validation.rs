@@ -26,11 +26,20 @@ fn assert_request(importer: &impl BlendImport, path: &Path, module: &str, name: 
     let request = importer
         .operator_request(path)
         .expect("valid importer options must produce a request");
-    assert_eq!(request.operator().module(), module);
-    assert_eq!(request.operator().name(), name);
+    assert_eq!(
+        request.operator().module(),
+        module,
+        "import request must use the expected operator module"
+    );
+    assert_eq!(
+        request.operator().name(),
+        name,
+        "import request must use the expected operator name"
+    );
     assert_eq!(
         request.arguments().get("filepath"),
-        Some(&OperatorValue::Path(path.to_path_buf()))
+        Some(&OperatorValue::Path(path.to_path_buf())),
+        "import request must forward the asset path unchanged"
     );
 }
 
@@ -48,8 +57,16 @@ where
     E::Err: Debug,
 {
     for (option, token) in options {
-        assert_eq!(option.to_string(), *token);
-        assert_eq!(token.parse::<E>().expect("known Blender token"), *option);
+        assert_eq!(
+            option.to_string(),
+            *token,
+            "option display must match the blender wire token"
+        );
+        assert_eq!(
+            token.parse::<E>().expect("known Blender token"),
+            *option,
+            "blender wire token must parse to its corresponding option"
+        );
     }
     assert!(
         "INVALID".parse::<E>().is_err(),

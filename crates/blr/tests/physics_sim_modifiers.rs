@@ -124,7 +124,8 @@ fn assert_cloth_round_trip(
         cloth
             .cloth_settings(access)
             .expect("cloth settings query must succeed")
-            .is_some()
+            .is_some(),
+        "enabling cloth must expose cloth settings"
     );
 }
 
@@ -171,7 +172,8 @@ fn assert_collision_round_trip(
         object
             .collision_settings(access)
             .expect("collision settings query must succeed")
-            .is_some()
+            .is_some(),
+        "enabling collision must expose collision settings"
     );
 }
 
@@ -204,7 +206,8 @@ fn assert_soft_body_round_trip(
         object
             .soft_body_settings(access)
             .expect("soft-body settings query must succeed")
-            .is_some()
+            .is_some(),
+        "enabling soft body must expose soft-body settings"
     );
 }
 

@@ -523,10 +523,10 @@ fn assert_explicit_test_module_source_fixtures() {
         .expect("create parent source directory");
     fs::write(&parent_file, "#[cfg(test)] mod tests;\n")
         .expect("write explicit test module declaration");
-    assert!(is_explicit_test_module_source(
-        &fixture_root,
-        relative_test_file,
-    ));
+    assert!(
+        is_explicit_test_module_source(&fixture_root, relative_test_file),
+        "test-gated module declaration must establish test source ownership"
+    );
     fs::write(
         &parent_file,
         "#[cfg(test)] mod tests;\n#[cfg(not(test))] mod tests;\n",
@@ -546,20 +546,20 @@ fn assert_explicit_test_module_source_fixtures() {
         "cfg_attr must not establish explicit test ownership",
     );
     fs::write(&parent_file, "mod tests;\n").expect("write ungated module declaration");
-    assert!(!is_explicit_test_module_source(
-        &fixture_root,
-        relative_test_file,
-    ));
+    assert!(
+        !is_explicit_test_module_source(&fixture_root, relative_test_file),
+        "ungated module declaration must not establish test source ownership"
+    );
     fs::write(
         &parent_file,
         r#"#[cfg(test)] #[path = "redirected.rs"] mod tests;
 "#,
     )
     .expect("write redirected test module declaration");
-    assert!(!is_explicit_test_module_source(
-        &fixture_root,
-        relative_test_file,
-    ));
+    assert!(
+        !is_explicit_test_module_source(&fixture_root, relative_test_file),
+        "redirected test module path must not establish ownership of this source"
+    );
     fs::create_dir_all(
         directory_parent_file
             .parent()
@@ -569,10 +569,10 @@ fn assert_explicit_test_module_source_fixtures() {
     fs::write(&parent_file, "#[cfg(test)] mod tests;\n").expect("restore test module declaration");
     fs::write(&directory_parent_file, "mod tests;\n")
         .expect("write competing parent module source");
-    assert!(!is_explicit_test_module_source(
-        &fixture_root,
-        relative_test_file,
-    ));
+    assert!(
+        !is_explicit_test_module_source(&fixture_root, relative_test_file),
+        "competing directory module source must prevent test source ownership"
+    );
 }
 
 #[test]

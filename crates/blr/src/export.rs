@@ -19,6 +19,15 @@ use pyo3::types::PyDict;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
+/// A validated export: the effective output path and the operator request that writes it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ExportRequest {
+    /// The normalized path the export writes; the request carries it as its `filepath` argument.
+    pub filepath: PathBuf,
+    /// The wire-neutral operator request.
+    pub request: OperatorRequest,
+}
+
 /// Common interface for all Blender export formats.
 ///
 /// Each concrete exporter implements this trait, which is then used by [`BlendExporter`] and
@@ -77,7 +86,7 @@ pub trait BlendExport: Sized {
         bpy::arguments_to_kwargs(py, &self.operator_arguments())
     }
 
-    /// Validates and normalizes `filepath`, returning its effective path and an inspectable,
+    /// Validates and normalizes `filepath`, returning its effective path with an inspectable,
     /// wire-neutral operator request.
     ///
     /// # Errors
@@ -85,12 +94,15 @@ pub trait BlendExport: Sized {
     /// Returns an error if [`validate`](Self::validate) rejects the configuration, if
     /// [`check_export_filepath`](Self::check_export_filepath) rejects `filepath`, or if the format
     /// has no Blender 5.2 [`operator`](Self::operator).
-    fn operator_request(&self, filepath: impl AsRef<Path>) -> Result<(PathBuf, OperatorRequest)> {
+    fn operator_request(&self, filepath: impl AsRef<Path>) -> Result<ExportRequest> {
         self.validate()?;
         let filepath = self.check_export_filepath(filepath)?;
         let mut arguments = self.operator_arguments();
         let _ = arguments.insert("filepath", filepath.clone());
-        Ok((filepath, OperatorRequest::new(self.operator()?, arguments)))
+        Ok(ExportRequest {
+            request: OperatorRequest::new(self.operator()?, arguments),
+            filepath,
+        })
     }
 
     /// Exports through an injected executor.
@@ -110,7 +122,7 @@ pub trait BlendExport: Sized {
         executor: &mut dyn OperatorExecutor,
         filepath: impl AsRef<Path>,
     ) -> Result<PathBuf> {
-        let (filepath, request) = self.operator_request(filepath)?;
+        let ExportRequest { filepath, request } = self.operator_request(filepath)?;
         let operator = request.operator();
         let span = tracing::info_span!(
             "blr.asset.export",
@@ -299,7 +311,7 @@ impl BlendExporter {
             pub fn operator_request(
                 &self,
                 filepath: impl AsRef<Path>
-            ) -> Result<(PathBuf, OperatorRequest)>
+            ) -> Result<ExportRequest>
         }
         for [
             Self::Abc, Self::Dae, Self::Fbx, Self::Gltf, Self::Obj,
@@ -1532,7 +1544,7 @@ impl BlendExport for X3dExporter {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::domain::OperatorOutcome;
+    use crate::domain::{OperatorOutcome, OperatorValue};
     use crate::runtime::{OperatorExecutionError, OperatorResult};
     use crate::utils::test_tracing;
     use tracing::Level;
@@ -1639,9 +1651,16 @@ mod tests {
         let exporter = BlendExporter::from_filepath_extension("asset.obj")
             .expect("OBJ extension must select an exporter");
 
-        let (_, request) = exporter
+        let ExportRequest { filepath, request } = exporter
             .operator_request("asset.obj")
             .expect("selected exporter must expose its request");
+
+        assert_eq!(filepath, Path::new("asset.obj"));
+        assert_eq!(
+            request.arguments().get("filepath"),
+            Some(&OperatorValue::from(filepath.clone())),
+            "the request carries the effective path as its filepath argument"
+        );
 
         assert_eq!(request.operator().module(), "wm");
         assert_eq!(request.operator().name(), "obj_export");

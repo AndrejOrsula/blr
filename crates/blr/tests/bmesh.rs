@@ -11,8 +11,8 @@ mod tests {
     use blr::Mesh;
     use blr::blr_sys::PyObjectBase;
     use blr::prelude::{
-        Affect, BMesh, BlError, BlResult, BlenderSession, DeleteContext, NgonMethod, QuadMethod,
-        SessionAccess,
+        Affect, BMesh, BlError, BlResult, BlenderSession, BoundaryTear, DeleteContext,
+        ElementCounts, FaceSplit, LeftoverVerts, NgonMethod, QuadMethod, SessionAccess, SpinCopy,
     };
     use pyo3::prelude::PyAnyMethods;
     use pyo3::{Python, intern};
@@ -36,9 +36,9 @@ mod tests {
 
     fn bmesh_counts(bm: &BMesh, access: SessionAccess<'_, '_>) -> BlResult<GeometryCounts> {
         Ok(GeometryCounts {
-            vertices: bm.all_verts(access)?.counts().0,
-            edges: bm.all_edges(access)?.counts().1,
-            faces: bm.all_faces(access)?.counts().2,
+            vertices: bm.all_verts(access)?.counts().vertices,
+            edges: bm.all_edges(access)?.counts().edges,
+            faces: bm.all_faces(access)?.counts().faces,
         })
     }
 
@@ -353,7 +353,7 @@ mod tests {
                     [0.0, 0.0, 1.0],
                     1.0,
                     1,
-                    false,
+                    SpinCopy::Extrude,
                 ),
                 "spin center NaN",
             );
@@ -365,7 +365,7 @@ mod tests {
                     [0.0, f64::INFINITY, 1.0],
                     1.0,
                     1,
-                    false,
+                    SpinCopy::Extrude,
                 ),
                 "spin axis infinity",
             );
@@ -377,7 +377,7 @@ mod tests {
                     [0.0, 0.0, 1.0],
                     f64::from(f32::MAX) * 2.0,
                     1,
-                    false,
+                    SpinCopy::Extrude,
                 ),
                 "spin angle f32 overflow",
             );
@@ -469,7 +469,7 @@ mod tests {
                 [0.0, 0.0, 1.0],
                 PI,
                 6,
-                false,
+                SpinCopy::Extrude,
             )?;
             assert!(!last.is_empty(), "spin should return final-step geometry");
 
@@ -499,7 +499,11 @@ mod tests {
             let divided = bm.subdivide_edges(access, &edges, 1)?;
             assert_eq!(
                 divided.counts(),
-                (5, 12, 4),
+                ElementCounts {
+                    vertices: 5,
+                    edges: 12,
+                    faces: 4,
+                },
                 "one cut across a quad returns its four edge points, center, edges, and faces"
             );
             assert_eq!(
@@ -549,14 +553,22 @@ mod tests {
             let extruded = bm.extrude_faces(access, &base)?;
             assert_eq!(
                 extruded.counts(),
-                (4, 4, 1),
+                ElementCounts {
+                    vertices: 4,
+                    edges: 4,
+                    faces: 1,
+                },
                 "extruding one quad must return its top face and boundary geometry"
             );
             let top = extruded.faces(access);
             let inset = bm.inset_faces(access, &top, 0.2, 0.0)?;
             assert_eq!(
                 inset.counts(),
-                (0, 0, 4),
+                ElementCounts {
+                    vertices: 0,
+                    edges: 0,
+                    faces: 4,
+                },
                 "insetting the extruded top must return its four inset faces"
             );
             assert_eq!(
@@ -645,10 +657,14 @@ mod tests {
             bm.add_face(access, &[v1, v2, v5, v4])?;
 
             let faces = bm.all_faces(access)?;
-            let merged = bm.dissolve_faces(access, &faces, false)?;
+            let merged = bm.dissolve_faces(access, &faces, LeftoverVerts::Keep)?;
             assert_eq!(
                 merged.counts(),
-                (0, 0, 1),
+                ElementCounts {
+                    vertices: 0,
+                    edges: 0,
+                    faces: 1,
+                },
                 "dissolving adjacent quads must return their merged face"
             );
             assert_eq!(
@@ -704,7 +720,8 @@ mod tests {
             );
 
             let grid_edges = bm.all_edges(access)?;
-            let dissolved = bm.dissolve_edges(access, &grid_edges, false, false)?;
+            let dissolved =
+                bm.dissolve_edges(access, &grid_edges, LeftoverVerts::Keep, FaceSplit::Merge)?;
             assert!(
                 dissolved.is_empty(),
                 "boundary-only result region should be empty"
@@ -761,7 +778,7 @@ mod tests {
                 "extruding the base quad must create a closed six-face shell"
             );
             let top_verts = extruded.verts(access);
-            bm.dissolve_verts(access, &top_verts, false, false)?;
+            bm.dissolve_verts(access, &top_verts, FaceSplit::Merge, BoundaryTear::Merge)?;
             assert_eq!(
                 bmesh_counts(&bm, access)?,
                 GeometryCounts {
@@ -811,7 +828,11 @@ mod tests {
             let subdivided = bm.subdivide_edges(access, &top_edges, 1)?;
             assert_eq!(
                 subdivided.counts(),
-                (5, 12, 8),
+                ElementCounts {
+                    vertices: 5,
+                    edges: 12,
+                    faces: 8,
+                },
                 "subdividing the extruded top loop must return its center and edge points"
             );
             assert_eq!(
@@ -826,7 +847,11 @@ mod tests {
 
             let selected = subdivided.verts(access);
             let connected = bm.connect_verts(access, &selected)?;
-            let (returned_verts, returned_edges, returned_faces) = connected.counts();
+            let ElementCounts {
+                vertices: returned_verts,
+                edges: returned_edges,
+                faces: returned_faces,
+            } = connected.counts();
             assert_eq!(
                 returned_verts, 0,
                 "connecting selected vertices returns no new vertices"
@@ -904,7 +929,11 @@ mod tests {
             let bridged = bm.bridge_loops(access, &loops)?;
             assert_eq!(
                 bridged.counts(),
-                (0, 4, 4),
+                ElementCounts {
+                    vertices: 0,
+                    edges: 4,
+                    faces: 4,
+                },
                 "bridging two four-edge loops must return four connecting faces"
             );
             assert_eq!(

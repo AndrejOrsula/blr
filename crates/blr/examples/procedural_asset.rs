@@ -558,11 +558,11 @@ pub(crate) fn write_manifest(output: &Path, record: &Bound<'_, PyDict>) -> BlRes
     kwargs.set_item("indent", 2)?;
     kwargs.set_item("sort_keys", true)?;
     kwargs.set_item("allow_nan", false)?;
-    let manifest = py
+    let mut manifest = py
         .import("json")?
         .call_method("dumps", (record,), Some(&kwargs))?
-        .extract::<String>()?
-        + "\n";
+        .extract::<String>()?;
+    manifest.push('\n');
     let pending = output.join("manifest.json.pending");
     let mut file = OpenOptions::new()
         .write(true)
