@@ -7,8 +7,9 @@
 //! the first function pointer registered for it.
 
 use crate::foundation::error::BlError;
-use crate::foundation::python_helpers::finish_with_cleanup;
+use crate::foundation::python_helpers;
 use crate::foundation::result::Result;
+use std::result;
 use std::sync::OnceLock;
 
 /// Distinguishes a fence which stopped before calling Blender from a call that was attempted.
@@ -175,7 +176,7 @@ pub(crate) fn ensure_evaluated_mesh_registry_healthy() -> Result<()> {
 
 /// Invalidates reservations after a dispatch and pairs that failure with the dispatch error.
 pub(crate) fn invalidate_after_dispatch<T>(result: Result<T>) -> Result<T> {
-    finish_with_cleanup(result, REGISTRY.invalidate_evaluated_meshes())
+    python_helpers::finish_with_cleanup(result, REGISTRY.invalidate_evaluated_meshes())
 }
 
 struct TrailingFence(bool);
@@ -195,7 +196,7 @@ impl Drop for TrailingFence {
 /// runs during unwinding. Invalidation failures are returned, paired with a dispatch error when
 /// both fail, before callers perform post-dispatch readback.
 pub(crate) fn fenced_outcome<T, E>(
-    dispatch: impl FnOnce() -> std::result::Result<T, E>,
+    dispatch: impl FnOnce() -> result::Result<T, E>,
 ) -> DispatchOutcome<T>
 where
     BlError: From<E>,
@@ -210,7 +211,7 @@ where
 }
 
 /// [`fenced_outcome`] collapsed into one result.
-pub(crate) fn fenced<T, E>(dispatch: impl FnOnce() -> std::result::Result<T, E>) -> Result<T>
+pub(crate) fn fenced<T, E>(dispatch: impl FnOnce() -> result::Result<T, E>) -> Result<T>
 where
     BlError: From<E>,
 {

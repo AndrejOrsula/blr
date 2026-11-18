@@ -11,16 +11,11 @@ mod tests {
     use blr::bpy;
     use blr::project::BlendProject;
     use blr::result::BlResult;
-    use blr::runtime::BlenderSession;
-    use blr::runtime::SessionAccess;
-    use blr::types::Depsgraph;
-    use blr::types::GeometryNodeSimulationOutput;
-    use blr::types::GeometryNodeTree;
-    use blr::types::NodeGroupInput;
-    use blr::types::NodeGroupOutput;
-    use blr::types::Object;
-    use blr::types::SimulationStateItem_attribute_domain;
-    use blr::types::SocketItemType;
+    use blr::runtime::{BlenderSession, SessionAccess};
+    use blr::types::{
+        Depsgraph, GeometryNodeSimulationOutput, GeometryNodeTree, NodeGroupInput, NodeGroupOutput,
+        Object, SimulationStateItem_attribute_domain, SocketItemType,
+    };
     use pyo3::Python;
 
     fn evaluated_max_z(
@@ -47,13 +42,11 @@ mod tests {
     #[test]
     #[ignore = "requires a live bpy runtime; run with `--ignored` inside the bpy container"]
     fn simulation_zone_state_items() -> BlResult<()> {
-        use blr::blr_sys::bpy::types::NodeMethods;
-        use blr::blr_sys::bpy::types::NodeTreeMethods;
-        use blr::types::GeometryNodeSimulationInputExt;
-        use blr::types::GeometryNodeSimulationOutputExt;
-        use blr::types::NodeExt;
-        use blr::types::NodeTreeNewExt;
-        use blr::types::NodeTreeSimulationExt;
+        use blr::blr_sys::bpy::types::{NodeMethods, NodeTreeMethods};
+        use blr::types::{
+            GeometryNodeSimulationInputExt, GeometryNodeSimulationOutputExt, NodeExt,
+            NodeTreeNewExt, NodeTreeSimulationExt,
+        };
 
         Python::initialize();
         Python::attach(|py| -> BlResult<()> {
@@ -138,10 +131,9 @@ mod tests {
         use blr::blr_sys::PyObjectBase;
         use blr::blr_sys::bpy::types::NodeMethods;
 
-        use blr::types::GeometryNodeSimulationOutputExt;
-        use blr::types::NodeTreeExt;
-        use blr::types::NodeTreeNewExt;
-        use blr::types::NodeTreeSimulationExt;
+        use blr::types::{
+            GeometryNodeSimulationOutputExt, NodeTreeExt, NodeTreeNewExt, NodeTreeSimulationExt,
+        };
 
         Python::initialize();
         Python::attach(|py| -> BlResult<()> {
@@ -201,14 +193,10 @@ mod tests {
     #[ignore = "requires a live bpy runtime; run with `--ignored` inside the bpy container"]
     fn simulation_zone_end_to_end() -> BlResult<()> {
         use blr::blr_sys::bpy::types::NodeTreeMethods;
-        use blr::types::NodeExt;
-        use blr::types::NodeTreeExt;
-        use blr::types::NodeTreeInterfaceExt;
-        use blr::types::NodeTreeNewExt;
-        use blr::types::NodeTreeSimulationExt;
-        use blr::types::ObjectExt;
-        use blr::types::ObjectPrimitivesExt;
-        use blr::types::SceneExt;
+        use blr::types::{
+            NodeExt, NodeTreeExt, NodeTreeInterfaceExt, NodeTreeNewExt, NodeTreeSimulationExt,
+            ObjectExt, ObjectPrimitivesExt, SceneExt,
+        };
 
         Python::initialize();
         Python::attach(|py| -> BlResult<()> {

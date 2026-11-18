@@ -1,65 +1,31 @@
-use blr::BMesh;
-use blr::BlError;
-use blr::blr_sys::bpy::types::GeometryNodeTree;
-use blr::blr_sys::bpy::types::Mesh;
-use blr::blr_sys::bpy::types::ShaderNodeMath;
+use blr::blr_sys::bpy::types::{GeometryNodeTree, Mesh, ShaderNodeMath};
 use blr::derive_builder::UninitializedFieldError;
-use blr::domain::MeshPrimitive;
-use blr::domain::MeshRecipe;
-use blr::domain::OperatorArguments;
-use blr::domain::OperatorOutcome;
-use blr::domain::OperatorRequest;
-use blr::domain::OperatorValue;
-use blr::domain::PrimitiveFill;
-use blr::domain::PrimitivePlacement;
-use blr::domain::SceneRecipe;
-use blr::domain::TorusRadii;
-use blr::enums::DirectionXYZ;
-use blr::enums::FbxApplyScaleMode;
-use blr::enums::FbxObjectType;
-use blr::enums::GltfAnimationMode;
-use blr::enums::GltfFormat;
-use blr::enums::GltfImageFormat;
-use blr::enums::GltfMaterialMode;
-use blr::enums::PlyImportColors;
-use blr::enums::UsdTextureImportMode;
-use blr::enums::VertexColorMode;
-use blr::export::BlendExport;
-use blr::export::BlendExporter;
-use blr::export::FbxExporter;
-use blr::export::GltfExporter;
-use blr::export::ObjExporter;
-use blr::export::PlyExporter;
-use blr::export::StlExporter;
+use blr::domain::{
+    MeshPrimitive, MeshRecipe, OperatorArguments, OperatorOutcome, OperatorRequest, OperatorValue,
+    PrimitiveFill, PrimitivePlacement, SceneRecipe, TorusRadii,
+};
+use blr::enums::{
+    DirectionXYZ, FbxApplyScaleMode, FbxObjectType, GltfAnimationMode, GltfFormat, GltfImageFormat,
+    GltfMaterialMode, PlyImportColors, UsdTextureImportMode, VertexColorMode,
+};
+use blr::export::{
+    BlendExport, BlendExporter, FbxExporter, GltfExporter, ObjExporter, PlyExporter, StlExporter,
+};
 use blr::gltf::GlbObjectDescription;
-use blr::import::BlendImport;
-use blr::import::BlendImporter;
-use blr::import::FbxImporter;
-use blr::import::PlyImporter;
-use blr::import::StlImporter;
-use blr::import::UsdImporter;
+use blr::import::{BlendImport, BlendImporter, FbxImporter, PlyImporter, StlImporter, UsdImporter};
 use blr::project::BlendProject;
-use blr::runtime::OperatorExecutor;
-use blr::runtime::OperatorResult;
-use blr::runtime::SessionAccess;
-use blr::types::BoneSpec;
-use blr::types::Camera;
-use blr::types::Image;
-use blr::types::Material;
-use blr::types::MeshCoordinateSpace;
-use blr::types::MeshPolygonRange;
-use blr::types::MeshSnapshot;
-use blr::types::Object;
-use blr::types::Scene;
+use blr::runtime::{OperatorExecutor, OperatorResult, SessionAccess};
+use blr::types::{
+    BoneSpec, Camera, Image, Material, MeshCoordinateSpace, MeshPolygonRange, MeshSnapshot, Object,
+    Scene,
+};
+use blr::{BMesh, BlError};
 use std::error::Error;
-use std::fs;
-use std::io;
 use std::iter::FusedIterator;
-use std::path::Path;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::str::FromStr;
-use std::sync::atomic::AtomicU64;
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::{fs, io};
 
 type Result<T> = std::result::Result<T, BlError>;
 
@@ -313,11 +279,7 @@ fn compile_borrowed_hand_api(
     scene: &Scene,
     access: SessionAccess<'_, '_>,
 ) -> Result<()> {
-    use blr::types::CameraExt;
-    use blr::types::ImageExt;
-    use blr::types::MaterialExt;
-    use blr::types::ObjectExt;
-    use blr::types::SceneExt;
+    use blr::types::{CameraExt, ImageExt, MaterialExt, ObjectExt, SceneExt};
 
     camera.set_clip(access, 0.1, 250.0)?;
     material.set_base_color_image(access, image)?;
@@ -392,8 +354,7 @@ fn compile_scoped_bmesh(access: SessionAccess<'_, '_>) -> Result<()> {
 
 #[allow(dead_code)]
 fn compile_typed_primitives(access: SessionAccess<'_, '_>, mesh: &Mesh) -> Result<()> {
-    use blr::types::objects::primitives::MeshPrimitivesExt;
-    use blr::types::objects::primitives::ObjectPrimitivesExt;
+    use blr::types::objects::primitives::{MeshPrimitivesExt, ObjectPrimitivesExt};
 
     let placement = PrimitivePlacement::default();
     let _ = Object::new_mesh_primitive(
@@ -658,8 +619,7 @@ fn main() -> std::result::Result<(), Box<dyn Error>> {
 #[cfg(test)]
 mod tests {
     use super::FixtureDirectory;
-    use std::fs;
-    use std::io;
+    use std::{fs, io};
 
     #[test]
     fn partial_fixture_creation_error_cleans_owned_directory() {
@@ -748,7 +708,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn symlink_collision_preserves_preexisting_link() {
-        use std::os::unix::fs::symlink;
+        use std::os::unix;
 
         let path = std::env::temp_dir().join(format!(
             "blr-consumer-symlink-{}-{}",
@@ -756,7 +716,7 @@ mod tests {
             super::NEXT_FIXTURE_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
         ));
         let target = path.with_extension("target");
-        symlink(&target, &path).expect("collision symlink should be created");
+        unix::fs::symlink(&target, &path).expect("collision symlink should be created");
 
         let error = FixtureDirectory::create(path.clone())
             .expect_err("exclusive directory creation must reject an existing symlink");

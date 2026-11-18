@@ -1,3 +1,6 @@
+//! Typed operator arguments keep the stored integer width and floating-point precision of each
+//! numeric value.
+
 use blr::domain::{OperatorArguments, OperatorValue};
 
 #[test]

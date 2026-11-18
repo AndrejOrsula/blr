@@ -25,7 +25,9 @@ use std::fmt::{self, Debug, Formatter};
 use crate::error::BlError;
 use crate::result::Result;
 use crate::runtime::SessionAccess;
-use crate::utils::python_helpers::finish_with_cleanup;
+use crate::types::nodes;
+use crate::types::objects::mesh_geometry;
+use crate::utils::python_helpers;
 use crate::utils::transaction;
 
 const GROUP_ASSIGNMENT_OPERATION: &str = "assign node tree";
@@ -118,12 +120,12 @@ fn restore_group_assignment(
         )));
     }
 
-    crate::types::objects::mesh_geometry::ensure_evaluated_mesh_registry_healthy()?;
-    let primary = crate::types::objects::mesh_geometry::fenced(|| match previous {
+    mesh_geometry::ensure_evaluated_mesh_registry_healthy()?;
+    let primary = mesh_geometry::fenced(|| match previous {
         Some(previous) => group.setattr(intern!(py, "node_tree"), previous.bind(py)),
         None => group.setattr(intern!(py, "node_tree"), py.None()),
     });
-    finish_with_cleanup(primary, integrity())?;
+    python_helpers::finish_with_cleanup(primary, integrity())?;
     if verify_group_assignment_identity(group, previous_identity)? {
         Ok(())
     } else {
@@ -198,8 +200,8 @@ where
 
     transaction::run(GROUP_ASSIGNMENT_OPERATION, |runner| {
         let dispatch = || {
-            let primary = crate::types::objects::mesh_geometry::fenced(set);
-            finish_with_cleanup(primary, integrity())
+            let primary = mesh_geometry::fenced(set);
+            python_helpers::finish_with_cleanup(primary, integrity())
         };
         match dispatch() {
             Ok(()) => {
@@ -412,8 +414,8 @@ impl NodeGroupInstance for GeometryNodeGroup {
             || access.ensure_live(),
             self.__pyo3_obj().bind(py),
             tree.__pyo3_obj().bind(py),
-            crate::types::nodes::bl_idname::<Self>(),
-            crate::types::nodes::bl_idname::<Self::Tree>(),
+            nodes::bl_idname::<Self>(),
+            nodes::bl_idname::<Self::Tree>(),
             || {
                 self.set_node_tree(py, Some(tree.clone_ref(py)))?;
                 Ok(())
@@ -431,8 +433,8 @@ impl NodeGroupInstance for ShaderNodeGroup {
             || access.ensure_live(),
             self.__pyo3_obj().bind(py),
             tree.__pyo3_obj().bind(py),
-            crate::types::nodes::bl_idname::<Self>(),
-            crate::types::nodes::bl_idname::<Self::Tree>(),
+            nodes::bl_idname::<Self>(),
+            nodes::bl_idname::<Self::Tree>(),
             || {
                 self.set_node_tree(py, Some(tree.clone_ref(py)))?;
                 Ok(())
@@ -450,8 +452,8 @@ impl NodeGroupInstance for CompositorNodeGroup {
             || access.ensure_live(),
             self.__pyo3_obj().bind(py),
             tree.__pyo3_obj().bind(py),
-            crate::types::nodes::bl_idname::<Self>(),
-            crate::types::nodes::bl_idname::<Self::Tree>(),
+            nodes::bl_idname::<Self>(),
+            nodes::bl_idname::<Self::Tree>(),
             || {
                 self.set_node_tree(py, Some(tree.clone_ref(py)))?;
                 Ok(())
@@ -463,9 +465,12 @@ impl NodeGroupInstance for CompositorNodeGroup {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use pyo3::types::PyDictMethods;
-    use pyo3::types::PyModule;
-    use std::{cell::RefCell, rc::Rc};
+    use crate::utils::{test_child, test_tracing};
+    use pyo3::types::{PyDict, PyDictMethods, PyModule};
+    use std::cell::RefCell;
+    use std::env;
+    use std::ffi::CString;
+    use std::rc::Rc;
 
     #[test]
     fn tree_identity_debug_and_equality_preserve_all_fields() {
@@ -588,7 +593,7 @@ mod tests {
         reason = "one embedded Python fixture drives every assignment failure case in sequence"
     )]
     fn direct_group_assignment_failure_matrix_is_truthful_and_restores_exact_state() -> Result<()> {
-        let _python = crate::utils::test_tracing::python_test_lock();
+        let _python = test_tracing::python_test_lock();
         Python::initialize();
         Python::attach(|py| -> Result<()> {
             let module = PyModule::from_code(
@@ -770,8 +775,8 @@ def make_case(mode, old_present=True):
     )]
     fn tree_reference_walk_is_iterative_lazy_and_ordered() {
         const CHILD: &str = "BLR_NODE_GROUP_REFERENCE_WALK_CHILD";
-        if std::env::var_os(CHILD).is_none() {
-            crate::utils::test_child::run_exact_child(
+        if env::var_os(CHILD).is_none() {
+            test_child::run_exact_child(
                 "types::nodes::group::tests::tree_reference_walk_is_iterative_lazy_and_ordered",
                 CHILD,
                 "1",
@@ -781,8 +786,8 @@ def make_case(mode, old_present=True):
 
         Python::initialize();
         Python::attach(|py| -> Result<()> {
-            let globals = pyo3::types::PyDict::new(py);
-            let source = std::ffi::CString::new(
+            let globals = PyDict::new(py);
+            let source = CString::new(
                 r"log = []
 class Rna:
     identifier = 'GeometryNodeTree'

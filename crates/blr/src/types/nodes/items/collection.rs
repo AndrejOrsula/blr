@@ -1,9 +1,7 @@
 //! Safe node item collection facade.
 
-use super::identity::{
-    CollectionGeneration, CollectionIdentity, NodeLocator, capture_collection_identity,
-    collection_generation, reacquire_node, retired_node_error, validate_item_kind,
-};
+use super::identity;
+use super::identity::{CollectionGeneration, CollectionIdentity, NodeLocator};
 use super::{ItemKind, NodeItemKey};
 use crate::error::BlError;
 use crate::result::Result;
@@ -33,8 +31,8 @@ impl NodeItemCollection {
         kind: ItemKind,
     ) -> Result<Self> {
         let (collection_identity, locator, owner_tree) =
-            capture_collection_identity(node, attribute, kind)?;
-        let generation = collection_generation(&collection_identity)?;
+            identity::capture_collection_identity(node, attribute, kind)?;
+        let generation = identity::collection_generation(&collection_identity)?;
         Ok(Self {
             owner_tree,
             locator,
@@ -56,7 +54,7 @@ impl NodeItemCollection {
         }
         // Rust-only, like the epoch check: the node may have been freed and its address reused.
         if self.generation.is_retired() {
-            return Err(retired_node_error("node item collection"));
+            return Err(identity::retired_node_error("node item collection"));
         }
         let tree = self.owner_tree.bind(py);
         let tree_session_uid: i64 = tree.getattr(intern!(py, "session_uid"))?.extract()?;
@@ -65,12 +63,12 @@ impl NodeItemCollection {
                 "node item collection owner tree identity changed".into(),
             ));
         }
-        reacquire_node(tree, &self.locator)
+        identity::reacquire_node(tree, &self.locator)
     }
 
     pub(super) fn collection<'py>(&self, py: Python<'py>) -> Result<Bound<'py, PyAny>> {
         let node = self.node(py)?;
-        validate_item_kind(&node, self.collection_identity.attribute.name(), self.kind)?;
+        identity::validate_item_kind(&node, self.collection_identity.attribute.name(), self.kind)?;
         Ok(node.getattr(self.collection_identity.attribute.name())?)
     }
 

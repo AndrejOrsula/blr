@@ -1,3 +1,6 @@
+//! Import and export option enums preserve Blender's wire tokens and file extensions, reject
+//! unknown tokens when parsed, and keep flag-set semantics.
+
 use blr::domain::{OperatorArguments, OperatorValue};
 use blr::enums::{
     AlembicNgonMethod, AlembicQuadMethod, DependencyGraphEvaluationMode, ExportPathMode,

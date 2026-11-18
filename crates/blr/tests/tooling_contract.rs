@@ -10,9 +10,6 @@
 
 mod common;
 
-#[cfg(unix)]
-use common::install_executable;
-use common::{bash, repo_root};
 use std::fs;
 use std::path::Path;
 use std::process::Command;
@@ -21,14 +18,18 @@ use std::process::Command;
 use std::ffi::OsString;
 
 #[cfg(unix)]
-use tempfile::tempdir;
+use std::env;
+
+use std::io::ErrorKind;
+use std::mem;
+use std::process::Output;
 
 /// The native Linux Docker build context intentionally excludes this host-only fixture;
 /// a full checkout must contain it so the deadline contract cannot silently skip.
 #[cfg(target_os = "linux")]
 #[test]
 fn live_test_deadline_process_contract() {
-    let root = repo_root();
+    let root = common::repo_root();
     let fixture = root.join("scripts/run_live_tests_timeout_fixture_test.sh");
     if !fixture.is_file() {
         if !root.join(".git").exists() && !root.join(".docker/run.bash").is_file() {
@@ -53,7 +54,7 @@ fn live_test_deadline_process_contract() {
             "live-test deadline fixture lost coverage marker {needle:?}"
         );
     }
-    let output = bash()
+    let output = common::bash()
         .arg(&fixture)
         .output()
         .expect("failed to spawn scripts/run_live_tests_timeout_fixture_test.sh");
@@ -85,11 +86,7 @@ fn passed_check_count(stdout: &str, probe: &str) -> Option<u32> {
 
 /// Validates that a repository fixture both exited successfully and printed `marker` as one
 /// complete stdout line. Returns diagnostics so callers can test rejected outputs directly.
-fn validate_fixture_passed(
-    output: &std::process::Output,
-    fixture: &str,
-    marker: &str,
-) -> Result<(), String> {
+fn validate_fixture_passed(output: &Output, fixture: &str, marker: &str) -> Result<(), String> {
     let stdout = String::from_utf8_lossy(&output.stdout);
     let stderr = String::from_utf8_lossy(&output.stderr);
     if !output.status.success() {
@@ -107,7 +104,7 @@ fn validate_fixture_passed(
 }
 
 /// Turns a fixture validation failure into a test failure while preserving its diagnostics.
-fn expect_fixture_passed(output: &std::process::Output, fixture: &str, marker: &str) {
+fn expect_fixture_passed(output: &Output, fixture: &str, marker: &str) {
     validate_fixture_passed(output, fixture, marker).unwrap_or_else(|error| panic!("{error}"));
 }
 
@@ -123,7 +120,7 @@ fn fixture_completion_check_rejects_exit_status_without_its_marker() {
             .unwrap_or_else(|error| panic!("failed to spawn {program}: {error}"))
     };
     let (silent, failed) = (run("true"), run("false"));
-    let with_stdout = |output: &std::process::Output, stdout: &str| std::process::Output {
+    let with_stdout = |output: &Output, stdout: &str| Output {
         status: output.status,
         stdout: stdout.as_bytes().to_vec(),
         stderr: Vec::new(),
@@ -175,7 +172,7 @@ fn wrapper_summary_requires_one_exact_positive_count() {
 /// armed glob, and a quote character as exactly one verbatim argv element.
 #[test]
 fn wrapper_argument_paths_preserve_boundaries() {
-    let root = repo_root();
+    let root = common::repo_root();
     if !root.join(".git").exists() && !root.join(".docker/run.bash").is_file() {
         println!(
             "SKIP: .docker wrappers absent (dockerignored build context); \
@@ -185,7 +182,7 @@ fn wrapper_argument_paths_preserve_boundaries() {
     }
     let probe = root.join("scripts/check_wrapper_args.sh");
     assert!(probe.is_file(), "scripts/check_wrapper_args.sh is missing");
-    let output = bash()
+    let output = common::bash()
         .arg(&probe)
         .output()
         .expect("failed to spawn bash for scripts/check_wrapper_args.sh");
@@ -219,7 +216,7 @@ fn wrapper_argument_paths_preserve_boundaries() {
 /// host contract rather than an assertion over a live machine's devices or credentials.
 #[test]
 fn local_container_security_contract() {
-    let root = repo_root();
+    let root = common::repo_root();
     if !root.join(".docker/run.bash").is_file() {
         println!(
             "SKIP: local container security files absent (dockerignored build context); \
@@ -232,7 +229,7 @@ fn local_container_security_contract() {
         probe.is_file(),
         "scripts/check_local_security.sh is missing"
     );
-    let output = bash()
+    let output = common::bash()
         .arg(&probe)
         .output()
         .expect("failed to spawn scripts/check_local_security.sh");
@@ -249,19 +246,19 @@ fn local_container_security_contract() {
 #[cfg(unix)]
 #[test]
 fn local_container_security_requires_buildx_context_evidence() {
-    let root = repo_root();
+    let root = common::repo_root();
     if !root.join(".docker/run.bash").is_file() {
         return;
     }
     let probe = root.join("scripts/check_local_security.sh");
-    let fake_bin = tempdir().expect("fake Docker tempdir");
+    let fake_bin = tempfile::tempdir().expect("fake Docker tempdir");
     let fake_docker = fake_bin.path().join("docker");
-    install_executable(&fake_docker, "#!/usr/bin/env bash\nexit 91\n");
+    common::install_executable(&fake_docker, "#!/usr/bin/env bash\nexit 91\n");
 
     let mut path = OsString::from(fake_bin.path());
     path.push(":");
-    path.push(std::env::var_os("PATH").unwrap_or_default());
-    let output = bash()
+    path.push(env::var_os("PATH").unwrap_or_default());
+    let output = common::bash()
         .arg(&probe)
         .env("PATH", path)
         .output()
@@ -333,7 +330,7 @@ fn shell_tokens(script: &str) -> Vec<String> {
 
     let flush = |tokens: &mut Vec<String>, current: &mut String| {
         if !current.is_empty() {
-            tokens.push(std::mem::take(current));
+            tokens.push(mem::take(current));
         }
     };
 
@@ -392,7 +389,7 @@ fn shell_commands(script: &str) -> Vec<Vec<String>> {
     for token in shell_tokens(script) {
         if matches!(token.as_str(), ";" | "&&" | "||" | "|" | "(" | ")") {
             if !current.is_empty() {
-                commands.push(std::mem::take(&mut current));
+                commands.push(mem::take(&mut current));
             }
         } else {
             current.push(token);
@@ -607,7 +604,7 @@ fn expected_apt_sources() -> [String; 3] {
 fn read_docker_recipe(path: &Path, context: &str) -> Option<String> {
     match fs::read_to_string(path) {
         Ok(contents) => Some(contents),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+        Err(error) if error.kind() == ErrorKind::NotFound => {
             println!(
                 "SKIP: {context} absent from Docker build context; enforced by the host checkout"
             );
@@ -880,7 +877,7 @@ fn docker_recipe_policy(
 
 #[test]
 fn docker_supply_chain_recipes_are_pinned() {
-    let root = repo_root();
+    let root = common::repo_root();
     let Some(root_text) = read_docker_recipe(&root.join("Dockerfile"), "Dockerfile") else {
         return;
     };
@@ -898,7 +895,7 @@ fn docker_supply_chain_recipes_are_pinned() {
 
 #[test]
 fn wheel_snapshot_ignores_expiry_but_keeps_signature_checks() {
-    let root = repo_root();
+    let root = common::repo_root();
     let Some(wheel_text) =
         read_docker_recipe(&root.join(".docker/Dockerfile.wheel"), "Dockerfile.wheel")
     else {
@@ -975,7 +972,7 @@ fn apt_fetches_with_retries(dockerfile: &str, context: &str) -> Result<usize, St
 
 #[test]
 fn image_recipes_retry_transient_apt_fetches() {
-    let root = repo_root();
+    let root = common::repo_root();
     for (path, fetches) in [
         ("Dockerfile", 8),
         ("crates/blr_sys/tools/Dockerfile.blr", 4),
@@ -995,7 +992,7 @@ fn image_recipes_retry_transient_apt_fetches() {
 
 #[test]
 fn wheel_recipe_installs_no_unused_jq() {
-    let root = repo_root();
+    let root = common::repo_root();
     let Some(wheel_text) =
         read_docker_recipe(&root.join(".docker/Dockerfile.wheel"), "Dockerfile.wheel")
     else {
@@ -1028,7 +1025,7 @@ fn wheel_recipe_installs_no_unused_jq() {
 /// The root recipe, proven to satisfy the positive policy, as the base of rejection fixtures.
 /// `None` when the Docker build context omits it.
 fn accepted_root_recipe() -> Option<String> {
-    let source = read_docker_recipe(&repo_root().join("Dockerfile"), "Dockerfile")?;
+    let source = read_docker_recipe(&common::repo_root().join("Dockerfile"), "Dockerfile")?;
     docker_recipe_policy(&source, BlenderSourcePolicy::Required)
         .expect("fixture source must satisfy the positive policy");
     Some(source)
@@ -1100,7 +1097,7 @@ fn docker_supply_chain_rejects_missing_commit_or_hash_fixtures() {
 
 #[test]
 fn docker_supply_chain_rejects_reordered_blender_integrity_fixtures() {
-    let root = repo_root();
+    let root = common::repo_root();
     let Some(source) = read_docker_recipe(&root.join("Dockerfile"), "Dockerfile") else {
         return;
     };
@@ -1143,7 +1140,7 @@ fn docker_supply_chain_rejects_reordered_blender_integrity_fixtures() {
 fn docker_supply_chain_rejects_shell_decoys_and_unlocked_wrappers() {
     use std::fmt::Write as _;
 
-    let root = repo_root();
+    let root = common::repo_root();
     let Some(source) = read_docker_recipe(&root.join("Dockerfile"), "Dockerfile") else {
         return;
     };
@@ -1183,7 +1180,7 @@ restricted universe multiverse'"
 /// package of the standalone toolchain present in the root stage.
 #[test]
 fn docker_toolchain_recipes_stay_in_sync() {
-    let root = repo_root();
+    let root = common::repo_root();
     let root_path = root.join("Dockerfile");
     let tool_path = root.join("crates/blr_sys/tools/Dockerfile.blr");
     let Some(root_text) = read_docker_recipe(&root_path, "Dockerfile") else {
@@ -1380,7 +1377,7 @@ fn distrusted_root_policy(dockerfile: &str) -> Result<(), String> {
 /// build while it still carries the compromised emSign root.
 #[test]
 fn docker_images_reject_the_distrusted_emsign_root() {
-    let root = repo_root();
+    let root = common::repo_root();
     for (path, context) in [
         ("Dockerfile", "Dockerfile"),
         ("crates/blr_sys/tools/Dockerfile.blr", "Dockerfile.blr"),
@@ -1510,7 +1507,7 @@ fn python_ca_bundle_policy(dockerfile: &str) -> Result<(), String> {
 /// compromised emSign root.
 #[test]
 fn docker_images_replace_python_ca_bundles() {
-    let root = repo_root();
+    let root = common::repo_root();
     for (path, context, covered) in [
         ("Dockerfile", "Dockerfile", true),
         (
@@ -1575,7 +1572,7 @@ fn docker_images_replace_python_ca_bundles() {
 #[cfg(unix)]
 #[test]
 fn development_containers_pin_the_image_compiler() {
-    let root = repo_root();
+    let root = common::repo_root();
     let Some(dockerfile) = read_docker_recipe(&root.join("Dockerfile"), "Dockerfile") else {
         return;
     };
@@ -1617,7 +1614,7 @@ fn development_containers_pin_the_image_compiler() {
 /// cache, while the dumper only needs the built `bin` tree; each is mounted explicitly.
 #[test]
 fn generator_readme_uses_narrow_host_mounts() {
-    let root = repo_root();
+    let root = common::repo_root();
     let readme = root.join("crates/blr_sys/tools/README.md");
     let text = fs::read_to_string(&readme)
         .unwrap_or_else(|error| panic!("failed to read {}: {error}", readme.display()));

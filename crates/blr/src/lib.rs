@@ -79,7 +79,6 @@
 //!     Ok(())
 //! }
 //! ```
-#![warn(missing_docs)]
 pub mod bmesh;
 pub mod bpy;
 pub mod domain;
@@ -103,8 +102,7 @@ pub mod project;
 /// Prefer the hand-written modules for application code. These reexports expose implementation
 /// details whose compatibility follows their upstream crates and Blender's Python API.
 pub mod raw {
-    pub use crate::bpy;
-    pub use crate::{blr_sys, pyo3};
+    pub use crate::{blr_sys, bpy, pyo3};
 }
 pub mod runtime;
 pub mod types;
@@ -170,7 +168,6 @@ pub mod prelude {
     pub use crate::utils::version::{
         bpy_version, bpy_version_major, bpy_version_minor, bpy_version_patch,
     };
-    pub use blr_sys::PyTypeMarker;
     pub use blr_sys::bpy::types::{
         ActionConstraintMethods, AreaLightMethods, ArmatureConstraintMethods, ArrayModifierMethods,
         AttributeMethods, BevelModifierMethods, BlendDataMethods, BoneMethods,
@@ -207,7 +204,7 @@ pub mod prelude {
         TransformConstraintMethods, VertexGroupMethods, VertexGroupsMethods, ViewLayerMethods,
         WaveModifierMethods, WeldModifierMethods, WireframeModifierMethods, WorldMethods,
     };
-    pub use blr_sys::{PyCollection, PyObjectBase};
+    pub use blr_sys::{PyCollection, PyObjectBase, PyTypeMarker};
     pub use pyo3;
 }
 

@@ -6,36 +6,29 @@ mod common;
 #[cfg(test)]
 mod tests {
     use crate::common;
-    use blr::MeshAttributeExt;
-    use blr::MeshExt;
-    use blr::MeshGeometryExt;
-    use blr::MeshPrimitivesExt;
-    use blr::NodeExt;
-    use blr::NodeTreeExt;
-    use blr::ObjectExt;
-    use blr::ObjectPrimitivesExt;
-    use blr::SceneExt;
     use blr::blr_sys::bpy::types::{
         NodeSocketColor, NodeSocketFloat, NodeSocketFloatFactor, ShaderNodeBackground,
         ShaderNodeBsdfPrincipled,
     };
-    use blr::prelude::PyObjectBase;
     use blr::prelude::{
         Attribute_domain, BMesh, BlError, BlResult, BlendProject, BlenderSession, Modifier_type,
-        Object, PrimitiveFill, SessionAccess, TorusRadii, bpy,
+        Object, PrimitiveFill, PyObjectBase, SessionAccess, TorusRadii, bpy,
     };
     use blr::raw::blr_sys::bpy::types::NodeSocketColorMethods;
-    use blr::{EvaluatedMesh, Material, Mesh};
+    use blr::{
+        EvaluatedMesh, Material, Mesh, MeshAttributeExt, MeshExt, MeshGeometryExt,
+        MeshPrimitivesExt, NodeExt, NodeTreeExt, ObjectExt, ObjectPrimitivesExt, SceneExt,
+    };
     use pyo3::intern;
     use pyo3::prelude::{Bound, PyResult, Python};
     use pyo3::types::PyAnyMethods;
     use std::cell::RefCell;
     use std::collections::HashMap;
     use std::marker::PhantomData;
-    use std::panic;
     use std::panic::AssertUnwindSafe;
     use std::rc::Rc;
     use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::{panic, thread};
 
     #[test]
     #[ignore = "requires a live bpy interpreter; run in the bpy container"]
@@ -1082,7 +1075,7 @@ mod tests {
 
             let off_thread_handler = registered[0].1.clone().unbind();
             let off_thread_rejected = py.detach(move || {
-                std::thread::spawn(move || {
+                thread::spawn(move || {
                     Python::attach(|py| {
                         let rejected = matches!(
                             off_thread_handler.bind(py).call0(),

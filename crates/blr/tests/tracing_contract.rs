@@ -26,20 +26,14 @@
 //! to reach a tracing macro (imports, `as` aliases, glob imports, crate renames and paths built
 //! from macro metavariables), because an alias call is not textually a `tracing::` call.
 
-use std::collections::BTreeMap;
-use std::collections::BTreeSet;
-use std::fs;
-use std::path::Path;
-use std::path::PathBuf;
-use syn::Attribute;
-use syn::ItemMod;
-use syn::Macro;
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
+use std::{fs, io};
 use syn::ext::IdentExt;
-use syn::parse::Parse;
-use syn::parse::ParseStream;
-use syn::parse::Parser;
-use syn::visit;
+use syn::parse::{Parse, ParseStream, Parser};
+use syn::token::{Brace, Bracket, Paren};
 use syn::visit::Visit;
+use syn::{Attribute, ItemMod, Macro, visit};
 
 // ---------------------------------------------------------------------------------------------
 // Contract table
@@ -937,8 +931,8 @@ fn is_test_only(attributes: &[Attribute]) -> bool {
     })
 }
 
-struct Inventory<'a> {
-    relative_file: &'a Path,
+struct Inventory<'path> {
+    relative_file: &'path Path,
     sites: Vec<Site>,
     violations: Vec<String>,
     /// `(file, key, helper)` for every category field produced by a category helper call.
@@ -1216,7 +1210,7 @@ fn rust_sources(root: &Path) -> Vec<PathBuf> {
     fn visit_dir(directory: &Path, output: &mut Vec<PathBuf>) {
         let mut entries = fs::read_dir(directory)
             .unwrap_or_else(|error| panic!("failed to read {}: {error}", directory.display()))
-            .collect::<std::io::Result<Vec<_>>>()
+            .collect::<io::Result<Vec<_>>>()
             .expect("failed to enumerate Rust source directory");
         entries.sort_unstable_by_key(fs::DirEntry::path);
         for entry in entries {
@@ -1586,13 +1580,13 @@ enum Token {
 fn flatten_tokens(input: ParseStream<'_>, output: &mut Vec<Token>) -> syn::Result<()> {
     while !input.is_empty() {
         let content;
-        let delimiter = if input.peek(syn::token::Brace) {
+        let delimiter = if input.peek(Brace) {
             syn::braced!(content in input);
             '{'
-        } else if input.peek(syn::token::Paren) {
+        } else if input.peek(Paren) {
             syn::parenthesized!(content in input);
             '('
-        } else if input.peek(syn::token::Bracket) {
+        } else if input.peek(Bracket) {
             syn::bracketed!(content in input);
             '['
         } else {

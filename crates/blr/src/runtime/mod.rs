@@ -16,9 +16,8 @@ pub(crate) use invalidation::{
     DispatchOutcome, ensure_evaluated_mesh_registry_healthy, fenced, fenced_outcome,
 };
 pub(crate) use operator::{filepath_arg, ops_call, ops_call_neutral};
-pub(crate) use session::bpy_version_raw;
-pub(crate) use session::current_document_epoch;
-pub(crate) use session::ensure_live_if_initialized;
-pub(crate) use session::mark_runtime_poisoned;
 pub use session::{BlenderSession, SessionAccess};
-pub(crate) use session::{DocumentBinding, document_binding_if_initialized};
+pub(crate) use session::{
+    DocumentBinding, bpy_version_raw, current_document_epoch, document_binding_if_initialized,
+    ensure_live_if_initialized, mark_runtime_poisoned,
+};

@@ -16,6 +16,8 @@ use crate::result::Result;
 use crate::runtime::SessionAccess;
 
 use super::{KeyframeTransformOutcome, ModeAwareKeyframeTransformOutcome};
+use crate::types::objects::mesh_geometry;
+use crate::utils::transaction;
 
 pub(super) fn insert_keyframe(
     object: &Object,
@@ -29,7 +31,7 @@ pub(super) fn insert_keyframe(
     if let Some(frame) = frame {
         kwargs.set_item(intern!(py, "frame"), frame)?;
     }
-    let inserted = crate::types::objects::mesh_geometry::fenced(|| {
+    let inserted = mesh_geometry::fenced(|| {
         object
             .bind(py)
             .call_method(intern!(py, "keyframe_insert"), (), Some(&kwargs))
@@ -51,7 +53,7 @@ pub(super) fn delete_keyframe(
     if let Some(frame) = frame {
         kwargs.set_item(intern!(py, "frame"), frame)?;
     }
-    let deleted = crate::types::objects::mesh_geometry::fenced(|| {
+    let deleted = mesh_geometry::fenced(|| {
         object
             .bind(py)
             .call_method(intern!(py, "keyframe_delete"), (), Some(&kwargs))
@@ -72,7 +74,7 @@ pub(super) fn keyframe_transform(
 fn keyframe_transform_with(
     mut insert: impl FnMut(&'static str) -> Result<bool>,
 ) -> Result<KeyframeTransformOutcome> {
-    crate::utils::transaction::run("Object::keyframe_transform", |runner| {
+    transaction::run("Object::keyframe_transform", |runner| {
         let location = runner.non_restorable_step(|| insert("location"))?;
         let rotation_euler = runner.non_restorable_step(|| insert("rotation_euler"))?;
         let scale = runner.non_restorable_step(|| insert("scale"))?;
@@ -94,7 +96,7 @@ pub(super) fn keyframe_transform_for_rotation_mode(
 ) -> Result<ModeAwareKeyframeTransformOutcome> {
     let (rotation_mode, rotation_path) = preflight_transform(object, access)?;
 
-    crate::utils::transaction::run("Object::keyframe_transform_for_rotation_mode", |runner| {
+    transaction::run("Object::keyframe_transform_for_rotation_mode", |runner| {
         let location =
             runner.non_restorable_step(|| insert_keyframe(object, access, "location", frame))?;
         let rotation =
@@ -196,6 +198,7 @@ mod tests {
         keyframe_transform_with, validate_axis_angle, validate_finite, validate_quaternion,
     };
     use crate::error::BlError;
+    use crate::utils::transaction;
 
     #[test]
     fn transform_preflight_accepts_finite_nonunit_and_identity_values() {
@@ -238,16 +241,13 @@ mod tests {
 
     #[test]
     fn false_insertion_result_counts_as_a_completed_call() {
-        let error = crate::utils::transaction::run(
-            "Object::keyframe_transform_for_rotation_mode",
-            |runner| {
-                let inserted = runner.non_restorable_step(|| Ok(false))?;
-                assert!(!inserted);
-                runner.non_restorable_step(|| {
-                    Err::<(), _>(BlError::ValueError("injected dispatch failure".to_owned()))
-                })
-            },
-        )
+        let error = transaction::run("Object::keyframe_transform_for_rotation_mode", |runner| {
+            let inserted = runner.non_restorable_step(|| Ok(false))?;
+            assert!(!inserted);
+            runner.non_restorable_step(|| {
+                Err::<(), _>(BlError::ValueError("injected dispatch failure".to_owned()))
+            })
+        })
         .expect_err("second failed dispatch must be partial");
         assert!(matches!(
             error,

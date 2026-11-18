@@ -2,17 +2,13 @@
 
 #[cfg(test)]
 mod tests {
-    use blr::BlError;
-    use blr::CollectionExt;
-    use blr::bpy;
     use blr::prelude::PyObjectBase;
     use blr::project::BlendProject;
-    use blr::raw::pyo3::Python;
-    use blr::raw::pyo3::intern;
+    use blr::raw::pyo3::{Python, intern};
     use blr::result::BlResult;
     use blr::runtime::BlenderSession;
-    use blr::types::Collection;
-    use blr::types::Object;
+    use blr::types::{Collection, Object};
+    use blr::{BlError, CollectionExt, bpy};
     use pyo3::types::PyAnyMethods;
     use std::collections::HashSet;
 
@@ -44,9 +40,8 @@ mod tests {
     #[test]
     #[ignore = "requires a live bpy interpreter; run in the bpy container"]
     fn invalid_data_constructor_transforms_leave_blender_state_untouched() -> BlResult<()> {
-        use blr::MeshGeometryExt;
-        use blr::ObjectPrimitivesExt;
         use blr::types::ObjectExt;
+        use blr::{MeshGeometryExt, ObjectPrimitivesExt};
 
         Python::initialize();
         Python::attach(|py| -> BlResult<()> {

@@ -18,9 +18,9 @@ use blr::{
 };
 use procedural_asset::Geometry;
 pub(crate) use procedural_asset::Options;
-use std::fs;
 use std::path::Path;
 use std::process::ExitCode;
+use std::{env, fs};
 
 #[expect(
     clippy::cast_precision_loss,
@@ -211,7 +211,7 @@ fn main() -> ExitCode {
         "Grid half-width",
         "Square preview size",
     );
-    match Options::parse(std::env::args_os().skip(1)) {
+    match Options::parse(env::args_os().skip(1)) {
         Ok(None) => {
             println!("{help}\nCreates low/high variants at half/full height.");
             ExitCode::SUCCESS

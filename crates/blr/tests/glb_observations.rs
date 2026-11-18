@@ -6,6 +6,7 @@ use blr::{BlError, BlendProject, BlenderSession};
 use pyo3::types::PyAnyMethods;
 use pyo3::{PyResult, Python};
 use std::ffi::CString;
+use std::fs;
 
 fn component(matrix: &[Vec<f64>], row: usize, column: usize) -> f64 {
     matrix[row][column]
@@ -307,8 +308,8 @@ bpy.context.view_layer.objects.active = obj
             .export_glb_observed(&exporter, &replacement)
             .expect("export replacement GLB");
         assert_ne!(
-            std::fs::read(&source).expect("read original GLB"),
-            std::fs::read(&replacement).expect("read replacement GLB"),
+            fs::read(&source).expect("read original GLB"),
+            fs::read(&replacement).expect("read replacement GLB"),
             "the two fixtures must differ"
         );
 

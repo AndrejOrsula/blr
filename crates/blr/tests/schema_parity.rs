@@ -43,6 +43,12 @@ use blr::import::{
     AbcImporter, DaeImporter, FbxImporter, GltfImporter, ObjImporter, PlyImporter, StlImporter,
     SvgImporter, UsdImporter, X3dImporter,
 };
+use std::ffi::OsString;
+use std::{env, fs};
+use syn::parse::{Parse, ParseStream};
+use syn::token::Comma;
+use syn::visit;
+use syn::visit::Visit;
 
 // ---------------------------------------------------------------------------------------------
 // Documented exception lists (deliberate divergences from the pinned schema)
@@ -203,8 +209,8 @@ fn schema_path() -> PathBuf {
 /// hardcoded `python3` cannot spawn there and every projection-backed gate dies inside the image.
 /// The projector only needs stdlib `json` and `ast`, so any 3.x satisfies it; `python3` remains the
 /// fallback for ordinary host runs.
-fn python_interpreter() -> std::ffi::OsString {
-    std::env::var_os("PYO3_PYTHON").unwrap_or_else(|| std::ffi::OsString::from("python3"))
+fn python_interpreter() -> OsString {
+    env::var_os("PYO3_PYTHON").unwrap_or_else(|| OsString::from("python3"))
 }
 
 #[expect(
@@ -390,7 +396,7 @@ fn curated_io() -> Vec<CuratedIo> {
 
 fn parse_source(rel: &str) -> syn::File {
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(rel);
-    let text = std::fs::read_to_string(&path)
+    let text = fs::read_to_string(&path)
         .unwrap_or_else(|error| panic!("failed to read {}: {error}", path.display()));
     syn::parse_file(&text)
         .unwrap_or_else(|error| panic!("failed to parse {}: {error}", path.display()))
@@ -405,15 +411,15 @@ struct CtxMember {
 /// `(fn_name, ElementType, "key")` — the `ctx_opt!`/`ctx_vec!` argument shape.
 struct TypedCtxArgs {
     _fn_name: syn::Ident,
-    _comma1: syn::token::Comma,
+    _comma1: Comma,
     ty: syn::Type,
-    _comma2: syn::token::Comma,
+    _comma2: Comma,
     key: syn::LitStr,
-    _trailing: Option<syn::token::Comma>,
+    _trailing: Option<Comma>,
 }
 
-impl syn::parse::Parse for TypedCtxArgs {
-    fn parse(input: syn::parse::ParseStream<'_>) -> syn::Result<Self> {
+impl Parse for TypedCtxArgs {
+    fn parse(input: ParseStream<'_>) -> syn::Result<Self> {
         Ok(Self {
             _fn_name: input.parse()?,
             _comma1: input.parse()?,
@@ -428,13 +434,13 @@ impl syn::parse::Parse for TypedCtxArgs {
 /// `(fn_name, "key")` — the `ctx_stub!` argument shape.
 struct StubCtxArgs {
     _fn_name: syn::Ident,
-    _comma: syn::token::Comma,
+    _comma: Comma,
     key: syn::LitStr,
-    _trailing: Option<syn::token::Comma>,
+    _trailing: Option<Comma>,
 }
 
-impl syn::parse::Parse for StubCtxArgs {
-    fn parse(input: syn::parse::ParseStream<'_>) -> syn::Result<Self> {
+impl Parse for StubCtxArgs {
+    fn parse(input: ParseStream<'_>) -> syn::Result<Self> {
         Ok(Self {
             _fn_name: input.parse()?,
             _comma: input.parse()?,
@@ -500,7 +506,7 @@ fn source_files(rel_dir: &str) -> Vec<String> {
     let mut pending = vec![root.join(rel_dir)];
     let mut found = Vec::new();
     while let Some(dir) = pending.pop() {
-        for entry in std::fs::read_dir(&dir).expect("readable source dir") {
+        for entry in fs::read_dir(&dir).expect("readable source dir") {
             let path = entry.expect("readable source entry").path();
             if path.is_dir() {
                 pending.push(path);
@@ -1377,7 +1383,7 @@ fn literal_operator_ids() -> BTreeMap<String, BTreeSet<String>> {
         })
     }
 
-    impl<'ast> syn::visit::Visit<'ast> for Collector {
+    impl<'ast> Visit<'ast> for Collector {
         fn visit_item_mod(&mut self, item: &'ast syn::ItemMod) {
             // Test modules install fake `bpy.ops` operators (`test.finished`,
             // `wm.scripted_import`, ...) that deliberately do not exist in Blender. Only
@@ -1385,7 +1391,7 @@ fn literal_operator_ids() -> BTreeMap<String, BTreeSet<String>> {
             if is_test_gated(&item.attrs) {
                 return;
             }
-            syn::visit::visit_item_mod(self, item);
+            visit::visit_item_mod(self, item);
         }
 
         fn visit_expr_call(&mut self, call: &'ast syn::ExprCall) {
@@ -1416,7 +1422,7 @@ fn literal_operator_ids() -> BTreeMap<String, BTreeSet<String>> {
                         .insert(self.file.clone());
                 }
             }
-            syn::visit::visit_expr_call(self, call);
+            visit::visit_expr_call(self, call);
         }
     }
 
@@ -1424,7 +1430,7 @@ fn literal_operator_ids() -> BTreeMap<String, BTreeSet<String>> {
     for relative in source_files("src") {
         let file = parse_source(&relative);
         collector.file = relative;
-        syn::visit::Visit::visit_file(&mut collector, &file);
+        Visit::visit_file(&mut collector, &file);
     }
     collector.found
 }

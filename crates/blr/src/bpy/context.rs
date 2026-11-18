@@ -16,6 +16,8 @@ use pyo3::intern;
 use pyo3::prelude::{Bound, PyAny, Python};
 
 // Re-exported so its inherited accessors are available to callers (and to the wrappers below).
+use crate::runtime;
+use blr_sys::bpy;
 pub use blr_sys::bpy::types::ContextMethods;
 
 /// Borrows the generated `bpy.context` newtype.
@@ -25,7 +27,7 @@ pub use blr_sys::bpy::types::ContextMethods;
 /// Propagates the Python exception raised when `bpy` cannot be imported or `bpy.context` cannot
 /// be read.
 pub fn context(py: Python<'_>) -> Result<Context> {
-    Ok(blr_sys::bpy::context(py)?)
+    Ok(bpy::context(py)?)
 }
 
 macro_rules! tier1 {
@@ -95,8 +97,8 @@ tier1!(mode, Context_mode);
 /// error as `cleanup`. If the prior step succeeds and only final invalidation fails, returns that
 /// invalidation error.
 pub fn evaluated_depsgraph_get(py: Python<'_>) -> Result<Depsgraph> {
-    let context = blr_sys::bpy::context(py)?;
-    crate::runtime::fenced(|| context.evaluated_depsgraph_get(py))
+    let context = bpy::context(py)?;
+    runtime::fenced(|| context.evaluated_depsgraph_get(py))
 }
 
 /// Returns the bound `bpy.context.temp_override` callable (a Python method, not an RNA property).

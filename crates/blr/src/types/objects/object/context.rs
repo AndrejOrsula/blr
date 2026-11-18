@@ -11,16 +11,15 @@ use pyo3::intern;
 use pyo3::prelude::*;
 use pyo3::types::PyDict;
 
-use crate::bpy;
-use crate::enums::OriginCenter;
-use crate::enums::OriginType;
+use crate::enums::{OriginCenter, OriginType};
 use crate::error::BlError;
 use crate::result::Result;
 use crate::runtime::SessionAccess;
 use crate::runtime::invalidation::{self, DocumentCache};
 use crate::types::temp_override::TempOverride;
-use crate::utils::python_helpers;
-use crate::utils::transaction;
+use crate::utils::{python_helpers, transaction};
+use crate::{bpy, error, runtime};
+use std::sync::MutexGuard;
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub(super) struct ObjectToken {
@@ -48,11 +47,11 @@ fn mode_context_snapshots() -> &'static Mutex<HashMap<ObjectToken, ObjectContext
 }
 
 fn lock_mode_context_snapshots()
--> Result<std::sync::MutexGuard<'static, HashMap<ObjectToken, ObjectContextSnapshot>>> {
+-> Result<MutexGuard<'static, HashMap<ObjectToken, ObjectContextSnapshot>>> {
     match mode_context_snapshots().lock() {
         Ok(snapshots) => Ok(snapshots),
         Err(poisoned) => {
-            crate::runtime::mark_runtime_poisoned();
+            runtime::mark_runtime_poisoned();
             drop(poisoned);
             Err(BlError::DependencyError(
                 "deferred object mode context is poisoned; runtime invalidated".to_owned(),
@@ -101,7 +100,7 @@ pub(super) fn token_for_access(
     object: &Object,
     access: SessionAccess<'_, '_>,
 ) -> Result<ObjectToken> {
-    let document_epoch = crate::runtime::current_document_epoch()?;
+    let document_epoch = runtime::current_document_epoch()?;
     token_for_object(object, access.checked_python()?, document_epoch)
 }
 
@@ -186,6 +185,12 @@ fn selected_tokens(py: Python<'_>, document_epoch: u64) -> Result<Vec<ObjectToke
 ///
 /// Compiled only under `--cfg blr_perf_probe`. Isolation and restoration are measured as the pair
 /// a receiver operator actually performs, without a Blender operator body in the timed region.
+/// Returns the number of objects that were selected before isolation.
+///
+/// # Errors
+///
+/// Returns the error from isolating the receiver's selection or from restoring the prior object
+/// context.
 #[cfg(blr_perf_probe)]
 pub fn isolate_and_restore(object: &Object, access: SessionAccess<'_, '_>) -> Result<usize> {
     let ReceiverIsolationOutcome {
@@ -206,7 +211,7 @@ fn restore_selection(
     selected_before: &[ObjectToken],
 ) -> Result<()> {
     let py = access.checked_python()?;
-    let document_epoch = crate::runtime::current_document_epoch()?;
+    let document_epoch = runtime::current_document_epoch()?;
     for token in selected_before {
         ensure_token_epoch(*token, document_epoch)?;
     }
@@ -325,7 +330,7 @@ fn restore_active(
     active_before: Option<ObjectToken>,
 ) -> Result<()> {
     access.ensure_live()?;
-    let document_epoch = crate::runtime::current_document_epoch()?;
+    let document_epoch = runtime::current_document_epoch()?;
     let mut result = Ok(());
     let active = match active_before {
         Some(token) => match access
@@ -422,7 +427,7 @@ fn isolate_receiver_selection(
     operation: &'static str,
 ) -> Result<ReceiverIsolationOutcome> {
     let py = access.checked_python()?;
-    let document_epoch = crate::runtime::current_document_epoch()?;
+    let document_epoch = runtime::current_document_epoch()?;
     let view_layer = bpy::context::view_layer(py)?
         .ok_or_else(|| BlError::ValueError("There is no active view layer".to_owned()))?;
     // Resolve the receiver through the current view layer before any selection or active-object
@@ -627,7 +632,7 @@ fn save_mode_context(receiver: ObjectToken, snapshot: ObjectContextSnapshot) -> 
 /// reach again. The check is Python-free and runs on the owner thread, so no document transition
 /// can interleave between it and the save.
 fn defer_mode_context(receiver: ObjectToken, snapshot: ObjectContextSnapshot) -> Result<()> {
-    if crate::runtime::current_document_epoch().ok() == Some(receiver.document_epoch) {
+    if runtime::current_document_epoch().ok() == Some(receiver.document_epoch) {
         save_mode_context(receiver, snapshot)?;
     }
     Ok(())
@@ -791,7 +796,7 @@ pub(super) fn set_active(object: &Object, access: SessionAccess<'_, '_>) -> Resu
     let token = token_for_access(object, access)?;
     ensure_deferred_mode_receiver(token)?;
     let py = access.checked_python()?;
-    let document_epoch = crate::runtime::current_document_epoch()?;
+    let document_epoch = runtime::current_document_epoch()?;
     let view_layer = bpy::context::view_layer(py)?.ok_or_else(|| {
         BlError::ValueError("There is no view layer in the current context".to_owned())
     })?;
@@ -841,7 +846,7 @@ pub(super) fn set_mode(
         kwargs.set_item(intern!(py, "toggle"), false)?;
         bpy::ops_call_neutral(py, "object", "mode_set", &kwargs)
             .map(|_| ())
-            .map_err(|error| crate::error::operator_execution_error(MODE_SET_OPERATION, error))
+            .map_err(|error| error::operator_execution_error(MODE_SET_OPERATION, error))
     });
 
     match operation {
@@ -944,7 +949,7 @@ pub(super) fn set_origin(
         kwargs.set_item(intern!(py, "center"), center)?;
         bpy::ops_call_neutral(py, "object", "origin_set", &kwargs)
             .map(|_| ())
-            .map_err(|error| crate::error::operator_execution_error("object.origin_set", error))
+            .map_err(|error| error::operator_execution_error("object.origin_set", error))
     })
 }
 
@@ -958,10 +963,13 @@ pub(super) fn force_object_mode(access: SessionAccess<'_, '_>) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::runtime::BlenderSession;
+    use crate::utils::{test_child, test_tracing};
     use blr_sys::PyTypeMarker;
     use std::ffi::CString;
+    use std::{env, result, thread};
 
-    fn test_guard() -> std::sync::MutexGuard<'static, ()> {
+    fn test_guard() -> MutexGuard<'static, ()> {
         static TEST_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
         TEST_LOCK
             .get_or_init(|| Mutex::new(()))
@@ -1189,8 +1197,8 @@ mod tests {
     #[test]
     fn poisoned_mode_snapshot_fails_preflight_before_context_mutation() {
         const CHILD: &str = "BLR_MODE_SNAPSHOT_POISON_CHILD";
-        if std::env::var_os(CHILD).is_none() {
-            crate::utils::test_child::run_exact_child(
+        if env::var_os(CHILD).is_none() {
+            test_child::run_exact_child(
                 "types::objects::object::context::tests::poisoned_mode_snapshot_fails_preflight_before_context_mutation",
                 CHILD,
                 "1",
@@ -1198,18 +1206,18 @@ mod tests {
             return;
         }
 
-        let _python = crate::utils::test_tracing::python_test_lock();
+        let _python = test_tracing::python_test_lock();
         Python::initialize();
         Python::attach(|py| -> Result<()> {
             install_receiver_context_fake(py)?;
-            let session = crate::runtime::BlenderSession::from_attached(py)?;
+            let session = BlenderSession::from_attached(py)?;
             let access = session.access(py)?;
             let bpy = py.import(intern!(py, "bpy"))?;
             let context = bpy.getattr(intern!(py, "context"))?;
             let receiver = Object::__from_obj(bpy.getattr(intern!(py, "receiver"))?.unbind());
 
             context.call_method1(intern!(py, "reset"), ("both",))?;
-            let poisoner = std::thread::spawn(|| {
+            let poisoner = thread::spawn(|| {
                 let _snapshots = mode_context_snapshots().lock().expect("initial lock");
                 panic!("poison deferred mode snapshots");
             });
@@ -1798,8 +1806,8 @@ sys.modules['bpy.types'] = fake_types
     )]
     fn production_receiver_context_faults_restore_exactly_and_retain_dual_errors() {
         const CHILD: &str = "BLR_CONTEXT_FAULT_MATRIX_CHILD";
-        if std::env::var_os(CHILD).is_none() {
-            crate::utils::test_child::run_exact_child(
+        if env::var_os(CHILD).is_none() {
+            test_child::run_exact_child(
                 "types::objects::object::context::tests::production_receiver_context_faults_restore_exactly_and_retain_dual_errors",
                 CHILD,
                 "1",
@@ -1807,11 +1815,11 @@ sys.modules['bpy.types'] = fake_types
             return;
         }
 
-        let _python = crate::utils::test_tracing::python_test_lock();
+        let _python = test_tracing::python_test_lock();
         Python::initialize();
         Python::attach(|py| -> Result<()> {
             install_receiver_context_fake(py)?;
-            let session = crate::runtime::BlenderSession::from_attached(py)?;
+            let session = BlenderSession::from_attached(py)?;
             let access = session.access(py)?;
             let bpy = py.import(intern!(py, "bpy"))?;
             let context = bpy.getattr(intern!(py, "context"))?;
@@ -1831,7 +1839,7 @@ sys.modules['bpy.types'] = fake_types
                 let actual_selected = selected
                     .iter()
                     .map(|object| object.session_uid(py))
-                    .collect::<std::result::Result<Vec<_>, _>>()?;
+                    .collect::<result::Result<Vec<_>, _>>()?;
                 assert_eq!(actual_selected, selected_uids);
                 let active = bpy::context_manifest::active_object(py)?
                     .ok_or_else(|| BlError::ValueError("fake context lost active object".to_owned()))?;
@@ -1959,8 +1967,8 @@ sys.modules['bpy.types'] = fake_types
     #[test]
     fn production_receiver_context_enter_and_exit_fault_fails_closed() {
         const CHILD: &str = "BLR_CONTEXT_ENTER_EXIT_FAULT_CHILD";
-        if std::env::var_os(CHILD).is_none() {
-            crate::utils::test_child::run_exact_child(
+        if env::var_os(CHILD).is_none() {
+            test_child::run_exact_child(
                 "types::objects::object::context::tests::production_receiver_context_enter_and_exit_fault_fails_closed",
                 CHILD,
                 "1",
@@ -1968,11 +1976,11 @@ sys.modules['bpy.types'] = fake_types
             return;
         }
 
-        let _python = crate::utils::test_tracing::python_test_lock();
+        let _python = test_tracing::python_test_lock();
         Python::initialize();
         Python::attach(|py| -> Result<()> {
             install_receiver_context_fake(py)?;
-            let session = crate::runtime::BlenderSession::from_attached(py)?;
+            let session = BlenderSession::from_attached(py)?;
             let access = session.access(py)?;
             let bpy = py.import(intern!(py, "bpy"))?;
             let context = bpy.getattr(intern!(py, "context"))?;
@@ -1983,7 +1991,7 @@ sys.modules['bpy.types'] = fake_types
                 let actual_selected = selected
                     .iter()
                     .map(|object| object.session_uid(py))
-                    .collect::<std::result::Result<Vec<_>, _>>()?;
+                    .collect::<result::Result<Vec<_>, _>>()?;
                 assert_eq!(actual_selected, selected_uids);
                 let active = bpy::context_manifest::active_object(py)?.ok_or_else(|| {
                     BlError::ValueError("fake context lost active object".to_owned())
@@ -2062,8 +2070,8 @@ sys.modules['bpy.types'] = fake_types
     #[test]
     fn production_receiver_context_exit_fault_fails_closed() {
         const CHILD: &str = "BLR_CONTEXT_EXIT_FAULT_CHILD";
-        if std::env::var_os(CHILD).is_none() {
-            crate::utils::test_child::run_exact_child(
+        if env::var_os(CHILD).is_none() {
+            test_child::run_exact_child(
                 "types::objects::object::context::tests::production_receiver_context_exit_fault_fails_closed",
                 CHILD,
                 "1",
@@ -2071,11 +2079,11 @@ sys.modules['bpy.types'] = fake_types
             return;
         }
 
-        let _python = crate::utils::test_tracing::python_test_lock();
+        let _python = test_tracing::python_test_lock();
         Python::initialize();
         Python::attach(|py| -> Result<()> {
             install_receiver_context_fake(py)?;
-            let session = crate::runtime::BlenderSession::from_attached(py)?;
+            let session = BlenderSession::from_attached(py)?;
             let access = session.access(py)?;
             let bpy = py.import(intern!(py, "bpy"))?;
             let context = bpy.getattr(intern!(py, "context"))?;
@@ -2086,7 +2094,7 @@ sys.modules['bpy.types'] = fake_types
                 let actual_selected = selected
                     .iter()
                     .map(|object| object.session_uid(py))
-                    .collect::<std::result::Result<Vec<_>, _>>()?;
+                    .collect::<result::Result<Vec<_>, _>>()?;
                 assert_eq!(actual_selected, selected_uids);
                 let active = bpy::context_manifest::active_object(py)?.ok_or_else(|| {
                     BlError::ValueError("fake context lost active object".to_owned())
@@ -2171,8 +2179,8 @@ sys.modules['bpy.types'] = fake_types
     #[test]
     fn production_mode_exit_fault_does_not_resave_deferred_snapshot() {
         const CHILD: &str = "BLR_CONTEXT_MODE_EXIT_FAULT_CHILD";
-        if std::env::var_os(CHILD).is_none() {
-            crate::utils::test_child::run_exact_child(
+        if env::var_os(CHILD).is_none() {
+            test_child::run_exact_child(
                 "types::objects::object::context::tests::production_mode_exit_fault_does_not_resave_deferred_snapshot",
                 CHILD,
                 "1",
@@ -2180,11 +2188,11 @@ sys.modules['bpy.types'] = fake_types
             return;
         }
 
-        let _python = crate::utils::test_tracing::python_test_lock();
+        let _python = test_tracing::python_test_lock();
         Python::initialize();
         Python::attach(|py| -> Result<()> {
             install_receiver_context_fake(py)?;
-            let session = crate::runtime::BlenderSession::from_attached(py)?;
+            let session = BlenderSession::from_attached(py)?;
             let access = session.access(py)?;
             let bpy = py.import(intern!(py, "bpy"))?;
             let context = bpy.getattr(intern!(py, "context"))?;
@@ -2259,7 +2267,7 @@ sys.modules['bpy.types'] = fake_types
     fn live_mode_exit_fault_does_not_resave_deferred_snapshot() -> Result<()> {
         Python::initialize();
         Python::attach(|py| -> Result<()> {
-            let session = crate::runtime::BlenderSession::from_attached(py)?;
+            let session = BlenderSession::from_attached(py)?;
             let _project = crate::BlendProject::empty(&session)?;
             let access = session.access(py)?;
             let ops = py

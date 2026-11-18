@@ -43,17 +43,14 @@
 // the armature methods themselves are on `ObjectExt`.
 use blr_sys::bpy::types::Object;
 pub use blr_sys::bpy::types::{Armature, Bone, BoneMethods, EditBone};
-use pyo3::Bound;
-use pyo3::Py;
-use pyo3::Python;
-use pyo3::intern;
-use pyo3::types::PyAny;
-use pyo3::types::PyAnyMethods;
+use pyo3::types::{PyAny, PyAnyMethods};
+use pyo3::{Bound, Py, Python, intern};
 use std::collections::{HashMap, HashSet};
 
 use crate::error::BlError;
 use crate::result::Result;
 use crate::utils::{numeric, transaction};
+use std::iter;
 
 /// A rest-pose bone to create via [`crate::ObjectExt::add_bones`]. `head`/`tail` are in
 /// armature-local space; `parent` is another bone's name, resolved within the armature.
@@ -132,7 +129,7 @@ pub(crate) fn validate_bone_plan(
             .head
             .iter()
             .chain(spec.tail.iter())
-            .chain(std::iter::once(&spec.roll))
+            .chain(iter::once(&spec.roll))
             .all(|&value| numeric::is_finite_blender_float(value))
         {
             return Err(BlError::ValueError(format!(

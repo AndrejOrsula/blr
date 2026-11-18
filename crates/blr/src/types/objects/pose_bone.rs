@@ -42,10 +42,15 @@
 //! ```
 use nalgebra::{Unit, UnitQuaternion, Vector3};
 
-use crate::{error::BlError, math, result::Result, runtime::SessionAccess, utils::transaction};
+use crate::error::BlError;
+use crate::math;
+use crate::result::Result;
+use crate::runtime::SessionAccess;
+use crate::utils::transaction;
 
 // Re-exported (publicly) so callers can name the pose types and use the generated pose methods;
 // the `pub use` also brings them into scope for use within this module.
+use crate::types::objects::mesh_geometry;
 use blr_sys::bpy::types::PoseBone_rotation_mode;
 pub use blr_sys::bpy::types::{Pose, PoseBone, PoseBoneMethods, PoseMethods};
 
@@ -159,14 +164,12 @@ impl PoseBoneExt for PoseBone {
         let py = access.checked_python()?;
         transaction::run("PoseBone::set_rotation", |runner| {
             runner.irreversible_dispatch(|| {
-                crate::types::objects::mesh_geometry::fenced_outcome(|| {
+                mesh_geometry::fenced_outcome(|| {
                     self.set_rotation_mode(py, &PoseBone_rotation_mode::Quaternion)
                 })
             })?;
             runner.irreversible_dispatch(|| {
-                crate::types::objects::mesh_geometry::fenced_outcome(|| {
-                    self.set_rotation_quaternion(py, &rotation_wxyz)
-                })
+                mesh_geometry::fenced_outcome(|| self.set_rotation_quaternion(py, &rotation_wxyz))
             })?;
             Ok(())
         })

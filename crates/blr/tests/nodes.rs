@@ -33,12 +33,12 @@ mod tests {
         GeometryNodeClosureToList, GeometryNodeTree, NodeSocketBool, NodeSocketFloat,
         NodeSocketGeometry, NodeSocketVector, NodeTreeInterface,
     };
-    use pyo3::{
-        Bound, IntoPyObject, PyAny, PyErr, PyResult, Python,
-        exceptions::{PyIndexError, PyValueError},
-        intern,
-        types::{PyAnyMethods, PyDict},
-    };
+    use pyo3::exceptions::{PyIndexError, PyValueError};
+    use pyo3::types::{PyAnyMethods, PyDict};
+    use pyo3::{Bound, IntoPyObject, PyAny, PyErr, PyResult, Python, intern};
+    use std::ffi::CString;
+    use std::fs;
+    use std::path::Path;
 
     struct FailingPyConversion;
 
@@ -75,16 +75,16 @@ mod tests {
     /// Exact observable cache state for a test directory: relative paths and file bytes. Bake
     /// operators may nest entries under subdirectories, so a top-level directory count is not a
     /// sufficient postcondition for bake/delete tests.
-    fn cache_state(root: &std::path::Path) -> BlResult<Vec<(String, Vec<u8>)>> {
+    fn cache_state(root: &Path) -> BlResult<Vec<(String, Vec<u8>)>> {
         fn collect(
-            root: &std::path::Path,
-            directory: &std::path::Path,
+            root: &Path,
+            directory: &Path,
             files: &mut Vec<(String, Vec<u8>)>,
         ) -> BlResult<()> {
             if !directory.exists() {
                 return Ok(());
             }
-            for entry in std::fs::read_dir(directory)? {
+            for entry in fs::read_dir(directory)? {
                 let entry = entry?;
                 let path = entry.path();
                 if entry.file_type()?.is_dir() {
@@ -95,7 +95,7 @@ mod tests {
                             .expect("cache path is under its root")
                             .to_string_lossy()
                             .into_owned(),
-                        std::fs::read(path)?,
+                        fs::read(path)?,
                     ));
                 }
             }
@@ -997,7 +997,7 @@ mod tests {
             // only at the generated setter. This is the post-create failure that must remove the
             // exact new group node rather than leave an unassigned orphan behind.
             let globals = PyDict::new(py);
-            let source = std::ffi::CString::new(
+            let source = CString::new(
                 r"
 from types import SimpleNamespace
 class FakeGeometryTree:

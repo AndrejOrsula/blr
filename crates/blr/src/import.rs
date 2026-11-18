@@ -10,6 +10,7 @@ use crate::error::BlError;
 use crate::macros::{enum_wrap_inner_fn, into_builder, operator_config};
 use crate::result::Result;
 use crate::runtime::{BlenderOperatorExecutor, OperatorExecutor, SessionAccess};
+use crate::{bpy, error};
 use derive_builder::Builder;
 use pyo3::prelude::*;
 use pyo3::types::PyDict;
@@ -78,7 +79,7 @@ pub trait BlendImport: Sized {
     /// entry cannot be converted or inserted.
     fn to_kwargs_raw<'py>(&self, py: Python<'py>) -> Result<Bound<'py, PyDict>> {
         self.validate()?;
-        crate::bpy::arguments_to_kwargs(py, &self.operator_arguments())
+        bpy::arguments_to_kwargs(py, &self.operator_arguments())
     }
 
     /// Validates `filepath` and creates an inspectable, wire-neutral operator request.
@@ -124,7 +125,7 @@ pub trait BlendImport: Sized {
         let _entered = span.enter();
         let outcome = executor
             .execute(&request)
-            .map_err(|error| crate::error::operator_execution_error("asset import", error))?;
+            .map_err(|error| error::operator_execution_error("asset import", error))?;
         outcome
             .require_finished()
             .map_err(|error| BlError::PartialMutation {
@@ -1068,7 +1069,10 @@ mod tests {
     use super::*;
     use crate::domain::OperatorOutcome;
     use crate::runtime::{OperatorExecutionError, OperatorResult};
-    use crate::utils::test_tracing::with_capture;
+    use crate::utils::test_tracing;
+    use std::fs;
+    use std::path::PathBuf;
+    use tempfile::TempDir;
     use tracing::Level;
 
     struct ScriptedImporter;
@@ -1121,10 +1125,10 @@ mod tests {
         }
     }
 
-    fn scripted_asset() -> (tempfile::TempDir, std::path::PathBuf) {
+    fn scripted_asset() -> (TempDir, PathBuf) {
         let dir = tempfile::tempdir().expect("temp dir must be created");
         let filepath = dir.path().join("asset.scripted");
-        std::fs::write(&filepath, b"scripted").expect("temp asset must be written");
+        fs::write(&filepath, b"scripted").expect("temp asset must be written");
         (dir, filepath)
     }
 
@@ -1134,7 +1138,8 @@ mod tests {
         let mut executor = ScriptedExecutor {
             script: Script::Finish,
         };
-        let (result, log) = with_capture(|| ScriptedImporter.import_with(&mut executor, &filepath));
+        let (result, log) =
+            test_tracing::with_capture(|| ScriptedImporter.import_with(&mut executor, &filepath));
         result.expect("scripted import must finish");
 
         assert_eq!(log.spans.len(), 1);
@@ -1172,7 +1177,7 @@ mod tests {
     fn extension_selected_importer_exposes_request_without_dispatch() {
         let directory = tempfile::tempdir().expect("temporary directory");
         let filepath = directory.path().join("asset.obj");
-        std::fs::write(&filepath, b"obj").expect("temporary asset");
+        fs::write(&filepath, b"obj").expect("temporary asset");
         let importer = BlendImporter::from_filepath_extension(&filepath)
             .expect("OBJ extension must select an importer");
 
@@ -1193,7 +1198,8 @@ mod tests {
         let mut executor = ScriptedExecutor {
             script: Script::AdapterError,
         };
-        let (result, log) = with_capture(|| ScriptedImporter.import_with(&mut executor, &filepath));
+        let (result, log) =
+            test_tracing::with_capture(|| ScriptedImporter.import_with(&mut executor, &filepath));
         drop(result.expect_err("adapter failure must propagate"));
         assert_eq!(log.spans.len(), 1, "the import span is still created");
         assert!(
@@ -1205,7 +1211,8 @@ mod tests {
         let mut executor = ScriptedExecutor {
             script: Script::Cancel,
         };
-        let (result, log) = with_capture(|| ScriptedImporter.import_with(&mut executor, &filepath));
+        let (result, log) =
+            test_tracing::with_capture(|| ScriptedImporter.import_with(&mut executor, &filepath));
         drop(result.expect_err("a cancelled outcome must propagate"));
         assert!(log.events.is_empty(), "no event for rejected outcomes");
     }

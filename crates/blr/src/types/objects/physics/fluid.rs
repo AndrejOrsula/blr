@@ -5,9 +5,8 @@ use crate::result::Result;
 use crate::runtime::SessionAccess;
 use crate::types::objects::modifier::ModifierExt;
 use crate::types::objects::object::ObjectExt;
-use crate::utils::python_helpers;
-use crate::utils::transaction;
 use crate::utils::transaction::RollbackRunner;
+use crate::utils::{python_helpers, transaction};
 use blr_sys::PyTypeMarker;
 use blr_sys::bpy::types::{
     FluidDomainSettings, FluidDomainSettings_cache_type, FluidDomainSettings_domain_type,
@@ -17,8 +16,7 @@ use blr_sys::bpy::types::{
     FluidModifierMethods, Modifier, Modifier_type, ModifierMethods, Object, ObjectMethods,
 };
 
-use super::numeric;
-use super::transactional;
+use super::{numeric, transactional};
 
 /// Common fluid-domain settings.
 #[derive(Clone, Debug)]
@@ -775,8 +773,11 @@ mod numeric_preflight_tests {
 
     use super::super::ObjectPhysicsExt;
     use super::*;
+    use crate::runtime::BlenderSession;
+    use crate::utils::test_child;
     use pyo3::prelude::{Bound, PyAny, Python};
     use pyo3::types::PyAnyMethods;
+    use std::env;
 
     const CHILD: &str = "BLR_FLUID_NUMERIC_PREFLIGHT_CHILD";
     const TEST_NAME: &str = "types::objects::physics::fluid::numeric_preflight_tests::invalid_numeric_specs_skip_modifier_access_and_mutation";
@@ -847,8 +848,8 @@ sys.modules['bpy'] = fake_bpy
 
     #[test]
     fn invalid_numeric_specs_skip_modifier_access_and_mutation() {
-        if std::env::var_os(CHILD).is_none() {
-            crate::utils::test_child::run_exact_child(TEST_NAME, CHILD, "1");
+        if env::var_os(CHILD).is_none() {
+            test_child::run_exact_child(TEST_NAME, CHILD, "1");
             return;
         }
 
@@ -857,7 +858,7 @@ sys.modules['bpy'] = fake_bpy
             let version = blr_sys::BLENDER_VERSION;
             py.run(fake_bpy_source(version).as_c_str(), None, None)
                 .expect("fake bpy runtime fixture must install");
-            let session = crate::runtime::BlenderSession::from_attached(py)
+            let session = BlenderSession::from_attached(py)
                 .expect("fake bpy must activate a runtime session");
             let fake_object = py
                 .eval(c"fake_bpy.types.Object()", None, None)

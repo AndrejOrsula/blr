@@ -7,12 +7,12 @@ use pyo3::intern;
 use pyo3::prelude::{Bound, PyAny, PyResult, Python};
 use pyo3::types::PyAnyMethods;
 
-use crate::{
-    BlError, math,
-    result::Result,
-    runtime::SessionAccess,
-    utils::{numeric::is_finite_blender_float, transaction},
-};
+use crate::result::Result;
+use crate::runtime::SessionAccess;
+use crate::types::objects::mesh_geometry;
+use crate::utils::numeric::is_finite_blender_float;
+use crate::utils::transaction;
+use crate::{BlError, math, runtime};
 
 fn require_finite(values: &[f64], operation: &str) -> Result<()> {
     if values.iter().all(|value| value.is_finite()) {
@@ -43,8 +43,7 @@ pub(super) fn translate(
     let py = access.checked_python()?;
     let location = math::vec3_from(object.location(py)?) + math::vec3_from(translation);
     let location = checked_result(math::vec3_to(&location), "Object::translate")?;
-    let result =
-        crate::types::objects::mesh_geometry::fenced(|| object.set_location(py, &location));
+    let result = mesh_geometry::fenced(|| object.set_location(py, &location));
     result?;
     Ok(())
 }
@@ -67,15 +66,13 @@ pub(super) fn rotate_euler(
     transaction::run("Object::rotate_euler", |runner| {
         if mode != Object_rotation_mode::Xyz {
             runner.irreversible_dispatch(|| {
-                crate::types::objects::mesh_geometry::fenced_outcome(|| {
+                mesh_geometry::fenced_outcome(|| {
                     object.set_rotation_mode(py, &Object_rotation_mode::Xyz)
                 })
             })?;
         }
         runner.irreversible_dispatch(|| {
-            crate::types::objects::mesh_geometry::fenced_outcome(|| {
-                object.set_rotation_euler(py, &current)
-            })
+            mesh_geometry::fenced_outcome(|| object.set_rotation_euler(py, &current))
         })?;
         Ok(())
     })
@@ -164,14 +161,12 @@ pub(super) fn rotate_quaternion(
 
     transaction::run("Object::rotate_quaternion", |runner| {
         runner.irreversible_dispatch(|| {
-            crate::types::objects::mesh_geometry::fenced_outcome(|| {
+            mesh_geometry::fenced_outcome(|| {
                 object.set_rotation_mode(py, &Object_rotation_mode::Quaternion)
             })
         })?;
         runner.irreversible_dispatch(|| {
-            crate::types::objects::mesh_geometry::fenced_outcome(|| {
-                object.set_rotation_quaternion(py, &composed)
-            })
+            mesh_geometry::fenced_outcome(|| object.set_rotation_quaternion(py, &composed))
         })?;
         Ok(())
     })
@@ -182,7 +177,7 @@ pub(super) fn resize(object: &Object, access: SessionAccess<'_, '_>, size: [f64;
     let py = access.checked_python()?;
     let scale = math::vec3_from(object.scale(py)?).component_mul(&math::vec3_from(size));
     let scale = checked_result(math::vec3_to(&scale), "Object::resize")?;
-    let result = crate::types::objects::mesh_geometry::fenced(|| object.set_scale(py, &scale));
+    let result = mesh_geometry::fenced(|| object.set_scale(py, &scale));
     result?;
     Ok(())
 }
@@ -197,7 +192,7 @@ pub(super) fn parent_to(
     let child = object.bind(py);
     let parent_value = parent.bind(py);
     reject_parent_cycle(py, child.as_any(), parent_value.as_any())?;
-    let epoch = crate::runtime::current_document_epoch()?;
+    let epoch = runtime::current_document_epoch()?;
     // Blender refreshes an original object's `matrix_world` only when the depsgraph is
     // evaluated, and assigning it derives the local transform from the parent's *stored* world
     // matrix. Evaluate before copying, so the copy includes pending transform edits, and again
@@ -215,9 +210,7 @@ pub(super) fn parent_to(
     };
     transaction::run("Object::parent_to", |runner| {
         runner.irreversible_dispatch(|| {
-            crate::types::objects::mesh_geometry::fenced_outcome(|| {
-                child.setattr(intern!(py, "parent"), parent_value)
-            })
+            mesh_geometry::fenced_outcome(|| child.setattr(intern!(py, "parent"), parent_value))
         })?;
         // Blender may decline the assignment without raising; report what it kept. The
         // successful parent write is irreversible for this plan, so a failed readback stays
@@ -231,7 +224,7 @@ pub(super) fn parent_to(
             update_view_layer(py)?;
             access.ensure_document_epoch(epoch)?;
             runner.irreversible_dispatch(|| {
-                crate::types::objects::mesh_geometry::fenced_outcome(|| {
+                mesh_geometry::fenced_outcome(|| {
                     child.setattr(intern!(py, "matrix_world"), world_before)
                 })
             })?;
@@ -266,17 +259,14 @@ fn update_view_layer(py: Python<'_>) -> Result<()> {
         .import(intern!(py, "bpy"))?
         .getattr(intern!(py, "context"))?
         .getattr(intern!(py, "view_layer"))?;
-    crate::types::objects::mesh_geometry::fenced(|| {
-        view_layer.call_method0(intern!(py, "update")).map(|_| ())
-    })?;
+    mesh_geometry::fenced(|| view_layer.call_method0(intern!(py, "update")).map(|_| ()))?;
     Ok(())
 }
 
 pub(super) fn clear_parent(object: &Object, access: SessionAccess<'_, '_>) -> Result<()> {
     let py = access.checked_python()?;
-    let result = crate::types::objects::mesh_geometry::fenced(|| {
-        object.bind(py).setattr(intern!(py, "parent"), py.None())
-    });
+    let result =
+        mesh_geometry::fenced(|| object.bind(py).setattr(intern!(py, "parent"), py.None()));
     result?;
     Ok(())
 }

@@ -5,6 +5,7 @@ use blr::prelude::{
     SoftBodySettingsMethods, SoftBodySpec,
 };
 use blr::raw::blr_sys::bpy::types::ObjectMethods;
+use blr::runtime::SessionAccess;
 use pyo3::intern;
 use pyo3::prelude::*;
 use pyo3::types::PyDict;
@@ -100,7 +101,7 @@ fn sim_modifiers_round_trip() {
 )]
 fn assert_cloth_round_trip(
     py: Python<'_>,
-    access: blr::runtime::SessionAccess<'_, '_>,
+    access: SessionAccess<'_, '_>,
     cloth: &Object,
     initial_modifier_count: usize,
     settings: &impl ClothSettingsMethods,
@@ -133,7 +134,7 @@ fn assert_cloth_round_trip(
 )]
 fn assert_collision_round_trip(
     py: Python<'_>,
-    access: blr::runtime::SessionAccess<'_, '_>,
+    access: SessionAccess<'_, '_>,
     object: &Object,
     initial_modifier_count: usize,
     settings: &impl CollisionSettingsMethods,
@@ -180,7 +181,7 @@ fn assert_collision_round_trip(
 )]
 fn assert_soft_body_round_trip(
     py: Python<'_>,
-    access: blr::runtime::SessionAccess<'_, '_>,
+    access: SessionAccess<'_, '_>,
     object: &Object,
     initial_modifier_count: usize,
     settings: &impl SoftBodySettingsMethods,

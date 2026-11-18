@@ -21,22 +21,31 @@ use blr::prelude::{
     BlError, BlResult, BlendProject, BlenderSession, Light_type, Object, Object_mode,
     OperatorArguments, OperatorId, OperatorValue, PyObjectBase, bpy,
 };
-use blr::pyo3::types::PyAnyMethods;
-use blr::pyo3::types::PyDictMethods;
+use blr::pyo3::types::{PyAnyMethods, PyDictMethods};
 use blr::runtime::OperatorExecutionError;
 use blr::types::Mesh;
 use nalgebra::UnitQuaternion;
 use pyo3::Python;
-use std::{
-    collections::HashSet,
-    path::{Path, PathBuf},
-    process::Command,
-};
-use tempfile::tempdir;
+use std::collections::HashSet;
+use std::path::{Path, PathBuf};
+use std::process::Command;
 
 mod common;
 
 use common::RecordingOperatorExecutor;
+#[cfg(unix)]
+use std::ffi::OsStr;
+
+use blr::enums::{
+    AlembicNgonMethod, AlembicQuadMethod, AxisEnum, DependencyGraphEvaluationMode, DirectionXYZ,
+    ExportPathMode, FbxApplyScaleMode, FbxArmatureNodeType, FbxBatchMode, FbxMeshSmoothMode,
+    FbxObjectType, GltfAnimationMode, GltfFormat, GltfImageFormat, GltfLightingMode,
+    GltfMaterialMode, GltfNegativeFrameMode, GltfUiTab, GltfVertexColorMode, PlyImportColors,
+    SceneEvaluationMode, UsdTextureExportMode, VertexColorMode,
+};
+use pyo3::exceptions::PyValueError;
+use std::process::Output;
+use std::{env, fs};
 
 fn assert_valid_export<E: BlendExport>(exporter: &E, extension: &str) {
     let mut executor = RecordingOperatorExecutor::default();
@@ -171,7 +180,7 @@ fn smoke_mesh(py: Python<'_>, mesh: &Mesh) -> BlResult<Mesh> {
 /// Exporter builder -> keyword dict.
 fn smoke_export_kwargs(py: Python<'_>) -> BlResult<()> {
     let exporter = GltfExporter::builder()
-        .export_format(blr::enums::GltfFormat::Glb)
+        .export_format(GltfFormat::Glb)
         .build()?;
     let _kwargs = exporter.to_kwargs_raw(py)?;
     Ok(())
@@ -201,7 +210,7 @@ fn typed_gltf_format_selects_extension() {
     // glb vs gltf is driven by the export_format string.
     assert_eq!(
         GltfExporter::builder()
-            .export_format(blr::enums::GltfFormat::Glb)
+            .export_format(GltfFormat::Glb)
             .build()
             .expect("defaulted glTF builder")
             .extension(),
@@ -209,7 +218,7 @@ fn typed_gltf_format_selects_extension() {
     );
     assert_eq!(
         GltfExporter::builder()
-            .export_format(blr::enums::GltfFormat::Separate)
+            .export_format(GltfFormat::Separate)
             .build()
             .expect("defaulted glTF builder")
             .extension(),
@@ -220,8 +229,8 @@ fn typed_gltf_format_selects_extension() {
 #[test]
 fn gltf_export_format_accepts_only_blender_tokens_at_builder_and_request() {
     for (format, token) in [
-        (blr::enums::GltfFormat::Glb, "GLB"),
-        (blr::enums::GltfFormat::Separate, "GLTF_SEPARATE"),
+        (GltfFormat::Glb, "GLB"),
+        (GltfFormat::Separate, "GLTF_SEPARATE"),
     ] {
         let exporter = GltfExporter::builder()
             .export_format(format)
@@ -240,7 +249,7 @@ fn gltf_export_format_accepts_only_blender_tokens_at_builder_and_request() {
         );
     }
 
-    assert!("INVALID".parse::<blr::enums::GltfFormat>().is_err());
+    assert!("INVALID".parse::<GltfFormat>().is_err());
 }
 
 #[test]
@@ -248,8 +257,8 @@ fn gltf_export_format_preserves_wire_token_in_raw_kwargs() {
     Python::initialize();
     Python::attach(|py| {
         for (format, token) in [
-            (blr::enums::GltfFormat::Glb, "GLB"),
-            (blr::enums::GltfFormat::Separate, "GLTF_SEPARATE"),
+            (GltfFormat::Glb, "GLB"),
+            (GltfFormat::Separate, "GLTF_SEPARATE"),
         ] {
             let exporter = GltfExporter::builder()
                 .export_format(format)
@@ -332,9 +341,9 @@ fn active_exporter_defaults_preserve_enum_wire_tokens() {
     assert_token(&usd, "evaluation_mode", "RENDER");
     assert_token(&usd, "export_textures_mode", "NEW");
 
-    assert!("INVALID".parse::<blr::enums::AlembicQuadMethod>().is_err());
-    assert!("INVALID".parse::<blr::enums::FbxObjectType>().is_err());
-    assert!("INVALID".parse::<blr::enums::VertexColorMode>().is_err());
+    assert!("INVALID".parse::<AlembicQuadMethod>().is_err());
+    assert!("INVALID".parse::<FbxObjectType>().is_err());
+    assert!("INVALID".parse::<VertexColorMode>().is_err());
 
     assert_valid_export(&AbcExporter::default(), "abc");
     assert_valid_export(&FbxExporter::default(), "fbx");
@@ -355,9 +364,9 @@ fn exporter_builders_accept_typed_enum_values_and_emit_their_tokens() {
     }
 
     let abc = AbcExporter::builder()
-        .quad_method(blr::enums::AlembicQuadMethod::Fixed)
-        .ngon_method(blr::enums::AlembicNgonMethod::Clip)
-        .evaluation_mode(blr::enums::SceneEvaluationMode::Viewport)
+        .quad_method(AlembicQuadMethod::Fixed)
+        .ngon_method(AlembicNgonMethod::Clip)
+        .evaluation_mode(SceneEvaluationMode::Viewport)
         .build()
         .expect("valid Alembic exporter options must build")
         .operator_arguments();
@@ -366,16 +375,13 @@ fn exporter_builders_accept_typed_enum_values_and_emit_their_tokens() {
     assert_token(&abc, "evaluation_mode", "VIEWPORT");
 
     let fbx = FbxExporter::builder()
-        .apply_scale_options(blr::enums::FbxApplyScaleMode::All)
-        .object_types(HashSet::from([
-            blr::enums::FbxObjectType::Camera,
-            blr::enums::FbxObjectType::Mesh,
-        ]))
-        .mesh_smooth_type(blr::enums::FbxMeshSmoothMode::SmoothGroup)
-        .colors_type(blr::enums::VertexColorMode::Linear)
-        .armature_nodetype(blr::enums::FbxArmatureNodeType::LimbNode)
-        .path_mode(blr::enums::ExportPathMode::Copy)
-        .batch_mode(blr::enums::FbxBatchMode::SceneCollection)
+        .apply_scale_options(FbxApplyScaleMode::All)
+        .object_types(HashSet::from([FbxObjectType::Camera, FbxObjectType::Mesh]))
+        .mesh_smooth_type(FbxMeshSmoothMode::SmoothGroup)
+        .colors_type(VertexColorMode::Linear)
+        .armature_nodetype(FbxArmatureNodeType::LimbNode)
+        .path_mode(ExportPathMode::Copy)
+        .batch_mode(FbxBatchMode::SceneCollection)
         .build()
         .expect("valid FBX exporter options must build")
         .operator_arguments();
@@ -393,14 +399,14 @@ fn exporter_builders_accept_typed_enum_values_and_emit_their_tokens() {
     );
 
     let gltf = GltfExporter::builder()
-        .export_import_convert_lighting_mode(blr::enums::GltfLightingMode::Raw)
-        .export_format(blr::enums::GltfFormat::Separate)
-        .ui_tab(blr::enums::GltfUiTab::Animation)
-        .export_image_format(blr::enums::GltfImageFormat::Jpeg)
-        .export_materials(blr::enums::GltfMaterialMode::Viewport)
-        .export_vertex_color(blr::enums::GltfVertexColorMode::Name)
-        .export_animation_mode(blr::enums::GltfAnimationMode::Scene)
-        .export_negative_frame(blr::enums::GltfNegativeFrameMode::Crop)
+        .export_import_convert_lighting_mode(GltfLightingMode::Raw)
+        .export_format(GltfFormat::Separate)
+        .ui_tab(GltfUiTab::Animation)
+        .export_image_format(GltfImageFormat::Jpeg)
+        .export_materials(GltfMaterialMode::Viewport)
+        .export_vertex_color(GltfVertexColorMode::Name)
+        .export_animation_mode(GltfAnimationMode::Scene)
+        .export_negative_frame(GltfNegativeFrameMode::Crop)
         .build()
         .expect("valid glTF exporter options must build")
         .operator_arguments();
@@ -414,8 +420,8 @@ fn exporter_builders_accept_typed_enum_values_and_emit_their_tokens() {
     assert_token(&gltf, "export_negative_frame", "CROP");
 
     let obj = ObjExporter::builder()
-        .export_eval_mode(blr::enums::DependencyGraphEvaluationMode::Render)
-        .path_mode(blr::enums::ExportPathMode::Relative)
+        .export_eval_mode(DependencyGraphEvaluationMode::Render)
+        .path_mode(ExportPathMode::Relative)
         .build()
         .expect("valid OBJ exporter options must build")
         .operator_arguments();
@@ -423,22 +429,22 @@ fn exporter_builders_accept_typed_enum_values_and_emit_their_tokens() {
     assert_token(&obj, "path_mode", "RELATIVE");
 
     let ply = PlyExporter::builder()
-        .export_colors(blr::enums::VertexColorMode::None)
+        .export_colors(VertexColorMode::None)
         .build()
         .expect("valid PLY exporter options must build")
         .operator_arguments();
     assert_token(&ply, "export_colors", "NONE");
 
     let stl = StlExporter::builder()
-        .evaluation_mode(blr::enums::DependencyGraphEvaluationMode::Render)
+        .evaluation_mode(DependencyGraphEvaluationMode::Render)
         .build()
         .expect("valid STL exporter options must build")
         .operator_arguments();
     assert_token(&stl, "evaluation_mode", "DAG_EVAL_RENDER");
 
     let usd = UsdExporter::builder()
-        .evaluation_mode(blr::enums::SceneEvaluationMode::Viewport)
-        .export_textures_mode(blr::enums::UsdTextureExportMode::Keep)
+        .evaluation_mode(SceneEvaluationMode::Viewport)
+        .export_textures_mode(UsdTextureExportMode::Keep)
         .build()
         .expect("valid USD exporter options must build")
         .operator_arguments();
@@ -495,7 +501,7 @@ fn extension_dispatch_selects_container_variants_case_insensitively() {
 #[test]
 fn extension_dispatch_rejects_a_non_utf8_extension() {
     use std::os::unix::ffi::OsStrExt;
-    let path = Path::new(std::ffi::OsStr::from_bytes(b"scene.\xff"));
+    let path = Path::new(OsStr::from_bytes(b"scene.\xff"));
     let export = BlendExporter::from_filepath_extension(path).expect_err("non-UTF-8 export");
     let import = BlendImporter::from_filepath_extension(path).expect_err("non-UTF-8 import");
     for error in [export, import] {
@@ -511,7 +517,7 @@ fn io_builder_facades_return_results_without_panicking() {
     assert!(ply_importer.is_ok());
 
     let exporter = GltfExporter::builder()
-        .export_format(blr::enums::GltfFormat::Glb)
+        .export_format(GltfFormat::Glb)
         .build();
     assert!(exporter.is_ok());
 }
@@ -531,9 +537,10 @@ fn removed_collada_x3d_report_unsupported() {
 
 #[test]
 fn custom_import_export_implementations_use_the_wire_neutral_contract() {
-    let dir = tempdir().expect("custom import/export fixture needs a temporary directory");
+    let dir =
+        tempfile::tempdir().expect("custom import/export fixture needs a temporary directory");
     let source = dir.path().join("source.custom");
-    std::fs::write(&source, b"custom format fixture")
+    fs::write(&source, b"custom format fixture")
         .expect("custom importer fixture file must be written");
     let mut executor = RecordingOperatorExecutor::default();
 
@@ -584,12 +591,13 @@ fn mtl_is_not_an_importable_scene() {
 
 #[test]
 fn import_rejects_file_whose_extension_is_outside_the_importer_family() {
-    let dir = tempdir().expect("import filepath validation fixture needs a temporary directory");
+    let dir = tempfile::tempdir()
+        .expect("import filepath validation fixture needs a temporary directory");
 
     // Existing file whose extension the importer does not recognize -> rejected before the
     // Blender operator is ever invoked.
     let wrong = dir.path().join("model.txt");
-    std::fs::write(&wrong, b"x").expect("wrong-extension import fixture must exist");
+    fs::write(&wrong, b"x").expect("wrong-extension import fixture must exist");
     assert!(
         ObjImporter::default()
             .check_import_filepath(&wrong)
@@ -599,13 +607,13 @@ fn import_rejects_file_whose_extension_is_outside_the_importer_family() {
 
     // Existing file with a recognized extension -> accepted.
     let right = dir.path().join("model.obj");
-    std::fs::write(&right, b"x").expect("recognized-extension import fixture must exist");
+    fs::write(&right, b"x").expect("recognized-extension import fixture must exist");
     assert!(ObjImporter::default().check_import_filepath(&right).is_ok());
 
     // Existing file with no extension -> accepted: the importer was chosen explicitly, so there
     // is nothing to infer or contradict.
     let noext = dir.path().join("modelfile");
-    std::fs::write(&noext, b"x").expect("explicit-import no-extension fixture must exist");
+    fs::write(&noext, b"x").expect("explicit-import no-extension fixture must exist");
     assert!(ObjImporter::default().check_import_filepath(&noext).is_ok());
 
     // Non-existent file -> still rejected (pre-existing behavior preserved).
@@ -638,9 +646,9 @@ fn operator_executor_seam_records_export_without_python() {
 
 #[test]
 fn operator_executor_seam_records_import_without_python() {
-    let dir = tempdir().expect("recorded OBJ import fixture needs a temporary directory");
+    let dir = tempfile::tempdir().expect("recorded OBJ import fixture needs a temporary directory");
     let path = dir.path().join("model.obj");
-    std::fs::write(&path, b"# host-only seam test")
+    fs::write(&path, b"# host-only seam test")
         .expect("recorded OBJ import fixture file must be written");
     let mut executor = RecordingOperatorExecutor::default();
 
@@ -660,9 +668,9 @@ fn operator_executor_seam_records_import_without_python() {
 
 #[test]
 fn import_rejects_cancelled_recorded_outcome() {
-    let dir = tempdir().expect("cancelled import fixture needs a temporary directory");
+    let dir = tempfile::tempdir().expect("cancelled import fixture needs a temporary directory");
     let path = dir.path().join("model.obj");
-    std::fs::write(&path, b"# host-only cancellation test")
+    fs::write(&path, b"# host-only cancellation test")
         .expect("cancelled OBJ import fixture file must be written");
     let mut executor = RecordingOperatorExecutor::new_with_outcome(
         OperatorOutcome::from_statuses(["CANCELLED"])
@@ -677,7 +685,7 @@ fn import_rejects_cancelled_recorded_outcome() {
 
 #[test]
 fn export_rejects_cancelled_recorded_outcome_and_returns_no_success_path() {
-    let dir = tempdir().expect("cancelled export fixture needs a temporary directory");
+    let dir = tempfile::tempdir().expect("cancelled export fixture needs a temporary directory");
     let mut executor = RecordingOperatorExecutor::new_with_outcome(
         OperatorOutcome::from_statuses(["CANCELLED"])
             .expect("CANCELLED is a valid recorded operator status"),
@@ -707,7 +715,7 @@ fn operator_execution_errors_convert_structurally_at_the_blr_facade() {
             if matches!(*source, BlError::PrimaryAndCleanup { .. })
     ));
 
-    let python_error = pyo3::exceptions::PyValueError::new_err("python adapter failure");
+    let python_error = PyValueError::new_err("python adapter failure");
     let converted = BlError::from(OperatorExecutionError::Adapter(Box::new(python_error)));
     assert!(matches!(
         converted,
@@ -735,9 +743,10 @@ fn operator_execution_errors_convert_structurally_at_the_blr_facade() {
 
 #[test]
 fn recording_adapter_errors_reach_import_facade_without_stringification() {
-    let dir = tempdir().expect("recorded adapter-error fixture needs a temporary directory");
+    let dir =
+        tempfile::tempdir().expect("recorded adapter-error fixture needs a temporary directory");
     let path = dir.path().join("model.obj");
-    std::fs::write(&path, b"host-only adapter error test")
+    fs::write(&path, b"host-only adapter error test")
         .expect("adapter-error OBJ fixture file must be written");
     let mut executor = RecordingOperatorExecutor::new_with_error(OperatorExecutionError::Adapter(
         Box::new(BlError::ValueError("preserved adapter value".to_owned())),
@@ -758,7 +767,7 @@ fn recording_adapter_errors_reach_import_facade_without_stringification() {
 
 /// Every `domain/*.rs` file except `mod.rs`, by module name, read from the directory itself.
 fn domain_module_names(domain: &Path) -> Vec<String> {
-    let mut names: Vec<String> = std::fs::read_dir(domain)
+    let mut names: Vec<String> = fs::read_dir(domain)
         .expect("the domain directory must be readable")
         .map(|entry| entry.expect("a domain entry must be readable").path())
         .filter(|path| path.extension().is_some_and(|extension| extension == "rs"))
@@ -776,7 +785,7 @@ fn domain_module_names(domain: &Path) -> Vec<String> {
 
 /// Compiles the domain module tree in `domain` and the operator executor as one standalone
 /// library with no external crates, returning the compiler output.
-fn compile_domain_oracle(domain: &Path, executor: &Path, scratch: &Path) -> std::process::Output {
+fn compile_domain_oracle(domain: &Path, executor: &Path, scratch: &Path) -> Output {
     let domain_path = format!("{:?}", domain.join("mod.rs").to_string_lossy());
     let executor_path = format!("{:?}", executor.to_string_lossy());
     let fixture = scratch.join("domain_purity_oracle.rs");
@@ -802,9 +811,9 @@ fn _keep_contract_in_use() {{
 }}
 "
     );
-    std::fs::write(&fixture, source).expect("the purity oracle fixture must be writable");
+    fs::write(&fixture, source).expect("the purity oracle fixture must be writable");
 
-    let rustc = std::env::var_os("RUSTC").unwrap_or_else(|| "rustc".into());
+    let rustc = env::var_os("RUSTC").unwrap_or_else(|| "rustc".into());
     Command::new(rustc)
         .arg("--edition=2024")
         .arg("--crate-name")
@@ -819,7 +828,8 @@ fn _keep_contract_in_use() {{
 
 #[test]
 fn domain_operator_and_executor_compile_without_external_crates() {
-    let temporary = tempdir().expect("operator seam compile oracle needs a temporary directory");
+    let temporary =
+        tempfile::tempdir().expect("operator seam compile oracle needs a temporary directory");
     let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     let operator_path = format!(
         "{:?}",
@@ -868,8 +878,8 @@ fn _keep_contract_in_use() {{
 }}
 "
     );
-    std::fs::write(&fixture, source).expect("operator seam oracle source must be written");
-    let compiled = Command::new(std::env::var_os("RUSTC").unwrap_or_else(|| "rustc".into()))
+    fs::write(&fixture, source).expect("operator seam oracle source must be written");
+    let compiled = Command::new(env::var_os("RUSTC").unwrap_or_else(|| "rustc".into()))
         .arg("--edition=2024")
         .arg("--crate-name")
         .arg("blr_operator_seam_oracle")
@@ -889,12 +899,12 @@ fn _keep_contract_in_use() {{
 
 /// Copies `domain/*.rs` into a fresh directory so a negative control can edit one file.
 fn copy_domain(domain: &Path, target: &Path) {
-    std::fs::create_dir_all(target).expect("the domain copy directory must be creatable");
-    for entry in std::fs::read_dir(domain).expect("the domain directory must be readable") {
+    fs::create_dir_all(target).expect("the domain copy directory must be creatable");
+    for entry in fs::read_dir(domain).expect("the domain directory must be readable") {
         let path = entry.expect("a domain entry must be readable").path();
         if path.extension().is_some_and(|extension| extension == "rs") {
             let name = path.file_name().expect("a domain entry has a file name");
-            std::fs::copy(&path, target.join(name)).expect("a domain file must be copyable");
+            fs::copy(&path, target.join(name)).expect("a domain file must be copyable");
         }
     }
 }
@@ -911,7 +921,7 @@ fn every_domain_module_and_the_executor_compile_without_external_crates() {
     );
 
     // Every file in the directory is part of the module tree the oracle compiles.
-    let root = std::fs::read_to_string(domain.join("mod.rs")).unwrap();
+    let root = fs::read_to_string(domain.join("mod.rs")).unwrap();
     for module in &modules {
         assert!(
             root.lines().any(|line| {
@@ -923,7 +933,7 @@ fn every_domain_module_and_the_executor_compile_without_external_crates() {
         );
     }
 
-    let temporary = tempdir().unwrap();
+    let temporary = tempfile::tempdir().unwrap();
     let pure = compile_domain_oracle(&domain, &executor, temporary.path());
     assert!(
         pure.status.success(),
@@ -938,9 +948,9 @@ fn every_domain_module_and_the_executor_compile_without_external_crates() {
         let copy = scratch.join("domain");
         copy_domain(&domain, &copy);
         let path = copy.join(format!("{file}.rs"));
-        let mut source = std::fs::read_to_string(&path).unwrap();
+        let mut source = fs::read_to_string(&path).unwrap();
         source.push_str("\nuse pyo3 as _;\n");
-        std::fs::write(&path, source).unwrap();
+        fs::write(&path, source).unwrap();
         let impure = compile_domain_oracle(&copy, &executor, &scratch);
         assert!(
             !impure.status.success(),
@@ -951,12 +961,13 @@ fn every_domain_module_and_the_executor_compile_without_external_crates() {
 
 #[test]
 fn every_supported_format_builds_a_wire_neutral_request() {
-    let dir = tempdir().expect("wire-neutral request fixtures need a temporary directory");
+    let dir =
+        tempfile::tempdir().expect("wire-neutral request fixtures need a temporary directory");
     let mut executor = RecordingOperatorExecutor::default();
 
     for extension in ["abc", "fbx", "gltf", "obj", "ply", "stl", "svg", "usd"] {
         let path = dir.path().join(format!("source.{extension}"));
-        std::fs::write(&path, b"host-only request construction")
+        fs::write(&path, b"host-only request construction")
             .expect("supported import request fixture file must be written");
         BlendImporter::from_filepath_extension(&path)
             .expect("supported source extension must select an importer")
@@ -998,7 +1009,7 @@ fn every_supported_format_builds_a_wire_neutral_request() {
 fn operator_arguments_preserve_config_fields_and_wire_values() {
     let importer = ObjImporter::builder()
         .global_scale(3.0)
-        .forward_axis(blr::enums::DirectionXYZ::NegY)
+        .forward_axis(DirectionXYZ::NegY)
         .validate_meshes(true)
         .build()
         .expect("defaulted OBJ importer builder");
@@ -1036,7 +1047,7 @@ fn operator_arguments_preserve_config_fields_and_wire_values() {
         .export_selected_objects(true)
         .start_frame(-7)
         .global_scale(2.5)
-        .forward_axis(blr::enums::DirectionXYZ::NegX)
+        .forward_axis(DirectionXYZ::NegX)
         .build()
         .expect("defaulted OBJ exporter builder");
     let export_arguments = exporter.operator_arguments();
@@ -1105,10 +1116,10 @@ fn ply_importer_exposes_blender_52_options_and_wire_values() {
     let importer = PlyImporter::builder()
         .global_scale(2.5)
         .use_scene_unit(true)
-        .forward_axis(blr::enums::AxisEnum::from(blr::enums::DirectionXYZ::NegX))
-        .up_axis(blr::enums::AxisEnum::from(blr::enums::DirectionXYZ::NegY))
+        .forward_axis(AxisEnum::from(DirectionXYZ::NegX))
+        .up_axis(AxisEnum::from(DirectionXYZ::NegY))
         .merge_verts(true)
-        .import_colors(blr::enums::PlyImportColors::None)
+        .import_colors(PlyImportColors::None)
         .import_attributes(false)
         .build()
         .expect("defaulted PLY importer builder");
@@ -1155,9 +1166,10 @@ fn ply_importer_exposes_blender_52_options_and_wire_values() {
         Some(&OperatorValue::Bool(false))
     );
 
-    let dir = tempdir().expect("configured PLY request fixture needs a temporary directory");
+    let dir =
+        tempfile::tempdir().expect("configured PLY request fixture needs a temporary directory");
     let path = dir.path().join("configured.ply");
-    std::fs::write(&path, b"ply\n").expect("configured PLY import fixture file must be written");
+    fs::write(&path, b"ply\n").expect("configured PLY import fixture file must be written");
     let mut executor = RecordingOperatorExecutor::default();
     importer
         .import_with(&mut executor, &path)
@@ -1180,10 +1192,10 @@ fn ply_importer_valid_options_convert_to_raw_kwargs() {
     let importer = PlyImporter::builder()
         .global_scale(2.5)
         .use_scene_unit(true)
-        .forward_axis(blr::enums::AxisEnum::from(blr::enums::DirectionXYZ::NegX))
-        .up_axis(blr::enums::AxisEnum::from(blr::enums::DirectionXYZ::NegY))
+        .forward_axis(AxisEnum::from(DirectionXYZ::NegX))
+        .up_axis(AxisEnum::from(DirectionXYZ::NegY))
         .merge_verts(true)
-        .import_colors(blr::enums::PlyImportColors::Linear)
+        .import_colors(PlyImportColors::Linear)
         .import_attributes(false)
         .build()
         .expect("valid PLY importer options must build");
@@ -1281,45 +1293,27 @@ fn ply_importer_rejects_invalid_scale_and_reused_axis_before_dispatch() {
     }
 
     let reused_axis_pairs = [
-        (
-            blr::enums::DirectionXYZ::PosX,
-            blr::enums::DirectionXYZ::NegX,
-        ),
-        (
-            blr::enums::DirectionXYZ::NegX,
-            blr::enums::DirectionXYZ::PosX,
-        ),
-        (
-            blr::enums::DirectionXYZ::PosY,
-            blr::enums::DirectionXYZ::NegY,
-        ),
-        (
-            blr::enums::DirectionXYZ::NegY,
-            blr::enums::DirectionXYZ::PosY,
-        ),
-        (
-            blr::enums::DirectionXYZ::PosZ,
-            blr::enums::DirectionXYZ::NegZ,
-        ),
-        (
-            blr::enums::DirectionXYZ::NegZ,
-            blr::enums::DirectionXYZ::PosZ,
-        ),
+        (DirectionXYZ::PosX, DirectionXYZ::NegX),
+        (DirectionXYZ::NegX, DirectionXYZ::PosX),
+        (DirectionXYZ::PosY, DirectionXYZ::NegY),
+        (DirectionXYZ::NegY, DirectionXYZ::PosY),
+        (DirectionXYZ::PosZ, DirectionXYZ::NegZ),
+        (DirectionXYZ::NegZ, DirectionXYZ::PosZ),
     ];
     for (forward, up) in reused_axis_pairs {
         assert!(
             PlyImporter::builder()
-                .forward_axis(blr::enums::AxisEnum::from(forward))
-                .up_axis(blr::enums::AxisEnum::from(up))
+                .forward_axis(AxisEnum::from(forward))
+                .up_axis(AxisEnum::from(up))
                 .build()
                 .is_err(),
             "forward/up axes sharing {forward:?} base must fail in the builder"
         );
     }
 
-    let dir = tempdir().expect("invalid PLY option fixture needs a temporary directory");
+    let dir = tempfile::tempdir().expect("invalid PLY option fixture needs a temporary directory");
     let path = dir.path().join("invalid-options.ply");
-    std::fs::write(&path, b"ply\n").expect("invalid-option PLY fixture file must be written");
+    fs::write(&path, b"ply\n").expect("invalid-option PLY fixture file must be written");
     let invalid_scale = PlyImporter {
         global_scale: f32::NAN,
         ..PlyImporter::default()
@@ -1329,8 +1323,8 @@ fn ply_importer_rejects_invalid_scale_and_reused_axis_before_dispatch() {
         "invalid global_scale must fail before an operator request is built"
     );
     let invalid_axes = PlyImporter {
-        forward_axis: blr::enums::AxisEnum::from(blr::enums::DirectionXYZ::NegZ),
-        up_axis: blr::enums::AxisEnum::from(blr::enums::DirectionXYZ::PosZ),
+        forward_axis: AxisEnum::from(DirectionXYZ::NegZ),
+        up_axis: AxisEnum::from(DirectionXYZ::PosZ),
         ..PlyImporter::default()
     };
     assert!(
@@ -1353,7 +1347,7 @@ fn ply_importer_rejects_invalid_scale_and_reused_axis_before_dispatch() {
 
 #[test]
 fn ply_importer_color_parser_rejects_unknown_tokens() {
-    assert!("INVALID".parse::<blr::enums::PlyImportColors>().is_err());
+    assert!("INVALID".parse::<PlyImportColors>().is_err());
 }
 
 #[test]
@@ -1381,7 +1375,7 @@ fn usd_subformat_extensions_all_validate() {
 fn smoke_exporter_dispatch_and_operators() {
     // Builder configures the chosen extension.
     let gltf = GltfExporter::builder()
-        .export_format(blr::enums::GltfFormat::Glb)
+        .export_format(GltfFormat::Glb)
         .build()
         .expect("defaulted glTF builder");
     assert_eq!(gltf.extension(), "glb");

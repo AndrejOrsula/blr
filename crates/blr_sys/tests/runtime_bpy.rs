@@ -15,8 +15,7 @@
 //! report). Every value read is PRINTED and ASSERTED.
 #![cfg(feature = "python")]
 
-use pyo3::PyResult;
-use pyo3::Python;
+use pyo3::{PyResult, Python};
 
 // Crate-root infrastructure: the generic collection wrapper and the universal base
 // trait that carries `try_downcast`.
@@ -25,12 +24,7 @@ use blr_sys::PyCollection;
 use blr_sys::bpy;
 // Generated newtypes, supertrait accessor traits, and enum mirrors. The `*Methods`
 // traits must be in scope for their default-bodied accessors to be callable.
-use blr_sys::bpy::types::BlendData;
-use blr_sys::bpy::types::ID;
-use blr_sys::bpy::types::Mesh;
-use blr_sys::bpy::types::Object;
-use blr_sys::bpy::types::Object_mode;
-use blr_sys::bpy::types::Object_type;
+use blr_sys::bpy::types::{BlendData, ID, Mesh, Object, Object_mode, Object_type};
 
 #[test]
 #[ignore = "requires a live bpy 5.2 runtime; run with `--ignored` inside the bpy container"]
@@ -51,10 +45,7 @@ fn runtime_bpy_typed_reads() {
 )]
 fn run(py: Python<'_>) -> PyResult<()> {
     use blr_sys::PyObjectBase;
-    use blr_sys::bpy::types::BlendDataMethods;
-    use blr_sys::bpy::types::IDMethods;
-    use blr_sys::bpy::types::MeshMethods;
-    use blr_sys::bpy::types::ObjectMethods;
+    use blr_sys::bpy::types::{BlendDataMethods, IDMethods, MeshMethods, ObjectMethods};
     use pyo3::types::PyAnyMethods;
 
     println!("\n================ blr_sys RUNTIME PROOF (real bpy) ================");

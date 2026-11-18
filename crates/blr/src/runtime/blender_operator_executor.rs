@@ -3,7 +3,7 @@
 //! The adapter calls the runtime-owned dynamic dispatch in [`super::operator`]; [`crate::runtime`]
 //! re-exports it at its public `blr::runtime::BlenderOperatorExecutor` path.
 
-use super::operator::{filepath_arg, ops_call_neutral};
+use super::operator;
 use super::{OperatorExecutor, SessionAccess};
 use crate::domain::execution::{OperatorExecutionError, OperatorResult};
 use crate::domain::{OperatorArguments, OperatorOutcome, OperatorRequest, OperatorValue};
@@ -51,7 +51,7 @@ impl OperatorExecutor for BlenderOperatorExecutor<'_, '_> {
         self.access
             .ensure_live()
             .map_err(OperatorExecutionError::preflight_adapter)?;
-        ops_call_neutral(py, operator.module(), operator.name(), &kwargs)
+        operator::ops_call_neutral(py, operator.module(), operator.name(), &kwargs)
     }
 }
 
@@ -71,7 +71,7 @@ pub(crate) fn arguments_to_kwargs<'py>(
             OperatorValue::Float(value) => kwargs.set_item(name, *value)?,
             OperatorValue::String(value) => kwargs.set_item(name, value)?,
             OperatorValue::StringSet(value) => kwargs.set_item(name, value)?,
-            OperatorValue::Path(value) => kwargs.set_item(name, filepath_arg(value)?)?,
+            OperatorValue::Path(value) => kwargs.set_item(name, operator::filepath_arg(value)?)?,
         }
     }
     Ok(kwargs)

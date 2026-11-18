@@ -7,8 +7,8 @@
 //! This is a deliberately limited command builder, not the native `blr` crate. The host
 //! validates the same limits again before passing these recipes to Blender.
 
-use std::fmt;
 use std::fmt::Write as _;
+use std::{error, fmt};
 
 // BEGIN GENERATED: protocol limits from web/protocol/spec.json (web/build/protocol-limits.mjs)
 const MAX_TEXT_BYTES: usize = 262_144;
@@ -229,7 +229,9 @@ impl Object {
                 _ => value.is_finite() && *value > 0.0 && *value <= 1000.0,
             };
             if !valid {
-                return Err(Error::Invalid("primitive dimensions must be finite and within their supported positive bounds"));
+                return Err(Error::Invalid(
+                    "primitive dimensions must be finite and within their supported positive bounds",
+                ));
             }
         }
         let count = |key: &str, default: u32, min: u32, max: u32| -> Result<usize, Error> {
@@ -384,7 +386,7 @@ impl fmt::Display for Error {
     }
 }
 
-impl std::error::Error for Error {}
+impl error::Error for Error {}
 
 #[derive(Debug, Default)]
 pub struct Scene {

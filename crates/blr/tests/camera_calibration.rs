@@ -2,6 +2,7 @@
 
 use blr::result::BlResult;
 use blr::types::{CameraCalibration, CameraProjectedPoint, CameraProjection};
+use std::f64::consts::FRAC_1_SQRT_2;
 
 type CalibrationMutationCase = (&'static str, fn(&mut CameraCalibration));
 
@@ -335,7 +336,7 @@ fn projection_accepts_affine_rigid_transforms_and_constructor_tolerance() {
     // 1e-6 shear tolerance. Its inverse columns have small norm deviations; validation follows
     // the normalized source columns now stored as inverse rows.
     let half_shear = 0.4995e-6_f64;
-    let diagonal = std::f64::consts::FRAC_1_SQRT_2;
+    let diagonal = FRAC_1_SQRT_2;
     let source_columns = [
         [
             diagonal * (1.0 - half_shear),
@@ -435,10 +436,7 @@ fn calibration_matches_blender_projection_oracle_across_camera_settings() -> BlR
     use blr::error::BlError;
     use blr::project::BlendProject;
     use blr::runtime::BlenderSession;
-    use blr::types::Object;
-    use blr::types::ObjectExt;
-    use blr::types::SceneExt;
-    use blr::types::{CameraCalibration, CameraProjection};
+    use blr::types::{CameraCalibration, CameraProjection, Object, ObjectExt, SceneExt};
     use pyo3::intern;
     use pyo3::prelude::{PyAnyMethods, Python};
 
@@ -584,12 +582,9 @@ fn invalid_calibration_requests_preserve_evaluated_mesh_reservations() -> BlResu
     use blr::error::BlError;
     use blr::project::BlendProject;
     use blr::runtime::BlenderSession;
-    use blr::types::Object;
-    use blr::types::ObjectExt;
-    use blr::types::ObjectPrimitivesExt;
-    use blr::types::SceneExt;
     use blr::types::{
-        CameraCalibration, MeshCoordinateSpace, MeshSnapshotOptions, MeshSnapshotSource,
+        CameraCalibration, MeshCoordinateSpace, MeshSnapshotOptions, MeshSnapshotSource, Object,
+        ObjectExt, ObjectPrimitivesExt, SceneExt,
     };
     use pyo3::intern;
     use pyo3::prelude::{PyAnyMethods, Python};

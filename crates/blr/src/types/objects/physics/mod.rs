@@ -48,8 +48,9 @@ pub use sim::{ClothSpec, CollisionSpec, SoftBodySpec};
 #[cfg(test)]
 pub(crate) use force_field::document_cache_probe_for_test;
 
-pub(crate) use force_field::invalidate_surface_modifier_owner;
-pub(crate) use force_field::invalidate_surface_modifier_owner_for_object;
+pub(crate) use force_field::{
+    invalidate_surface_modifier_owner, invalidate_surface_modifier_owner_for_object,
+};
 
 #[cfg(test)]
 mod validation_tests {
@@ -57,6 +58,7 @@ mod validation_tests {
         ClothSpec, CollisionSpec, ForceFieldSpec, ParticleSpec, RigidBodyConstraintSpec,
         RigidBodySpec, SoftBodySpec,
     };
+    use blr_sys::bpy::types::FieldSettings_type;
 
     macro_rules! assert_float_fields_reject {
         ($value:expr; $spec:ident; $($field:ident),+ $(,)?) => {$({
@@ -86,7 +88,7 @@ mod validation_tests {
     #[test]
     fn force_field_none_kind_is_rejected_as_a_non_enabling_operation() {
         let error = ForceFieldSpec::default()
-            .kind(blr_sys::bpy::types::FieldSettings_type::None)
+            .kind(FieldSettings_type::None)
             .validate()
             .expect_err("kind None must not validate");
         assert!(

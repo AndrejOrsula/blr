@@ -3,8 +3,7 @@ use blr::CollisionSettingsMethods;
 use blr::raw::blr_sys::bpy::types::ObjectMethods;
 mod common;
 
-use blr::blr_sys::bpy::types::Modifier;
-use blr::blr_sys::bpy::types::Texture;
+use blr::blr_sys::bpy::types::{Modifier, Texture};
 use blr::bpy;
 use blr::prelude::{
     BlError, BlResult, BlenderSession, CollisionSpec, FieldSettings, FieldSettings_shape,

@@ -13,9 +13,10 @@ use blr::result::BlResult;
 use blr::runtime::BlenderSession;
 use blr::types::Object;
 pub(crate) use procedural_asset::Options;
-use std::fs;
+use std::f64::consts::TAU;
 use std::path::Path;
 use std::process::ExitCode;
+use std::{env, fs};
 
 pub(crate) const FRAME_COUNT: i32 = 8;
 
@@ -53,8 +54,7 @@ pub(crate) fn run_with_checkpoint(
         let extent = options.height.max(2.0 * options.radius);
         let start_angle = (-2.6_f64).atan2(1.8);
         for frame in 1..=FRAME_COUNT {
-            let angle =
-                start_angle + std::f64::consts::TAU * f64::from(frame - 1) / f64::from(FRAME_COUNT);
+            let angle = start_angle + TAU * f64::from(frame - 1) / f64::from(FRAME_COUNT);
             let radius = extent * 1.8_f64.hypot(2.6);
             let location = [
                 radius * angle.cos(),
@@ -182,7 +182,7 @@ fn main() -> ExitCode {
         "Bottom radius",
         "Square frame size",
     );
-    match Options::parse(std::env::args_os().skip(1)) {
+    match Options::parse(env::args_os().skip(1)) {
         Ok(None) => {
             println!("{help}\nCreates eight keyed orbit frames at 8 fps.");
             ExitCode::SUCCESS

@@ -2,12 +2,11 @@
 //! scene has a rigid-body world. Settings fields come from the generated
 //! `RigidBodyObjectMethods` / `RigidBodyConstraintMethods`; this adds the enable/read/
 //! remove flow plus specs bundling the common settings.
-use blr_sys::PyObjectBase;
-use blr_sys::PyTypeMarker;
 use blr_sys::bpy::types::{
     Object, RigidBodyConstraint, RigidBodyConstraint_type, RigidBodyConstraintMethods,
     RigidBodyObject, RigidBodyObject_collision_shape, RigidBodyObject_type, RigidBodyObjectMethods,
 };
+use blr_sys::{PyObjectBase, PyTypeMarker};
 use pyo3::types::{PyAnyMethods, PyDict};
 use pyo3::{Python, intern};
 
@@ -15,7 +14,9 @@ use crate::bpy;
 use crate::error::BlError;
 use crate::result::Result;
 use crate::runtime::SessionAccess;
+use crate::types::objects::mesh_geometry;
 use crate::types::temp_override::TempOverride;
+use crate::utils::python_helpers;
 use crate::utils::transaction::{self, DispatchOutcome, RollbackRunner};
 
 /// Common rigid-body settings, applied by [`crate::ObjectPhysicsExt::enable_rigid_body`].
@@ -426,7 +427,7 @@ fn restore_rigid_body(
             .checked_python()
             .and_then(|py| rb.set_type(py, &snapshot.kind).map_err(Into::into)),
     ] {
-        result = crate::utils::python_helpers::finish_with_cleanup(result, step);
+        result = python_helpers::finish_with_cleanup(result, step);
     }
     result
 }
@@ -496,7 +497,7 @@ fn restore_constraint(
             .checked_python()
             .and_then(|py| constraint.set_type(py, &snapshot.kind).map_err(Into::into)),
     ] {
-        result = crate::utils::python_helpers::finish_with_cleanup(result, step);
+        result = python_helpers::finish_with_cleanup(result, step);
     }
     result
 }
@@ -510,9 +511,7 @@ fn object_role_pointer(
     if value.is_none() {
         Ok(None)
     } else {
-        Ok(Some(crate::utils::python_helpers::rna_pointer(
-            value.as_any(),
-        )?))
+        Ok(Some(python_helpers::rna_pointer(value.as_any())?))
     }
 }
 
@@ -554,9 +553,9 @@ fn finish_with_mutation_cleanup<T>(
             Ok(()) => DispatchOutcome::Attempted(Ok(value)),
             Err(cleanup) => DispatchOutcome::Attempted(Err(partial(operation, 1, cleanup))),
         },
-        DispatchOutcome::Attempted(Err(primary)) => DispatchOutcome::Attempted(
-            crate::utils::python_helpers::finish_with_cleanup(Err(primary), cleanup),
-        ),
+        DispatchOutcome::Attempted(Err(primary)) => {
+            DispatchOutcome::Attempted(python_helpers::finish_with_cleanup(Err(primary), cleanup))
+        }
     }
 }
 
@@ -732,17 +731,16 @@ fn rigidbody_operator(
         Ok(py) => py,
         Err(error) => return DispatchOutcome::Blocked(error),
     };
-    let overrides =
-        match crate::utils::python_helpers::single_object_override(py, object.bind(py).as_any()) {
-            Ok(overrides) => overrides,
-            Err(error) => return DispatchOutcome::Blocked(error),
-        };
+    let overrides = match python_helpers::single_object_override(py, object.bind(py).as_any()) {
+        Ok(overrides) => overrides,
+        Err(error) => return DispatchOutcome::Blocked(error),
+    };
     let mut guard = match TempOverride::new(access, &overrides) {
         Ok(guard) => guard,
         Err(error) => return DispatchOutcome::Blocked(error),
     };
     let primary = match access.checked_python() {
-        Ok(py) => crate::types::objects::mesh_geometry::fenced_outcome(|| {
+        Ok(py) => mesh_geometry::fenced_outcome(|| {
             bpy::ops_call(py, "rigidbody", operator, &PyDict::new(py)).map(|_| ())
         }),
         Err(error) => DispatchOutcome::Blocked(error),

@@ -31,10 +31,9 @@
 #[path = "support/provenance.rs"]
 mod provenance;
 
-use std::env;
-use std::io;
 use std::path::PathBuf;
 use std::process::Command;
+use std::{env, fs, io};
 
 /// Reports a skipped opt-in gate on the process stderr. libtest captures `eprintln!` output from a
 /// passing test, which would make a skipped gate look the same as a verified one.
@@ -142,7 +141,7 @@ fn enum_variant_mirror_matches_generator() {
     // enum_items are RNA-style [identifier, name, description, icon, value]; the provider reads
     // item[0] as the Python member name.
     let rna = r#"{"blender_version":[5,2,0],"blender_version_string":"5.2.0 LTS","counts":{"types":1,"operators":0,"functions":0,"functions_on_types":0,"function_args_total":0,"operator_args_total":0,"properties_total":1,"enum_properties":1,"typed_pointer_props":0,"max_inheritance_depth":0},"types":{"Camera":{"module":"bpy.types","base":null,"bases":[],"nested":null,"n_functions":0,"functions":[],"properties":[{"identifier":"test_enum","type":"enum","subtype":"","is_array":false,"array_length":0,"array_dimensions":[],"is_readonly":false,"is_required":false,"is_never_none":false,"is_argument_optional":false,"default_str":"","fixed_type":null,"collection_srna":null,"is_enum_flag":false,"enum_items":[["ALPHA","Alpha","",0,0],["BETA","Beta","",0,0],["AL_PHA","Al pha","",0,0],["al_pha","al pha","",0,0],["3GAMMA","3 gamma","",0,0],["self","self","",0,0],["SELF","SELF","",0,0],["!!!","","",0,0],["@#$","","",0,0]]}] }},"operators":{}}"#;
-    std::fs::write(&dump, rna).expect("write synthetic RNA dump");
+    fs::write(&dump, rna).expect("write synthetic RNA dump");
     dump.assert_path_identity();
 
     // Step 1 — the REAL provider (this is where sanitize_variant dedups/drops).
@@ -187,7 +186,7 @@ fn enum_variant_mirror_matches_generator() {
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr)
     );
-    let emitted = std::fs::read_to_string(&out)
+    let emitted = fs::read_to_string(&out)
         .unwrap_or_else(|error| panic!("read generated output {}: {error}", out.display()));
 
     let mut variants = emitted_variants(&emitted, "Camera_test_enum");

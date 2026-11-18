@@ -2,8 +2,9 @@ use blr::pyo3::exceptions::PyRuntimeError;
 use blr::pyo3::prelude::Python;
 use blr::pyo3::types::PyDict;
 use blr::{BlError, BlResult, BlenderSession};
+use std::env;
 use std::ffi::{CStr, OsString};
-use std::io;
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -27,15 +28,15 @@ pub fn args(output: &Path) -> [OsString; 6] {
 /// the refusal came from creating the output directory: the directory already exists, or a
 /// parent component is a regular file.
 #[must_use]
-pub fn colliding_outputs(root: &Path) -> [(PathBuf, io::ErrorKind); 2] {
+pub fn colliding_outputs(root: &Path) -> [(PathBuf, ErrorKind); 2] {
     [
-        (root.to_owned(), io::ErrorKind::AlreadyExists),
-        (root.join("keep/child"), io::ErrorKind::NotADirectory),
+        (root.to_owned(), ErrorKind::AlreadyExists),
+        (root.join("keep/child"), ErrorKind::NotADirectory),
     ]
 }
 
 /// Asserts that a recipe rejected `output` with exactly the expected I/O error.
-pub fn assert_output_rejected(error: &BlError, output: &Path, kind: io::ErrorKind) {
+pub fn assert_output_rejected(error: &BlError, output: &Path, kind: ErrorKind) {
     assert!(
         matches!(error, BlError::IoError(source) if source.kind() == kind),
         "{} must be rejected with an {kind:?} I/O error, got {error:?}",
@@ -79,7 +80,7 @@ pub fn assert_render_to_directory_failed(error: &BlError) {
 ///
 /// Returns an error if the child cannot be started or read. Panics if the child test fails.
 pub fn child(test: &str, phase: &str, output: &Path) -> BlResult<()> {
-    let child = Command::new(std::env::current_exe()?)
+    let child = Command::new(env::current_exe()?)
         .args(["--exact", test, "--ignored", "--nocapture"])
         .env("BLR_WORKFLOW_PHASE", phase)
         .env("BLR_WORKFLOW_OUTPUT", output)

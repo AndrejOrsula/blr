@@ -1,6 +1,8 @@
-use blr::BlError;
+//! `GlbObjectDescription::matrix_world_rows` keeps row order and every `f64` value, converts to
+//! the math matrix type and rejects each malformed shape with context.
+
 use blr::gltf::GlbObjectDescription;
-use blr::math;
+use blr::{BlError, math};
 
 fn description(matrix_world: Vec<Vec<f64>>) -> GlbObjectDescription {
     GlbObjectDescription {

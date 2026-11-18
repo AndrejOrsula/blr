@@ -12,6 +12,8 @@ use exr::meta::{BlockDescription, MetaData};
 
 use crate::BlError;
 use crate::result::Result;
+use exr::image::read;
+use std::result;
 
 const MAX_HEADER_BYTES: u64 = 16 * 1024 * 1024;
 const MAX_FILE_OVERHEAD: u64 = 16 * 1024 * 1024;
@@ -139,7 +141,7 @@ pub(super) fn read_pass(
     // Reader reparses metadata from the same file descriptor. Verify it again before decoding.
     validate_metadata(reader.meta_data(), pass, width_usize, height_usize).map_err(invalid)?;
 
-    let image: FlatImage = exr::image::read::read()
+    let image: FlatImage = read::read()
         .no_deep_data()
         .largest_resolution_level()
         .all_channels()
@@ -203,7 +205,7 @@ fn validate_metadata(
     pass: Pass,
     width: usize,
     height: usize,
-) -> std::result::Result<(), String> {
+) -> result::Result<(), String> {
     if metadata.headers.len() != 1 {
         return Err(format!(
             "expected one flat layer, found {}",
@@ -278,7 +280,7 @@ fn validate_decoded_channels(
     channels: &AnyChannels<FlatSamples>,
     pass: Pass,
     pixels: usize,
-) -> std::result::Result<(), String> {
+) -> result::Result<(), String> {
     if channels.list.len() != pass.channel_names().len() {
         return Err(format!(
             "decoded {} channels, expected {}",
@@ -317,7 +319,7 @@ fn validate_decoded_channels(
 fn channel_arrays<'a, const N: usize>(
     channels: &'a AnyChannels<FlatSamples>,
     expected_names: [&str; N],
-) -> std::result::Result<[&'a [f32]; N], String> {
+) -> result::Result<[&'a [f32]; N], String> {
     let mut slots = [None; N];
     for channel in &channels.list {
         let FlatSamples::F32(samples) = &channel.sample_data else {
@@ -352,6 +354,7 @@ mod tests {
     use exr::prelude::{ImageAttributes, LayerAttributes, SmallVec, f16};
 
     use super::{Pass, read_pass};
+    use std::env;
 
     fn write_fixture(
         path: &Path,
@@ -609,7 +612,7 @@ mod tests {
         reason = "decoded EXR samples must equal the independently inspected native values exactly"
     )]
     fn reads_retained_blender_exrs_against_native_samples_when_configured() {
-        let Ok(directory) = std::env::var("BLR_E08_EXR_FIXTURES") else {
+        let Ok(directory) = env::var("BLR_E08_EXR_FIXTURES") else {
             return;
         };
         let directory = Path::new(&directory);
@@ -664,7 +667,7 @@ mod tests {
 
     #[test]
     fn places_camera_up_and_down_markers_at_projected_top_origin_rows() {
-        let Ok(path) = std::env::var("BLR_E08_EXR_MARKER") else {
+        let Ok(path) = env::var("BLR_E08_EXR_MARKER") else {
             return;
         };
         let image =

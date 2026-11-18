@@ -27,6 +27,9 @@ pub use object_ext::{
     KeyframeTransformOutcome, MeshSnapshotSource, ModeAwareKeyframeTransformOutcome, ObjectExt,
 };
 
+use crate::result;
+use crate::types::objects::mesh_geometry;
+use crate::utils::python_helpers;
 #[cfg(test)]
 pub(crate) use context::document_cache_probe_for_test;
 
@@ -35,14 +38,14 @@ pub(crate) use context::document_cache_probe_for_test;
 /// Safe collection membership changes use [`clear_mode_contexts_only`] or the identity-based
 /// invalidation helper below for mode state; evaluated-mesh invalidation is a separate graph-wide
 /// operation after a mutation dispatch.
-pub(crate) fn clear_mode_contexts() -> crate::result::Result<()> {
+pub(crate) fn clear_mode_contexts() -> result::Result<()> {
     let mode = context::clear_mode_contexts();
-    let mesh = crate::types::objects::mesh_geometry::clear_document_cache();
-    crate::utils::python_helpers::finish_with_cleanup(mode, mesh)
+    let mesh = mesh_geometry::clear_document_cache();
+    python_helpers::finish_with_cleanup(mode, mesh)
 }
 
 /// Clears only receiver-mode snapshots, preserving evaluated-mesh reservations.
-pub(crate) fn clear_mode_contexts_only() -> crate::result::Result<()> {
+pub(crate) fn clear_mode_contexts_only() -> result::Result<()> {
     context::clear_mode_contexts()
 }
 
@@ -51,7 +54,7 @@ pub(crate) fn clear_mode_contexts_only() -> crate::result::Result<()> {
 pub(crate) fn invalidate_mode_context_identity(
     document_epoch: u64,
     session_uid: i64,
-) -> crate::result::Result<()> {
+) -> result::Result<()> {
     context::clear_mode_context_for_object(ObjectToken {
         document_epoch,
         session_uid,

@@ -7,10 +7,9 @@
 
 #[cfg(test)]
 mod tests {
-    use blr::prelude::PyObjectBase;
     use blr::prelude::{
         BezierPoint, BlError, BlResult, BlendProject, BlenderSession, CurveExt, NurbsOptions,
-        Object_mode, ObjectExt,
+        Object_mode, ObjectExt, PyObjectBase,
     };
     use blr::{Curve, TextCurve};
     use pyo3::intern;

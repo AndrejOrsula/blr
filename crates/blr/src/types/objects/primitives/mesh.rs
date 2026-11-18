@@ -11,6 +11,7 @@ use crate::utils::python_helpers;
 use blr_sys::bpy::types::{Mesh, Object, Object_mode};
 use pyo3::types::PyDict;
 use pyo3::{Bound, intern};
+use std::fmt::Display;
 
 /// Builds a keyword dict from string-literal keys.
 macro_rules! kw {
@@ -51,7 +52,7 @@ const EDIT_PRIMITIVE_OPERATION: &str = "add mesh primitive in Edit mode";
 /// safe call to roughly a tenth of that.
 const GRID_VERTICES_MAX: u32 = 1 << 20;
 
-fn invalid_parameter(operation: &str, parameter: &str, reason: impl std::fmt::Display) -> BlError {
+fn invalid_parameter(operation: &str, parameter: &str, reason: impl Display) -> BlError {
     BlError::ValueError(format!("{operation} parameter '{parameter}' {reason}"))
 }
 

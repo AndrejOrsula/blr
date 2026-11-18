@@ -50,24 +50,27 @@ use blr_sys::bpy::types::{Mesh, MeshMethods, Object, ObjectMethods};
 use pyo3::intern;
 use pyo3::prelude::{Bound, PyAny, PyErr, Python};
 use pyo3::types::PyAnyMethods;
-use std::collections::HashMap;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::marker::PhantomData;
 use std::panic::AssertUnwindSafe;
 use std::rc::Rc;
-use std::sync::Mutex;
-use std::sync::OnceLock;
-use std::sync::atomic::AtomicU64;
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Mutex, OnceLock};
 use std::thread;
 use std::thread::ThreadId;
 
 use super::mesh_attributes::{MeshAttributeExt, MeshAttributeSnapshot};
 use crate::error::BlError;
 use crate::result::Result;
+use crate::runtime;
 use crate::runtime::SessionAccess;
-use crate::runtime::invalidation::{self, DocumentCache};
+use crate::runtime::invalidation::{self, DocumentCache, EvaluatedMeshHooks};
 pub(crate) use crate::runtime::{fenced, fenced_outcome};
+use crate::utils::python_helpers;
+use std::fmt::{Debug, Formatter};
+use std::iter::FusedIterator;
+use std::sync::MutexGuard;
+use std::{fmt, panic};
 
 fn log_evaluated_mesh_drop_cleanup_failure(_error: &PyErr) {
     tracing::warn!(
@@ -236,7 +239,7 @@ fn evaluated_mesh_slots() -> &'static Mutex<HashMap<EvaluatedMeshSlotKey, Evalua
             DocumentCache::Objects,
             super::object::clear_mode_contexts,
         );
-        invalidation::register_evaluated_meshes(invalidation::EvaluatedMeshHooks {
+        invalidation::register_evaluated_meshes(EvaluatedMeshHooks {
             ensure_healthy: ensure_evaluated_mesh_registry_healthy,
             invalidate_all: invalidate_all_evaluated_mesh_slots,
         });
@@ -245,11 +248,11 @@ fn evaluated_mesh_slots() -> &'static Mutex<HashMap<EvaluatedMeshSlotKey, Evalua
 }
 
 fn lock_evaluated_mesh_slots()
--> Result<std::sync::MutexGuard<'static, HashMap<EvaluatedMeshSlotKey, EvaluatedMeshSlotState>>> {
+-> Result<MutexGuard<'static, HashMap<EvaluatedMeshSlotKey, EvaluatedMeshSlotState>>> {
     match evaluated_mesh_slots().lock() {
         Ok(slots) => Ok(slots),
         Err(poisoned) => {
-            crate::runtime::mark_runtime_poisoned();
+            runtime::mark_runtime_poisoned();
             drop(poisoned);
             Err(BlError::DependencyError(
                 "evaluated mesh reservation state is poisoned; runtime is terminal".to_owned(),
@@ -385,7 +388,7 @@ pub(crate) fn clear_document_cache() -> Result<()> {
         let mut slots = match slots.lock() {
             Ok(slots) => slots,
             Err(poisoned) => {
-                crate::runtime::mark_runtime_poisoned();
+                runtime::mark_runtime_poisoned();
                 drop(poisoned);
                 return Err(BlError::DependencyError(
                     "evaluated mesh reservation state is poisoned; runtime is terminal".to_owned(),
@@ -439,7 +442,7 @@ pub(crate) fn invalidate_all_evaluated_mesh_slots() -> Result<()> {
         let mut slots = match slots.lock() {
             Ok(slots) => slots,
             Err(poisoned) => {
-                crate::runtime::mark_runtime_poisoned();
+                runtime::mark_runtime_poisoned();
                 drop(poisoned);
                 return Err(BlError::DependencyError(
                     "evaluated mesh reservation state is poisoned; runtime is terminal".to_owned(),
@@ -502,8 +505,8 @@ pub struct EvaluatedMesh {
 }
 
 /// Formats lifecycle state only; it never calls into Python.
-impl std::fmt::Debug for EvaluatedMesh {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl Debug for EvaluatedMesh {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
         f.debug_struct("EvaluatedMesh")
             .field("closed", &self.mesh.is_none())
             .field("cleanup_attempted", &self.cleanup_attempted)
@@ -604,7 +607,7 @@ impl EvaluatedMesh {
             }
         });
         drop(mesh);
-        crate::utils::python_helpers::finish_with_cleanup(result, reservation_result)
+        python_helpers::finish_with_cleanup(result, reservation_result)
     }
 
     /// Consumes cleanup handles and reservation exactly once, preserving the returned mesh until
@@ -647,7 +650,7 @@ impl EvaluatedMesh {
             return Ok(());
         };
         let expected_epoch = reservation.key.document_epoch;
-        let actual_epoch = match crate::runtime::current_document_epoch() {
+        let actual_epoch = match runtime::current_document_epoch() {
             Ok(actual_epoch) => actual_epoch,
             Err(BlError::StaleDocument { actual_epoch, .. }) => {
                 return Err(BlError::StaleDocument {
@@ -718,7 +721,7 @@ impl Drop for EvaluatedMesh {
     fn drop(&mut self) {
         // Include owner checks, cleanup, and diagnostics in one unwind boundary: even a panicking
         // tracing subscriber must not turn resource teardown into a destructor panic.
-        let _ = std::panic::catch_unwind(AssertUnwindSafe(|| {
+        let _ = panic::catch_unwind(AssertUnwindSafe(|| {
             let current = thread::current().id();
             if current != self.owner_thread {
                 self.abandon_cleanup();
@@ -735,7 +738,7 @@ impl Drop for EvaluatedMesh {
             // A terminal runtime invalidation disables even best-effort Python cleanup. Check
             // before consuming the handles or attaching the interpreter: clearing through a
             // runtime that lost its persistent guards could target unrelated Blender state.
-            if let Err(error) = crate::runtime::ensure_live_if_initialized() {
+            if let Err(error) = runtime::ensure_live_if_initialized() {
                 self.abandon_cleanup();
                 tracing::warn!(
                     resource = "evaluated_mesh",
@@ -806,9 +809,9 @@ fn foreach_get_i32<'py>(
 ) -> Result<Vec<i32>> {
     // Byte-buffer plumbing, for the reason documented on `new_zeroed_i32_array`: a Python list of
     // `len` integers costs one object per element on the way in and one on the way out.
-    let buf = crate::utils::python_helpers::new_zeroed_i32_array(py, len)?;
+    let buf = python_helpers::new_zeroed_i32_array(py, len)?;
     collection.call_method1(intern!(py, "foreach_get"), (attr, &buf))?;
-    crate::utils::python_helpers::array_to_i32_vec(&buf)
+    python_helpers::array_to_i32_vec(&buf)
 }
 
 fn checked_flat_len(rows: usize, components: usize, what: &str) -> Result<usize> {
@@ -871,7 +874,7 @@ fn read_vec3(
     what: &str,
 ) -> Result<Vec<[f32; 3]>> {
     let expected = checked_flat_len(rows, 3, what)?;
-    let flat = crate::utils::python_helpers::foreach_get_f32(collection, py, Some(attr), expected)?;
+    let flat = python_helpers::foreach_get_f32(collection, py, Some(attr), expected)?;
     ensure_exact_buffer_len(flat.len(), expected, what)?;
     let mut values = reserve_snapshot(rows, what)?;
     values.extend_from_slice(flat.as_chunks::<3>().0);
@@ -954,21 +957,19 @@ fn read_polygon_indices(
 #[cfg(blr_perf_probe)]
 #[doc(hidden)]
 pub mod perf_probe {
-    use super::{
-        BlError, Mesh, MeshMethods, Result, SessionAccess, checked_polygon_index,
-        ensure_exact_buffer_len, foreach_get_i32, mesh_polygon_indices,
-    };
+    use super::{BlError, Mesh, MeshMethods, Result, SessionAccess};
     use blr_sys::PyObjectBase;
     use pyo3::intern;
     use pyo3::prelude::{Bound, PyAny, Python};
-    use pyo3::types::PyAnyMethods;
+    use pyo3::types::{PyAnyMethods, PyBytes};
+    use std::ops::Range;
 
     /// The production per-polygon reader, reached through its real entry point.
     pub fn production_polygon_indices(
         mesh: &Mesh,
         access: SessionAccess<'_, '_>,
     ) -> Result<Vec<Vec<u32>>> {
-        mesh_polygon_indices(mesh, access)
+        super::mesh_polygon_indices(mesh, access)
     }
 
     /// Candidate: three bulk `foreach_get` reads and a Rust-side split, instead of two Python
@@ -999,12 +1000,12 @@ pub mod perf_probe {
         let polygon_count = polygons.len()?;
         let loop_count = loops.len()?;
 
-        let starts = foreach_get_i32(&polygons, py, "loop_start", polygon_count)?;
-        ensure_exact_buffer_len(starts.len(), polygon_count, "polygon loop start")?;
-        let totals = foreach_get_i32(&polygons, py, "loop_total", polygon_count)?;
-        ensure_exact_buffer_len(totals.len(), polygon_count, "polygon loop total")?;
-        let corners = foreach_get_i32(&loops, py, "vertex_index", loop_count)?;
-        ensure_exact_buffer_len(corners.len(), loop_count, "mesh loop vertex index")?;
+        let starts = super::foreach_get_i32(&polygons, py, "loop_start", polygon_count)?;
+        super::ensure_exact_buffer_len(starts.len(), polygon_count, "polygon loop start")?;
+        let totals = super::foreach_get_i32(&polygons, py, "loop_total", polygon_count)?;
+        super::ensure_exact_buffer_len(totals.len(), polygon_count, "polygon loop total")?;
+        let corners = super::foreach_get_i32(&loops, py, "vertex_index", loop_count)?;
+        super::ensure_exact_buffer_len(corners.len(), loop_count, "mesh loop vertex index")?;
 
         let mut faces = Vec::with_capacity(polygon_count);
         for (polygon, (&start, &total)) in starts.iter().zip(totals.iter()).enumerate() {
@@ -1020,7 +1021,12 @@ pub mod perf_probe {
                     .iter()
                     .enumerate()
                     .map(|(corner, &index)| {
-                        checked_polygon_index(i64::from(index), polygon, corner, vertex_count)
+                        super::checked_polygon_index(
+                            i64::from(index),
+                            polygon,
+                            corner,
+                            vertex_count,
+                        )
                     })
                     .collect::<Result<Vec<_>>>()?,
             );
@@ -1045,7 +1051,7 @@ pub mod perf_probe {
         let bytes = len.checked_mul(width).ok_or_else(|| {
             BlError::ValueError(format!("{attr} buffer byte length overflows usize"))
         })?;
-        let zeroed = pyo3::types::PyBytes::new(py, &vec![0_u8; bytes]);
+        let zeroed = PyBytes::new(py, &vec![0_u8; bytes]);
         let buf = py
             .import(intern!(py, "array"))?
             .call_method1(intern!(py, "array"), ("i", zeroed))?;
@@ -1071,11 +1077,11 @@ pub mod perf_probe {
         let loop_count = loops.len()?;
 
         let starts = foreach_get_i32_bytes(&polygons, py, "loop_start", polygon_count)?;
-        ensure_exact_buffer_len(starts.len(), polygon_count, "polygon loop start")?;
+        super::ensure_exact_buffer_len(starts.len(), polygon_count, "polygon loop start")?;
         let totals = foreach_get_i32_bytes(&polygons, py, "loop_total", polygon_count)?;
-        ensure_exact_buffer_len(totals.len(), polygon_count, "polygon loop total")?;
+        super::ensure_exact_buffer_len(totals.len(), polygon_count, "polygon loop total")?;
         let corners = foreach_get_i32_bytes(&loops, py, "vertex_index", loop_count)?;
-        ensure_exact_buffer_len(corners.len(), loop_count, "mesh loop vertex index")?;
+        super::ensure_exact_buffer_len(corners.len(), loop_count, "mesh loop vertex index")?;
 
         split_polygon_corners(&starts, &totals, &corners, vertex_count)
     }
@@ -1101,7 +1107,12 @@ pub mod perf_probe {
                     .iter()
                     .enumerate()
                     .map(|(corner, &index)| {
-                        checked_polygon_index(i64::from(index), polygon, corner, vertex_count)
+                        super::checked_polygon_index(
+                            i64::from(index),
+                            polygon,
+                            corner,
+                            vertex_count,
+                        )
                     })
                     .collect::<Result<Vec<_>>>()?,
             );
@@ -1137,11 +1148,11 @@ pub mod perf_probe {
             .call_method1(intern!(py, "array"), ("f", vec![0.0_f32; expected]))?;
         vertices.call_method1(intern!(py, "foreach_get"), ("co", &buf))?;
         let flat = buf.extract::<Vec<f32>>()?;
-        ensure_exact_buffer_len(flat.len(), expected, "mesh position")?;
+        super::ensure_exact_buffer_len(flat.len(), expected, "mesh position")?;
         Ok(flat.as_chunks::<3>().0.to_vec())
     }
 
-    fn span_of(start: i32, total: i32, polygon: usize) -> Result<std::ops::Range<usize>> {
+    fn span_of(start: i32, total: i32, polygon: usize) -> Result<Range<usize>> {
         let start = usize::try_from(start).map_err(|_| {
             BlError::ValueError(format!("polygon {polygon} has invalid loop start {start}"))
         })?;
@@ -1796,9 +1807,8 @@ impl MeshSnapshot {
     )]
     pub fn polygon_indices(
         &self,
-    ) -> Result<
-        impl ExactSizeIterator<Item = &[u32]> + DoubleEndedIterator + std::iter::FusedIterator + '_,
-    > {
+    ) -> Result<impl ExactSizeIterator<Item = &[u32]> + DoubleEndedIterator + FusedIterator + '_>
+    {
         let loop_count = self.loop_vertices.len();
         for (polygon, range) in self.polygon_loop_ranges.iter().enumerate() {
             let start = usize::try_from(range.start).map_err(|_| {
@@ -2003,11 +2013,15 @@ impl MeshGeometryExt for EvaluatedMesh {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::runtime::BlenderSession;
     use crate::runtime::invalidation::invalidate_after_dispatch;
     use crate::utils::transaction::DispatchOutcome;
-    use pyo3::types::PyDictMethods;
+    use crate::utils::{test_child, test_tracing, transaction};
+    use pyo3::exceptions::PyRuntimeError;
+    use pyo3::types::{PyDict, PyDictMethods};
+    use std::cell::{Cell, RefCell};
+    use std::env;
     use std::ffi::CString;
-    use std::panic::catch_unwind;
 
     fn install_fake_bpy(py: Python<'_>) {
         let code = CString::new(concat!(
@@ -2043,14 +2057,12 @@ mod tests {
 
     #[test]
     fn evaluated_mesh_cleanup_trace_omits_python_error_path() {
-        let _python = crate::utils::test_tracing::python_test_lock();
+        let _python = test_tracing::python_test_lock();
         Python::initialize();
         Python::attach(|_| {
             let secret_path = "/private/users/alice/evaluated.blend";
-            let error = pyo3::exceptions::PyRuntimeError::new_err(format!(
-                "cleanup failed at {secret_path}"
-            ));
-            let ((), capture) = crate::utils::test_tracing::with_capture(|| {
+            let error = PyRuntimeError::new_err(format!("cleanup failed at {secret_path}"));
+            let ((), capture) = test_tracing::with_capture(|| {
                 log_evaluated_mesh_drop_cleanup_failure(&error);
             });
             let event = capture.events_named("evaluated mesh cleanup failed during Drop")[0];
@@ -2061,7 +2073,7 @@ mod tests {
     }
 
     fn fake_collection<'py>(py: Python<'py>, values: &[f32]) -> Bound<'py, PyAny> {
-        let globals = pyo3::types::PyDict::new(py);
+        let globals = PyDict::new(py);
         py.run(
             CString::new(concat!(
                 "class FakeCollection:\n",
@@ -2087,7 +2099,7 @@ mod tests {
     }
 
     fn fake_integer_collection<'py>(py: Python<'py>, values: &[i32]) -> Bound<'py, PyAny> {
-        let globals = pyo3::types::PyDict::new(py);
+        let globals = PyDict::new(py);
         py.run(
             CString::new(concat!(
                 "class FakeCollection:\n",
@@ -2164,7 +2176,7 @@ mod tests {
     fn malformed_polygon_indices_are_rejected() {
         Python::initialize();
         Python::attach(|py| {
-            let globals = pyo3::types::PyDict::new(py);
+            let globals = PyDict::new(py);
             py.run(
                 CString::new(concat!(
                     "class FakePolygon:\n",
@@ -2191,7 +2203,7 @@ mod tests {
     #[test]
     fn graph_mutation_invalidates_every_evaluated_slot() {
         // Operator phase tests also inspect this process-wide registry before dispatch.
-        let _python = crate::utils::test_tracing::python_test_lock();
+        let _python = test_tracing::python_test_lock();
         let epoch = 0x5e09_0000_0000_0003;
         let first = EvaluatedMeshReservation::reserve(epoch, 0x5e09, usize::MAX - 0x5e09_0003)
             .expect("first reservation");
@@ -2213,7 +2225,7 @@ mod tests {
 
     #[test]
     fn failed_dispatch_invalidates_every_evaluated_slot_before_error_readback() {
-        let _python = crate::utils::test_tracing::python_test_lock();
+        let _python = test_tracing::python_test_lock();
         let epoch = 0x5e09_0000_0000_0004;
         let reservation =
             EvaluatedMeshReservation::reserve(epoch, 0x5e0b, usize::MAX - 0x5e09_0004)
@@ -2232,7 +2244,7 @@ mod tests {
 
     #[test]
     fn fenced_dispatch_invalidates_before_and_after_the_call() {
-        let _python = crate::utils::test_tracing::python_test_lock();
+        let _python = test_tracing::python_test_lock();
         let epoch = 0x5e09_0000_0000_0005;
         let held = EvaluatedMeshReservation::reserve(epoch, 0x5e0c, usize::MAX - 0x5e09_0005)
             .expect("held reservation");
@@ -2250,10 +2262,10 @@ mod tests {
 
     #[test]
     fn fenced_dispatch_still_invalidates_after_an_unwind() {
-        let _python = crate::utils::test_tracing::python_test_lock();
+        let _python = test_tracing::python_test_lock();
         let epoch = 0x5e09_0000_0000_0007;
-        let created = std::cell::RefCell::new(None);
-        let unwound = catch_unwind(AssertUnwindSafe(|| {
+        let created = RefCell::new(None);
+        let unwound = panic::catch_unwind(AssertUnwindSafe(|| {
             let _: Result<()> = fenced(|| -> Result<()> {
                 *created.borrow_mut() = Some(
                     EvaluatedMeshReservation::reserve(epoch, 0x5e0e, usize::MAX - 0x5e09_0007)
@@ -2269,7 +2281,7 @@ mod tests {
 
     #[test]
     fn graph_change_and_cleanup_failure_have_distinct_reservation_messages() {
-        let _python = crate::utils::test_tracing::python_test_lock();
+        let _python = test_tracing::python_test_lock();
         let epoch = 0x5e09_0000_0000_0008;
         let graph_change = EvaluatedMeshReservation::reserve(epoch, 0x5e0f, usize::MAX - 8)
             .expect("graph-change reservation");
@@ -2290,7 +2302,7 @@ mod tests {
 
     #[test]
     fn registry_health_probe_preserves_existing_reservations() {
-        let _python = crate::utils::test_tracing::python_test_lock();
+        let _python = test_tracing::python_test_lock();
         let key = (0x5e09_0000_0000_0009, 0x5e0c, usize::MAX - 0x5e09_0009);
         let reservation =
             EvaluatedMeshReservation::reserve(key.0, key.1, key.2).expect("reservation");
@@ -2306,8 +2318,8 @@ mod tests {
     #[test]
     fn poisoned_reservation_lock_fails_closed_before_dispatch() {
         const CHILD: &str = "BLR_POISONED_MESH_BEFORE_CHILD";
-        if std::env::var_os(CHILD).is_none() {
-            crate::utils::test_child::run_exact_child(
+        if env::var_os(CHILD).is_none() {
+            test_child::run_exact_child(
                 "types::objects::mesh_geometry::tests::poisoned_reservation_lock_fails_closed_before_dispatch",
                 CHILD,
                 "1",
@@ -2318,7 +2330,7 @@ mod tests {
         Python::initialize();
         Python::attach(|py| -> Result<()> {
             install_fake_bpy(py);
-            let session = crate::runtime::BlenderSession::from_attached(py)?;
+            let session = BlenderSession::from_attached(py)?;
             let access = session.access(py)?;
             assert!(access.checked_python().is_ok());
             let reservation = EvaluatedMeshReservation::reserve(7, 8, 9)?;
@@ -2353,7 +2365,7 @@ mod tests {
             assert!(matches!(error, BlError::DependencyError(_)));
 
             let mut transaction_dispatched = false;
-            let transaction_error = crate::utils::transaction::run(
+            let transaction_error = transaction::run(
                 "blocked fenced transaction",
                 |runner| {
                     runner.non_restorable_dispatch(|| {
@@ -2386,8 +2398,8 @@ mod tests {
     #[test]
     fn trailing_fence_failure_after_dispatch_remains_attempted_and_partial() {
         const CHILD: &str = "BLR_POISONED_MESH_AFTER_CHILD";
-        if std::env::var_os(CHILD).is_none() {
-            crate::utils::test_child::run_exact_child(
+        if env::var_os(CHILD).is_none() {
+            test_child::run_exact_child(
                 "types::objects::mesh_geometry::tests::trailing_fence_failure_after_dispatch_remains_attempted_and_partial",
                 CHILD,
                 "1",
@@ -2396,7 +2408,7 @@ mod tests {
         }
 
         let mut dispatched = false;
-        let error = crate::utils::transaction::run("trailing fence", |runner| {
+        let error = transaction::run("trailing fence", |runner| {
             runner.non_restorable_dispatch(|| {
                 fenced_outcome(|| {
                     dispatched = true;
@@ -2429,8 +2441,8 @@ mod tests {
     #[test]
     fn close_preserves_first_poison_error_and_skips_python_cleanup() {
         const CHILD: &str = "BLR_POISONED_MESH_CLOSE_CHILD";
-        if std::env::var_os(CHILD).is_none() {
-            crate::utils::test_child::run_exact_child(
+        if env::var_os(CHILD).is_none() {
+            test_child::run_exact_child(
                 "types::objects::mesh_geometry::tests::close_preserves_first_poison_error_and_skips_python_cleanup",
                 CHILD,
                 "1",
@@ -2441,7 +2453,7 @@ mod tests {
         Python::initialize();
         Python::attach(|py| -> Result<()> {
             install_fake_bpy(py);
-            let session = crate::runtime::BlenderSession::from_attached(py)?;
+            let session = BlenderSession::from_attached(py)?;
             let access = session.access(py)?;
             let fake_types = py.import("bpy")?.getattr("types")?;
             let fake_object = fake_types.getattr("Object")?.call0()?;
@@ -2449,7 +2461,7 @@ mod tests {
             let pointer = fake_object.call_method0("as_pointer")?.extract::<usize>()?;
             let mesh = Mesh::from_py_any(fake_types.getattr("Mesh")?.call0()?)?;
             let reservation = EvaluatedMeshReservation::reserve(
-                crate::runtime::current_document_epoch()?,
+                runtime::current_document_epoch()?,
                 0x5e0d,
                 pointer,
             )?;
@@ -2497,8 +2509,8 @@ mod tests {
     #[test]
     fn poisoned_reservation_lock_pairs_dispatch_error_after_dispatch() {
         const CHILD: &str = "BLR_POISONED_MESH_AFTER_CHILD";
-        if std::env::var_os(CHILD).is_none() {
-            crate::utils::test_child::run_exact_child(
+        if env::var_os(CHILD).is_none() {
+            test_child::run_exact_child(
                 "types::objects::mesh_geometry::tests::poisoned_reservation_lock_pairs_dispatch_error_after_dispatch",
                 CHILD,
                 "1",
@@ -2509,7 +2521,7 @@ mod tests {
         Python::initialize();
         Python::attach(|py| -> Result<()> {
             install_fake_bpy(py);
-            let session = crate::runtime::BlenderSession::from_attached(py)?;
+            let session = BlenderSession::from_attached(py)?;
             let access = session.access(py)?;
 
             thread::scope(|scope| {
@@ -2548,8 +2560,8 @@ mod tests {
     #[test]
     fn poisoned_mesh_slot_stops_transaction_rollback_and_preserves_errors() {
         const CHILD: &str = "BLR_POISONED_MESH_ROLLBACK_CHILD";
-        if std::env::var_os(CHILD).is_none() {
-            crate::utils::test_child::run_exact_child(
+        if env::var_os(CHILD).is_none() {
+            test_child::run_exact_child(
                 "types::objects::mesh_geometry::tests::poisoned_mesh_slot_stops_transaction_rollback_and_preserves_errors",
                 CHILD,
                 "1",
@@ -2560,13 +2572,13 @@ mod tests {
         Python::initialize();
         Python::attach(|py| -> Result<()> {
             install_fake_bpy(py);
-            let session = crate::runtime::BlenderSession::from_attached(py)?;
+            let session = BlenderSession::from_attached(py)?;
             let access = session.access(py)?;
             assert!(access.checked_python().is_ok());
 
-            let inverse_calls = std::cell::Cell::new(0);
+            let inverse_calls = Cell::new(0);
             let mut dispatched = false;
-            let result = crate::utils::transaction::run("poisoned mesh rollback", |runner| {
+            let result = transaction::run("poisoned mesh rollback", |runner| {
                 runner.step(|| Ok(()))?;
                 let inverse_calls = &inverse_calls;
                 runner.register_rollback(move || {
@@ -2908,10 +2920,13 @@ mod snapshot_tests {
 mod perf_byte_tests {
     use super::perf_probe::bulk_polygon_indices_bytes;
     use super::{BlError, Mesh};
+    use crate::result;
     use crate::runtime::BlenderSession;
+    use crate::utils::{test_child, test_tracing};
     use blr_sys::PyObjectBase;
     use pyo3::prelude::{PyResult, Python};
     use pyo3::types::{PyAnyMethods, PyDict};
+    use std::env;
     use std::ffi::CString;
 
     fn install_fake_bpy(py: Python<'_>) {
@@ -3004,7 +3019,7 @@ sys.modules['bpy.types'] = fake_types
         Mesh::from_py_any(mesh_obj)
     }
 
-    fn assert_value_error<T>(result: crate::result::Result<T>, case: &str) {
+    fn assert_value_error<T>(result: result::Result<T>, case: &str) {
         match result {
             Err(BlError::ValueError(_)) => {}
             Err(error) => panic!("{case} must return ValueError, got {error:?}"),
@@ -3019,8 +3034,8 @@ sys.modules['bpy.types'] = fake_types
     )]
     fn byte_candidate_rejects_malformed_real_array_buffers() {
         const CHILD: &str = "BLR_PERF02_BYTE_NEGATIVE_CHILD";
-        if std::env::var_os(CHILD).is_none() {
-            crate::utils::test_child::run_exact_child(
+        if env::var_os(CHILD).is_none() {
+            test_child::run_exact_child(
                 "types::objects::mesh_geometry::perf_byte_tests::byte_candidate_rejects_malformed_real_array_buffers",
                 CHILD,
                 "1",
@@ -3028,9 +3043,9 @@ sys.modules['bpy.types'] = fake_types
             return;
         }
 
-        let _python = crate::utils::test_tracing::python_test_lock();
+        let _python = test_tracing::python_test_lock();
         Python::initialize();
-        Python::attach(|py| -> crate::result::Result<()> {
+        Python::attach(|py| -> result::Result<()> {
             install_fake_bpy(py);
             let session = BlenderSession::from_attached(py)?;
             let access = session.access(py)?;

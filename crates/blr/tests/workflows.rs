@@ -7,16 +7,13 @@
 #[path = "../examples/procedural_asset.rs"]
 mod procedural_asset;
 
-use blr::BlError;
-use blr::BlResult;
-use blr::BlendProject;
-use blr::BlenderSession;
+use blr::{BlError, BlResult, BlendProject, BlenderSession};
 use pyo3::types::PyDict;
 use std::ffi::OsString;
-use std::fs;
+use std::io::ErrorKind;
 use std::path::Path;
 use std::process::Command;
-use tempfile::tempdir;
+use std::{env, fs};
 
 #[path = "test_support/native_child.rs"]
 mod native_child;
@@ -34,7 +31,7 @@ fn options(output: &Path) -> procedural_asset::Options {
 
 #[test]
 fn invalid_asset_parameters_fail_before_creating_outputs() {
-    let root = tempdir().expect("test output root");
+    let root = tempfile::tempdir().expect("test output root");
     let output = root.path().join("asset");
     for (flag, value) in [
         ("--segments", "2"),
@@ -72,14 +69,14 @@ fn invalid_asset_parameters_fail_before_creating_outputs() {
 
 #[test]
 fn asset_output_collision_preserves_existing_content_before_runtime_startup() -> BlResult<()> {
-    let root = tempdir()?;
+    let root = tempfile::tempdir()?;
     let output = root.path().join("existing");
     fs::create_dir(&output)?;
     fs::write(output.join("keep"), "user data")?;
     let result = procedural_asset::run(&options(&output));
     assert!(
         matches!(result, Err(BlError::IoError(ref error))
-        if error.kind() == std::io::ErrorKind::AlreadyExists),
+        if error.kind() == ErrorKind::AlreadyExists),
         "{result:?}"
     );
     assert_eq!(fs::read_to_string(output.join("keep"))?, "user data");
@@ -212,8 +209,8 @@ bpy.data.images.remove(preview)
 fn asset_workflow_reopens_and_roundtrips_in_fresh_processes() -> BlResult<()> {
     const PHASE: &str = "BLR_ASSET_TEST_PHASE";
     const OUTPUT: &str = "BLR_ASSET_TEST_OUTPUT";
-    if let Ok(phase) = std::env::var(PHASE) {
-        let output = std::env::var_os(OUTPUT).expect("child output directory");
+    if let Ok(phase) = env::var(PHASE) {
+        let output = env::var_os(OUTPUT).expect("child output directory");
         let output = Path::new(&output);
         return match phase.as_str() {
             "create" => procedural_asset::run(&options(output)),
@@ -233,7 +230,7 @@ fn asset_workflow_reopens_and_roundtrips_in_fresh_processes() -> BlResult<()> {
             _ => panic!("unknown recipe test phase"),
         };
     }
-    let root = tempdir()?;
+    let root = tempfile::tempdir()?;
     let output = root.path().join("asset");
     for phase in ["create", "reopen", "gltf", "failure"] {
         if phase == "reopen" {
@@ -247,7 +244,7 @@ fn asset_workflow_reopens_and_roundtrips_in_fresh_processes() -> BlResult<()> {
         } else {
             output.clone()
         };
-        let child = Command::new(std::env::current_exe()?)
+        let child = Command::new(env::current_exe()?)
             .args([
                 "--exact",
                 "asset_workflow_reopens_and_roundtrips_in_fresh_processes",

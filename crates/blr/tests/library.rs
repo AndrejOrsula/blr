@@ -7,13 +7,10 @@
 
 #[cfg(test)]
 mod tests {
-    use blr::MaterialExt;
-    use blr::prelude::PyObjectBase;
-    use blr::prelude::{BlResult, BlendProject, BlenderSession, ObjectExt};
-    use blr::{BlError, Collection, GeometryNodeTree, Material, Object};
-    use pyo3::Python;
-    use pyo3::intern;
+    use blr::prelude::{BlResult, BlendProject, BlenderSession, ObjectExt, PyObjectBase};
+    use blr::{BlError, Collection, GeometryNodeTree, Material, MaterialExt, Object};
     use pyo3::types::PyAnyMethods;
+    use pyo3::{Python, intern};
     use std::collections::{BTreeMap, BTreeSet};
     use std::path::Path;
 
@@ -87,8 +84,7 @@ mod tests {
     #[test]
     #[ignore = "requires a live bpy runtime; run with `--ignored` inside the bpy container"]
     fn library_link_append_round_trip() -> BlResult<()> {
-        use blr::CollectionExt;
-        use blr::NodeTreeNewExt;
+        use blr::{CollectionExt, NodeTreeNewExt};
 
         Python::initialize();
         Python::attach(|py| -> BlResult<()> {

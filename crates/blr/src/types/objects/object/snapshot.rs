@@ -11,12 +11,14 @@ use super::MeshSnapshotSource;
 use crate::error::BlError;
 use crate::result::Result;
 use crate::runtime::SessionAccess;
+use crate::types::objects::mesh_geometry;
 use crate::types::objects::mesh_geometry::{
     MeshCoordinateSpace, MeshSnapshot, MeshSnapshotOptions,
 };
+use crate::{bpy, runtime};
 
 fn document_epoch() -> Result<u64> {
-    crate::runtime::current_document_epoch()
+    runtime::current_document_epoch()
 }
 
 fn ensure_document_epoch(access: SessionAccess<'_, '_>, expected: u64) -> Result<()> {
@@ -99,15 +101,14 @@ fn synchronized_original_world_matrix(
         .import(intern!(py, "bpy"))?
         .getattr(intern!(py, "context"))?;
     let view_layer = context.getattr(intern!(py, "view_layer"))?;
-    let update = crate::types::objects::mesh_geometry::fenced(|| {
-        view_layer.call_method0(intern!(py, "update")).map(|_| ())
-    });
+    let update =
+        mesh_geometry::fenced(|| view_layer.call_method0(intern!(py, "update")).map(|_| ()));
     update?;
     ensure_document_epoch(access, expected_epoch)?;
 
-    let depsgraph = crate::bpy::evaluated_depsgraph_get(py)?;
+    let depsgraph = bpy::evaluated_depsgraph_get(py)?;
     let matrix = evaluated_world_matrix(object, access, &depsgraph)?;
-    crate::types::objects::mesh_geometry::validate_world_transform(matrix)?;
+    mesh_geometry::validate_world_transform(matrix)?;
     Ok(matrix)
 }
 
@@ -118,7 +119,7 @@ fn updated_evaluated_world_matrix(
     expected_epoch: u64,
 ) -> Result<[[f64; 4]; 4]> {
     let py = access.checked_python()?;
-    let update = crate::types::objects::mesh_geometry::fenced(|| {
+    let update = mesh_geometry::fenced(|| {
         depsgraph
             .bind(py)
             .call_method0(intern!(py, "update"))
@@ -128,7 +129,7 @@ fn updated_evaluated_world_matrix(
     ensure_document_epoch(access, expected_epoch)?;
 
     let matrix = evaluated_world_matrix(object, access, depsgraph)?;
-    crate::types::objects::mesh_geometry::validate_world_transform(matrix)?;
+    mesh_geometry::validate_world_transform(matrix)?;
     Ok(matrix)
 }
 
@@ -184,7 +185,7 @@ pub(super) fn mesh_snapshot(
                 )?)
             } else {
                 let py = access.checked_python()?;
-                let update = crate::types::objects::mesh_geometry::fenced(|| {
+                let update = mesh_geometry::fenced(|| {
                     depsgraph
                         .bind(py)
                         .call_method0(intern!(py, "update"))

@@ -14,9 +14,9 @@ mod tests {
         Affect, BMesh, BlError, BlResult, BlenderSession, DeleteContext, NgonMethod, QuadMethod,
         SessionAccess,
     };
-    use pyo3::Python;
-    use pyo3::intern;
     use pyo3::prelude::PyAnyMethods;
+    use pyo3::{Python, intern};
+    use std::f64::consts::PI;
 
     fn try_new_mesh(py: Python<'_>, name: &str) -> BlResult<Mesh> {
         Ok(py
@@ -467,7 +467,7 @@ mod tests {
                 &profile,
                 [3.0, 0.0, 0.0],
                 [0.0, 0.0, 1.0],
-                std::f64::consts::PI,
+                PI,
                 6,
                 false,
             )?;

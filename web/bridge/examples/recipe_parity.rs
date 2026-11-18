@@ -13,6 +13,7 @@ use blr::runtime::SessionAccess;
 use blr::types::{MeshCoordinateSpace, MeshSnapshotOptions, MeshSnapshotSource, Object};
 use blr::{BlError, BlResult, BlendProject};
 use serde::Serialize;
+use std::{array, env};
 
 const POSITION_TOLERANCE: f64 = 1.0e-5;
 const TRANSFORM_TOLERANCE: f64 = 1.0e-6;
@@ -199,7 +200,7 @@ fn main() -> BlResult<()> {
 }
 
 fn arguments() -> BlResult<(Example, PathBuf)> {
-    let mut args = std::env::args().skip(1);
+    let mut args = env::args().skip(1);
     let mut example = None;
     let mut output = None;
     while let Some(argument) = args.next() {
@@ -408,8 +409,7 @@ fn match_positions(
 
 /// Per-axis absolute deltas and their maximum, computed exactly as the parity report states them.
 fn position_delta(point: &[f32; 3], other: &[f32; 3]) -> PositionDelta {
-    let axis_deltas =
-        std::array::from_fn::<_, 3, _>(|axis| f64::from(point[axis] - other[axis]).abs());
+    let axis_deltas = array::from_fn::<_, 3, _>(|axis| f64::from(point[axis] - other[axis]).abs());
     let max_delta = axis_deltas.iter().copied().fold(0.0, f64::max);
     PositionDelta {
         axis_deltas,

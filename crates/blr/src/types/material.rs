@@ -11,8 +11,7 @@ use crate::runtime::SessionAccess;
 use crate::types::nodes::{NodeExt, NodeTreeExt};
 use crate::types::shading_transaction;
 use crate::types::shading_transaction::{ShaderInputWrite, TexturePlan};
-use crate::utils::python_helpers;
-use crate::utils::transaction;
+use crate::utils::{python_helpers, transaction};
 use blr_sys::PyObjectBase;
 use blr_sys::bpy::types::{
     Image, MaterialMethods, Node, NodeSocketColor, NodeSocketColorMethods, NodeSocketFloatFactor,

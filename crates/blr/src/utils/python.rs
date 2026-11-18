@@ -2,8 +2,10 @@
 use crate::BlError;
 use crate::result::Result;
 use crate::runtime::SessionAccess;
+use crate::utils::python_helpers;
 use pyo3::types::{PyDict, PyModule};
 use std::ffi::CString;
+use std::fs;
 use std::path::Path;
 
 /// Run Python code that uses the Python API of Blender (`bpy`).
@@ -77,7 +79,7 @@ pub fn run_bpy_code(access: SessionAccess<'_, '_>, code: &str) -> Result<()> {
     let result = py
         .run(code.as_c_str(), Some(&globals), None)
         .map_err(BlError::from);
-    crate::utils::python_helpers::finish_with_cleanup(result, access.ensure_live())
+    python_helpers::finish_with_cleanup(result, access.ensure_live())
 }
 
 /// Run a Python script that uses the Python API of Blender (`bpy`).
@@ -119,5 +121,5 @@ pub fn run_bpy_script(access: SessionAccess<'_, '_>, filepath: impl AsRef<Path>)
         )));
     }
 
-    run_bpy_code(access, &std::fs::read_to_string(filepath)?)
+    run_bpy_code(access, &fs::read_to_string(filepath)?)
 }

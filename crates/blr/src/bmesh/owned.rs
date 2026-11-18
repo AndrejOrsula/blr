@@ -6,18 +6,14 @@ use blr_sys::PyObjectBase;
 use blr_sys::bpy::types::Mesh;
 use pyo3::intern;
 use pyo3::prelude::*;
-use pyo3::types::PyDict;
-use pyo3::types::PyList;
+use pyo3::types::{PyDict, PyList};
 use std::any::Any;
 use std::collections::HashSet;
 use std::fmt::{Debug, Formatter};
 use std::marker::PhantomData;
 use std::panic::AssertUnwindSafe;
-use std::panic::catch_unwind;
-use std::panic::resume_unwind;
 use std::rc::Rc;
-use std::sync::atomic::AtomicU64;
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::thread::ThreadId;
 
 fn log_bmesh_operator_failure(error: &BlError) {
@@ -84,6 +80,12 @@ fn import_bmesh(py: Python<'_>) -> Result<Bound<'_, PyModule>> {
 }
 
 use super::bmesh_scope::BMeshScope;
+use crate::runtime;
+use crate::types::objects::mesh_geometry;
+use crate::utils::python_helpers;
+use crate::utils::transaction::DispatchOutcome;
+use std::panic;
+use std::{fmt, thread};
 
 /// Partitions an iterable of bmesh elements into a [`BmGeom`] by element kind, deduping by wrapper
 /// identity (`as_ptr`). Shared by every operator that returns geometry: it collapses each op's
@@ -186,7 +188,7 @@ pub struct BMesh {
 
 /// Formats identity and lifecycle state only; it never calls into Python.
 impl Debug for BMesh {
-    fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
         f.debug_struct("BMesh")
             .field("id", &self.id)
             .field("generation", &self.generation)
@@ -341,17 +343,17 @@ impl BMesh {
     pub fn to_mesh(&self, access: SessionAccess<'_, '_>, mesh: &Mesh) -> Result<()> {
         let py = self.checked_python(access)?;
         let callable = self.live_object(py)?.getattr(intern!(py, "to_mesh"))?;
-        match crate::types::objects::mesh_geometry::fenced_outcome(|| {
-            callable.call1((mesh.bind(py),))
-        }) {
-            crate::utils::transaction::DispatchOutcome::Blocked(error) => Err(error),
-            crate::utils::transaction::DispatchOutcome::Attempted(result) => result
-                .map(|_| ())
-                .map_err(|source| BlError::PartialMutation {
-                    operation: "BMesh::to_mesh",
-                    completed_steps: 0,
-                    source: Box::new(source),
-                }),
+        match mesh_geometry::fenced_outcome(|| callable.call1((mesh.bind(py),))) {
+            DispatchOutcome::Blocked(error) => Err(error),
+            DispatchOutcome::Attempted(result) => {
+                result
+                    .map(|_| ())
+                    .map_err(|source| BlError::PartialMutation {
+                        operation: "BMesh::to_mesh",
+                        completed_steps: 0,
+                        source: Box::new(source),
+                    })
+            }
         }
     }
 
@@ -385,10 +387,9 @@ impl BMesh {
 
         match primary {
             Ok(()) => Ok(bmesh),
-            Err(primary) => crate::utils::python_helpers::finish_with_cleanup::<Self>(
-                Err(primary),
-                bmesh.close(access),
-            ),
+            Err(primary) => {
+                python_helpers::finish_with_cleanup::<Self>(Err(primary), bmesh.close(access))
+            }
         }
     }
 
@@ -447,7 +448,7 @@ impl BMesh {
         self.checked_python(access)?;
         let callback = {
             let mut scope = BMeshScope::new(&mut self);
-            catch_unwind(AssertUnwindSafe(|| operation(access, &mut scope)))
+            panic::catch_unwind(AssertUnwindSafe(|| operation(access, &mut scope)))
         };
         let cleanup = if self.obj.is_some() {
             self.close(access)
@@ -456,12 +457,12 @@ impl BMesh {
         };
 
         match callback {
-            Ok(primary) => crate::utils::python_helpers::finish_with_cleanup(primary, cleanup),
+            Ok(primary) => python_helpers::finish_with_cleanup(primary, cleanup),
             Err(payload) => {
                 if let Err(error) = cleanup {
                     log_bmesh_cleanup_after_callback_panic(&error, self.id, self.generation);
                 }
-                resume_unwind(payload);
+                panic::resume_unwind(payload);
             }
         }
     }
@@ -496,7 +497,7 @@ impl BMesh {
         // retained for a retry, so Drop cannot repeat the explicit cleanup attempt.
         self.verts.clear();
 
-        let result = catch_unwind(AssertUnwindSafe(|| -> PyResult<()> {
+        let result = panic::catch_unwind(AssertUnwindSafe(|| -> PyResult<()> {
             obj.bind(py).call_method0(intern!(py, "free"))?;
             Ok(())
         }));
@@ -568,7 +569,7 @@ pub struct BmGeom {
 
 /// Formats identity and element counts only; it never calls into Python.
 impl Debug for BmGeom {
-    fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
         f.debug_struct("BmGeom")
             .field("owner_id", &self.owner_id)
             .field("generation", &self.generation)
@@ -916,14 +917,14 @@ impl BMesh {
 
 impl Drop for BMesh {
     fn drop(&mut self) {
-        let _ = catch_unwind(AssertUnwindSafe(|| {
+        let _ = panic::catch_unwind(AssertUnwindSafe(|| {
             // Take ownership before any interpreter attach attempt. Once Drop starts cleanup is
             // best-effort and must never make a second free attempt after an attach failure.
             let Some(obj) = self.obj.take() else {
                 return;
             };
 
-            let current_thread = std::thread::current().id();
+            let current_thread = thread::current().id();
             if current_thread != self.owner_thread {
                 tracing::warn!(
                     resource = "bmesh",
@@ -937,7 +938,7 @@ impl Drop for BMesh {
                 return;
             }
 
-            if let Err(error) = crate::runtime::ensure_live_if_initialized() {
+            if let Err(error) = runtime::ensure_live_if_initialized() {
                 tracing::warn!(
                     resource = "bmesh",
                     operation = "free",
@@ -949,7 +950,7 @@ impl Drop for BMesh {
                 return;
             }
 
-            let result = catch_unwind(AssertUnwindSafe(|| {
+            let result = panic::catch_unwind(AssertUnwindSafe(|| {
                 Python::try_attach(|py| -> PyResult<()> {
                     self.verts.clear();
                     obj.bind(py).call_method0(intern!(py, "free"))?;
@@ -1006,16 +1007,15 @@ mod tests {
     use crate::result::Result;
     use crate::runtime::BlenderSession;
     use crate::types::objects::mesh_geometry::EvaluatedMeshReservation;
-    use pyo3::Bound;
-    use pyo3::Python;
-    use pyo3::exceptions::PyReferenceError;
-    use pyo3::types::PyAnyMethods;
-    use pyo3::types::PyDict;
-    use pyo3::types::PyDictMethods;
-    use pyo3::types::PyList;
+    use crate::utils::{test_child, test_tracing};
+    use pyo3::exceptions::{PyReferenceError, PyRuntimeError};
+    use pyo3::types::{PyAnyMethods, PyDict, PyDictMethods, PyList};
+    use pyo3::{Bound, Python};
+    use std::cell::Cell;
     use std::ffi::CString;
-    use std::sync::atomic::AtomicU64;
-    use std::sync::atomic::Ordering;
+    use std::panic::AssertUnwindSafe;
+    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::{env, panic};
 
     #[test]
     fn bmesh_identities_fail_closed_instead_of_wrapping() {
@@ -1038,17 +1038,15 @@ mod tests {
 
     #[test]
     fn bmesh_failure_traces_keep_categories_and_omit_private_paths() {
-        let _python = crate::utils::test_tracing::python_test_lock();
+        let _python = test_tracing::python_test_lock();
         Python::initialize();
         Python::attach(|_| {
             let secret_path = "/private/users/alice/mesh.blend";
             let operator_error = BlError::ValueError(format!("operator failed at {secret_path}"));
-            let cleanup_error = pyo3::exceptions::PyRuntimeError::new_err(format!(
-                "cleanup failed at {secret_path}"
-            ));
+            let cleanup_error = PyRuntimeError::new_err(format!("cleanup failed at {secret_path}"));
             let panic_payload = Box::new(format!("cleanup panic at {secret_path}"));
 
-            let ((), capture) = crate::utils::test_tracing::with_capture(|| {
+            let ((), capture) = test_tracing::with_capture(|| {
                 log_bmesh_operator_failure(&operator_error);
                 log_bmesh_cleanup_failure(&cleanup_error, 9, 4);
                 log_bmesh_cleanup_panic(panic_payload.as_ref(), 9, 4);
@@ -1197,8 +1195,8 @@ mod tests {
     #[test]
     fn acquisition_guard_and_close_release_contract() {
         const CHILD: &str = "BLR_BMESH_ACQUISITION_GUARD_CHILD";
-        if std::env::var_os(CHILD).is_none() {
-            crate::utils::test_child::run_exact_child(
+        if env::var_os(CHILD).is_none() {
+            test_child::run_exact_child(
                 "bmesh::owned::tests::acquisition_guard_and_close_release_contract",
                 CHILD,
                 "1",
@@ -1272,7 +1270,7 @@ mod tests {
     )]
     fn scoped_with_checks_cleanup_contract() {
         const CHILD: &str = "BLR_BMESH_WITH_CHILD";
-        let Some(scenario) = std::env::var_os(CHILD) else {
+        let Some(scenario) = env::var_os(CHILD) else {
             for scenario in [
                 "success",
                 "body-error",
@@ -1283,7 +1281,7 @@ mod tests {
                 "early-close",
                 "closed-input",
             ] {
-                crate::utils::test_child::run_exact_child(
+                test_child::run_exact_child(
                     "bmesh::owned::tests::scoped_with_checks_cleanup_contract",
                     CHILD,
                     scenario,
@@ -1337,8 +1335,8 @@ mod tests {
                         }
                     }
                     "panic" | "panic-cleanup-error" => {
-                        let (panic, capture) = crate::utils::test_tracing::with_capture(|| {
-                            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                        let (panic, capture) = test_tracing::with_capture(|| {
+                            panic::catch_unwind(AssertUnwindSafe(|| {
                                 let _ = bmesh.with(access, |_access, _bm| -> Result<()> {
                                     panic!("callback panic")
                                 });
@@ -1363,7 +1361,7 @@ mod tests {
                     }
                     "closed-input" => {
                         bmesh.close(access)?;
-                        let callback_ran = std::cell::Cell::new(false);
+                        let callback_ran = Cell::new(false);
                         let result = bmesh.with(access, |_access, _bm| {
                             callback_ran.set(true);
                             Ok(())
@@ -1384,8 +1382,8 @@ mod tests {
     #[test]
     fn drop_releases_cached_vertices_before_free() {
         const CHILD: &str = "BLR_BMESH_DROP_CACHE_ORDER_CHILD";
-        if std::env::var_os(CHILD).is_none() {
-            crate::utils::test_child::run_exact_child(
+        if env::var_os(CHILD).is_none() {
+            test_child::run_exact_child(
                 "bmesh::owned::tests::drop_releases_cached_vertices_before_free",
                 CHILD,
                 "1",
@@ -1418,8 +1416,8 @@ mod tests {
     )]
     fn operator_failure_poisoning_stays_after_lookup_preflight() {
         const CHILD: &str = "BLR_BMESH_OPERATOR_FAILURE_PHASE_CHILD";
-        if std::env::var_os(CHILD).is_none() {
-            crate::utils::test_child::run_exact_child(
+        if env::var_os(CHILD).is_none() {
+            test_child::run_exact_child(
                 "bmesh::owned::tests::operator_failure_poisoning_stays_after_lookup_preflight",
                 CHILD,
                 "1",
@@ -1570,9 +1568,9 @@ mod tests {
     )]
     fn to_mesh_preflight_and_dispatch_reservation_contract() {
         const CHILD: &str = "BLR_BMESH_TO_MESH_CHILD";
-        let Some(scenario) = std::env::var_os(CHILD) else {
+        let Some(scenario) = env::var_os(CHILD) else {
             for scenario in ["lookup", "failure", "success"] {
-                crate::utils::test_child::run_exact_child(
+                test_child::run_exact_child(
                     "bmesh::owned::tests::to_mesh_preflight_and_dispatch_reservation_contract",
                     CHILD,
                     scenario,
@@ -1682,8 +1680,8 @@ mod tests {
     )]
     fn topology_invalidation_releases_cached_vertices_and_rejects_old_tokens() {
         const CHILD: &str = "BLR_BMESH_CACHE_INVALIDATION_CHILD";
-        if std::env::var_os(CHILD).is_none() {
-            crate::utils::test_child::run_exact_child(
+        if env::var_os(CHILD).is_none() {
+            test_child::run_exact_child(
                 "bmesh::owned::tests::topology_invalidation_releases_cached_vertices_and_rejects_old_tokens",
                 CHILD,
                 "1",

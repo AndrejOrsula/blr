@@ -6,10 +6,10 @@ use crate::import::{BlendImport, BlendImporter, GltfImporter};
 use crate::result::Result;
 use crate::runtime::{BlenderSession, SessionAccess};
 use crate::utils::observability;
-use pyo3::Python;
-use pyo3::intern;
 use pyo3::types::{PyAnyMethods, PyDict, PyDictMethods};
+use pyo3::{Python, intern};
 use std::path::{Path, PathBuf};
+use std::result;
 
 /// Blender project using the Python API of Blender.
 ///
@@ -73,16 +73,17 @@ fn log_lifecycle_result<T>(result: &Result<T>) {
 mod tracing_tests {
     use super::log_lifecycle_result;
     use crate::error::BlError;
-    use crate::utils::test_tracing::with_capture;
+    use crate::result;
+    use crate::utils::test_tracing;
 
     #[test]
     fn lifecycle_failure_trace_omits_path_but_returned_error_keeps_it() {
         let secret_path = "/private/users/alice/project/missing.blend";
-        let result: crate::result::Result<()> = Err(BlError::ValueError(format!(
+        let result: result::Result<()> = Err(BlError::ValueError(format!(
             "Filepath '{secret_path}' does not point to a valid file."
         )));
 
-        let ((), capture) = with_capture(|| log_lifecycle_result(&result));
+        let ((), capture) = test_tracing::with_capture(|| log_lifecycle_result(&result));
         let events = capture.events_named("project lifecycle operation failed");
         let [event] = events.as_slice() else {
             panic!("expected one project lifecycle failure event: {capture:?}");
@@ -375,7 +376,7 @@ impl BlendProject {
         &self,
         exporter: &GltfExporter,
         filepath: impl AsRef<Path>,
-    ) -> std::result::Result<GlbExportReport, GlbConversionError<GlbExportReport>> {
+    ) -> result::Result<GlbExportReport, GlbConversionError<GlbExportReport>> {
         let result = self
             .with_python(|access| Ok(gltf::export_glb_observed(access, exporter, filepath)))
             .map_err(gltf::preflight_error)?;
@@ -407,7 +408,7 @@ impl BlendProject {
         &self,
         importer: &GltfImporter,
         filepath: impl AsRef<Path>,
-    ) -> std::result::Result<GlbImportReport, GlbConversionError<GlbImportReport>> {
+    ) -> result::Result<GlbImportReport, GlbConversionError<GlbImportReport>> {
         let result = self
             .with_python(|access| Ok(gltf::import_glb_observed(access, importer, filepath)))
             .map_err(gltf::preflight_error)?;
@@ -528,6 +529,7 @@ impl ProjectSession<'_> {
 mod tests {
     use super::*;
     use std::fmt::Debug;
+    use std::fs;
 
     #[test]
     fn trait_impls() {
@@ -615,7 +617,8 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn save_filepath_rejects_non_utf8_extension() {
-        use std::{ffi::OsString, os::unix::ffi::OsStringExt};
+        use std::ffi::OsString;
+        use std::os::unix::ffi::OsStringExt;
 
         let filepath = PathBuf::from(OsString::from_vec(vec![
             b's', b'c', b'e', b'n', b'e', b'.', 0xff,
@@ -651,7 +654,7 @@ mod tests {
             assert!(current_save.is_file());
 
             let invalid_blend = directory.path().join("invalid.blend");
-            std::fs::write(&invalid_blend, b"not a Blender file")?;
+            fs::write(&invalid_blend, b"not a Blender file")?;
             assert!(BlendProject::open(&session, &invalid_blend).is_err());
             assert!(matches!(
                 second.save(&current_save),

@@ -15,17 +15,13 @@ mod tests {
     use blr::project::BlendProject;
     use blr::result::BlResult;
     use blr::runtime::BlenderSession;
-    use pyo3::Py;
-    use pyo3::PyAny;
-    use pyo3::Python;
-    use pyo3::intern;
-    use pyo3::types::PyAnyMethods;
-    use pyo3::types::PyDict;
-    use pyo3::types::PyDictMethods;
+    use pyo3::types::{PyAnyMethods, PyDict, PyDictMethods};
+    use pyo3::{Py, PyAny, Python, intern};
     use std::ffi::CString;
     use std::path::{Path, PathBuf};
-    use std::sync::Mutex;
-    use std::sync::MutexGuard;
+    use std::process::Command;
+    use std::sync::{Mutex, MutexGuard};
+    use std::{env, fs};
 
     fn python_test_lock() -> MutexGuard<'static, ()> {
         static LOCK: Mutex<()> = Mutex::new(());
@@ -38,7 +34,7 @@ mod tests {
         let _python = python_test_lock();
         let directory = tempfile::tempdir()?;
         let script = directory.path().join("blr_execfile_probe.py");
-        std::fs::write(&script, b"exported_value = 42\n")?;
+        fs::write(&script, b"exported_value = 42\n")?;
 
         Python::initialize();
         Python::attach(|py| -> BlResult<()> {
@@ -150,14 +146,14 @@ fake_bpy.utils = Utils()
     #[ignore = "requires a live bpy runtime; run with --ignored inside the bpy container"]
     fn bpy_utils_load_scripts_loads_fixture_and_reloads_in_order() -> BlResult<()> {
         const CHILD: &str = "BLR_TEST_LOAD_SCRIPTS_CHILD";
-        if std::env::var_os(CHILD).is_none() {
+        if env::var_os(CHILD).is_none() {
             let directory = tempfile::tempdir()?;
             let startup = directory.path().join("startup");
-            std::fs::create_dir(&startup)?;
+            fs::create_dir(&startup)?;
             let events = directory.path().join("load_scripts_events.log");
-            std::fs::write(&events, b"")?;
+            fs::write(&events, b"")?;
 
-            std::fs::write(
+            fs::write(
                 startup.join("blr_load_scripts_probe.py"),
                 br#"import os
 
@@ -174,7 +170,7 @@ def unregister():
             )?;
 
             // Configure child-only environment before the test harness and native threads start.
-            let child = std::process::Command::new(std::env::current_exe()?)
+            let child = Command::new(env::current_exe()?)
                 .args([
                     "--exact",
                     "tests::bpy_utils_load_scripts_loads_fixture_and_reloads_in_order",
@@ -193,11 +189,10 @@ def unregister():
             .unwrap_or_else(|error| panic!("{error}"));
             return Ok(());
         }
-        let directory = PathBuf::from(
-            std::env::var_os("BLENDER_SYSTEM_SCRIPTS").expect("child script directory"),
-        );
+        let directory =
+            PathBuf::from(env::var_os("BLENDER_SYSTEM_SCRIPTS").expect("child script directory"));
         let events = PathBuf::from(
-            std::env::var_os("BLR_BPY_UTILS_LOAD_SCRIPTS_EVENTS").expect("child events path"),
+            env::var_os("BLR_BPY_UTILS_LOAD_SCRIPTS_EVENTS").expect("child events path"),
         );
 
         Python::initialize();
@@ -214,7 +209,7 @@ def unregister():
             bpy::utils::refresh_script_paths(py)?;
 
             let read_events = || -> BlResult<Vec<String>> {
-                Ok(std::fs::read_to_string(&events)?
+                Ok(fs::read_to_string(&events)?
                     .lines()
                     .map(str::to_owned)
                     .collect())
@@ -277,7 +272,7 @@ def unregister():
     fn bpy_utils_execfile_executes_a_temporary_module() -> BlResult<()> {
         let directory = tempfile::tempdir()?;
         let script = directory.path().join("blr_live_execfile_probe.py");
-        std::fs::write(&script, b"exported_value = 42\n")?;
+        fs::write(&script, b"exported_value = 42\n")?;
 
         Python::initialize();
         Python::attach(|py| -> BlResult<()> {
@@ -295,7 +290,7 @@ def unregister():
     fn bpy_utils_blend_paths_reports_relative_external_file_paths() -> BlResult<()> {
         let directory = tempfile::tempdir()?;
         let image_file = directory.path().join("blr_blend_paths_source.png");
-        std::fs::write(
+        fs::write(
             &image_file,
             [
                 0x89u8, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49,
@@ -336,7 +331,7 @@ def unregister():
     fn bpy_utils_modules_from_path_imports_modules_and_tracks_names() -> BlResult<()> {
         let directory = tempfile::tempdir()?;
         let module_path = directory.path().join("blr_live_module_probe.py");
-        std::fs::write(&module_path, b"exported_value = 17\n")?;
+        fs::write(&module_path, b"exported_value = 17\n")?;
 
         Python::initialize();
         Python::attach(|py| -> BlResult<()> {
@@ -436,9 +431,9 @@ classes = (BlrQaOperator,)
         let directory = tempfile::tempdir()?;
         let package_name = "blr_live_submodule_probe";
         let package = directory.path().join(package_name);
-        std::fs::create_dir(&package)?;
-        std::fs::write(package.join("__init__.py"), b"events = []\n")?;
-        std::fs::write(
+        fs::create_dir(&package)?;
+        fs::write(package.join("__init__.py"), b"events = []\n")?;
+        fs::write(
             package.join("first.py"),
             br#"import sys
 
@@ -449,7 +444,7 @@ def unregister():
     sys.modules[__package__].events.append("first.unregister")
 "#,
         )?;
-        std::fs::write(
+        fs::write(
             package.join("second.py"),
             br#"import sys
 

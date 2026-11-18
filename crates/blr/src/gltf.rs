@@ -1,30 +1,24 @@
 //! Focused GLB presets and owned observations around Blender's existing glTF operators.
 
 use crate::domain::OperatorValue;
-use crate::enums::GltfAnimationMode;
-use crate::enums::GltfFormat;
-use crate::enums::GltfMaterialMode;
+use crate::enums::{GltfAnimationMode, GltfFormat, GltfMaterialMode};
 use crate::error::BlError;
-use crate::export::BlendExport;
-use crate::export::GltfExporter;
-use crate::import::BlendImport;
-use crate::import::GltfImporter;
+use crate::export::{BlendExport, GltfExporter};
+use crate::import::{BlendImport, GltfImporter};
 use crate::result::Result;
-use crate::runtime::BlenderOperatorExecutor;
-use crate::runtime::SessionAccess;
-use pyo3::Bound;
-use pyo3::PyAny;
-use pyo3::Python;
+use crate::runtime::{BlenderOperatorExecutor, SessionAccess};
+use crate::utils::python_helpers;
 use pyo3::types::PyAnyMethods;
+use pyo3::{Bound, PyAny, Python};
 use std::collections::HashSet;
 use std::collections::hash_map::DefaultHasher;
-use std::fmt;
-use std::fs;
+use std::error::Error as StdError;
+use std::fmt::{Debug, Display, Formatter};
 use std::fs::File;
 use std::hash::Hasher;
-use std::io::Read;
-use std::path::Path;
-use std::path::PathBuf;
+use std::io::{ErrorKind, Read};
+use std::path::{Path, PathBuf};
+use std::{fmt, fs, result};
 
 /// Reviewed configurations for common self-contained GLB workflows.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -203,8 +197,8 @@ pub struct GlbConversionError<R> {
     pub observation_errors: Vec<BlError>,
 }
 
-impl<R> fmt::Display for GlbConversionError<R> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+impl<R> Display for GlbConversionError<R> {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
         write!(f, "{}", self.source)?;
         if !self.observation_errors.is_empty() {
             write!(
@@ -217,8 +211,8 @@ impl<R> fmt::Display for GlbConversionError<R> {
     }
 }
 
-impl<R: fmt::Debug + 'static> std::error::Error for GlbConversionError<R> {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+impl<R: Debug + 'static> StdError for GlbConversionError<R> {
+    fn source(&self) -> Option<&(dyn StdError + 'static)> {
         Some(&self.source)
     }
 }
@@ -243,9 +237,9 @@ pub(crate) fn preflight_error<R>(source: BlError) -> GlbConversionError<R> {
 }
 
 pub(crate) fn check_document_after<R>(
-    result: std::result::Result<R, GlbConversionError<R>>,
+    result: result::Result<R, GlbConversionError<R>>,
     check: Result<()>,
-) -> std::result::Result<R, GlbConversionError<R>> {
+) -> result::Result<R, GlbConversionError<R>> {
     if let Err(source) = check {
         return match result {
             Ok(report) => Err(GlbConversionError {
@@ -296,7 +290,7 @@ fn import_epoch_failure(
     dispatch: Result<()>,
     epoch_check: Result<()>,
     report: GlbImportReport,
-) -> std::result::Result<(Result<()>, GlbImportReport), GlbConversionError<GlbImportReport>> {
+) -> result::Result<(Result<()>, GlbImportReport), GlbConversionError<GlbImportReport>> {
     let Err(source) = epoch_check else {
         return Ok((dispatch, report));
     };
@@ -487,7 +481,7 @@ fn validate_export<E: BlendExport>(exporter: &E, filepath: &Path) -> Result<Path
                 path.display()
             )));
         }
-        Err(failure) if failure.kind() == std::io::ErrorKind::NotFound => {}
+        Err(failure) if failure.kind() == ErrorKind::NotFound => {}
         Err(failure) => return Err(failure.into()),
     }
     Ok(path)
@@ -498,7 +492,7 @@ pub(crate) fn export_glb_observed(
     access: SessionAccess<'_, '_>,
     exporter: &GltfExporter,
     filepath: impl AsRef<Path>,
-) -> std::result::Result<GlbExportReport, GlbConversionError<GlbExportReport>> {
+) -> result::Result<GlbExportReport, GlbConversionError<GlbExportReport>> {
     export_glb_observed_with_dispatch(
         access.checked_python().map_err(preflight_error)?,
         exporter,
@@ -514,7 +508,7 @@ fn export_glb_observed_with_dispatch(
     filepath: &Path,
     dispatch: impl FnOnce(&GltfExporter, &Path) -> Result<PathBuf>,
     ensure_live: impl FnOnce() -> Result<()>,
-) -> std::result::Result<GlbExportReport, GlbConversionError<GlbExportReport>> {
+) -> result::Result<GlbExportReport, GlbConversionError<GlbExportReport>> {
     let path = validate_export(exporter, filepath)
         .map_err(|source| error(GlbConversionStage::Preflight, source))?;
     let effective_options = options(exporter);
@@ -565,7 +559,7 @@ fn export_glb_observed_with_dispatch(
                     Err(observation) => observation_errors.push(observation),
                 }
             }
-            Err(failure) if failure.kind() == std::io::ErrorKind::NotFound => {
+            Err(failure) if failure.kind() == ErrorKind::NotFound => {
                 report.output_path_exists = Some(false);
             }
             Err(failure) => observation_errors.push(failure.into()),
@@ -590,7 +584,7 @@ fn export_glb_observed_with_dispatch(
         Err(observation) => {
             match fs::symlink_metadata(&path) {
                 Ok(_) => report.output_path_exists = Some(true),
-                Err(failure) if failure.kind() == std::io::ErrorKind::NotFound => {
+                Err(failure) if failure.kind() == ErrorKind::NotFound => {
                     report.output_path_exists = Some(false);
                 }
                 Err(failure) => observation_errors.push(failure.into()),
@@ -639,7 +633,7 @@ struct ObjectIdentity {
 
 fn identity(object: &Bound<'_, PyAny>) -> Result<ObjectIdentity> {
     Ok(ObjectIdentity {
-        pointer: crate::utils::python_helpers::rna_pointer(object)?,
+        pointer: python_helpers::rna_pointer(object)?,
         session_uid: object.getattr("session_uid")?.extract()?,
     })
 }
@@ -699,7 +693,7 @@ pub(crate) fn import_glb_observed(
     access: SessionAccess<'_, '_>,
     importer: &GltfImporter,
     filepath: impl AsRef<Path>,
-) -> std::result::Result<GlbImportReport, GlbConversionError<GlbImportReport>> {
+) -> result::Result<GlbImportReport, GlbConversionError<GlbImportReport>> {
     let path = validate_import_path(filepath.as_ref())
         .map_err(|source| error(GlbConversionStage::Preflight, source))?;
     importer
@@ -774,8 +768,8 @@ pub(crate) fn import_glb_observed(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use pyo3::types::PyDict;
-    use pyo3::types::PyDictMethods;
+    use crate::utils::test_tracing;
+    use pyo3::types::{PyDict, PyDictMethods};
     use pyo3::{Py, PyResult};
 
     struct BpyModuleGuard {
@@ -878,9 +872,9 @@ mod tests {
 
         #[cfg(unix)]
         {
-            use std::os::unix::fs::symlink;
+            use std::os::unix;
             let link = directory.path().join("dangling.glb");
-            symlink(directory.path().join("missing"), &link).expect("dangling symlink");
+            unix::fs::symlink(directory.path().join("missing"), &link).expect("dangling symlink");
             assert!(validate_export(&GltfExporter::default(), &link).is_err());
         }
     }
@@ -1016,7 +1010,7 @@ mod tests {
 
     #[test]
     fn import_identity_uses_rna_pointer_and_session_uid_across_python_wrappers() {
-        let _python = crate::utils::test_tracing::python_test_lock();
+        let _python = test_tracing::python_test_lock();
         Python::initialize();
         Python::attach(|py| {
             py.run(
@@ -1080,7 +1074,7 @@ mod tests {
 
     #[test]
     fn conversion_errors_expose_preflight_operation_observation_and_document_stages() {
-        let _python = crate::utils::test_tracing::python_test_lock();
+        let _python = test_tracing::python_test_lock();
         Python::initialize();
         Python::attach(|py| {
             let _bpy = BpyModuleGuard::install(py).expect("minimal bpy fixture");
@@ -1155,7 +1149,7 @@ mod tests {
 
     #[test]
     fn export_skips_observation_after_runtime_invalidation() {
-        let _python = crate::utils::test_tracing::python_test_lock();
+        let _python = test_tracing::python_test_lock();
         Python::initialize();
         Python::attach(|py| {
             let _bpy = BpyModuleGuard::install(py).expect("minimal bpy fixture");
@@ -1189,7 +1183,7 @@ mod tests {
 
     #[test]
     fn dispatched_errors_and_failed_observations_keep_truthful_partial_reports() {
-        let _python = crate::utils::test_tracing::python_test_lock();
+        let _python = test_tracing::python_test_lock();
         Python::initialize();
         Python::attach(|py| {
             let _bpy =

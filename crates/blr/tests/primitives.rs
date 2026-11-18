@@ -7,17 +7,14 @@
 #[cfg(test)]
 mod tests {
     use blr::MeshExt;
-    use blr::prelude::PyObjectBase;
     use blr::prelude::{
         BlError, BlResult, BlendProject, BlenderSession, MeshPrimitive, MeshPrimitivesExt, Object,
-        Object_mode, ObjectExt, ObjectPrimitivesExt, PrimitiveFill, PrimitivePlacement, TorusRadii,
-        bpy,
+        Object_mode, ObjectExt, ObjectPrimitivesExt, PrimitiveFill, PrimitivePlacement,
+        PyObjectBase, TorusRadii, bpy,
     };
     use blr::types::Mesh;
     use pyo3::prelude::{Bound, Python};
-    use pyo3::types::PyAnyMethods;
-    use pyo3::types::PyDictMethods;
-    use pyo3::types::PyListMethods;
+    use pyo3::types::{PyAnyMethods, PyDict, PyDictMethods, PyList, PyListMethods};
     use std::collections::BTreeSet;
     use std::ffi::CString;
 
@@ -322,7 +319,7 @@ mod tests {
         reason = "the fake operator records the exact f64 kwargs it was passed"
     )]
     fn assert_operator_call(
-        calls: &Bound<'_, pyo3::types::PyList>,
+        calls: &Bound<'_, PyList>,
         index: usize,
         expected_operator: &str,
         expected_fields: &[(&str, ExpectedValue)],
@@ -392,8 +389,8 @@ mod tests {
 
             let bpy = py.import("bpy")?;
             let original_ops = bpy.getattr(pyo3::intern!(py, "ops"))?;
-            let calls = pyo3::types::PyList::empty(py);
-            let globals = pyo3::types::PyDict::new(py);
+            let calls = PyList::empty(py);
+            let globals = PyDict::new(py);
             globals.set_item("bpy", &bpy)?;
             globals.set_item("original_ops", &original_ops)?;
             globals.set_item("calls", &calls)?;
@@ -1153,7 +1150,7 @@ mod tests {
 
             let bpy = py.import("bpy").expect("bpy module");
             let original_ops = bpy.getattr(pyo3::intern!(py, "ops")).expect("bpy.ops");
-            let globals = pyo3::types::PyDict::new(py);
+            let globals = PyDict::new(py);
             globals.set_item("bpy", &bpy).expect("bpy global");
             globals
                 .set_item("_original_ops", &original_ops)
@@ -1287,7 +1284,7 @@ mod tests {
 
             let bpy = py.import("bpy").expect("bpy module");
             let original_ops = bpy.getattr(pyo3::intern!(py, "ops")).expect("bpy.ops");
-            let globals = pyo3::types::PyDict::new(py);
+            let globals = PyDict::new(py);
             globals.set_item("bpy", &bpy).expect("bpy global");
             globals
                 .set_item("_original_ops", &original_ops)
@@ -1400,7 +1397,7 @@ mod tests {
 
             let bpy = py.import("bpy").expect("bpy module");
             let original_ops = bpy.getattr(pyo3::intern!(py, "ops")).expect("bpy.ops");
-            let globals = pyo3::types::PyDict::new(py);
+            let globals = PyDict::new(py);
             globals.set_item("bpy", &bpy).expect("bpy global");
             globals
                 .set_item("_original_ops", &original_ops)

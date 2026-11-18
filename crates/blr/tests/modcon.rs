@@ -31,7 +31,8 @@ mod tests {
     use pyo3::prelude::*;
     use pyo3::types::PyDict;
     use std::ffi::CString;
-    use std::panic::{AssertUnwindSafe, catch_unwind};
+    use std::panic;
+    use std::panic::AssertUnwindSafe;
 
     #[derive(Clone, Copy)]
     enum SelectionState {
@@ -472,7 +473,8 @@ mod tests {
             let second_pointer = common::rna_pointer(second.bind(py).as_any())?;
 
             let original_ops = install_overmutating_modifier_remove_ops(py)?;
-            let result = catch_unwind(AssertUnwindSafe(|| object.remove_modifier(access, &second)));
+            let result =
+                panic::catch_unwind(AssertUnwindSafe(|| object.remove_modifier(access, &second)));
             common::restore_ops(py, &original_ops)?;
             let result = result.expect("overmutating modifier removal must not panic");
             let error = result.expect_err("overmutating modifier removal must fail");

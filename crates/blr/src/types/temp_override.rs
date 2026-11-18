@@ -1,20 +1,22 @@
 //! RAII wrapper around `bpy.context.temp_override(**overrides)`.
-use crate::bpy;
 use crate::error::BlError;
 use crate::result::Result;
-use crate::runtime::SessionAccess;
-use crate::runtime::invalidation;
-use crate::utils::python_helpers::finish_with_cleanup;
-use pyo3::intern;
+use crate::runtime::invalidation::OverrideHooks;
+use crate::runtime::{SessionAccess, invalidation};
+use crate::utils::python_helpers;
+use crate::{bpy, runtime};
 use pyo3::types::{PyAnyMethods, PyDict, PyDictMethods};
-use pyo3::{Bound, Py, PyAny, Python};
+use pyo3::{Bound, Py, PyAny, Python, intern};
+use std::any::Any;
 use std::cell::RefCell;
+use std::fmt::{Debug, Formatter};
 use std::marker::PhantomData;
 use std::panic::AssertUnwindSafe;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::thread::{self, ThreadId};
+use std::{fmt, mem, panic, result};
 
 #[derive(Clone, Copy, Default, Eq, PartialEq)]
 struct OverrideToken(u64);
@@ -97,7 +99,7 @@ fn registry_error(message: &'static str) -> BlError {
 fn with_registry<R>(f: impl FnOnce(&mut OverrideRegistry) -> R) -> Result<R> {
     // Every mutation of the owner-thread registry passes here, so the runtime learns about it
     // before any override can exist. Repeated registration keeps the first hooks.
-    invalidation::register_overrides(invalidation::OverrideHooks {
+    invalidation::register_overrides(OverrideHooks {
         has_active: has_active_overrides,
         invalidate_all,
     });
@@ -195,7 +197,7 @@ impl OverrideRegistry {
         Ok((token, status))
     }
 
-    fn take_manager(&mut self, token: OverrideToken) -> std::result::Result<Py<PyAny>, ExitClaim> {
+    fn take_manager(&mut self, token: OverrideToken) -> result::Result<Py<PyAny>, ExitClaim> {
         if self.entries.last().is_none_or(|top| top.token != token) {
             return Err(ExitClaim::OutOfOrder);
         }
@@ -222,7 +224,7 @@ impl OverrideRegistry {
     fn take_manager_for_enter(
         &mut self,
         token: OverrideToken,
-    ) -> std::result::Result<Py<PyAny>, ExitClaim> {
+    ) -> result::Result<Py<PyAny>, ExitClaim> {
         if self.entries.last().is_none_or(|top| top.token != token) {
             return Err(ExitClaim::OutOfOrder);
         }
@@ -307,7 +309,7 @@ impl OverrideRegistry {
 
     fn fail_all(&mut self) -> Vec<Py<PyAny>> {
         let mut released = Vec::new();
-        for mut entry in std::mem::take(&mut self.entries) {
+        for mut entry in mem::take(&mut self.entries) {
             entry.status.store(OverrideState::Failed);
             if let Some(manager) = entry.manager.take() {
                 released.push(manager);
@@ -351,7 +353,7 @@ fn register_override(
     result
 }
 
-fn take_manager(token: OverrideToken) -> std::result::Result<Py<PyAny>, ExitClaim> {
+fn take_manager(token: OverrideToken) -> result::Result<Py<PyAny>, ExitClaim> {
     match with_registry(|registry| registry.take_manager(token)) {
         Ok(Ok(manager)) => Ok(manager),
         Ok(Err(claim)) => Err(claim),
@@ -359,7 +361,7 @@ fn take_manager(token: OverrideToken) -> std::result::Result<Py<PyAny>, ExitClai
     }
 }
 
-fn take_manager_for_enter(token: OverrideToken) -> std::result::Result<Py<PyAny>, ExitClaim> {
+fn take_manager_for_enter(token: OverrideToken) -> result::Result<Py<PyAny>, ExitClaim> {
     match with_registry(|registry| registry.take_manager_for_enter(token)) {
         Ok(Ok(manager)) => Ok(manager),
         Ok(Err(claim)) => Err(claim),
@@ -454,10 +456,10 @@ fn ensure_epoch(expected: u64, actual: Result<u64>) -> Result<()> {
 /// runtime invalidation before consulting document state.
 fn ensure_access_epoch(access: SessionAccess<'_, '_>, expected: u64) -> Result<()> {
     access.ensure_live()?;
-    ensure_epoch(expected, crate::runtime::current_document_epoch())
+    ensure_epoch(expected, runtime::current_document_epoch())
 }
 
-fn panic_error(payload: &(dyn std::any::Any + Send)) -> BlError {
+fn panic_error(payload: &(dyn Any + Send)) -> BlError {
     let message = payload
         .downcast_ref::<String>()
         .cloned()
@@ -471,7 +473,7 @@ fn panic_error(payload: &(dyn std::any::Any + Send)) -> BlError {
 }
 
 fn call_exit(py: Python<'_>, manager: &Py<PyAny>) -> Result<()> {
-    match std::panic::catch_unwind(AssertUnwindSafe(|| {
+    match panic::catch_unwind(AssertUnwindSafe(|| {
         manager
             .bind(py)
             .call_method1(intern!(py, "__exit__"), (py.None(), py.None(), py.None()))
@@ -484,10 +486,10 @@ fn call_exit(py: Python<'_>, manager: &Py<PyAny>) -> Result<()> {
 }
 
 fn call_exit_attached(manager: &Py<PyAny>) -> Option<Result<()>> {
-    if let Err(error) = crate::runtime::ensure_live_if_initialized() {
+    if let Err(error) = runtime::ensure_live_if_initialized() {
         return Some(Err(error));
     }
-    match std::panic::catch_unwind(AssertUnwindSafe(|| {
+    match panic::catch_unwind(AssertUnwindSafe(|| {
         Python::try_attach(|py| call_exit(py, manager))
     })) {
         Ok(Some(result)) => Some(result),
@@ -598,7 +600,7 @@ fn drain_deferred_drop(poisoner: &ContextPoisoner) -> Result<()> {
             });
         };
 
-        if let Err(error) = ensure_epoch(epoch, crate::runtime::current_document_epoch()) {
+        if let Err(error) = ensure_epoch(epoch, runtime::current_document_epoch()) {
             poison_and_fail(poisoner);
             return Err(error);
         }
@@ -609,8 +611,7 @@ fn drain_deferred_drop(poisoner: &ContextPoisoner) -> Result<()> {
             ));
         };
         let result = result;
-        let result =
-            result.and_then(|()| ensure_epoch(epoch, crate::runtime::current_document_epoch()));
+        let result = result.and_then(|()| ensure_epoch(epoch, runtime::current_document_epoch()));
         if let Err(error) = result {
             poison_and_fail(poisoner);
             return Err(error);
@@ -660,8 +661,8 @@ pub struct TempOverride {
 }
 
 /// Formats lifecycle state only; it never calls into Python.
-impl std::fmt::Debug for TempOverride {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl Debug for TempOverride {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
         f.debug_struct("TempOverride")
             .field("epoch", &self.epoch)
             .field("closed", &self.token.is_none())
@@ -692,7 +693,7 @@ impl TempOverride {
         let mut guard = Self::new(access, overrides)?;
         let primary = f(access);
         let cleanup = guard.close(access);
-        finish_with_cleanup(primary, cleanup)
+        python_helpers::finish_with_cleanup(primary, cleanup)
     }
 
     /// Enters a temporary context override built from `overrides`.
@@ -724,7 +725,7 @@ impl TempOverride {
         tracing::debug!("entering temporary context override");
         let inner = bpy::context::fn_temp_override(py)
             .and_then(|function| function.call((), Some(overrides)).map_err(BlError::from));
-        let inner = finish_with_cleanup(inner, access.ensure_live())?;
+        let inner = python_helpers::finish_with_cleanup(inner, access.ensure_live())?;
         let (token, status) = register_override(epoch, inner.unbind())?;
 
         let manager = match take_manager_for_enter(token) {
@@ -734,7 +735,7 @@ impl TempOverride {
                 return Err(claim_error(&claim));
             }
         };
-        let enter_result = std::panic::catch_unwind(AssertUnwindSafe(|| {
+        let enter_result = panic::catch_unwind(AssertUnwindSafe(|| {
             manager
                 .bind(py)
                 .call_method0(intern!(py, "__enter__"))
@@ -784,7 +785,7 @@ impl TempOverride {
             if cleanup.is_err() && !cleanup_finished {
                 mark_failed(&status, &poisoner);
             }
-            return finish_with_cleanup(Err(primary), cleanup);
+            return python_helpers::finish_with_cleanup(Err(primary), cleanup);
         }
 
         if let Err(error) = ensure_access_epoch(access, epoch) {
@@ -886,7 +887,7 @@ impl Drop for TempOverride {
     fn drop(&mut self) {
         // Include owner checks, cleanup, and diagnostics in one unwind boundary: even a panicking
         // tracing subscriber must not turn resource teardown into a destructor panic.
-        let _ = std::panic::catch_unwind(AssertUnwindSafe(|| {
+        let _ = panic::catch_unwind(AssertUnwindSafe(|| {
             let Some(token) = self.token.take() else {
                 return;
             };
@@ -905,7 +906,7 @@ impl Drop for TempOverride {
                 return;
             }
 
-            if let Err(error) = ensure_epoch(self.epoch, crate::runtime::current_document_epoch()) {
+            if let Err(error) = ensure_epoch(self.epoch, runtime::current_document_epoch()) {
                 mark_failed(&self.status, &self.poisoner);
                 record_drop_cleanup(Some(Err(error)));
                 return;
@@ -930,9 +931,8 @@ impl Drop for TempOverride {
             };
             let cleanup = call_exit_attached(&manager);
             let cleanup = match cleanup {
-                Some(cleanup) => cleanup.and_then(|()| {
-                    ensure_epoch(self.epoch, crate::runtime::current_document_epoch())
-                }),
+                Some(cleanup) => cleanup
+                    .and_then(|()| ensure_epoch(self.epoch, runtime::current_document_epoch())),
                 None => Err(BlError::DependencyError(
                     "Python was unavailable; temporary context override cleanup was skipped"
                         .to_owned(),
@@ -992,8 +992,7 @@ mod tests {
     fn override_cleanup_trace_omits_path_and_keeps_returned_error() {
         let secret_path = "/private/users/alice/context.blend";
         let error = BlError::ValueError(format!("context cleanup failed at {secret_path}"));
-        let ((), capture) =
-            crate::utils::test_tracing::with_capture(|| log_override_cleanup_failure(&error));
+        let ((), capture) = test_tracing::with_capture(|| log_override_cleanup_failure(&error));
         let event =
             capture.events_named("temporary context override cleanup failed during Drop")[0];
         assert_eq!(event.field("category"), Some("value"));
@@ -1001,46 +1000,48 @@ mod tests {
         assert!(error.to_string().contains(secret_path));
     }
     use crate::runtime::BlenderSession;
+    use crate::utils::{test_child, test_tracing};
     use pyo3::PyResult;
     use pyo3::exceptions::PyRuntimeError;
-    use pyo3::types::PyCFunction;
-    use pyo3::types::PyTuple;
+    use pyo3::types::{PyCFunction, PyTuple};
+    use std::cell::Cell;
     use std::ffi::CString;
     use std::sync::atomic::AtomicUsize;
+    use std::{env, panic};
+    use tracing::span::{Attributes, Id, Record};
+    use tracing::subscriber::Interest;
+    use tracing::{Event, Metadata, Subscriber, subscriber};
 
     struct PanicSubscriber {
         events: Arc<AtomicUsize>,
         panic_on: usize,
     }
 
-    impl tracing::Subscriber for PanicSubscriber {
-        fn register_callsite(
-            &self,
-            _metadata: &'static tracing::Metadata<'static>,
-        ) -> tracing::subscriber::Interest {
-            tracing::subscriber::Interest::always()
+    impl Subscriber for PanicSubscriber {
+        fn register_callsite(&self, _metadata: &'static Metadata<'static>) -> Interest {
+            Interest::always()
         }
 
-        fn enabled(&self, _metadata: &tracing::Metadata<'_>) -> bool {
+        fn enabled(&self, _metadata: &Metadata<'_>) -> bool {
             true
         }
 
-        fn new_span(&self, _attributes: &tracing::span::Attributes<'_>) -> tracing::span::Id {
-            tracing::span::Id::from_u64(1)
+        fn new_span(&self, _attributes: &Attributes<'_>) -> Id {
+            Id::from_u64(1)
         }
 
-        fn record(&self, _span: &tracing::span::Id, _values: &tracing::span::Record<'_>) {}
+        fn record(&self, _span: &Id, _values: &Record<'_>) {}
 
-        fn record_follows_from(&self, _span: &tracing::span::Id, _follows: &tracing::span::Id) {}
+        fn record_follows_from(&self, _span: &Id, _follows: &Id) {}
 
-        fn event(&self, _event: &tracing::Event<'_>) {
+        fn event(&self, _event: &Event<'_>) {
             let count = self.events.fetch_add(1, Ordering::Relaxed) + 1;
             assert_ne!(count, self.panic_on, "injected tracing subscriber panic");
         }
 
-        fn enter(&self, _span: &tracing::span::Id) {}
+        fn enter(&self, _span: &Id) {}
 
-        fn exit(&self, _span: &tracing::span::Id) {}
+        fn exit(&self, _span: &Id) {}
     }
 
     fn install_fake_bpy(py: Python<'_>) -> Result<()> {
@@ -1120,8 +1121,8 @@ sys.modules['bpy'] = fake_bpy
     #[test]
     fn enter_failure_attempts_exit_and_preserves_both_errors() {
         const CHILD: &str = "BLR_TEMP_OVERRIDE_ENTER_FAILURE_CHILD";
-        if std::env::var_os(CHILD).is_none() {
-            crate::utils::test_child::run_exact_child(
+        if env::var_os(CHILD).is_none() {
+            test_child::run_exact_child(
                 "types::temp_override::tests::enter_failure_attempts_exit_and_preserves_both_errors",
                 CHILD,
                 "1",
@@ -1162,10 +1163,10 @@ sys.modules['bpy'] = fake_bpy
     #[test]
     fn with_combines_body_and_cleanup_results() {
         const CHILD: &str = "BLR_TEMP_OVERRIDE_WITH_RESULTS_CHILD";
-        let Ok(case) = std::env::var(CHILD) else {
+        let Ok(case) = env::var(CHILD) else {
             let test_name = "types::temp_override::tests::with_combines_body_and_cleanup_results";
             for case in ["ok-ok", "err-ok", "ok-err", "err-err"] {
-                crate::utils::test_child::run_exact_child(test_name, CHILD, case);
+                test_child::run_exact_child(test_name, CHILD, case);
             }
             return;
         };
@@ -1180,7 +1181,7 @@ sys.modules['bpy'] = fake_bpy
             let body_fails = case.starts_with("err-");
             let cleanup_fails = case.ends_with("-err");
             context.setattr("fail_exit", cleanup_fails)?;
-            let calls = std::cell::Cell::new(0);
+            let calls = Cell::new(0);
             let result = TempOverride::with(access, &overrides, |callback_access| {
                 assert_eq!(callback_access.owner_thread(), access.owner_thread());
                 calls.set(calls.get() + 1);
@@ -1220,8 +1221,8 @@ sys.modules['bpy'] = fake_bpy
     #[test]
     fn with_skips_callback_when_enter_fails() {
         const CHILD: &str = "BLR_TEMP_OVERRIDE_WITH_ENTER_FAILURE_CHILD";
-        if std::env::var_os(CHILD).is_none() {
-            crate::utils::test_child::run_exact_child(
+        if env::var_os(CHILD).is_none() {
+            test_child::run_exact_child(
                 "types::temp_override::tests::with_skips_callback_when_enter_fails",
                 CHILD,
                 "1",
@@ -1238,7 +1239,7 @@ sys.modules['bpy'] = fake_bpy
             let context = py.import("bpy")?.getattr("context")?;
             context.setattr("fail_enter", true)?;
             context.setattr("fail_exit", true)?;
-            let calls = std::cell::Cell::new(0);
+            let calls = Cell::new(0);
             let error = TempOverride::with(access, &overrides, |_| {
                 calls.set(calls.get() + 1);
                 Ok(())
@@ -1262,8 +1263,8 @@ sys.modules['bpy'] = fake_bpy
     #[test]
     fn with_preserves_unwind_cleanup_and_nested_lifo_order() {
         const CHILD: &str = "BLR_TEMP_OVERRIDE_WITH_UNWIND_NESTED_CHILD";
-        if std::env::var_os(CHILD).is_none() {
-            crate::utils::test_child::run_exact_child(
+        if env::var_os(CHILD).is_none() {
+            test_child::run_exact_child(
                 "types::temp_override::tests::with_preserves_unwind_cleanup_and_nested_lifo_order",
                 CHILD,
                 "1",
@@ -1278,7 +1279,7 @@ sys.modules['bpy'] = fake_bpy
             let access = session.access(py)?;
             let context = py.import("bpy")?.getattr("context")?;
             let panic_overrides = PyDict::new(py);
-            let panic = std::panic::catch_unwind(AssertUnwindSafe(|| {
+            let panic = panic::catch_unwind(AssertUnwindSafe(|| {
                 TempOverride::with(access, &panic_overrides, |_| -> Result<()> {
                     panic!("injected scoped body panic");
                 })
@@ -1309,8 +1310,8 @@ sys.modules['bpy'] = fake_bpy
     #[test]
     fn new_tracing_panic_drops_registered_manager() {
         const CHILD: &str = "BLR_TEMP_OVERRIDE_NEW_TRACING_PANIC_CHILD";
-        if std::env::var_os(CHILD).is_none() {
-            crate::utils::test_child::run_exact_child(
+        if env::var_os(CHILD).is_none() {
+            test_child::run_exact_child(
                 "types::temp_override::tests::new_tracing_panic_drops_registered_manager",
                 CHILD,
                 "1",
@@ -1325,16 +1326,12 @@ sys.modules['bpy'] = fake_bpy
             let access = session.access(py)?;
             let overrides = PyDict::new(py);
             let events = Arc::new(AtomicUsize::new(0));
-            let result = tracing::subscriber::with_default(
+            let result = subscriber::with_default(
                 PanicSubscriber {
                     events,
                     panic_on: 2,
                 },
-                || {
-                    std::panic::catch_unwind(AssertUnwindSafe(|| {
-                        TempOverride::new(access, &overrides)
-                    }))
-                },
+                || panic::catch_unwind(AssertUnwindSafe(|| TempOverride::new(access, &overrides))),
             );
             assert!(result.is_err(), "the second enter event must panic");
             assert!(!has_active_overrides());
@@ -1349,8 +1346,8 @@ sys.modules['bpy'] = fake_bpy
     #[test]
     fn close_tracing_panic_drains_deferred_managers() {
         const CHILD: &str = "BLR_TEMP_OVERRIDE_CLOSE_TRACING_PANIC_CHILD";
-        if std::env::var_os(CHILD).is_none() {
-            crate::utils::test_child::run_exact_child(
+        if env::var_os(CHILD).is_none() {
+            test_child::run_exact_child(
                 "types::temp_override::tests::close_tracing_panic_drains_deferred_managers",
                 CHILD,
                 "1",
@@ -1371,12 +1368,12 @@ sys.modules['bpy'] = fake_bpy
             let mut inner = TempOverride::new(access, &inner_overrides)?;
             drop(outer);
 
-            let result = tracing::subscriber::with_default(
+            let result = subscriber::with_default(
                 PanicSubscriber {
                     events: Arc::new(AtomicUsize::new(0)),
                     panic_on: 1,
                 },
-                || std::panic::catch_unwind(AssertUnwindSafe(|| inner.close(access))),
+                || panic::catch_unwind(AssertUnwindSafe(|| inner.close(access))),
             );
             assert!(result.is_err(), "the close event must panic");
             assert!(!has_active_overrides());
@@ -1395,8 +1392,8 @@ sys.modules['bpy'] = fake_bpy
     #[test]
     fn deferred_drop_failure_reports_deferred_error() {
         const CHILD: &str = "BLR_TEMP_OVERRIDE_DEFERRED_DROP_FAILURE_CHILD";
-        if std::env::var_os(CHILD).is_none() {
-            crate::utils::test_child::run_exact_child(
+        if env::var_os(CHILD).is_none() {
+            test_child::run_exact_child(
                 "types::temp_override::tests::deferred_drop_failure_reports_deferred_error",
                 CHILD,
                 "1",
@@ -1421,7 +1418,7 @@ sys.modules['bpy'] = fake_bpy
             context
                 .getattr("fail_exit_names")?
                 .call_method1("append", ("outer",))?;
-            let ((), log) = crate::utils::test_tracing::with_capture(|| drop(inner));
+            let ((), log) = test_tracing::with_capture(|| drop(inner));
             assert!(!has_active_overrides());
             assert_eq!(context.getattr("exit_calls")?.extract::<usize>()?, 2);
             assert_eq!(context.getattr("stack")?.len()?, 0);
@@ -1441,8 +1438,8 @@ sys.modules['bpy'] = fake_bpy
     #[test]
     fn nested_overrides_require_lifo_close() {
         const CHILD: &str = "BLR_TEMP_OVERRIDE_LIFO_CHILD";
-        if std::env::var_os(CHILD).is_none() {
-            crate::utils::test_child::run_exact_child(
+        if env::var_os(CHILD).is_none() {
+            test_child::run_exact_child(
                 "types::temp_override::tests::nested_overrides_require_lifo_close",
                 CHILD,
                 "1",
@@ -1492,8 +1489,8 @@ sys.modules['bpy'] = fake_bpy
     #[test]
     fn out_of_order_drop_defers_until_inner_close() {
         const CHILD: &str = "BLR_TEMP_OVERRIDE_DEFERRED_DROP_CHILD";
-        if std::env::var_os(CHILD).is_none() {
-            crate::utils::test_child::run_exact_child(
+        if env::var_os(CHILD).is_none() {
+            test_child::run_exact_child(
                 "types::temp_override::tests::out_of_order_drop_defers_until_inner_close",
                 CHILD,
                 "1",
@@ -1532,8 +1529,8 @@ sys.modules['bpy'] = fake_bpy
     #[test]
     fn reentrant_enter_fails_closed_without_stale_exit() {
         const CHILD: &str = "BLR_TEMP_OVERRIDE_REENTRANT_ENTER_CHILD";
-        if std::env::var_os(CHILD).is_none() {
-            crate::utils::test_child::run_exact_child(
+        if env::var_os(CHILD).is_none() {
+            test_child::run_exact_child(
                 "types::temp_override::tests::reentrant_enter_fails_closed_without_stale_exit",
                 CHILD,
                 "1",
@@ -1568,8 +1565,8 @@ sys.modules['bpy'] = fake_bpy
     #[test]
     fn external_load_with_live_override_stays_terminal() {
         const CHILD: &str = "BLR_TEMP_OVERRIDE_EXTERNAL_LOAD_CHILD";
-        if std::env::var_os(CHILD).is_none() {
-            crate::utils::test_child::run_exact_child(
+        if env::var_os(CHILD).is_none() {
+            test_child::run_exact_child(
                 "types::temp_override::tests::external_load_with_live_override_stays_terminal",
                 CHILD,
                 "1",
@@ -1623,8 +1620,8 @@ sys.modules['bpy'] = fake_bpy
     #[test]
     fn project_transition_rejects_live_override() {
         const CHILD: &str = "BLR_TEMP_OVERRIDE_PROJECT_TRANSITION_CHILD";
-        if std::env::var_os(CHILD).is_none() {
-            crate::utils::test_child::run_exact_child(
+        if env::var_os(CHILD).is_none() {
+            test_child::run_exact_child(
                 "types::temp_override::tests::project_transition_rejects_live_override",
                 CHILD,
                 "1",
@@ -1656,8 +1653,8 @@ sys.modules['bpy'] = fake_bpy
     #[test]
     fn reentrant_exit_fails_closed_after_one_exit() {
         const CHILD: &str = "BLR_TEMP_OVERRIDE_REENTRANT_EXIT_CHILD";
-        if std::env::var_os(CHILD).is_none() {
-            crate::utils::test_child::run_exact_child(
+        if env::var_os(CHILD).is_none() {
+            test_child::run_exact_child(
                 "types::temp_override::tests::reentrant_exit_fails_closed_after_one_exit",
                 CHILD,
                 "1",
@@ -1695,8 +1692,8 @@ sys.modules['bpy'] = fake_bpy
     #[test]
     fn exit_failure_poison_precedes_manager_destructor() {
         const CHILD: &str = "BLR_TEMP_OVERRIDE_EXIT_DESTRUCTOR_CHILD";
-        if std::env::var_os(CHILD).is_none() {
-            crate::utils::test_child::run_exact_child(
+        if env::var_os(CHILD).is_none() {
+            test_child::run_exact_child(
                 "types::temp_override::tests::exit_failure_poison_precedes_manager_destructor",
                 CHILD,
                 "1",
@@ -1753,8 +1750,8 @@ sys.modules['bpy'] = fake_bpy
     #[test]
     fn invalidation_releases_managers_after_registry_borrow() {
         const CHILD: &str = "BLR_TEMP_OVERRIDE_INVALIDATION_DESTRUCTOR_CHILD";
-        if std::env::var_os(CHILD).is_none() {
-            crate::utils::test_child::run_exact_child(
+        if env::var_os(CHILD).is_none() {
+            test_child::run_exact_child(
                 "types::temp_override::tests::invalidation_releases_managers_after_registry_borrow",
                 CHILD,
                 "1",
@@ -1794,8 +1791,8 @@ sys.modules['bpy'] = fake_bpy
     #[test]
     fn exit_failure_invalidates_runtime_and_is_not_retried() {
         const CHILD: &str = "BLR_TEMP_OVERRIDE_EXIT_FAILURE_CHILD";
-        if std::env::var_os(CHILD).is_none() {
-            crate::utils::test_child::run_exact_child(
+        if env::var_os(CHILD).is_none() {
+            test_child::run_exact_child(
                 "types::temp_override::tests::exit_failure_invalidates_runtime_and_is_not_retried",
                 CHILD,
                 "1",

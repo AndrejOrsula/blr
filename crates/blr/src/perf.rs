@@ -5,6 +5,7 @@
 //! `cargo clippy`, `cargo package`, or live Blender run cannot execute a measurement by accident.
 //!
 //! The probes call the real production seams.
+use std::fs;
 
 /// Reads `VmRSS` and `VmHWM` in kibibytes from `/proc/self/status`.
 ///
@@ -12,7 +13,7 @@
 /// never as a measurement of zero.
 #[must_use]
 pub fn rss_hwm_kb() -> Option<(u64, u64)> {
-    let status = std::fs::read_to_string("/proc/self/status").ok()?;
+    let status = fs::read_to_string("/proc/self/status").ok()?;
     let mut rss: Option<u64> = None;
     let mut hwm: Option<u64> = None;
     for line in status.lines() {
@@ -28,6 +29,7 @@ pub fn rss_hwm_kb() -> Option<(u64, u64)> {
 
 /// `BLR-PERF-07` — requested-versus-available library name validation.
 pub mod perf07 {
+    use crate::library;
     use std::path::Path;
 
     /// Validates requested names through the production library-load diagnostic path.
@@ -37,13 +39,13 @@ pub mod perf07 {
         available: &[String],
         filepath: &Path,
     ) -> crate::BlResult<()> {
-        crate::library::validate_requested_names(attr, requested, available, filepath)
+        library::validate_requested_names(attr, requested, available, filepath)
     }
 
     /// The production search, reached through its real crate-internal seam.
     #[must_use]
     pub fn baseline<'a>(requested: &'a [&str], available: &[String]) -> Vec<&'a str> {
-        crate::library::missing_requested_names(requested, available)
+        library::missing_requested_names(requested, available)
     }
 
     /// The nested scan production used before the 2026-09-03 baseline replaced it.
@@ -66,10 +68,12 @@ pub mod perf01 {
     use crate::runtime::SessionAccess;
     use pyo3::prelude::*;
 
+    use crate::result;
     pub use crate::types::image::perf_probe::{prior_list_write_pixels, production_write_pixels};
     pub use crate::types::objects::mesh_geometry::perf_probe::{
         prior_list_buffer_positions, production_positions,
     };
+    use crate::utils::python_helpers;
 
     /// The production native-array `foreach_get` plumbing, reached through the real utility
     /// implementation. The probe owns only the prior Python-list comparison path.
@@ -78,8 +82,8 @@ pub mod perf01 {
         access: SessionAccess<'_, '_>,
         attr: Option<&str>,
         len: usize,
-    ) -> crate::result::Result<Vec<f32>> {
-        crate::utils::python_helpers::foreach_get_f32(collection, access.raw_python(), attr, len)
+    ) -> result::Result<Vec<f32>> {
+        python_helpers::foreach_get_f32(collection, access.raw_python(), attr, len)
     }
 }
 
@@ -108,12 +112,12 @@ pub mod perf06 {
 
     pub use crate::types::nodes::items::runtime_probe::raw_stale_before_python_runtime_oracle;
 
+    use crate::result;
     pub use crate::types::nodes::items::perf_probe::{
         ProbeHandle, acquire, clear, generation_of, invalidate_node, map_len,
     };
 
     /// Acquires a cell and retains it, so the map entry stays live for the rest of the cell.
-    #[must_use]
     #[expect(
         unused_qualifications,
         reason = "Public perf06 reexports preserve the API; module-qualified calls follow the Rust guide."
@@ -123,13 +127,12 @@ pub mod perf06 {
         uid: i64,
         pointer: u64,
         attribute: usize,
-    ) -> crate::result::Result<ProbeHandle> {
+    ) -> result::Result<ProbeHandle> {
         perf_probe::acquire(epoch, uid, pointer, attribute)
     }
 
     /// Acquires a cell, reads its generation, and drops it immediately, leaving a dead entry
     /// behind. This is the shape a short-lived key has in production.
-    #[must_use]
     #[expect(
         unused_qualifications,
         reason = "Public perf06 reexports preserve the API; module-qualified calls follow the Rust guide."
@@ -139,7 +142,7 @@ pub mod perf06 {
         uid: i64,
         pointer: u64,
         attribute: usize,
-    ) -> crate::result::Result<u64> {
+    ) -> result::Result<u64> {
         let handle = perf_probe::acquire(epoch, uid, pointer, attribute)?;
         Ok(perf_probe::generation_of(&handle))
     }

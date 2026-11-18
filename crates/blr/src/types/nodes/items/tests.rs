@@ -13,6 +13,25 @@ use super::collection::*;
 use super::identity::*;
 use super::item_types::*;
 use super::key::*;
+use crate::types::objects::mesh_geometry::EvaluatedMeshReservation;
+use crate::utils::{test_child, test_tracing};
+use blr_sys::bpy::types::{
+    GeometryNodeClosureToListItem_socket_type, GeometryNodeClosureToListItem_structure_type,
+    NodeClosureInputItem_socket_type, NodeClosureInputItem_structure_type,
+    NodeClosureOutputItem_socket_type, NodeClosureOutputItem_structure_type,
+    NodeCombineBundleItem_socket_type, NodeCombineBundleItem_structure_type,
+    NodeEvaluateClosureInputItem_socket_type, NodeEvaluateClosureInputItem_structure_type,
+    NodeEvaluateClosureOutputItem_socket_type, NodeEvaluateClosureOutputItem_structure_type,
+    NodeGetBundleItem_socket_type, NodeGetBundleItem_structure_type,
+    NodeSeparateBundleItem_socket_type, NodeSeparateBundleItem_structure_type,
+    NodeStoreBundleItem_socket_type, NodeStoreBundleItem_structure_type, RepeatItem_socket_type,
+    SimulationStateItem_socket_type,
+};
+use pyo3::types::{PyDict, PyList};
+use std::cell::RefCell;
+use std::rc::Rc;
+use std::sync::atomic::AtomicUsize;
+use std::{env, thread};
 
 /// Pins [`SocketItemType`] to the generated schema: every variant must convert to each of the
 /// eleven generated enums such that `as_py_name` equals our token. A regeneration that adds,
@@ -29,17 +48,17 @@ fn socket_item_type_tokens_match_generated_enums() {
             )+};
         }
     check!(
-        blr_sys::bpy::types::GeometryNodeClosureToListItem_socket_type,
-        blr_sys::bpy::types::NodeClosureInputItem_socket_type,
-        blr_sys::bpy::types::NodeClosureOutputItem_socket_type,
-        blr_sys::bpy::types::NodeCombineBundleItem_socket_type,
-        blr_sys::bpy::types::NodeEvaluateClosureInputItem_socket_type,
-        blr_sys::bpy::types::NodeEvaluateClosureOutputItem_socket_type,
-        blr_sys::bpy::types::NodeGetBundleItem_socket_type,
-        blr_sys::bpy::types::NodeSeparateBundleItem_socket_type,
-        blr_sys::bpy::types::NodeStoreBundleItem_socket_type,
-        blr_sys::bpy::types::RepeatItem_socket_type,
-        blr_sys::bpy::types::SimulationStateItem_socket_type,
+        GeometryNodeClosureToListItem_socket_type,
+        NodeClosureInputItem_socket_type,
+        NodeClosureOutputItem_socket_type,
+        NodeCombineBundleItem_socket_type,
+        NodeEvaluateClosureInputItem_socket_type,
+        NodeEvaluateClosureOutputItem_socket_type,
+        NodeGetBundleItem_socket_type,
+        NodeSeparateBundleItem_socket_type,
+        NodeStoreBundleItem_socket_type,
+        RepeatItem_socket_type,
+        SimulationStateItem_socket_type,
     );
 }
 
@@ -56,24 +75,24 @@ fn structure_type_tokens_match_generated_enums() {
             )+};
         }
     check!(
-        blr_sys::bpy::types::GeometryNodeClosureToListItem_structure_type,
-        blr_sys::bpy::types::NodeClosureInputItem_structure_type,
-        blr_sys::bpy::types::NodeClosureOutputItem_structure_type,
-        blr_sys::bpy::types::NodeCombineBundleItem_structure_type,
-        blr_sys::bpy::types::NodeEvaluateClosureInputItem_structure_type,
-        blr_sys::bpy::types::NodeEvaluateClosureOutputItem_structure_type,
-        blr_sys::bpy::types::NodeGetBundleItem_structure_type,
-        blr_sys::bpy::types::NodeSeparateBundleItem_structure_type,
-        blr_sys::bpy::types::NodeStoreBundleItem_structure_type,
+        GeometryNodeClosureToListItem_structure_type,
+        NodeClosureInputItem_structure_type,
+        NodeClosureOutputItem_structure_type,
+        NodeCombineBundleItem_structure_type,
+        NodeEvaluateClosureInputItem_structure_type,
+        NodeEvaluateClosureOutputItem_structure_type,
+        NodeGetBundleItem_structure_type,
+        NodeSeparateBundleItem_structure_type,
+        NodeStoreBundleItem_structure_type,
     );
 }
 
 fn run_in_fresh_test_process(test_name: &str, child_marker: &str) -> bool {
-    if std::env::var_os(child_marker).is_some() {
+    if env::var_os(child_marker).is_some() {
         return true;
     }
 
-    crate::utils::test_child::run_exact_child(test_name, child_marker, "1");
+    test_child::run_exact_child(test_name, child_marker, "1");
     false
 }
 
@@ -87,9 +106,9 @@ fn cached_node_locator_avoids_repeated_tree_scans() -> Result<()> {
             c"indexed_node_lookup.py",
             c"indexed_node_lookup",
         )?;
-        let calls = pyo3::types::PyList::new(py, [0])?;
+        let calls = PyList::new(py, [0])?;
         let node_type = module.getattr(intern!(py, "Node"))?;
-        let nodes = pyo3::types::PyList::empty(py);
+        let nodes = PyList::empty(py);
         for pointer in 0..512_u64 {
             nodes.append(node_type.call1((pointer, &calls))?)?;
         }
@@ -97,7 +116,7 @@ fn cached_node_locator_avoids_repeated_tree_scans() -> Result<()> {
         let locator = NodeLocator {
             node_pointer: 511,
             rna_identifier: "NodeType".into(),
-            index_hint: Arc::new(std::sync::atomic::AtomicUsize::new(usize::MAX)),
+            index_hint: Arc::new(AtomicUsize::new(usize::MAX)),
         };
 
         let (index, _) = locate_node(&tree, &locator)?;
@@ -190,7 +209,7 @@ fn collection_is_empty_reports_state_and_stale_access() -> Result<()> {
         py.run(fake_bpy.as_c_str(), None, None)?;
 
         let session = runtime::BlenderSession::from_attached(py)?;
-        let globals = pyo3::types::PyDict::new(py);
+        let globals = PyDict::new(py);
         py.run(
                 c"import types\ntree = types.SimpleNamespace(session_uid=41, nodes=[])\nnode = types.SimpleNamespace(id_data=tree, as_pointer=lambda: 42, bl_rna=types.SimpleNamespace(identifier='NodeCombineBundle'), bundle_items=[])\ntree.nodes.append(node)\n",
                 Some(&globals),
@@ -270,7 +289,7 @@ fn poisoned_generation_cache_fails_closed() -> Result<()> {
         let cache = COLLECTION_GENERATIONS
             .get()
             .expect("lookup initializes generation cache");
-        let poisoner = std::thread::spawn(move || {
+        let poisoner = thread::spawn(move || {
             let _guard = cache.lock().expect("cache starts unpoisoned");
             panic!("poison node item generation cache");
         });
@@ -325,7 +344,7 @@ fn collection_generation_bumps_are_atomic_under_contention() {
     const BUMPS_PER_THREAD: usize = 1_000;
     let generation = CollectionGeneration::default();
 
-    std::thread::scope(|scope| {
+    thread::scope(|scope| {
         for _ in 0..THREADS {
             scope.spawn(|| {
                 for _ in 0..BUMPS_PER_THREAD {
@@ -483,7 +502,7 @@ fn failed_item_creation_preflight_preserves_existing_keys() -> Result<()> {
         return Ok(());
     }
 
-    let _python = crate::utils::test_tracing::python_test_lock();
+    let _python = test_tracing::python_test_lock();
     Python::initialize();
     Python::attach(|py| -> Result<()> {
         let fake_bpy = CString::new(concat!(
@@ -508,7 +527,7 @@ fn failed_item_creation_preflight_preserves_existing_keys() -> Result<()> {
 
         let session = runtime::BlenderSession::from_attached(py)?;
         let access = session.access(py)?;
-        let globals = pyo3::types::PyDict::new(py);
+        let globals = PyDict::new(py);
         let node_source = CString::new(
             r"from types import SimpleNamespace
 class FakeItem:
@@ -601,7 +620,7 @@ fn item_creation_arms_exact_cleanup_before_every_post_new_failure() -> Result<()
     use pyo3::types::PyDict;
     use std::ffi::CString;
 
-    let _python = crate::utils::test_tracing::python_test_lock();
+    let _python = test_tracing::python_test_lock();
     Python::initialize();
     Python::attach(|py| -> Result<()> {
         let modes = [
@@ -735,10 +754,10 @@ collection = FakeItems()
 
 #[test]
 fn stale_key_rejects_before_injected_python_item_access() {
-    let _python = crate::utils::test_tracing::python_test_lock();
+    let _python = test_tracing::python_test_lock();
     Python::initialize();
     Python::attach(|py| -> Result<()> {
-            let globals = pyo3::types::PyDict::new(py);
+            let globals = PyDict::new(py);
             py.run(
                 c"calls = []\nclass Trap:\n    def __getattribute__(self, name):\n        calls.append(name)\n        return object.__getattribute__(self, name)\ntrap = Trap()\n",
                 Some(&globals),
@@ -763,7 +782,7 @@ fn stale_key_rejects_before_injected_python_item_access() {
                 locator: NodeLocator {
                     node_pointer: identity.node_pointer,
                     rna_identifier: "NodeCombineBundle".into(),
-                    index_hint: Arc::new(std::sync::atomic::AtomicUsize::new(usize::MAX)),
+                    index_hint: Arc::new(AtomicUsize::new(usize::MAX)),
                 },
                 collection_identity,
                 generation: state.current(),
@@ -806,7 +825,7 @@ fn stale_key_rejects_before_python_after_real_runtime_epoch_advance() {
         return;
     }
 
-    let _python = crate::utils::test_tracing::python_test_lock();
+    let _python = test_tracing::python_test_lock();
     Python::initialize();
     Python::attach(stale_key_runtime_oracle_impl)
         .expect("real-runtime stale-key ordering test should run");
@@ -814,10 +833,10 @@ fn stale_key_rejects_before_python_after_real_runtime_epoch_advance() {
 
 #[test]
 fn stale_collection_rejects_before_injected_python_node_access() {
-    let _python = crate::utils::test_tracing::python_test_lock();
+    let _python = test_tracing::python_test_lock();
     Python::initialize();
     Python::attach(|py| -> Result<()> {
-            let globals = pyo3::types::PyDict::new(py);
+            let globals = PyDict::new(py);
             py.run(
                 c"calls = []\nclass Trap:\n    def __getattribute__(self, name):\n        calls.append(name)\n        return object.__getattribute__(self, name)\ntrap = Trap()\n",
                 Some(&globals),
@@ -844,7 +863,7 @@ fn stale_collection_rejects_before_injected_python_node_access() {
                 locator: NodeLocator {
                     node_pointer: identity.node_pointer,
                     rna_identifier: "NodeCombineBundle".into(),
-                    index_hint: Arc::new(std::sync::atomic::AtomicUsize::new(usize::MAX)),
+                    index_hint: Arc::new(AtomicUsize::new(usize::MAX)),
                 },
                 collection_identity,
                 generation,
@@ -913,10 +932,10 @@ fn all_item_family_cases() -> [(ItemKind, CollectionAttribute, &'static str); 9]
 
 #[test]
 fn every_item_family_shares_generation_and_rejects_stale_before_python() {
-    let _python = crate::utils::test_tracing::python_test_lock();
+    let _python = test_tracing::python_test_lock();
     Python::initialize();
     Python::attach(|py| -> Result<()> {
-            let globals = pyo3::types::PyDict::new(py);
+            let globals = PyDict::new(py);
             py.run(
                 c"calls = []\nclass Trap:\n    def __getattribute__(self, name):\n        calls.append(name)\n        return object.__getattribute__(self, name)\ntrap = Trap()\n",
                 Some(&globals),
@@ -949,7 +968,7 @@ fn every_item_family_shares_generation_and_rejects_stale_before_python() {
                     locator: NodeLocator {
                         node_pointer: identity.node_pointer,
                         rna_identifier: rna_identifier.to_string(),
-                        index_hint: Arc::new(std::sync::atomic::AtomicUsize::new(usize::MAX)),
+                        index_hint: Arc::new(AtomicUsize::new(usize::MAX)),
                     },
                     collection_identity,
                     generation: state.current(),
@@ -1017,24 +1036,24 @@ fn item_mutation_failure_at_each_step_is_exact_or_truthfully_partial() {
     // first failure has no returned identity and is therefore partial; the second restores
     // the exact item.
     for fail_at in 0..2 {
-        let state = std::rc::Rc::new(std::cell::RefCell::new(FakeItemCollection {
+        let state = Rc::new(RefCell::new(FakeItemCollection {
             items: vec![1, 2],
             fail_at,
             ..FakeItemCollection::default()
         }));
         let result = transaction::run("fake add node item", |runner| {
-            let state_for_new = std::rc::Rc::clone(&state);
+            let state_for_new = Rc::clone(&state);
             let created = runner.irreversible_step(|| {
                 let mut state = state_for_new.borrow_mut();
                 fake_item_step(&mut state, |items| items.push(3)).map(|()| 3_u32)
             })?;
-            let rollback_state = std::rc::Rc::clone(&state);
+            let rollback_state = Rc::clone(&state);
             runner.register_rollback(move || {
                 let mut state = rollback_state.borrow_mut();
                 state.items.retain(|item| *item != created);
                 Ok(())
             });
-            let state_for_readback = std::rc::Rc::clone(&state);
+            let state_for_readback = Rc::clone(&state);
             runner.non_restorable_step(|| {
                 let mut state = state_for_readback.borrow_mut();
                 fake_item_step(&mut state, |_| {})
@@ -1058,12 +1077,12 @@ fn item_mutation_failure_at_each_step_is_exact_or_truthfully_partial() {
     // mutation. Every failure is consequently surfaced as structural PartialMutation.
     for operation in ["remove", "clear", "move"] {
         for fail_at in 0..2 {
-            let state = std::rc::Rc::new(std::cell::RefCell::new(FakeItemCollection {
+            let state = Rc::new(RefCell::new(FakeItemCollection {
                 items: vec![1, 2, 3],
                 fail_at,
                 ..FakeItemCollection::default()
             }));
-            let state_for_operation = std::rc::Rc::clone(&state);
+            let state_for_operation = Rc::clone(&state);
             let result = transaction::run("fake node item mutation", |runner| {
                 runner.irreversible_step(|| {
                     let mut state = state_for_operation.borrow_mut();
@@ -1133,10 +1152,10 @@ fn property_setter_failure_positions_preserve_state_and_invalidation_truth() {
     use std::sync::atomic::AtomicU64;
 
     const CHILD: &str = "BLR_NODE_PROPERTY_RESERVATION_CHILD";
-    if std::env::var_os(CHILD).is_none() {
+    if env::var_os(CHILD).is_none() {
         // Other session tests legitimately clear the process-wide reservation cache.
         // Keep this transaction's reservation assertions in a fresh process.
-        crate::utils::test_child::run_exact_child(
+        test_child::run_exact_child(
             "types::nodes::items::tests::property_setter_failure_positions_preserve_state_and_invalidation_truth",
             CHILD,
             "1",
@@ -1156,23 +1175,23 @@ fn property_setter_failure_positions_preserve_state_and_invalidation_truth() {
     ];
 
     for (failure, should_succeed, should_invalidate) in cases {
-        let state = std::rc::Rc::new(std::cell::RefCell::new(FakeProperty {
+        let state = Rc::new(RefCell::new(FakeProperty {
             value: "old",
             ..FakeProperty::default()
         }));
         let reservation_key = NEXT_PROPERTY_RESERVATION.fetch_add(1, Ordering::Relaxed);
-        let reservation = crate::types::objects::mesh_geometry::EvaluatedMeshReservation::reserve(
+        let reservation = EvaluatedMeshReservation::reserve(
             50,
             51,
             usize::try_from(reservation_key).expect("reservation key fits usize"),
         )
         .expect("property test reservation");
 
-        let set_state = std::rc::Rc::clone(&state);
-        let read_old_state = std::rc::Rc::clone(&state);
-        let read_new_state = std::rc::Rc::clone(&state);
-        let restore_state = std::rc::Rc::clone(&state);
-        let verify_restore_state = std::rc::Rc::clone(&state);
+        let set_state = Rc::clone(&state);
+        let read_old_state = Rc::clone(&state);
+        let read_new_state = Rc::clone(&state);
+        let restore_state = Rc::clone(&state);
+        let verify_restore_state = Rc::clone(&state);
         let result = set_item_property(
             "fake node item property",
             || Ok(()),
@@ -1268,13 +1287,11 @@ fn property_setter_failure_positions_preserve_state_and_invalidation_truth() {
             }
         }
         drop(state);
-        let Err(duplicate) =
-            crate::types::objects::mesh_geometry::EvaluatedMeshReservation::reserve(
-                50,
-                51,
-                usize::try_from(reservation_key).expect("reservation key fits usize"),
-            )
-        else {
+        let Err(duplicate) = EvaluatedMeshReservation::reserve(
+            50,
+            51,
+            usize::try_from(reservation_key).expect("reservation key fits usize"),
+        ) else {
             panic!("the original reservation must still own the test key");
         };
         let duplicate_message = duplicate.to_string();
@@ -1294,7 +1311,7 @@ fn property_setter_failure_positions_preserve_state_and_invalidation_truth() {
 
     // A preflight rejection never dispatches the setter, so unrelated reservations survive.
     let preflight_key = NEXT_PROPERTY_RESERVATION.fetch_add(1, Ordering::Relaxed);
-    let reservation = crate::types::objects::mesh_geometry::EvaluatedMeshReservation::reserve(
+    let reservation = EvaluatedMeshReservation::reserve(
         50,
         51,
         usize::try_from(preflight_key).expect("reservation key fits usize"),
@@ -1302,7 +1319,7 @@ fn property_setter_failure_positions_preserve_state_and_invalidation_truth() {
     .expect("preflight reservation");
     let preflight: Result<()> = Err(BlError::ValueError("preflight rejected".into()));
     assert!(preflight.is_err());
-    let Err(duplicate) = crate::types::objects::mesh_geometry::EvaluatedMeshReservation::reserve(
+    let Err(duplicate) = EvaluatedMeshReservation::reserve(
         50,
         51,
         usize::try_from(preflight_key).expect("reservation key fits usize"),

@@ -13,9 +13,8 @@ mod common;
 #[cfg(test)]
 mod tests {
     use crate::common;
-    use blr::prelude::PyObjectBase;
     use blr::prelude::{
-        BlError, BlResult, BlendProject, BlenderSession, NodeTreeExt, NodeTreeNewExt,
+        BlError, BlResult, BlendProject, BlenderSession, NodeTreeExt, NodeTreeNewExt, PyObjectBase,
         SocketItemType, bpy,
     };
     use blr::raw::blr_sys::bpy::types::NodeTreeMethods;

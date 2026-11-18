@@ -31,7 +31,7 @@ use std::sync::{Mutex, MutexGuard, Once};
 use tracing::field::{Field, Visit};
 use tracing::span::{Attributes, Id, Record};
 use tracing::subscriber::Interest;
-use tracing::{Event, Level, Metadata, Subscriber};
+use tracing::{Event, Level, Metadata, Subscriber, subscriber};
 
 /// One span observed by [`with_capture`], in creation order.
 #[derive(Clone, Debug)]
@@ -327,7 +327,7 @@ impl Drop for SinkGuard {
 fn install_router() {
     static INSTALLED: Once = Once::new();
     INSTALLED.call_once(|| {
-        let _ = tracing::subscriber::set_global_default(RouterSubscriber);
+        let _ = subscriber::set_global_default(RouterSubscriber);
     });
 }
 
@@ -348,9 +348,11 @@ pub(crate) fn python_test_lock() -> MutexGuard<'static, ()> {
 #[cfg(test)]
 mod tests {
     use super::{CaptureError, try_with_capture, with_capture};
+    use std::sync::mpsc::Sender;
     use std::sync::{Barrier, mpsc};
     use std::thread;
     use tracing::Level;
+    use tracing::field::Empty;
 
     #[test]
     fn capture_records_span_fields_events_and_nesting() {
@@ -378,11 +380,7 @@ mod tests {
     #[test]
     fn span_record_updates_keep_the_latest_value_per_key() {
         let ((), log) = with_capture(|| {
-            let span = tracing::debug_span!(
-                "test.updated",
-                state = "opened",
-                outcome = tracing::field::Empty
-            );
+            let span = tracing::debug_span!("test.updated", state = "opened", outcome = Empty);
             span.record("state", "running");
             span.record("outcome", "pending");
             span.record("state", "closed");
@@ -462,7 +460,7 @@ mod tests {
     }
 
     struct PostUnwindProbe {
-        sender: mpsc::Sender<Result<((), super::CaptureLog), CaptureError>>,
+        sender: Sender<Result<((), super::CaptureLog), CaptureError>>,
     }
 
     impl Drop for PostUnwindProbe {

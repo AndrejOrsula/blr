@@ -8,14 +8,14 @@
   },
   "output": {
     "file": "libblr.rlib",
-    "bytes": 550372,
-    "sha256": "d4fa2c99cf257b2e45271e1188dbc1961f2f3750e5e9de2c9c9a065293076112"
+    "bytes": 551272,
+    "sha256": "e5c404a9e061dceb9fcc8e83571e3d10a97577daad507e41c507347e29ec3817"
   },
   "inputs": [
     {
       "path": "web/guest/adapter.rs",
-      "size": 6657,
-      "sha256": "4c113086df3a97910eb655cdc8007e0311deb1f3606cb6c700a6979518a59e2c"
+      "size": 6644,
+      "sha256": "afd3d5f33055f59249f5046f875d48fc7a42e4db99fd641adbf7d14c0d152f3f"
     },
     {
       "path": "crates/blr/src/domain/primitives.rs",
@@ -24,13 +24,13 @@
     },
     {
       "path": "crates/blr/src/domain/scene.rs",
-      "size": 13308,
-      "sha256": "39cdbabebc5af1d2c69ab0fe6984319c316fab0994e88000515cf6800f55c592"
+      "size": 13298,
+      "sha256": "cd70297e8bb908678e3638d10ab596c4cb1b9b9f5a94635ecfcebe5c5b5cc284"
     },
     {
       "path": "web/guest/blr_demo.rs",
-      "size": 16692,
-      "sha256": "3d76ed61a185ad6b6e3921c8b6b5c1580c0e041643a7d0628b9d13f66a49c91e"
+      "size": 16735,
+      "sha256": "7496f80dd2b7efeb4689e2cf8596cec90b9f9496ca777dc20b412c3cbdc4b939"
     },
     {
       "path": "web/guest/tools/build_authoring_library.mjs",
@@ -143,13 +143,13 @@
       "sha256": "7cb4663fd0b11185b88177d0b3b3048136572faf49e81c4c78dccafe37bb68d7"
     }
   ],
-  "sourceDigest": "0d86bed26c7715d4d0ebce14262f95a5bf4ad35e05e3b014e20e7e9587a25346",
+  "sourceDigest": "4869d85b7f3bea37e8449f5abf76596e843b8afd265255e7e82299b68840d9f7",
   "harness": {
     "files": [
       {
         "path": "web/assets.lock.json",
         "size": 73042,
-        "sha256": "dba01fc1e719f3783909cbff35425787fe6ddb17429abd75a21f43440edaabc2"
+        "sha256": "df6aa5f7de46af0b86c72847171523d58e68244ddd1a40d2f91d180d6b5d5fff"
       },
       {
         "path": "web/site/compiler-inputs.js",

@@ -80,6 +80,7 @@ fn parse_summary(line: &str) -> Option<(usize, usize, usize)> {
 
 #[cfg(test)]
 mod tests {
+    use std::env;
     use std::process::Command;
 
     #[test]
@@ -111,7 +112,7 @@ mod tests {
             .split_once("::")
             .map_or(module_path!(), |(_, module)| module);
         let expected = format!("{module}::child_oracle_probe");
-        let output = Command::new(std::env::current_exe().expect("current test executable"))
+        let output = Command::new(env::current_exe().expect("current test executable"))
             .args(["--exact", &expected, "--nocapture"])
             .output()
             .expect("run one real libtest child");
@@ -125,7 +126,7 @@ mod tests {
             .split_once("::")
             .map_or(module_path!(), |(_, module)| module);
         let missing = format!("{module}::deliberately_missing_filter");
-        let output = Command::new(std::env::current_exe().expect("current test executable"))
+        let output = Command::new(env::current_exe().expect("current test executable"))
             .args(["--exact", &missing, "--ignored", "--nocapture"])
             .output()
             .expect("run zero-match libtest child");

@@ -1,12 +1,10 @@
 extern crate blr;
 
-use blr::domain::MeshPrimitive;
-use blr::domain::MeshRecipe;
-use blr::domain::PrimitiveFill as Fill;
-use blr::domain::PrimitivePlacement as Placement;
-use blr::domain::SceneRecipe;
-use blr::domain::TorusRadii;
-use blr::{Object, Scene};
+use blr::domain::{
+    MeshPrimitive, MeshRecipe, PrimitiveFill as Fill, PrimitivePlacement as Placement, SceneRecipe,
+    TorusRadii,
+};
+use blr::{Object, Scene, browser};
 
 fn recipe(name: impl Into<String>, primitive: MeshPrimitive) -> MeshRecipe {
     MeshRecipe::new(name, primitive)
@@ -124,7 +122,7 @@ fn supported_primitives_keep_the_existing_v1_wire_shape() {
         )
         .unwrap();
 
-    let json = blr::browser::to_json(&native_values).unwrap();
+    let json = browser::to_json(&native_values).unwrap();
     assert_eq!(
         json,
         legacy.to_json().unwrap(),
@@ -317,7 +315,7 @@ fn adapter_rejects_settings_that_v1_cannot_represent() {
         let mut scene = SceneRecipe::new();
         scene.add(mesh).unwrap();
         assert!(
-            blr::browser::to_json(&scene).is_err(),
+            browser::to_json(&scene).is_err(),
             "unsupported fixture {name} must be rejected"
         );
     }
@@ -383,7 +381,7 @@ fn default_counts_and_zero_cone_tip_keep_legacy_omission() {
     legacy.add(Object::cone("cone", 1.0, 2.0)).unwrap();
     legacy.add(Object::torus("torus", 1.0, 0.25)).unwrap();
 
-    let json = blr::browser::to_json(&recipes).unwrap();
+    let json = browser::to_json(&recipes).unwrap();
     assert_eq!(
         json,
         legacy.to_json().unwrap(),
@@ -416,7 +414,7 @@ fn adapter_enforces_legacy_name_dimension_and_resource_bounds() {
         ))
         .unwrap();
     assert!(
-        blr::browser::to_json(&long_name).is_err(),
+        browser::to_json(&long_name).is_err(),
         "name bound is enforced"
     );
 
@@ -431,7 +429,7 @@ fn adapter_enforces_legacy_name_dimension_and_resource_bounds() {
         ))
         .unwrap();
     assert!(
-        blr::browser::to_json(&bad_dimension).is_err(),
+        browser::to_json(&bad_dimension).is_err(),
         "dimension bound is enforced"
     );
 
@@ -448,7 +446,7 @@ fn adapter_enforces_legacy_name_dimension_and_resource_bounds() {
             .unwrap();
     }
     assert!(
-        blr::browser::to_json(&too_many).is_err(),
+        browser::to_json(&too_many).is_err(),
         "object count bound is enforced"
     );
 
@@ -467,7 +465,7 @@ fn adapter_enforces_legacy_name_dimension_and_resource_bounds() {
             .unwrap();
     }
     assert!(
-        blr::browser::to_json(&geometry_limit).is_err(),
+        browser::to_json(&geometry_limit).is_err(),
         "geometry bound is enforced"
     );
 }

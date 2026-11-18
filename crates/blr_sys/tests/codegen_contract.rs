@@ -4,13 +4,11 @@
 mod provenance;
 
 use provenance::{AtomicOutput, OutputCounts, Provenance, SecureTempDir};
-use std::env;
 use std::ffi::OsString;
-use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::time::SystemTime;
-use std::time::UNIX_EPOCH;
+use std::time::{SystemTime, UNIX_EPOCH};
+use std::{env, fs, process};
 
 /// Match the repository's interpreter selection. The Blender image exposes its
 /// bundled interpreter through `PYO3_PYTHON` and has no `python3` on PATH.
@@ -103,7 +101,7 @@ fn fixture_dir(label: &str) -> PathBuf {
         .duration_since(UNIX_EPOCH)
         .expect("system clock after Unix epoch")
         .as_nanos();
-    let path = env::temp_dir().join(format!("blr_sys_{label}_{}_{}", std::process::id(), nonce));
+    let path = env::temp_dir().join(format!("blr_sys_{label}_{}_{}", process::id(), nonce));
     fs::create_dir(&path).expect("create isolated codegen fixture directory");
     path
 }
@@ -851,17 +849,18 @@ fn provenance_rejects_generated_operator_leakage() {
 #[cfg(unix)]
 #[test]
 fn provenance_rejects_path_that_canonicalizes_outside_crate_root() {
-    use std::os::unix::fs::symlink;
+    use std::os::unix;
 
     let fixture = fixture_dir("provenance_path");
     provenance_fixture(&fixture, "generated/blr.rs", "0");
     let outside = fixture
         .parent()
         .expect("fixture has a parent")
-        .join(format!("blr_sys_provenance_outside_{}", std::process::id()));
+        .join(format!("blr_sys_provenance_outside_{}", process::id()));
     fs::write(&outside, b"outside").expect("write outside fixture");
     fs::remove_file(fixture.join("schema/rna_5_2.json")).expect("remove fixture schema");
-    symlink(&outside, fixture.join("schema/rna_5_2.json")).expect("link schema outside root");
+    unix::fs::symlink(&outside, fixture.join("schema/rna_5_2.json"))
+        .expect("link schema outside root");
 
     let result = provenance::try_load(&fixture);
     let _ = fs::remove_dir_all(&fixture);
@@ -876,21 +875,18 @@ fn provenance_rejects_path_that_canonicalizes_outside_crate_root() {
 #[cfg(unix)]
 #[test]
 fn provider_refuses_to_write_through_output_symlink() {
-    use std::os::unix::fs::symlink;
+    use std::os::unix;
 
     let fixture = fixture_dir("provider_output_symlink");
     let outside = fixture
         .parent()
         .expect("fixture has a parent")
-        .join(format!(
-            "blr_sys_provider_output_outside_{}",
-            std::process::id()
-        ));
+        .join(format!("blr_sys_provider_output_outside_{}", process::id()));
     fs::write(&outside, b"sentinel").expect("write outside sentinel");
     let input = fixture.join("rna.json");
     let output = fixture.join("schema_ir.json");
     fs::write(&input, br#"{"types":{},"operators":{}}"#).expect("write minimal RNA input");
-    symlink(&outside, &output).expect("link provider output outside the fixture");
+    unix::fs::symlink(&outside, &output).expect("link provider output outside the fixture");
     let provider = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tools/build_schema_ir.py");
 
     let result = Command::new(python_bin())
@@ -918,20 +914,17 @@ fn provider_refuses_to_write_through_output_symlink() {
 #[cfg(unix)]
 #[test]
 fn provider_refuses_to_read_through_input_symlink() {
-    use std::os::unix::fs::symlink;
+    use std::os::unix;
 
     let fixture = fixture_dir("provider_input_symlink");
     let outside = fixture
         .parent()
         .expect("fixture has a parent")
-        .join(format!(
-            "blr_sys_provider_input_outside_{}",
-            std::process::id()
-        ));
+        .join(format!("blr_sys_provider_input_outside_{}", process::id()));
     fs::write(&outside, br#"{"types":{},"operators":{}}"#).expect("write outside input");
     let input = fixture.join("rna.json");
     let output = fixture.join("schema_ir.json");
-    symlink(&outside, &input).expect("link provider input outside the fixture");
+    unix::fs::symlink(&outside, &input).expect("link provider input outside the fixture");
     fs::write(&output, b"sentinel").expect("write output sentinel");
     let provider = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tools/build_schema_ir.py");
 
@@ -988,7 +981,7 @@ fn secure_temp_files_are_private_and_exclusive() {
 #[cfg(unix)]
 #[test]
 fn secure_temp_descriptor_rejects_path_replacement() {
-    use std::os::unix::fs::symlink;
+    use std::os::unix;
 
     let temp = SecureTempDir::new("descriptor");
     let file = temp.create_file("input.json");
@@ -1001,7 +994,7 @@ fn secure_temp_descriptor_rejects_path_replacement() {
     ));
     fs::write(&outside, b"replacement").expect("write replacement target");
     fs::remove_file(file.path()).expect("unlink reserved path");
-    symlink(&outside, file.path()).expect("replace reserved path with a symlink");
+    unix::fs::symlink(&outside, file.path()).expect("replace reserved path with a symlink");
     let result = file.try_assert_path_identity();
     let _ = fs::remove_file(&outside);
 

@@ -3,22 +3,21 @@ use blr_sys::bpy::types::NodesModifier;
 use pyo3::exceptions::PyAttributeError;
 use pyo3::intern;
 use pyo3::prelude::*;
-use pyo3::types::PyDict;
-use pyo3::types::PyList;
+use pyo3::types::{PyDict, PyList};
 
 use crate::bpy;
 use crate::error::BlError;
 use crate::result::Result;
 use crate::runtime::SessionAccess;
 use crate::types::TempOverride;
-use crate::utils::python_helpers;
-use crate::utils::transaction;
+use crate::utils::{python_helpers, transaction};
 
 // Re-exported (publicly) so callers can name the bake config enums without reaching into `blr_sys`,
 // matching the crate's other config-enum re-exports.
-pub use blr_sys::bpy::types::NodesModifier_bake_target;
-pub use blr_sys::bpy::types::NodesModifierBake_bake_mode;
-pub use blr_sys::bpy::types::NodesModifierBake_bake_target;
+use crate::types::objects::mesh_geometry;
+pub use blr_sys::bpy::types::{
+    NodesModifier_bake_target, NodesModifierBake_bake_mode, NodesModifierBake_bake_target,
+};
 
 /// Identity of one INPUT socket in a node-group interface.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -760,9 +759,7 @@ fn tag_owner(modifier: &Bound<'_, PyAny>) -> Result<()> {
     let py = modifier.py();
     let owner = modifier.getattr(intern!(py, "id_data"))?;
     // Resolving `id_data` is pre-dispatch; fence the update call and preserve its Python error.
-    crate::types::objects::mesh_geometry::fenced(|| {
-        owner.call_method0(intern!(py, "update_tag")).map(|_| ())
-    })
+    mesh_geometry::fenced(|| owner.call_method0(intern!(py, "update_tag")).map(|_| ()))
 }
 
 /// Snapshot of every modifier-input field the setters below can change.
@@ -927,7 +924,7 @@ fn validate_modifier_input_shape(
 
 /// Restores all snapshotted fields, attempting every write even if an earlier one fails.
 fn restore_input(item: &Bound<'_, PyAny>, py: Python<'_>, snapshot: InputSnapshot) -> Result<()> {
-    crate::types::objects::mesh_geometry::fenced(|| {
+    mesh_geometry::fenced(|| {
         let mut restored = item
             .setattr(intern!(py, "value"), snapshot.value.bind(py))
             .map_err(Into::into);
@@ -983,23 +980,23 @@ where
         if has_prepare {
             runner.non_restorable_dispatch_with_rollback(
                 || {
-                    crate::types::objects::mesh_geometry::fenced_outcome(prepare).map_attempted(
-                        |result| python_helpers::finish_with_cleanup(result, integrity()),
-                    )
+                    mesh_geometry::fenced_outcome(prepare).map_attempted(|result| {
+                        python_helpers::finish_with_cleanup(result, integrity())
+                    })
                 },
                 restore,
             )?;
             runner.non_restorable_dispatch(|| {
-                crate::types::objects::mesh_geometry::fenced_outcome(mutate).map_attempted(
-                    |result| python_helpers::finish_with_cleanup(result, integrity()),
-                )
+                mesh_geometry::fenced_outcome(mutate).map_attempted(|result| {
+                    python_helpers::finish_with_cleanup(result, integrity())
+                })
             })?;
         } else {
             runner.non_restorable_dispatch_with_rollback(
                 || {
-                    crate::types::objects::mesh_geometry::fenced_outcome(mutate).map_attempted(
-                        |result| python_helpers::finish_with_cleanup(result, integrity()),
-                    )
+                    mesh_geometry::fenced_outcome(mutate).map_attempted(|result| {
+                        python_helpers::finish_with_cleanup(result, integrity())
+                    })
                 },
                 restore,
             )?;
@@ -1021,7 +1018,7 @@ fn sync_bakes(py: Python<'_>) -> Result<()> {
         .getattr(intern!(py, "view_layer"))?;
     let update = view_layer.getattr(intern!(py, "update"))?;
     // `view_layer.update` may run handlers that observe evaluated-mesh reservations.
-    crate::types::objects::mesh_geometry::fenced(|| update.call0().map(|_| ()))
+    mesh_geometry::fenced(|| update.call0().map(|_| ()))
 }
 
 /// Builds the operator context override (`object`/`active_object`/`selected_objects`) for the
@@ -1084,9 +1081,7 @@ fn bake_op_single(
     kwargs.set_item(intern!(py, "session_uid"), session_uid)?;
     kwargs.set_item(intern!(py, "modifier_name"), modifier_name)?;
     kwargs.set_item(intern!(py, "bake_id"), bake_id)?;
-    crate::types::objects::mesh_geometry::fenced(|| {
-        bpy::ops_call(py, "object", op, &kwargs).map(|_| ())
-    })
+    mesh_geometry::fenced(|| bpy::ops_call(py, "object", op, &kwargs).map(|_| ()))
 }
 
 /// Runs a batch of Blender calls whose effects cannot be inverted reliably. A failed call may have
@@ -1168,9 +1163,7 @@ fn finish_uncertain_with_cleanup<T>(
 fn sim_op(py: Python<'_>, op: &str) -> Result<()> {
     let kwargs = PyDict::new(py);
     kwargs.set_item(intern!(py, "selected"), true)?;
-    crate::types::objects::mesh_geometry::fenced(|| {
-        bpy::ops_call(py, "object", op, &kwargs).map(|_| ())
-    })
+    mesh_geometry::fenced(|| bpy::ops_call(py, "object", op, &kwargs).map(|_| ()))
 }
 
 /// Modifier-level group-input access for the generated [`NodesModifier`] newtype.
@@ -1567,7 +1560,8 @@ impl NodesModifierExt for NodesModifier {
 mod transaction_tests {
     use super::*;
     use crate::types::objects::mesh_geometry::EvaluatedMeshReservation;
-    use std::cell::RefCell;
+    use crate::utils::test_tracing;
+    use std::cell::{Cell, RefCell};
     use std::rc::Rc;
 
     #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1648,7 +1642,7 @@ class Modifier:
 
     #[test]
     fn python_tag_failure_is_partial_and_rollback_retags() {
-        let _python = crate::utils::test_tracing::python_test_lock();
+        let _python = test_tracing::python_test_lock();
         Python::initialize();
         Python::attach(|py| -> Result<()> {
             let (item, modifier) = fake_input_and_modifier(py, &[0])?;
@@ -1709,7 +1703,7 @@ class Modifier:
 
     #[test]
     fn bake_sync_invalidates_reservations_only_after_update_dispatch() {
-        let _python = crate::utils::test_tracing::python_test_lock();
+        let _python = test_tracing::python_test_lock();
         Python::initialize();
         Python::attach(|py| -> Result<()> {
             fn reserve_error(epoch: u64, owner: i64, object: usize) -> BlError {
@@ -1799,7 +1793,7 @@ class Modifier:
 
     #[test]
     fn python_restore_and_retag_errors_are_all_preserved() {
-        let _python = crate::utils::test_tracing::python_test_lock();
+        let _python = test_tracing::python_test_lock();
         Python::initialize();
         Python::attach(|py| -> Result<()> {
             let (item, modifier) = fake_input_and_modifier(py, &[0])?;
@@ -1880,7 +1874,7 @@ class Modifier:
 
     #[test]
     fn value_plan_restores_field_and_reference_inputs_at_every_failure() {
-        let _python = crate::utils::test_tracing::python_test_lock();
+        let _python = test_tracing::python_test_lock();
         for (has_type, steps) in [(true, 3), (false, 2)] {
             for fail_at in 0..steps {
                 let before = RecordingInput {
@@ -1933,7 +1927,7 @@ class Modifier:
 
     #[test]
     fn attribute_plan_restores_exact_state_at_every_failure() {
-        let _python = crate::utils::test_tracing::python_test_lock();
+        let _python = test_tracing::python_test_lock();
         for fail_at in 0..3 {
             let before = RecordingInput {
                 input_type: Some("VALUE"),
@@ -1984,7 +1978,7 @@ class Modifier:
 
     #[test]
     fn input_plan_preserves_every_restore_error() {
-        let _python = crate::utils::test_tracing::python_test_lock();
+        let _python = test_tracing::python_test_lock();
         let error = run_input_mutation(
             "record input",
             || Ok(()),
@@ -2037,7 +2031,7 @@ class Modifier:
 
     #[test]
     fn bake_batch_stops_when_runtime_invalidates_after_an_operator_call() {
-        let valid = std::cell::Cell::new(true);
+        let valid = Cell::new(true);
         let mut attempted = Vec::new();
         let error = run_checked_uncertain_batch(
             "record geometry-node bake",

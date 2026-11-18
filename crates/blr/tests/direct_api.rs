@@ -8,7 +8,7 @@ mod common;
 
 #[cfg(test)]
 mod tests {
-    use crate::common::rna_pointer;
+    use crate::common;
     use blr::prelude::{
         BlError, BlResult, BlendProject, BlenderSession, ImageFormatSettings_file_format, Object,
         ObjectExt, PyObjectBase, PyTypeMarker, SceneExt, ViewLayerExt, ViewLayerMethods, bpy,
@@ -17,7 +17,7 @@ mod tests {
     use blr::{Object_type, ViewLayer};
     use pyo3::intern;
     use pyo3::prelude::{PyAnyMethods, Python};
-    use tempfile::tempdir;
+    use std::{fs, io};
 
     fn assert_transform(
         py: Python<'_>,
@@ -68,16 +68,16 @@ mod tests {
             scene.set_frame_range(access, 1, 2)?;
             scene.set_frame(access, 1)?;
 
-            let output_dir = tempdir()?;
+            let output_dir = tempfile::tempdir()?;
             scene.set_render_filepath(access, &output_dir.path().join("animation"))?;
 
             // Directly exercise the uncovered public method rather than render_to_file, which
             // only covers the still-render path.
             scene.render_animation(access)?;
 
-            let mut frames = std::fs::read_dir(output_dir.path())?
+            let mut frames = fs::read_dir(output_dir.path())?
                 .map(|entry| entry.map(|entry| entry.path()))
-                .collect::<std::io::Result<Vec<_>>>()?;
+                .collect::<io::Result<Vec<_>>>()?;
             frames.sort();
             let names = frames
                 .iter()
@@ -90,7 +90,7 @@ mod tests {
             );
             for frame in frames {
                 assert!(
-                    std::fs::metadata(&frame)?.len() > 0,
+                    fs::metadata(&frame)?.len() > 0,
                     "rendered frame is empty: {}",
                     frame.display()
                 );
@@ -142,7 +142,7 @@ mod tests {
                 "failure after both native writes must restore the original frame pair"
             );
 
-            let output_dir = tempdir()?;
+            let output_dir = tempfile::tempdir()?;
             let long_path = output_dir.path().join("x".repeat(10_000));
             let requested = long_path.to_str().expect("test path is UTF-8");
             let error = scene
@@ -160,7 +160,7 @@ mod tests {
                 "a truncated filepath must never be accepted as the render destination"
             );
             assert_eq!(
-                std::fs::read_dir(output_dir.path())?.count(),
+                fs::read_dir(output_dir.path())?.count(),
                 0,
                 "filepath rejection must not invoke a render that writes an output"
             );
@@ -248,7 +248,7 @@ mod tests {
                 .view_layers(py)?
                 .iter(py)?
                 .into_iter()
-                .map(|layer| rna_pointer(layer.bind(py).as_any()))
+                .map(|layer| common::rna_pointer(layer.bind(py).as_any()))
                 .collect::<BlResult<Vec<_>>>()?;
             base.set_use_pass_z(py, true)?;
 
@@ -259,7 +259,7 @@ mod tests {
                 .view_layers(py)?
                 .iter(py)?
                 .into_iter()
-                .map(|layer| rna_pointer(layer.bind(py).as_any()))
+                .map(|layer| common::rna_pointer(layer.bind(py).as_any()))
                 .collect::<BlResult<Vec<_>>>()?;
             assert_eq!(after_copy_pointers.len(), initial_layers + 1);
             assert_eq!(
@@ -278,8 +278,8 @@ mod tests {
                 "COPY should leave the copied layer active"
             );
             assert_eq!(
-                rna_pointer(active_after_copy.bind(py).as_any())?,
-                rna_pointer(copied.bind(py).as_any())?,
+                common::rna_pointer(active_after_copy.bind(py).as_any())?,
+                common::rna_pointer(copied.bind(py).as_any())?,
                 "COPY context handoff must retain the returned RNA layer"
             );
 
@@ -288,7 +288,7 @@ mod tests {
                 .view_layers(py)?
                 .iter(py)?
                 .into_iter()
-                .map(|layer| rna_pointer(layer.bind(py).as_any()))
+                .map(|layer| common::rna_pointer(layer.bind(py).as_any()))
                 .collect::<BlResult<Vec<_>>>()?;
             assert_eq!(after_empty_pointers.len(), initial_layers + 2);
             assert_eq!(
@@ -298,12 +298,12 @@ mod tests {
             );
             assert_eq!(
                 after_empty_pointers[initial_pointers.len()],
-                rna_pointer(copied.bind(py).as_any())?,
+                common::rna_pointer(copied.bind(py).as_any())?,
                 "EMPTY must append after the existing copied layer"
             );
             assert_eq!(
                 after_empty_pointers[initial_pointers.len() + 1],
-                rna_pointer(empty.bind(py).as_any())?,
+                common::rna_pointer(empty.bind(py).as_any())?,
                 "EMPTY must return the appended layer identity"
             );
             assert!(
@@ -317,8 +317,8 @@ mod tests {
                 "EMPTY should leave the empty layer active"
             );
             assert_eq!(
-                rna_pointer(active_after_empty.bind(py).as_any())?,
-                rna_pointer(empty.bind(py).as_any())?,
+                common::rna_pointer(active_after_empty.bind(py).as_any())?,
+                common::rna_pointer(empty.bind(py).as_any())?,
                 "EMPTY context handoff must retain the returned RNA layer"
             );
 

@@ -13,13 +13,14 @@
 //! Every sample is emitted as one JSON object per line on stdout. No sample is discarded and no
 //! outlier is removed; the artifact records whether the worktree was dirty, because a dirty run is
 //! diagnostic evidence only.
+use std::process;
 
 #[cfg(not(blr_perf_probe))]
 fn main() {
     eprintln!(
         "perf_probe is inert: rebuild with RUSTFLAGS=\"--cfg blr_perf_probe\" to enable measurement"
     );
-    std::process::exit(2);
+    process::exit(2);
 }
 
 #[cfg(blr_perf_probe)]
@@ -28,21 +29,20 @@ fn main() {
         Ok(()) => {}
         Err(probe::RunError::Usage(error)) => {
             eprintln!("perf_probe usage: {error}");
-            std::process::exit(2);
+            process::exit(2);
         }
         Err(probe::RunError::Failure(error)) => {
             eprintln!("perf_probe failed: {error}");
-            std::process::exit(1);
+            process::exit(1);
         }
     }
 }
 
 #[cfg(blr_perf_probe)]
 mod probe {
-    use blr::Mesh;
-    use blr::bpy;
     use blr::bpy::perf_probe as perf05_probe;
     use blr::domain::{OperatorArguments, OperatorId, OperatorOutcome, OperatorRequest};
+    use blr::perf::perf06::ProbeHandle;
     use blr::perf::{self, perf01, perf02, perf04, perf06, perf07};
     use blr::prelude::{
         Attribute_domain, BMesh, BlError, BlResult, BlendProject, BlenderOperatorExecutor,
@@ -54,7 +54,12 @@ mod probe {
     use blr::pyo3::types::{
         PyAnyMethods, PyDict, PyDictMethods, PyList, PyModule, PySet, PySetMethods,
     };
+    use blr::{Mesh, bpy};
+    use pyo3::exceptions::PyValueError;
+    use std::ffi::CString;
+    use std::path::Path;
     use std::time::Instant;
+    use std::{env, hint, process, thread};
 
     const USAGE: &str = "usage: perf_probe --list-cells [perf01|perf02|perf03|perf04|perf05] | --cell <id> | perf06 | perf07";
 
@@ -631,7 +636,7 @@ mod probe {
     }
 
     pub fn run() -> Result<(), RunError> {
-        let args: Vec<String> = std::env::args().skip(1).collect();
+        let args: Vec<String> = env::args().skip(1).collect();
         if args == ["--check-perf06-runtime"] {
             Python::initialize();
             let result = Python::attach(perf06::raw_stale_before_python_runtime_oracle);
@@ -648,10 +653,10 @@ mod probe {
         }
 
         let context = Context {
-            revision: std::env::var("BLR_PERF_REVISION").map_err(|_| {
+            revision: env::var("BLR_PERF_REVISION").map_err(|_| {
                 RunError::Failure("BLR_PERF_REVISION must name the measured revision".to_owned())
             })?,
-            dirty: std::env::var("BLR_PERF_DIRTY").map_err(|_| {
+            dirty: env::var("BLR_PERF_DIRTY").map_err(|_| {
                 RunError::Failure(
                     "BLR_PERF_DIRTY must be 0 or 1 so the artifact states its authority".to_owned(),
                 )
@@ -832,7 +837,7 @@ mod probe {
             "objects",
             requested,
             available,
-            std::path::Path::new("perf07-fixture.blend"),
+            Path::new("perf07-fixture.blend"),
         );
         match result {
             Ok(()) if expected_missing.is_empty() => Ok(()),
@@ -883,7 +888,7 @@ mod probe {
                             perf07::prior_nested_scan(&requested_refs, &available)
                         };
                         perf07_assert_matches(&expected, &out, &cell, variant)?;
-                        std::hint::black_box(out);
+                        hint::black_box(out);
                     }
                     for repetition in 0..REPETITIONS {
                         let start = Instant::now();
@@ -894,7 +899,7 @@ mod probe {
                         };
                         let operation_ns = start.elapsed().as_nanos();
                         perf07_assert_matches(&expected, &out, &cell, variant)?;
-                        let checksum = std::hint::black_box(&out);
+                        let checksum = hint::black_box(&out);
                         let checksum = perf07_content_checksum(checksum);
                         debug_assert_eq!(checksum, expected_checksum);
                         emit(
@@ -1060,7 +1065,7 @@ mod probe {
                 "retained PERF-01 result buffers under-allocate for {cell}: {allocated_bytes} < {expected_bytes} bytes"
             ));
         }
-        std::hint::black_box(allocated_bytes);
+        hint::black_box(allocated_bytes);
         retained.clear();
         if !retained.is_empty() {
             return Err(format!(
@@ -1100,7 +1105,7 @@ mod probe {
             let attributes = mesh.bind(py).getattr(intern!(py, "attributes"))?;
             let attribute = attributes.call_method1(intern!(py, "get"), (name,))?;
             if attribute.is_none() {
-                return Err(pyo3::exceptions::PyValueError::new_err(format!(
+                return Err(PyValueError::new_err(format!(
                     "missing PERF-01 attribute {name}"
                 )));
             }
@@ -1197,12 +1202,12 @@ mod probe {
             meshes.call_method(intern!(py, "remove"), (mesh.bind(py),), Some(&kwargs))?;
             let after = meshes.len()?;
             if after != before {
-                return Err(pyo3::exceptions::PyValueError::new_err(format!(
+                return Err(PyValueError::new_err(format!(
                     "PERF-01 mesh cleanup changed bpy.data.meshes from {before} to {after}"
                 )));
             }
             if !meshes.call_method1(intern!(py, "get"), (name,))?.is_none() {
-                return Err(pyo3::exceptions::PyValueError::new_err(format!(
+                return Err(PyValueError::new_err(format!(
                     "PERF-01 mesh cleanup retained {name}"
                 )));
             }
@@ -1371,7 +1376,7 @@ mod probe {
                             "{variant} changed PERF-01 warmup values for {cell}"
                         ));
                     }
-                    std::hint::black_box(out);
+                    hint::black_box(out);
                 }
                 for repetition in 0..REPETITIONS {
                     let start = Instant::now();
@@ -1385,14 +1390,14 @@ mod probe {
                         count,
                     )?;
                     let operation_ns = start.elapsed().as_nanos();
-                    std::hint::black_box(&raw);
+                    hint::black_box(&raw);
                     let out = perf01_flatten_mesh_output(raw);
                     if out != expected {
                         return Err(format!(
                             "{variant} changed PERF-01 repetition values for {cell}"
                         ));
                     }
-                    let checksum = std::hint::black_box(&out).len();
+                    let checksum = hint::black_box(&out).len();
                     emit(
                         context,
                         PERF01_OPERATION_ROW,
@@ -1535,7 +1540,7 @@ mod probe {
                                 "{variant} changed PERF-01 image read warmup values for {cell}"
                             ));
                         }
-                        std::hint::black_box(out);
+                        hint::black_box(out);
                     }
                     for repetition in 0..REPETITIONS {
                         let start = Instant::now();
@@ -1560,7 +1565,7 @@ mod probe {
                                 "{variant} changed PERF-01 image read repetition values for {cell}"
                             ));
                         }
-                        let checksum = std::hint::black_box(&out).len();
+                        let checksum = hint::black_box(&out).len();
                         emit(
                             context,
                             PERF01_OPERATION_ROW,
@@ -1623,12 +1628,12 @@ mod probe {
             images.call_method(intern!(py, "remove"), (image.bind(py),), Some(&kwargs))?;
             let after = images.len()?;
             if after != before {
-                return Err(pyo3::exceptions::PyValueError::new_err(format!(
+                return Err(PyValueError::new_err(format!(
                     "PERF-01 image cleanup changed bpy.data.images from {before} to {after}"
                 )));
             }
             if !images.call_method1(intern!(py, "get"), (name,))?.is_none() {
-                return Err(pyo3::exceptions::PyValueError::new_err(format!(
+                return Err(PyValueError::new_err(format!(
                     "PERF-01 image cleanup retained {name}"
                 )));
             }
@@ -1990,14 +1995,12 @@ mod probe {
     ) -> Result<(), String> {
         let result: PyResult<()> = (|| {
             let identity = identity.ok_or_else(|| {
-                pyo3::exceptions::PyValueError::new_err(
+                PyValueError::new_err(
                     "PERF-02 mesh cleanup has no captured RNA identity; refusing removal",
                 )
             })?;
             let name = name.ok_or_else(|| {
-                pyo3::exceptions::PyValueError::new_err(
-                    "PERF-02 mesh cleanup has no captured name; refusing removal",
-                )
+                PyValueError::new_err("PERF-02 mesh cleanup has no captured name; refusing removal")
             })?;
             let owned_mesh = owned_mesh.bind(py);
             perf02_require_identity(
@@ -2005,14 +2008,12 @@ mod probe {
                 perf02_object_identity(owned_mesh).ok(),
                 "owned mesh",
             )
-            .map_err(pyo3::exceptions::PyValueError::new_err)?;
+            .map_err(PyValueError::new_err)?;
 
             let current = meshes.call_method1(intern!(py, "get"), (name,))?;
             if current.is_none() {
-                if !perf02_identity_present(meshes, identity)
-                    .map_err(pyo3::exceptions::PyValueError::new_err)?
-                {
-                    return Err(pyo3::exceptions::PyValueError::new_err(format!(
+                if !perf02_identity_present(meshes, identity).map_err(PyValueError::new_err)? {
+                    return Err(PyValueError::new_err(format!(
                         "PERF-02 mesh cleanup found no mesh named {name} or matching identity; refusing removal"
                     )));
                 }
@@ -2022,7 +2023,7 @@ mod probe {
                     perf02_object_identity(&current).ok(),
                     "named mesh",
                 )
-                .map_err(pyo3::exceptions::PyValueError::new_err)?;
+                .map_err(PyValueError::new_err)?;
             }
 
             let kwargs = PyDict::new(py);
@@ -2031,19 +2032,17 @@ mod probe {
 
             let after = meshes.len()?;
             if after != before {
-                return Err(pyo3::exceptions::PyValueError::new_err(format!(
+                return Err(PyValueError::new_err(format!(
                     "PERF-02 mesh cleanup changed bpy.data.meshes from {before} to {after}"
                 )));
             }
             if !meshes.call_method1(intern!(py, "get"), (name,))?.is_none() {
-                return Err(pyo3::exceptions::PyValueError::new_err(format!(
+                return Err(PyValueError::new_err(format!(
                     "PERF-02 mesh cleanup retained mesh {name}"
                 )));
             }
-            if perf02_identity_present(meshes, identity)
-                .map_err(pyo3::exceptions::PyValueError::new_err)?
-            {
-                return Err(pyo3::exceptions::PyValueError::new_err(
+            if perf02_identity_present(meshes, identity).map_err(PyValueError::new_err)? {
+                return Err(PyValueError::new_err(
                     "PERF-02 mesh cleanup retained the captured mesh identity",
                 ));
             }
@@ -2179,7 +2178,7 @@ mod probe {
                                 variant,
                                 cell,
                             )?;
-                            std::hint::black_box(out);
+                            hint::black_box(out);
                         }
                         for repetition in 0..REPETITIONS {
                             let start = Instant::now();
@@ -2199,7 +2198,7 @@ mod probe {
                                 variant,
                                 cell,
                             )?;
-                            let checksum = std::hint::black_box(polygons);
+                            let checksum = hint::black_box(polygons);
                             emit(
                                 context,
                                 "BLR-PERF-02",
@@ -3558,7 +3557,7 @@ mod probe {
             .map_err(|error| error.to_string())?
             .map(Bound::unbind);
         let globals = PyDict::new(py);
-        let source = std::ffi::CString::new(
+        let source = CString::new(
             "import sys, types\nfake_bpy = types.ModuleType('bpy')\nfake_bpy.app = types.SimpleNamespace()\nfake_bpy.app.version = (5, 2, 2)\nfake_bpy.app.handlers = types.SimpleNamespace()\nfake_bpy.app.handlers.load_pre = []\nfake_bpy.app.handlers.load_post = []\nfake_bpy.app.handlers.load_post_fail = []\ndef persistent(callback):\n    callback._bpy_persistent = None\n    return callback\nfake_bpy.app.handlers.persistent = persistent\nfake_bpy._blr_perf05_selected = False\nfake_bpy._blr_perf05_active = 'receiver'\nfake_bpy._blr_perf05_members = ['receiver']\nfake_bpy._blr_perf05_call_count = 0\nfake_bpy._blr_perf05_last_kwargs = None\ndef select_all(**kwargs):\n    fake_bpy._blr_perf05_call_count += 1\n    fake_bpy._blr_perf05_last_kwargs = dict(kwargs)\n    if dict(kwargs) != {'action': 'TOGGLE'}:\n        raise AssertionError('PERF-05 fake received unexpected kwargs')\n    fake_bpy._blr_perf05_selected = not fake_bpy._blr_perf05_selected\n    return {'FINISHED'}\nfake_bpy.ops = types.SimpleNamespace(object=types.SimpleNamespace(select_all=select_all))\nsys.modules['bpy'] = fake_bpy\n",
         )
         .map_err(|error| error.to_string())?;
@@ -3970,7 +3969,7 @@ mod probe {
         uid: i64,
         pointer: u64,
         attribute: usize,
-    ) -> Result<perf06::ProbeHandle, String> {
+    ) -> Result<ProbeHandle, String> {
         perf06::acquire_held(epoch, uid, pointer, attribute).map_err(|error| error.to_string())
     }
 
@@ -4000,8 +3999,8 @@ mod probe {
         reason = "generations and cell indices are small probe counters"
     )]
     fn perf06_matrix(context: &Context) -> Result<(), String> {
-        let executable = std::env::current_exe().map_err(|error| error.to_string())?;
-        let child = std::process::Command::new(executable)
+        let executable = env::current_exe().map_err(|error| error.to_string())?;
+        let child = process::Command::new(executable)
             .arg("--check-perf06-runtime")
             .output()
             .map_err(|error| format!("PERF-06 runtime child failed to start: {error}"))?;
@@ -4195,7 +4194,7 @@ mod probe {
             let held = perf06_acquire_held(1, 7, 0, 0)?;
             for repetition in 0..REPETITIONS {
                 let start = Instant::now();
-                let successes = std::thread::scope(|scope| -> Result<usize, String> {
+                let successes = thread::scope(|scope| -> Result<usize, String> {
                     let mut workers = Vec::with_capacity(threads);
                     for thread in 0..threads {
                         workers.push(scope.spawn(move || -> Result<usize, String> {
@@ -4206,7 +4205,7 @@ mod probe {
                                 } else {
                                     thread as u64 * 1_000_000 + iteration
                                 };
-                                std::hint::black_box(perf06_acquire_transient(1, 7, pointer, 0)?);
+                                hint::black_box(perf06_acquire_transient(1, 7, pointer, 0)?);
                                 successes += 1;
                             }
                             Ok(successes)

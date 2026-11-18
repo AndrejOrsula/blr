@@ -3,6 +3,10 @@
     dead_code,
     reason = "compile-only guard; its functions are never called"
 )]
+#![expect(
+    clippy::absolute_paths,
+    reason = "each bound pins one public path to the same trait or type"
+)]
 
 fn assert_root<T: blr::ObjectExt + blr::ObjectPhysicsExt>() {}
 

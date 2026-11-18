@@ -14,6 +14,7 @@ mod tests {
     use pyo3::prelude::PyAnyMethods;
     use pyo3::{PyErr, Python};
     use std::path::Path;
+    use std::{fs, thread};
 
     /// All tests must be run sequentially because the Python API of Blender is not thread-safe
     #[test]
@@ -91,7 +92,7 @@ mod tests {
         drop(blend1);
         drop(blend2);
 
-        std::thread::spawn(|| {
+        thread::spawn(|| {
             assert!(!is_current_thread_bpy_safe());
         })
         .join()
@@ -188,7 +189,7 @@ mod tests {
         let filepath = dir.path().join("configured.ply");
         // Keep the fixture in the test instead of exporting a preexisting object. This makes the
         // assertions about import options independent of Blender's startup scene and export code.
-        std::fs::write(
+        fs::write(
             &filepath,
             concat!(
                 "ply\n",
@@ -484,7 +485,7 @@ mod tests {
                     result_filepath.exists(),
                     "exporter did not write {result_filepath:?}"
                 );
-                let written = std::fs::metadata(&result_filepath)?.len();
+                let written = fs::metadata(&result_filepath)?.len();
                 assert!(written > 0, "exported file {result_filepath:?} is empty");
                 Ok(())
             }

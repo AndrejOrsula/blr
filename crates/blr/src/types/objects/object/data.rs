@@ -1,9 +1,8 @@
 //! Object-owned constraints, groups, shape keys, and material slots.
 
 use blr_sys::PyObjectBase;
-use blr_sys::bpy::types::ShapeKey;
 use blr_sys::bpy::types::{
-    Constraint, Constraint_type, Material, Object, ObjectMethods, VertexGroup,
+    Constraint, Constraint_type, Material, Object, ObjectMethods, ShapeKey, VertexGroup,
 };
 use pyo3::intern;
 use pyo3::prelude::*;
@@ -12,6 +11,7 @@ use pyo3::types::PyDict;
 use crate::error::BlError;
 use crate::result::Result;
 use crate::runtime::SessionAccess;
+use crate::types::objects::mesh_geometry;
 use crate::utils::python_helpers;
 
 fn ensure_collection_member(
@@ -37,7 +37,7 @@ pub(super) fn add_constraint(
     constraint_type: Constraint_type,
 ) -> Result<Constraint> {
     let py = access.checked_python()?;
-    let result = crate::types::objects::mesh_geometry::fenced(|| {
+    let result = mesh_geometry::fenced(|| {
         object
             .bind(py)
             .getattr(intern!(py, "constraints"))?
@@ -57,16 +57,15 @@ pub(super) fn remove_constraint(
     let constraints = object.bind(py).getattr(intern!(py, "constraints"))?;
     let requested = constraint.bind(py).as_any();
     ensure_collection_member(&constraints, requested, "constraint")?;
-    let result = crate::types::objects::mesh_geometry::fenced(|| {
-        constraints.call_method1(intern!(py, "remove"), (requested,))
-    });
+    let result =
+        mesh_geometry::fenced(|| constraints.call_method1(intern!(py, "remove"), (requested,)));
     result?;
     Ok(())
 }
 
 pub(super) fn clear_constraints(object: &Object, access: SessionAccess<'_, '_>) -> Result<()> {
     let py = access.checked_python()?;
-    let result = crate::types::objects::mesh_geometry::fenced(|| {
+    let result = mesh_geometry::fenced(|| {
         object
             .bind(py)
             .getattr(intern!(py, "constraints"))?
@@ -84,7 +83,7 @@ pub(super) fn add_vertex_group(
     let py = access.checked_python()?;
     let kwargs = PyDict::new(py);
     kwargs.set_item(intern!(py, "name"), name)?;
-    let result = crate::types::objects::mesh_geometry::fenced(|| {
+    let result = mesh_geometry::fenced(|| {
         object
             .bind(py)
             .getattr(intern!(py, "vertex_groups"))?
@@ -117,16 +116,14 @@ pub(super) fn remove_vertex_group(
     let groups = object.bind(py).getattr(intern!(py, "vertex_groups"))?;
     let requested = group.bind(py).as_any();
     ensure_collection_member(&groups, requested, "vertex group")?;
-    let result = crate::types::objects::mesh_geometry::fenced(|| {
-        groups.call_method1(intern!(py, "remove"), (requested,))
-    });
+    let result = mesh_geometry::fenced(|| groups.call_method1(intern!(py, "remove"), (requested,)));
     result?;
     Ok(())
 }
 
 pub(super) fn clear_vertex_groups(object: &Object, access: SessionAccess<'_, '_>) -> Result<()> {
     let py = access.checked_python()?;
-    let result = crate::types::objects::mesh_geometry::fenced(|| {
+    let result = mesh_geometry::fenced(|| {
         object
             .bind(py)
             .getattr(intern!(py, "vertex_groups"))?
@@ -159,7 +156,7 @@ pub(super) fn add_shape_key(
     let kwargs = PyDict::new(py);
     kwargs.set_item(intern!(py, "name"), name)?;
     kwargs.set_item(intern!(py, "from_mix"), from_mix)?;
-    let result = crate::types::objects::mesh_geometry::fenced(|| {
+    let result = mesh_geometry::fenced(|| {
         object
             .bind(py)
             .call_method(intern!(py, "shape_key_add"), (), Some(&kwargs))
@@ -203,17 +200,13 @@ pub(super) fn remove_shape_key(
     let key_blocks = shape_keys.getattr(intern!(py, "key_blocks"))?;
     let requested = key.bind(py).as_any();
     ensure_collection_member(&key_blocks, requested, "shape key")?;
-    let result = crate::types::objects::mesh_geometry::fenced(|| {
-        object.shape_key_remove(access.checked_python()?, key)
-    });
+    let result = mesh_geometry::fenced(|| object.shape_key_remove(access.checked_python()?, key));
     result?;
     Ok(())
 }
 
 pub(super) fn clear_shape_keys(object: &Object, access: SessionAccess<'_, '_>) -> Result<()> {
-    let result = crate::types::objects::mesh_geometry::fenced(|| {
-        object.shape_key_clear(access.checked_python()?)
-    });
+    let result = mesh_geometry::fenced(|| object.shape_key_clear(access.checked_python()?));
     result?;
     Ok(())
 }
@@ -240,7 +233,7 @@ pub(super) fn add_material(
     material: &Material,
 ) -> Result<()> {
     let py = access.checked_python()?;
-    let result = crate::types::objects::mesh_geometry::fenced(|| {
+    let result = mesh_geometry::fenced(|| {
         object
             .bind(py)
             .getattr(intern!(py, "data"))?

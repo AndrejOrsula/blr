@@ -10,8 +10,7 @@ use crate::error::BlError;
 use crate::result::Result;
 use crate::runtime::SessionAccess;
 use pyo3::intern;
-use pyo3::types::PyDict;
-use pyo3::types::PyDictMethods;
+use pyo3::types::{PyDict, PyDictMethods};
 
 #[expect(
     clippy::cast_possible_truncation,

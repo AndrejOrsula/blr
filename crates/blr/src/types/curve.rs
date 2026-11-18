@@ -6,18 +6,15 @@
 use crate::error::BlError;
 use crate::result::Result;
 use crate::runtime::SessionAccess;
-use crate::types::objects::creation;
-use crate::types::objects::mesh_geometry;
+use crate::types::objects::{creation, mesh_geometry};
 use crate::utils::transaction::{self, DispatchOutcome};
 use blr_sys::PyObjectBase;
 use blr_sys::bpy::types::Object;
-use pyo3::intern;
-use pyo3::types::PyAny;
-use pyo3::types::PyAnyMethods;
-use pyo3::{Bound, Py, Python};
+use pyo3::types::{PyAny, PyAnyMethods};
+use pyo3::{Bound, Py, Python, intern};
 
 fn dispatch_and_invalidate<T, E>(
-    dispatch: impl FnOnce() -> std::result::Result<T, E>,
+    dispatch: impl FnOnce() -> result::Result<T, E>,
 ) -> DispatchOutcome<T>
 where
     BlError: From<E>,
@@ -27,7 +24,10 @@ where
 
 // Re-exported so callers can name the types via `blr::Curve` etc.; the `pub use` also brings them
 // into scope for the `impl` targets below.
+use crate::bpy::context;
+use crate::utils::numeric;
 pub use blr_sys::bpy::types::{Curve, Curve_dimensions, TextCurve, TextCurve_align_x};
+use std::result;
 
 /// A single bezier control point: its position and both handle positions.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -99,7 +99,7 @@ fn object_from_data<'py>(
         .getattr(intern!(py, "scene"))?
         .getattr(intern!(py, "collection"))?
         .getattr(intern!(py, "objects"))?;
-    let view_layer = crate::bpy::context::view_layer(py)?.ok_or_else(|| {
+    let view_layer = context::view_layer(py)?.ok_or_else(|| {
         BlError::ValueError(
             "Blender context has no view layer to synchronize a new curve object".to_owned(),
         )
@@ -162,10 +162,7 @@ struct SplinePlan {
 }
 
 fn validate_blender_floats(values: impl IntoIterator<Item = f64>) -> Result<()> {
-    if values
-        .into_iter()
-        .all(crate::utils::numeric::is_finite_blender_float)
-    {
+    if values.into_iter().all(numeric::is_finite_blender_float) {
         Ok(())
     } else {
         Err(BlError::ValueError(
@@ -691,9 +688,11 @@ impl TextCurveExt for TextCurve {
 
 #[cfg(test)]
 mod transaction_tests {
-    use std::{cell::RefCell, collections::BTreeMap};
+    use std::cell::RefCell;
+    use std::collections::BTreeMap;
 
     use super::*;
+    use std::iter;
 
     #[derive(Default)]
     struct RecordingState {
@@ -963,7 +962,7 @@ mod transaction_tests {
         assert!(matches!(poly_plan(&[], false), Err(BlError::ValueError(_))));
         assert!(matches!(
             nurbs_plan(
-                std::iter::empty(),
+                iter::empty(),
                 NurbsOptions {
                     order: 2,
                     cyclic: false,

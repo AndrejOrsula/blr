@@ -4,12 +4,13 @@
 //! matches nothing still exits successfully, so the parent accepts the child only when its output
 //! reports that exact test as passed and exactly one test ran.
 
+use std::env;
 use std::process::{Command, Output};
 
 /// Reruns `test_name` alone in a child process with `variable` set to `value`, then asserts it
 /// passed. `test_name` is the full path inside the library test binary.
 pub(crate) fn run_exact_child(test_name: &str, variable: &str, value: &str) {
-    let output = Command::new(std::env::current_exe().expect("test binary path"))
+    let output = Command::new(env::current_exe().expect("test binary path"))
         .args(["--exact", test_name])
         .env(variable, value)
         .output()

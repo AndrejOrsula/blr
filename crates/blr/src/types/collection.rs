@@ -43,12 +43,15 @@ use pyo3::intern;
 use pyo3::prelude::{Bound, PyAny, Python};
 use pyo3::types::PyAnyMethods;
 
+use crate::bpy::context;
 use crate::error::BlError;
 use crate::result::Result;
+use crate::runtime;
 use crate::runtime::SessionAccess;
-use crate::utils::python_helpers;
-use crate::utils::transaction;
-use std::vec::IntoIter;
+use crate::types::objects::{mesh_geometry, object};
+use crate::utils::transaction::DispatchOutcome;
+use crate::utils::{python_helpers, transaction};
+use std::{result, vec};
 
 /// Tests membership by Blender RNA identity. Python wrappers are recreated during collection
 /// iteration, and names are not unique enough to prove that the requested ID is present.
@@ -99,12 +102,12 @@ fn duplicate_membership_error(kind: &str) -> BlError {
 }
 
 fn dispatch_and_invalidate<T, E>(
-    dispatch: impl FnOnce() -> std::result::Result<T, E>,
-) -> transaction::DispatchOutcome<T>
+    dispatch: impl FnOnce() -> result::Result<T, E>,
+) -> DispatchOutcome<T>
 where
     BlError: From<E>,
 {
-    crate::types::objects::mesh_geometry::fenced_outcome(dispatch)
+    mesh_geometry::fenced_outcome(dispatch)
 }
 
 /// Collects **every** `LayerCollection` node whose `.collection` is `target` into `out` using
@@ -126,7 +129,7 @@ fn collect_layer_nodes(
     struct Frame {
         // Keep each ancestor alive while its descendants are visited.
         _node: LayerCollection,
-        children: IntoIter<LayerCollection>,
+        children: vec::IntoIter<LayerCollection>,
     }
 
     fn enter_node(
@@ -312,7 +315,7 @@ impl CollectionExt for Collection {
             // Blender may leave `view_layer.objects` stale after a direct collection link until
             // this explicit sync. Only the active layer is relevant to the safe context/mode
             // APIs, and a background context may legitimately have no layer to update.
-            if let Some(view_layer) = crate::bpy::context::view_layer(py)? {
+            if let Some(view_layer) = context::view_layer(py)? {
                 runner
                     .irreversible_dispatch(|| dispatch_and_invalidate(|| view_layer.update(py)))?;
             }
@@ -324,7 +327,7 @@ impl CollectionExt for Collection {
         let py = access.checked_python()?;
         let objects = self.bind(py).getattr(intern!(py, "objects"))?;
         let requested_pointer = python_helpers::rna_pointer(obj.bind(py).as_any())?;
-        let document_epoch = crate::runtime::current_document_epoch()?;
+        let document_epoch = runtime::current_document_epoch()?;
         let session_uid = obj.session_uid(py)?;
         // Prove membership before invalidating any deferred state. A wrong collection or a
         // no-op request must leave unrelated snapshots and reservations untouched.
@@ -343,10 +346,7 @@ impl CollectionExt for Collection {
                 .map_attempted(|result| {
                     python_helpers::finish_with_cleanup(
                         result.map(|_| ()),
-                        crate::types::objects::object::invalidate_mode_context_identity(
-                            document_epoch,
-                            session_uid,
-                        ),
+                        object::invalidate_mode_context_identity(document_epoch, session_uid),
                     )
                 })
             });
@@ -407,7 +407,7 @@ impl CollectionExt for Collection {
                 .map_attempted(|result| {
                     python_helpers::finish_with_cleanup(
                         result.map(|_| ()),
-                        crate::types::objects::object::clear_mode_contexts_only(),
+                        object::clear_mode_contexts_only(),
                     )
                 })
             });
@@ -485,7 +485,7 @@ impl CollectionExt for Collection {
                     result.map_attempted(|result| {
                         python_helpers::finish_with_cleanup(
                             result,
-                            crate::types::objects::object::clear_mode_contexts_only(),
+                            object::clear_mode_contexts_only(),
                         )
                     })
                 });
@@ -502,8 +502,13 @@ mod tests {
         Collection, LayerCollection, collect_layer_nodes, contains_rna_identity,
         contains_rna_identity_and_uid,
     };
+    use crate::error::BlError;
+    use crate::result;
+    use crate::utils::test_child;
+    use pyo3::exceptions::{PyAssertionError, PyKeyError, PyRuntimeError};
     use pyo3::prelude::{Bound, PyResult, Python};
     use pyo3::types::{PyAnyMethods, PyDict, PyDictMethods};
+    use std::env;
     use std::ffi::CString;
 
     fn fake_layer_collections(py: Python<'_>) -> PyResult<Bound<'_, PyDict>> {
@@ -566,14 +571,14 @@ bad_tree = FakeLayerCollection('bad-root', target, [
         clippy::too_many_lines,
         reason = "three fake trees drive ordered, deep and eager-walk checks in one child process"
     )]
-    fn layer_collection_walk_is_iterative_ordered_and_eager() -> crate::result::Result<()> {
+    fn layer_collection_walk_is_iterative_ordered_and_eager() -> result::Result<()> {
         use blr_sys::bpy::types::LayerCollectionMethods;
 
         const CHILD: &str = "BLR_COLLECTION_LAYER_WALK_CHILD";
-        if std::env::var_os(CHILD).is_none() {
+        if env::var_os(CHILD).is_none() {
             let test_name =
                 "types::collection::tests::layer_collection_walk_is_iterative_ordered_and_eager";
-            crate::utils::test_child::run_exact_child(test_name, CHILD, "1");
+            test_child::run_exact_child(test_name, CHILD, "1");
             return Ok(());
         }
 
@@ -587,16 +592,15 @@ bad_tree = FakeLayerCollection('bad-root', target, [
                 let globals = fake_layer_collections(py)?;
                 let target: Collection = globals
                     .get_item("target")?
-                    .ok_or_else(|| pyo3::exceptions::PyKeyError::new_err("target"))?
+                    .ok_or_else(|| PyKeyError::new_err("target"))?
                     .extract()?;
                 let ordered: LayerCollection = globals
                     .get_item("ordered")?
-                    .ok_or_else(|| pyo3::exceptions::PyKeyError::new_err("ordered"))?
+                    .ok_or_else(|| PyKeyError::new_err("ordered"))?
                     .extract()?;
                 let mut nodes = Vec::new();
-                collect_layer_nodes(py, &ordered, &target, &mut nodes).map_err(|error| {
-                    pyo3::exceptions::PyRuntimeError::new_err(error.to_string())
-                })?;
+                collect_layer_nodes(py, &ordered, &target, &mut nodes)
+                    .map_err(|error| PyRuntimeError::new_err(error.to_string()))?;
                 let names = nodes
                     .iter()
                     .map(|node| node.name(py))
@@ -604,12 +608,11 @@ bad_tree = FakeLayerCollection('bad-root', target, [
 
                 let deep: LayerCollection = globals
                     .get_item("deep")?
-                    .ok_or_else(|| pyo3::exceptions::PyKeyError::new_err("deep"))?
+                    .ok_or_else(|| PyKeyError::new_err("deep"))?
                     .extract()?;
                 let mut deep_matches = Vec::new();
-                collect_layer_nodes(py, &deep, &target, &mut deep_matches).map_err(|error| {
-                    pyo3::exceptions::PyRuntimeError::new_err(error.to_string())
-                })?;
+                collect_layer_nodes(py, &deep, &target, &mut deep_matches)
+                    .map_err(|error| PyRuntimeError::new_err(error.to_string()))?;
                 let deep_names = deep_matches
                     .iter()
                     .map(|node| node.name(py))
@@ -617,16 +620,16 @@ bad_tree = FakeLayerCollection('bad-root', target, [
 
                 let bad_tree: LayerCollection = globals
                     .get_item("bad_tree")?
-                    .ok_or_else(|| pyo3::exceptions::PyKeyError::new_err("bad_tree"))?
+                    .ok_or_else(|| PyKeyError::new_err("bad_tree"))?
                     .extract()?;
                 globals
                     .get_item("visits")?
-                    .ok_or_else(|| pyo3::exceptions::PyKeyError::new_err("visits"))?
+                    .ok_or_else(|| PyKeyError::new_err("visits"))?
                     .call_method0("clear")?;
                 let mut partial = Vec::new();
                 let error = match collect_layer_nodes(py, &bad_tree, &target, &mut partial) {
                     Ok(()) => {
-                        return Err(pyo3::exceptions::PyAssertionError::new_err(
+                        return Err(PyAssertionError::new_err(
                             "invalid child extraction unexpectedly succeeded",
                         ));
                     }
@@ -634,11 +637,11 @@ bad_tree = FakeLayerCollection('bad-root', target, [
                 };
                 let visits = globals
                     .get_item("visits")?
-                    .ok_or_else(|| pyo3::exceptions::PyKeyError::new_err("visits"))?
+                    .ok_or_else(|| PyKeyError::new_err("visits"))?
                     .extract::<Vec<String>>()?;
                 let writes = globals
                     .get_item("write_log")?
-                    .ok_or_else(|| pyo3::exceptions::PyKeyError::new_err("write_log"))?
+                    .ok_or_else(|| PyKeyError::new_err("write_log"))?
                     .extract::<Vec<String>>()?;
                 Ok((
                     names,
@@ -681,7 +684,7 @@ bad_tree = FakeLayerCollection('bad-root', target, [
     }
 
     #[test]
-    fn collection_membership_uses_rna_identity_not_name() -> crate::result::Result<()> {
+    fn collection_membership_uses_rna_identity_not_name() -> result::Result<()> {
         Python::initialize();
         Python::attach(|py| {
             let globals = PyDict::new(py);
@@ -696,7 +699,7 @@ bad_tree = FakeLayerCollection('bad-root', target, [
             )?;
             let members = globals
                 .get_item("members")?
-                .ok_or_else(|| crate::error::BlError::ValueError("members missing".to_owned()))?;
+                .ok_or_else(|| BlError::ValueError("members missing".to_owned()))?;
             assert!(contains_rna_identity(&members, 22)?);
             assert!(!contains_rna_identity(&members, 33)?);
             Ok(())
@@ -704,8 +707,7 @@ bad_tree = FakeLayerCollection('bad-root', target, [
     }
 
     #[test]
-    fn collection_membership_rejects_pointer_reuse_with_a_different_uid()
-    -> crate::result::Result<()> {
+    fn collection_membership_rejects_pointer_reuse_with_a_different_uid() -> result::Result<()> {
         Python::initialize();
         Python::attach(|py| {
             let globals = PyDict::new(py);
@@ -720,7 +722,7 @@ bad_tree = FakeLayerCollection('bad-root', target, [
             )?;
             let members = globals
                 .get_item("members")?
-                .ok_or_else(|| crate::error::BlError::ValueError("members missing".to_owned()))?;
+                .ok_or_else(|| BlError::ValueError("members missing".to_owned()))?;
             assert!(contains_rna_identity_and_uid(&members, 11, 101)?);
             assert!(!contains_rna_identity_and_uid(&members, 11, 202)?);
             Ok(())

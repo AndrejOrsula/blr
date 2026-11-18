@@ -1,10 +1,13 @@
 //! Python-free generation map measurement seam for BLR-PERF-06.
 
+use super::identity;
 use super::identity::{
     COLLECTION_GENERATIONS, CollectionAttribute, CollectionGeneration, CollectionIdentity,
-    NodeIdentity, clear_document_cache, collection_generation, invalidate_node_generations,
+    NodeIdentity,
 };
+use crate::error::BlError;
 use crate::result::Result;
+use crate::runtime;
 use std::sync::Arc;
 
 /// Opaque owner of one live generation cell. Holding it keeps the map entry reachable, which
@@ -39,10 +42,12 @@ pub fn acquire(
     node_pointer: u64,
     attribute_index: usize,
 ) -> Result<ProbeHandle> {
-    Ok(ProbeHandle(collection_generation(&CollectionIdentity {
-        node: node(epoch, owner_session_uid, node_pointer),
-        attribute: attribute(attribute_index),
-    })?))
+    Ok(ProbeHandle(identity::collection_generation(
+        &CollectionIdentity {
+            node: node(epoch, owner_session_uid, node_pointer),
+            attribute: attribute(attribute_index),
+        },
+    )?))
 }
 
 /// Reads a held cell's current generation.
@@ -53,12 +58,12 @@ pub fn generation_of(handle: &ProbeHandle) -> u64 {
 
 /// Runs the production node invalidation scan over the whole map.
 pub fn invalidate_node(epoch: u64, owner_session_uid: i64, node_pointer: u64) -> Result<()> {
-    invalidate_node_generations(&node(epoch, owner_session_uid, node_pointer))
+    identity::invalidate_node_generations(&node(epoch, owner_session_uid, node_pointer))
 }
 
 /// Clears the map exactly as a document transition does.
 pub fn clear() -> Result<()> {
-    clear_document_cache()
+    identity::clear_document_cache()
 }
 
 /// Current map size, including entries whose cells are already dead.
@@ -69,9 +74,9 @@ pub fn map_len() -> Result<usize> {
     let cache = match cache.lock() {
         Ok(generations) => generations,
         Err(poisoned) => {
-            crate::runtime::mark_runtime_poisoned();
+            runtime::mark_runtime_poisoned();
             drop(poisoned);
-            return Err(crate::error::BlError::DependencyError(
+            return Err(BlError::DependencyError(
                 "node item generation cache mutex is poisoned".into(),
             ));
         }

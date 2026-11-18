@@ -12,12 +12,10 @@ mod tests {
     use blr::project::BlendProject;
     use blr::result::BlResult;
     use blr::runtime::BlenderSession;
-    use blr::types::GeometryNodeRepeatOutput;
-    use blr::types::GeometryNodeTree;
-    use blr::types::NodeGroupInput;
-    use blr::types::NodeGroupOutput;
-    use blr::types::Object;
-    use blr::types::SocketItemType;
+    use blr::types::{
+        GeometryNodeRepeatOutput, GeometryNodeTree, NodeGroupInput, NodeGroupOutput, Object,
+        SocketItemType,
+    };
     use pyo3::Python;
 
     #[test]
@@ -25,11 +23,10 @@ mod tests {
     fn repeat_zone_items() -> BlResult<()> {
         use blr::blr_sys::bpy::types::NodeTreeMethods;
         use blr::raw::blr_sys::bpy::types::NodeMethods;
-        use blr::types::GeometryNodeRepeatInputExt;
-        use blr::types::GeometryNodeRepeatOutputExt;
-        use blr::types::NodeExt;
-        use blr::types::NodeTreeNewExt;
-        use blr::types::NodeTreeRepeatExt;
+        use blr::types::{
+            GeometryNodeRepeatInputExt, GeometryNodeRepeatOutputExt, NodeExt, NodeTreeNewExt,
+            NodeTreeRepeatExt,
+        };
 
         Python::initialize();
         Python::attach(|py| -> BlResult<()> {
@@ -111,10 +108,9 @@ mod tests {
         use blr::blr_sys::PyObjectBase;
         use blr::raw::blr_sys::bpy::types::NodeMethods;
 
-        use blr::types::GeometryNodeRepeatOutputExt;
-        use blr::types::NodeTreeExt;
-        use blr::types::NodeTreeNewExt;
-        use blr::types::NodeTreeRepeatExt;
+        use blr::types::{
+            GeometryNodeRepeatOutputExt, NodeTreeExt, NodeTreeNewExt, NodeTreeRepeatExt,
+        };
 
         Python::initialize();
         Python::attach(|py| -> BlResult<()> {
@@ -192,14 +188,10 @@ mod tests {
     #[ignore = "requires a live bpy runtime; run with `--ignored` inside the bpy container"]
     fn repeat_zone_end_to_end() -> BlResult<()> {
         use blr::blr_sys::bpy::types::NodeTreeMethods;
-        use blr::types::MeshGeometryExt;
-        use blr::types::NodeExt;
-        use blr::types::NodeTreeExt;
-        use blr::types::NodeTreeInterfaceExt;
-        use blr::types::NodeTreeNewExt;
-        use blr::types::NodeTreeRepeatExt;
-        use blr::types::ObjectExt;
-        use blr::types::ObjectPrimitivesExt;
+        use blr::types::{
+            MeshGeometryExt, NodeExt, NodeTreeExt, NodeTreeInterfaceExt, NodeTreeNewExt,
+            NodeTreeRepeatExt, ObjectExt, ObjectPrimitivesExt,
+        };
 
         Python::initialize();
         Python::attach(|py| -> BlResult<()> {

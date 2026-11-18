@@ -13,18 +13,18 @@ use crate::domain::execution::{OperatorExecutionError, OperatorResult};
 use crate::domain::{OperatorOutcome, OperatorOutcomeError, OperatorOutcomePolicy, OperatorStatus};
 use crate::foundation::error::BlError;
 use crate::foundation::result::Result;
+use crate::runtime;
 use pyo3::intern;
 use pyo3::prelude::{Bound, PyAny, Python};
-use pyo3::types::PyAnyMethods;
-use pyo3::types::PyDict;
-use pyo3::types::PyDictMethods;
-use std::fmt;
+use pyo3::types::{PyAnyMethods, PyDict, PyDictMethods, PySet};
+use std::fmt::{Debug, Formatter};
 use std::path::Path;
+use std::{fmt, result};
 
-struct TracingStatuses<'a>(&'a [OperatorStatus]);
+struct TracingStatuses<'statuses>(&'statuses [OperatorStatus]);
 
-impl fmt::Debug for TracingStatuses<'_> {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+impl Debug for TracingStatuses<'_> {
+    fn fmt(&self, formatter: &mut Formatter<'_>) -> fmt::Result {
         formatter
             .debug_list()
             .entries(self.0.iter().map(|status| match status {
@@ -105,9 +105,8 @@ pub(crate) fn ops_call_neutral<'py>(
 
     // Check terminal state and cache health without invalidating reservations. A missing operator
     // is a proven preflight rejection and must leave those reservations untouched.
-    crate::runtime::ensure_live_if_initialized()
-        .map_err(OperatorExecutionError::preflight_adapter)?;
-    crate::runtime::ensure_evaluated_mesh_registry_healthy()
+    runtime::ensure_live_if_initialized().map_err(OperatorExecutionError::preflight_adapter)?;
+    runtime::ensure_evaluated_mesh_registry_healthy()
         .map_err(OperatorExecutionError::preflight_adapter)?;
 
     // Resolve before announcing dispatch. Attribute lookup does not enter the operator body, so
@@ -161,7 +160,7 @@ pub(crate) fn call_resolved_operator<'py>(
     // callbacks cannot observe evaluated-mesh reservations whose dependency-graph stability is no
     // longer guaranteed, and so a reservation such a callback creates is poisoned on return. This
     // also covers calls that raise before returning a status.
-    crate::runtime::fenced(|| function.call((), Some(kwargs)))
+    runtime::fenced(|| function.call((), Some(kwargs)))
         .map_err(OperatorExecutionError::dispatched_adapter)
 }
 
@@ -182,14 +181,15 @@ pub(crate) fn resolve_operator<'py>(
 
 pub(crate) fn parse_operator_outcome(
     value: &Bound<'_, PyAny>,
-) -> std::result::Result<OperatorOutcome, OperatorOutcomeError> {
+) -> result::Result<OperatorOutcome, OperatorOutcomeError> {
     use pyo3::types::PySetMethods;
 
-    let status_set = value.cast::<pyo3::types::PySet>().map_err(|_| {
-        OperatorOutcomeError::MalformedStatusSet {
-            reason: "expected a Python set of string statuses".to_owned(),
-        }
-    })?;
+    let status_set =
+        value
+            .cast::<PySet>()
+            .map_err(|_| OperatorOutcomeError::MalformedStatusSet {
+                reason: "expected a Python set of string statuses".to_owned(),
+            })?;
     let statuses = status_set
         .iter()
         .map(|status| {
@@ -199,7 +199,7 @@ pub(crate) fn parse_operator_outcome(
                     reason: "every status must be a string".to_owned(),
                 })
         })
-        .collect::<std::result::Result<Vec<_>, _>>()?;
+        .collect::<result::Result<Vec<_>, _>>()?;
 
     OperatorOutcome::from_statuses(statuses)
 }
@@ -207,8 +207,13 @@ pub(crate) fn parse_operator_outcome(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(blr_perf_probe)]
+    use crate::bpy::perf_probe;
+    use crate::types::objects::mesh_geometry::EvaluatedMeshReservation;
+    use crate::utils::{test_child, test_tracing};
     use pyo3::prelude::{PyModule, PyResult};
     use std::ffi::CString;
+    use std::{env, thread};
 
     /// Restores this process's `sys.modules['bpy']` binding when dropped.
     ///
@@ -247,7 +252,7 @@ mod tests {
         fn drop(&mut self) {
             // A second panic while unwinding would abort the binary and hide the first failure.
             if let Err(error) = self.restore()
-                && !std::thread::panicking()
+                && !thread::panicking()
             {
                 panic!("failed to restore sys.modules['bpy']: {error}");
             }
@@ -257,7 +262,7 @@ mod tests {
     #[test]
     fn fake_bpy_guard_restores_the_previous_binding_after_early_errors_and_unwinds() {
         // Serialize with every other host test that swaps interpreter-global fakes.
-        let _python = crate::utils::test_tracing::python_test_lock();
+        let _python = test_tracing::python_test_lock();
         Python::initialize();
         Python::attach(|py| -> Result<()> {
             let modules = py
@@ -288,7 +293,7 @@ mod tests {
             );
             let worker_fake = fake.clone().unbind();
             let panic = py.detach(move || {
-                std::thread::spawn(move || {
+                thread::spawn(move || {
                     Python::attach(|worker_py| {
                         let fake = worker_fake.bind(worker_py);
                         let _fake_bpy =
@@ -332,7 +337,7 @@ mod tests {
     #[test]
     fn ops_call_enforces_fake_bpy_status_sets() {
         // Serialize with every other host test that swaps interpreter-global fakes.
-        let _python = crate::utils::test_tracing::python_test_lock();
+        let _python = test_tracing::python_test_lock();
         Python::initialize();
         let (finished, cancelled, malformed) = Python::attach(|py| -> Result<_> {
             let globals = PyDict::new(py);
@@ -392,8 +397,8 @@ fake_bpy.ops.test.failed = failed\n",
         use crate::utils::test_tracing::python_test_lock;
 
         const CHILD: &str = "BLR_BPY_OPERATOR_PHASE_CHILD";
-        if std::env::var_os(CHILD).is_none() {
-            crate::utils::test_child::run_exact_child(
+        if env::var_os(CHILD).is_none() {
+            test_child::run_exact_child(
                 "runtime::operator::tests::ops_call_distinguishes_preflight_from_invoked_failures",
                 CHILD,
                 "1",
@@ -432,7 +437,7 @@ fake_bpy.ops.test.failed = failed\n",
             let _fake_bpy = FakeBpyGuard::install(py, &fake_bpy)?;
             let kwargs = PyDict::new(py);
             let reservation =
-                crate::types::objects::mesh_geometry::EvaluatedMeshReservation::reserve(
+                EvaluatedMeshReservation::reserve(
                     0x5107_0000_0000_0001,
                     0x5107_0001,
                     0x5107_0002,
@@ -443,7 +448,7 @@ fake_bpy.ops.test.failed = failed\n",
                 .expect_err("missing operator must fail before dispatch");
             assert!(matches!(lookup, BlError::PyError(_)));
             let still_reserved =
-                crate::types::objects::mesh_geometry::EvaluatedMeshReservation::reserve(
+                EvaluatedMeshReservation::reserve(
                     0x5107_0000_0000_0001,
                     0x5107_0001,
                     0x5107_0002,
@@ -470,7 +475,7 @@ fake_bpy.ops.test.failed = failed\n",
                 } if matches!(*source, BlError::PyError(_))
             ));
             let poisoned =
-                crate::types::objects::mesh_geometry::EvaluatedMeshReservation::reserve(
+                EvaluatedMeshReservation::reserve(
                     0x5107_0000_0000_0001,
                     0x5107_0001,
                     0x5107_0002,
@@ -694,7 +699,7 @@ fake_bpy.ops.test.failed = failed\n",
         clippy::too_many_lines,
         reason = "one isolated child compares every decomposed seam against the executor"
     )]
-    #[expect(
+    #[allow(
         clippy::float_cmp,
         reason = "the float argument round-trips unchanged through the kwargs adapter"
     )]
@@ -707,8 +712,8 @@ fake_bpy.ops.test.failed = failed\n",
         use std::path::PathBuf;
 
         const CHILD: &str = "BLR_BPY_PERF05_DECOMPOSITION_CHILD";
-        if std::env::var_os(CHILD).is_none() {
-            crate::utils::test_child::run_exact_child(
+        if env::var_os(CHILD).is_none() {
+            test_child::run_exact_child(
                 "runtime::operator::tests::perf05_decomposition_and_executor_preserve_domain_arguments",
                 CHILD,
                 "1",
@@ -716,7 +721,7 @@ fake_bpy.ops.test.failed = failed\n",
             return;
         }
 
-        let _python = crate::utils::test_tracing::python_test_lock();
+        let _python = test_tracing::python_test_lock();
         Python::initialize();
         Python::attach(|py| -> Result<()> {
             install_perf05_fake_bpy(py)?;
@@ -736,7 +741,7 @@ fake_bpy.ops.test.failed = failed\n",
                     OperatorValue::Path(PathBuf::from("fixtures/é/perf05.blend")),
                 );
 
-            let kwargs = crate::bpy::perf_probe::kwargs_only(access, &arguments)?;
+            let kwargs = perf_probe::kwargs_only(access, &arguments)?;
             assert_eq!(kwargs.len(), arguments.len());
             assert!(
                 kwargs
@@ -776,7 +781,7 @@ fake_bpy.ops.test.failed = failed\n",
                 .get_item("tokens")?
                 .expect("kwargs must preserve the token set argument");
             let tokens = token_value
-                .cast::<pyo3::types::PySet>()
+                .cast::<PySet>()
                 .map_err(|error| BlError::TypeError(error.to_string()))?;
             assert!(tokens.contains("ALPHA")?);
             assert!(tokens.contains("BETA")?);
@@ -788,13 +793,13 @@ fake_bpy.ops.test.failed = failed\n",
                 "fixtures/é/perf05.blend"
             );
 
-            let resolved = crate::bpy::perf_probe::resolve_only(access, "test", "capture")?;
+            let resolved = perf_probe::resolve_only(access, "test", "capture")?;
             assert_eq!(
                 resolved.getattr("__name__")?.extract::<String>()?,
                 "capture"
             );
-            let returned = crate::bpy::perf_probe::call_resolved(access, &resolved, &kwargs)?;
-            let outcome = crate::bpy::perf_probe::outcome_only(access, &returned)?;
+            let returned = perf_probe::call_resolved(access, &resolved, &kwargs)?;
+            let outcome = perf_probe::outcome_only(access, &returned)?;
             assert!(outcome.is_finished());
 
             let request =
@@ -847,7 +852,7 @@ fake_bpy.ops.test.failed = failed\n",
                 .get_item("tokens")?
                 .expect("executor kwargs must preserve the token set argument");
             let last_tokens = last_tokens_value
-                .cast::<pyo3::types::PySet>()
+                .cast::<PySet>()
                 .map_err(|error| BlError::TypeError(error.to_string()))?;
             assert!(last_tokens.contains("ALPHA")?);
             assert!(last_tokens.contains("BETA")?);
@@ -859,10 +864,9 @@ fake_bpy.ops.test.failed = failed\n",
                 "fixtures/é/perf05.blend"
             );
 
-            let cancelled = crate::bpy::perf_probe::resolve_only(access, "test", "cancelled")?;
-            let cancelled_result =
-                crate::bpy::perf_probe::call_resolved(access, &cancelled, &kwargs)?;
-            let cancelled_outcome = crate::bpy::perf_probe::outcome_only(access, &cancelled_result);
+            let cancelled = perf_probe::resolve_only(access, "test", "cancelled")?;
+            let cancelled_result = perf_probe::call_resolved(access, &cancelled, &kwargs)?;
+            let cancelled_outcome = perf_probe::outcome_only(access, &cancelled_result);
             assert!(matches!(
                 cancelled_outcome,
                 Err(OperatorExecutionError::Outcome(

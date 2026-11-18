@@ -1,3 +1,5 @@
+//! Runs the `object_edit` example end to end in live Blender.
+
 #[expect(
     dead_code,
     reason = "this target uses only part of the included example, never its `main`"

@@ -1,3 +1,6 @@
+//! Live typed reads of mesh attributes across data types and domains, checked against
+//! index-derived fixture values.
+
 use blr::types::objects::mesh_attributes::MeshAttributeData;
 use blr::{
     Attribute_data_type, Attribute_domain, BlendProject, BlenderSession, Mesh, Object, Object_mode,

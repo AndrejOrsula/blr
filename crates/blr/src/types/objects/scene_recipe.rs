@@ -12,13 +12,13 @@ use pyo3::prelude::Python;
 use pyo3::prelude::{Bound, Py, PyAny};
 use pyo3::types::PyAnyMethods;
 
-use crate::domain::MeshRecipe;
-use crate::domain::PrimitivePlacement;
-use crate::domain::SceneRecipe;
+use crate::domain::{MeshRecipe, PrimitivePlacement, SceneRecipe};
 use crate::error::BlError;
 use crate::result::Result;
 use crate::runtime::SessionAccess;
-use crate::utils::transaction;
+use crate::types::objects::primitives::mesh;
+use crate::types::objects::{creation, mesh_geometry, object};
+use crate::utils::{python_helpers, transaction};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 struct DatablockWitness {
@@ -40,7 +40,7 @@ enum MeshCleanupState {
 
 fn datablock_witness(value: &Bound<'_, PyAny>) -> Result<DatablockWitness> {
     Ok(DatablockWitness {
-        pointer: crate::utils::python_helpers::rna_pointer(value)?,
+        pointer: python_helpers::rna_pointer(value)?,
         session_uid: value
             .getattr(intern!(value.py(), "session_uid"))?
             .extract()?,
@@ -83,7 +83,7 @@ fn configure_recipe_object(
         return Err(error);
     }
     let py = access.checked_python()?;
-    let renamed = crate::types::objects::mesh_geometry::fenced(|| {
+    let renamed = mesh_geometry::fenced(|| {
         object
             .bind(py)
             .setattr(intern!(py, "name"), recipe.name.as_str())
@@ -92,16 +92,15 @@ fn configure_recipe_object(
     if integrity.is_err() {
         invalidate_runtime();
     }
-    crate::utils::python_helpers::finish_with_cleanup(renamed, integrity)?;
+    python_helpers::finish_with_cleanup(renamed, integrity)?;
 
-    let recolored = crate::types::objects::mesh_geometry::fenced(|| {
-        object.bind(py).setattr(intern!(py, "color"), recipe.color)
-    });
+    let recolored =
+        mesh_geometry::fenced(|| object.bind(py).setattr(intern!(py, "color"), recipe.color));
     let integrity = access.ensure_document_epoch(document_epoch);
     if integrity.is_err() {
         invalidate_runtime();
     }
-    crate::utils::python_helpers::finish_with_cleanup(recolored, integrity)?;
+    python_helpers::finish_with_cleanup(recolored, integrity)?;
 
     object.resize(access, recipe.placement.scale)?;
     if let Err(error) = access.ensure_document_epoch(document_epoch) {
@@ -160,10 +159,7 @@ impl SceneRecipe {
         use crate::types::objects::primitives::ObjectPrimitivesExt;
 
         for mesh in self.meshes() {
-            crate::types::objects::primitives::mesh::preflight_mesh_primitive(
-                mesh.primitive,
-                mesh.placement,
-            )?;
+            mesh::preflight_mesh_primitive(mesh.primitive, mesh.placement)?;
         }
 
         let py = access.checked_python()?;
@@ -231,7 +227,7 @@ impl SceneRecipe {
                         )));
                     }
                     if let Err(error) =
-                        crate::types::objects::object::invalidate_mode_context_identity(
+                        object::invalidate_mode_context_identity(
                             current_epoch,
                             expected_object.session_uid,
                         )
@@ -240,7 +236,7 @@ impl SceneRecipe {
                         return Err(error);
                     }
                     if let Err(error) =
-                        crate::types::objects::creation::remove_owned_datablock_for_access(
+                        creation::remove_owned_datablock_for_access(
                             access,
                             document_epoch,
                             py,
@@ -297,7 +293,7 @@ impl SceneRecipe {
                                 )));
                             }
                             if let Err(error) =
-                                crate::types::objects::creation::remove_owned_datablock_for_access(
+                                creation::remove_owned_datablock_for_access(
                                     access,
                                     document_epoch,
                                     py,
@@ -356,7 +352,7 @@ impl SceneRecipe {
                     if integrity.is_err() {
                         invalidate_runtime();
                     }
-                    crate::utils::python_helpers::finish_with_cleanup(configured, integrity)
+                    python_helpers::finish_with_cleanup(configured, integrity)
                 })?;
                 created.push(object);
             }

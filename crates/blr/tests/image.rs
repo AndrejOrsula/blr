@@ -5,15 +5,11 @@ mod tests {
     use blr::blr_sys::PyObjectBase;
     use blr::error::BlError;
     use blr::project::BlendProject;
-    use blr::pyo3::Py;
-    use blr::pyo3::PyAny;
-    use blr::pyo3::Python;
     use blr::pyo3::types::PyDict;
+    use blr::pyo3::{Py, PyAny, Python};
     use blr::result::BlResult;
-    use blr::runtime::BlenderSession;
-    use blr::runtime::SessionAccess;
-    use blr::types::Image;
-    use blr::types::ImageExt;
+    use blr::runtime::{BlenderSession, SessionAccess};
+    use blr::types::{Image, ImageExt};
     use std::path::Path;
 
     struct FailingPack(Py<PyAny>);

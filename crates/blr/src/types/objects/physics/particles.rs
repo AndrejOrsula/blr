@@ -16,9 +16,10 @@ use crate::bpy;
 use crate::error::BlError;
 use crate::result::Result;
 use crate::runtime::SessionAccess;
+use crate::types::objects::mesh_geometry;
 use crate::types::temp_override::TempOverride;
 use crate::utils::python_helpers;
-use crate::utils::transaction::{self, RollbackRunner};
+use crate::utils::transaction::{self, DispatchOutcome, RollbackRunner};
 
 type ParticlePointers = BTreeSet<usize>;
 
@@ -116,34 +117,29 @@ fn with_secondary(primary: BlError, secondary: BlError) -> BlError {
 fn finish_with_mutation_cleanup(
     operation: &'static str,
     completed_steps: usize,
-    primary: transaction::DispatchOutcome<()>,
+    primary: DispatchOutcome<()>,
     cleanup: Result<()>,
-) -> transaction::DispatchOutcome<()> {
+) -> DispatchOutcome<()> {
     match primary {
-        transaction::DispatchOutcome::Blocked(primary) => match cleanup {
-            Ok(()) => transaction::DispatchOutcome::Blocked(primary),
+        DispatchOutcome::Blocked(primary) => match cleanup {
+            Ok(()) => DispatchOutcome::Blocked(primary),
             Err(cleanup) => {
                 tracing::warn!(
                     primary_category = primary.tracing_category(),
                     cleanup_category = cleanup.tracing_category(),
                     "cleanup failed after primary operation failed; preserving both errors",
                 );
-                transaction::DispatchOutcome::Blocked(with_secondary(primary, cleanup))
+                DispatchOutcome::Blocked(with_secondary(primary, cleanup))
             }
         },
-        transaction::DispatchOutcome::Attempted(Ok(())) => match cleanup {
-            Ok(()) => transaction::DispatchOutcome::Attempted(Ok(())),
-            Err(cleanup) => transaction::DispatchOutcome::Attempted(Err(partial(
-                operation,
-                completed_steps,
-                cleanup,
-            ))),
+        DispatchOutcome::Attempted(Ok(())) => match cleanup {
+            Ok(()) => DispatchOutcome::Attempted(Ok(())),
+            Err(cleanup) => {
+                DispatchOutcome::Attempted(Err(partial(operation, completed_steps, cleanup)))
+            }
         },
-        transaction::DispatchOutcome::Attempted(Err(primary)) => {
-            transaction::DispatchOutcome::Attempted(python_helpers::finish_with_cleanup(
-                Err(primary),
-                cleanup,
-            ))
+        DispatchOutcome::Attempted(Err(primary)) => {
+            DispatchOutcome::Attempted(python_helpers::finish_with_cleanup(Err(primary), cleanup))
         }
     }
 }
@@ -360,24 +356,24 @@ fn particle_operator(
     object: &Object,
     access: SessionAccess<'_, '_>,
     operator: &str,
-) -> transaction::DispatchOutcome<()> {
+) -> DispatchOutcome<()> {
     let py = match access.checked_python() {
         Ok(py) => py,
-        Err(error) => return transaction::DispatchOutcome::Blocked(error),
+        Err(error) => return DispatchOutcome::Blocked(error),
     };
     let overrides = match python_helpers::single_object_override(py, object.bind(py).as_any()) {
         Ok(overrides) => overrides,
-        Err(error) => return transaction::DispatchOutcome::Blocked(error),
+        Err(error) => return DispatchOutcome::Blocked(error),
     };
     let mut guard = match TempOverride::new(access, &overrides) {
         Ok(guard) => guard,
-        Err(error) => return transaction::DispatchOutcome::Blocked(error),
+        Err(error) => return DispatchOutcome::Blocked(error),
     };
     let primary = match access.checked_python() {
-        Ok(py) => crate::types::objects::mesh_geometry::fenced_outcome(|| {
+        Ok(py) => mesh_geometry::fenced_outcome(|| {
             bpy::ops_call(py, "object", operator, &PyDict::new(py)).map(|_| ())
         }),
-        Err(error) => transaction::DispatchOutcome::Blocked(error),
+        Err(error) => DispatchOutcome::Blocked(error),
     };
     finish_with_mutation_cleanup("particle operator", 1, primary, guard.close(access))
 }
@@ -407,8 +403,8 @@ pub(crate) fn add_particle_system(
 
         let operator = particle_operator(object, access, "particle_system_add");
         let operator_result = match operator {
-            transaction::DispatchOutcome::Blocked(error) => return Err(error),
-            transaction::DispatchOutcome::Attempted(operator_result) => operator_result,
+            DispatchOutcome::Blocked(error) => return Err(error),
+            DispatchOutcome::Attempted(operator_result) => operator_result,
         };
         let after = access
             .checked_python()
@@ -606,10 +602,10 @@ pub(crate) fn remove_particle_system(
         })?;
 
         let operator = match access.checked_python() {
-            Ok(py) => crate::types::objects::mesh_geometry::fenced_outcome(|| {
+            Ok(py) => mesh_geometry::fenced_outcome(|| {
                 bpy::ops_call(py, "object", "particle_system_remove", &PyDict::new(py)).map(|_| ())
             }),
-            Err(error) => transaction::DispatchOutcome::Blocked(error),
+            Err(error) => DispatchOutcome::Blocked(error),
         };
         runner.non_restorable_dispatch(|| operator.map_attempted(|operator| {
             let after = access.checked_python().and_then(|py| particle_pointers(object, py));

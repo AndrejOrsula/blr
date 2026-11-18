@@ -1,5 +1,8 @@
 //! Thread-safety enforcement for the `bpy` interpreter.
+use crate::foundation::error::BlError;
+use crate::foundation::result;
 use std::sync::OnceLock;
+use std::thread;
 use std::thread::ThreadId;
 
 /// Static that indicates the thread in which the Python API of Blender is instantiated.
@@ -20,24 +23,24 @@ pub fn bpy_thread_id() -> Option<ThreadId> {
 /// activated. Safe calls must use owner-checked [`crate::runtime::SessionAccess`].
 #[must_use]
 pub fn is_current_thread_bpy_safe() -> bool {
-    bpy_thread_id().is_none_or(|bpy_thread_id| std::thread::current().id() == bpy_thread_id)
+    bpy_thread_id().is_none_or(|bpy_thread_id| thread::current().id() == bpy_thread_id)
 }
 
 /// Claims the process-lifetime Blender owner thread, or checks that it is unchanged.
-pub(crate) fn claim_owner() -> crate::foundation::result::Result<ThreadId> {
-    claim_owner_for(&BPY_THREAD_ID, std::thread::current().id())
+pub(crate) fn claim_owner() -> result::Result<ThreadId> {
+    claim_owner_for(&BPY_THREAD_ID, thread::current().id())
 }
 
 fn claim_owner_for(
     owner: &OnceLock<ThreadId>,
     current_thread_id: ThreadId,
-) -> crate::foundation::result::Result<ThreadId> {
+) -> result::Result<ThreadId> {
     let _ = owner.set(current_thread_id);
     let registered_thread_id = *owner
         .get()
         .expect("setting the owner initializes the process owner");
     if registered_thread_id != current_thread_id {
-        return Err(crate::foundation::error::BlError::ValueError(
+        return Err(BlError::ValueError(
             "Cannot use the Python API of Blender from a thread other than its owner.".to_string(),
         ));
     }
@@ -46,10 +49,10 @@ fn claim_owner_for(
 }
 
 /// Checks a known owner without touching Python or Blender.
-pub(crate) fn ensure_current_thread(owner: ThreadId) -> crate::foundation::result::Result<()> {
-    let current_thread_id = std::thread::current().id();
+pub(crate) fn ensure_current_thread(owner: ThreadId) -> result::Result<()> {
+    let current_thread_id = thread::current().id();
     if current_thread_id != owner {
-        return Err(crate::foundation::error::BlError::ValueError(
+        return Err(BlError::ValueError(
             "Cannot use the Python API of Blender from a thread other than its owner.".to_string(),
         ));
     }
@@ -60,14 +63,13 @@ pub(crate) fn ensure_current_thread(owner: ThreadId) -> crate::foundation::resul
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::Arc;
-    use std::sync::Barrier;
+    use std::sync::{Arc, Barrier};
 
     #[test]
     fn guard_binds_to_first_thread_and_rejects_others() {
         // First call binds the current thread and succeeds.
         let owner = claim_owner().expect("current thread should claim the owner");
-        assert_eq!(owner, std::thread::current().id());
+        assert_eq!(owner, thread::current().id());
         // Same thread stays safe and idempotent.
         assert!(is_current_thread_bpy_safe(), "owner thread should be safe");
         assert!(
@@ -76,7 +78,7 @@ mod tests {
         );
 
         // A different thread is rejected.
-        let handle = std::thread::spawn(move || {
+        let handle = thread::spawn(move || {
             (
                 is_current_thread_bpy_safe(),
                 claim_owner(),
@@ -88,17 +90,11 @@ mod tests {
         );
         assert!(!safe_on_other, "non-owner thread should be reported unsafe");
         assert!(
-            matches!(
-                result_on_other,
-                Err(crate::foundation::error::BlError::ValueError(_))
-            ),
+            matches!(result_on_other, Err(BlError::ValueError(_))),
             "claim_owner should reject a non-owner thread"
         );
         assert!(
-            matches!(
-                explicit_result_on_other,
-                Err(crate::foundation::error::BlError::ValueError(_))
-            ),
+            matches!(explicit_result_on_other, Err(BlError::ValueError(_))),
             "ensure_current_thread should reject a non-owner thread"
         );
     }
@@ -111,8 +107,8 @@ mod tests {
             .map(|_| {
                 let owner = Arc::clone(&owner);
                 let start = Arc::clone(&start);
-                std::thread::spawn(move || {
-                    let current_thread_id = std::thread::current().id();
+                thread::spawn(move || {
+                    let current_thread_id = thread::current().id();
                     start.wait();
                     (
                         current_thread_id,
@@ -140,7 +136,7 @@ mod tests {
             } else {
                 assert!(matches!(
                     result,
-                    Err(crate::foundation::error::BlError::ValueError(message))
+                    Err(BlError::ValueError(message))
                         if message == "Cannot use the Python API of Blender from a thread other than its owner."
                 ));
             }

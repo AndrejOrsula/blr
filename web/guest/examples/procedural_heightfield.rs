@@ -1,7 +1,4 @@
-use blr::domain::MeshPrimitive;
-use blr::domain::MeshRecipe;
-use blr::domain::RecipeError;
-use blr::domain::SceneRecipe;
+use blr::domain::{MeshPrimitive, MeshRecipe, RecipeError, SceneRecipe};
 
 /// Builds a [`SceneRecipe`] for an 8 by 8 procedural wave heightfield.
 ///

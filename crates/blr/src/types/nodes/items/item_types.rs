@@ -1,4 +1,16 @@
 //! Shared socket and structure vocabulary and generated conversions.
+use blr_sys::bpy::types::{
+    GeometryNodeClosureToListItem_socket_type, GeometryNodeClosureToListItem_structure_type,
+    NodeClosureInputItem_socket_type, NodeClosureInputItem_structure_type,
+    NodeClosureOutputItem_socket_type, NodeClosureOutputItem_structure_type,
+    NodeCombineBundleItem_socket_type, NodeCombineBundleItem_structure_type,
+    NodeEvaluateClosureInputItem_socket_type, NodeEvaluateClosureInputItem_structure_type,
+    NodeEvaluateClosureOutputItem_socket_type, NodeEvaluateClosureOutputItem_structure_type,
+    NodeGetBundleItem_socket_type, NodeGetBundleItem_structure_type,
+    NodeSeparateBundleItem_socket_type, NodeSeparateBundleItem_structure_type,
+    NodeStoreBundleItem_socket_type, NodeStoreBundleItem_structure_type, RepeatItem_socket_type,
+    SimulationStateItem_socket_type,
+};
 
 /// Socket type of a bundle/closure/simulation/repeat item — the shared vocabulary for all eleven
 /// generated `*_socket_type` enums (identical 24 variants; verified by the drift tests below).
@@ -303,27 +315,27 @@ macro_rules! impl_structure_type_conversions {
 }
 
 impl_socket_item_type_conversions!(
-    blr_sys::bpy::types::GeometryNodeClosureToListItem_socket_type,
-    blr_sys::bpy::types::NodeClosureInputItem_socket_type,
-    blr_sys::bpy::types::NodeClosureOutputItem_socket_type,
-    blr_sys::bpy::types::NodeCombineBundleItem_socket_type,
-    blr_sys::bpy::types::NodeEvaluateClosureInputItem_socket_type,
-    blr_sys::bpy::types::NodeEvaluateClosureOutputItem_socket_type,
-    blr_sys::bpy::types::NodeGetBundleItem_socket_type,
-    blr_sys::bpy::types::NodeSeparateBundleItem_socket_type,
-    blr_sys::bpy::types::NodeStoreBundleItem_socket_type,
-    blr_sys::bpy::types::RepeatItem_socket_type,
-    blr_sys::bpy::types::SimulationStateItem_socket_type,
+    GeometryNodeClosureToListItem_socket_type,
+    NodeClosureInputItem_socket_type,
+    NodeClosureOutputItem_socket_type,
+    NodeCombineBundleItem_socket_type,
+    NodeEvaluateClosureInputItem_socket_type,
+    NodeEvaluateClosureOutputItem_socket_type,
+    NodeGetBundleItem_socket_type,
+    NodeSeparateBundleItem_socket_type,
+    NodeStoreBundleItem_socket_type,
+    RepeatItem_socket_type,
+    SimulationStateItem_socket_type,
 );
 
 impl_structure_type_conversions!(
-    blr_sys::bpy::types::GeometryNodeClosureToListItem_structure_type,
-    blr_sys::bpy::types::NodeClosureInputItem_structure_type,
-    blr_sys::bpy::types::NodeClosureOutputItem_structure_type,
-    blr_sys::bpy::types::NodeCombineBundleItem_structure_type,
-    blr_sys::bpy::types::NodeEvaluateClosureInputItem_structure_type,
-    blr_sys::bpy::types::NodeEvaluateClosureOutputItem_structure_type,
-    blr_sys::bpy::types::NodeGetBundleItem_structure_type,
-    blr_sys::bpy::types::NodeSeparateBundleItem_structure_type,
-    blr_sys::bpy::types::NodeStoreBundleItem_structure_type,
+    GeometryNodeClosureToListItem_structure_type,
+    NodeClosureInputItem_structure_type,
+    NodeClosureOutputItem_structure_type,
+    NodeCombineBundleItem_structure_type,
+    NodeEvaluateClosureInputItem_structure_type,
+    NodeEvaluateClosureOutputItem_structure_type,
+    NodeGetBundleItem_structure_type,
+    NodeSeparateBundleItem_structure_type,
+    NodeStoreBundleItem_structure_type,
 );
