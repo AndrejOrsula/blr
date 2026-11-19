@@ -975,7 +975,10 @@ fn secure_temp_files_are_private_and_exclusive() {
         "failed to reserve secure temporary file",
         "secure temp duplicate reservation",
     );
-    assert!(file.path().exists());
+    assert!(
+        file.path().exists(),
+        "reserved temporary file remains after duplicate rejection"
+    );
 }
 
 #[cfg(unix)]

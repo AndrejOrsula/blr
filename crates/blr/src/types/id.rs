@@ -86,7 +86,7 @@ pub trait IdExt: IDMethods {
         let py = access.checked_python()?;
         // bpy's `.get(key)` returns Python `None` when absent (id-properties never store
         // a real `None`), which avoids `KeyError` handling.
-        python_helpers::get_opt::<T>(self.__pyo3_obj().bind(py), py, key)
+        python_helpers::get_optional::<T>(self.__pyo3_obj().bind(py), py, key)
     }
 
     /// Returns whether custom property `key` is set (`key in id`).

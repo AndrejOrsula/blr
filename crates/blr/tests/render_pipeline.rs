@@ -76,7 +76,10 @@ mod tests {
                 .getattr(pyo3::intern!(py, "data"))?
                 .getattr(pyo3::intern!(py, "worlds"))?;
             let world_count = worlds.len()?;
-            assert!(scene.try_world(access)?.is_none());
+            assert!(
+                scene.try_world(access)?.is_none(),
+                "factory-empty scene unexpectedly has a world"
+            );
             assert_eq!(worlds.len()?, world_count, "lookup must not create a world");
 
             // 1. Geometry: a cube with real faces so the render is non-trivial.
@@ -139,7 +142,7 @@ mod tests {
                     .extract::<usize>()?,
                 "scene retains the exact world returned by ensure_world"
             );
-            assert!(world.use_nodes(py)?);
+            assert!(world.use_nodes(py)?, "new world did not enable nodes");
             world.set_background(access, [0.05, 0.05, 0.08, 1.0], 1.0)?;
 
             // 5. Camera (slice: camera) — intrinsics via the data-block, then made the scene camera.
@@ -267,7 +270,10 @@ mod tests {
                     .all(|path| path != "rotation_quaternion"),
                 "Euler-only helper must leave the active quaternion channel to the caller: {quaternion_paths:?}"
             );
-            assert!(quaternion.insert_keyframe(access, "rotation_quaternion", Some(2))?);
+            assert!(
+                quaternion.insert_keyframe(access, "rotation_quaternion", Some(2))?,
+                "explicit quaternion keyframe insertion failed"
+            );
             let quaternion_paths = action_data_paths(py, &quaternion)?;
             assert!(
                 quaternion_paths
@@ -279,7 +285,10 @@ mod tests {
             let axis_angle = Object::new_mesh(access, [4.0, 0.0, 0.0], [0.0; 3])?;
             axis_angle.set_rotation_mode(py, &Object_rotation_mode::AxisAngle)?;
             axis_angle.set_rotation_axis_angle(py, &[FRAC_PI_3, 0.0, 0.0, 1.0])?;
-            assert!(axis_angle.insert_keyframe(access, "rotation_axis_angle", Some(1))?);
+            assert!(
+                axis_angle.insert_keyframe(access, "rotation_axis_angle", Some(1))?,
+                "explicit axis-angle keyframe insertion failed"
+            );
             let axis_angle_paths = action_data_paths(py, &axis_angle)?;
             assert!(
                 axis_angle_paths
@@ -297,6 +306,10 @@ mod tests {
 
     #[test]
     #[ignore = "requires live Blender 5.2; run one test per process in the bpy image"]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "linear live-Blender scenario reads clearest as one sequence"
+    )]
     fn scene_camera_acquisition_and_assignment_contract() -> BlResult<()> {
         use blr::{MeshGeometryExt, ObjectPrimitivesExt};
 
@@ -314,7 +327,10 @@ mod tests {
                     .extract()?)
             };
             assert_eq!(pointer(&scene)?, pointer(&current)?);
-            assert!(scene.active_camera(access)?.is_none());
+            assert!(
+                scene.active_camera(access)?.is_none(),
+                "factory scene unexpectedly has an active camera"
+            );
 
             let camera = Object::new_camera(access, [0.0; 3], [0.0; 3])?;
             scene.set_active_camera(access, Some(&camera))?;
@@ -384,7 +400,10 @@ mod tests {
                 let error = scene
                     .set_active_camera(access, Some(&cube))
                     .expect_err("a mesh object must fail camera preflight");
-                assert!(matches!(error, BlError::ValueError(_)));
+                assert!(
+                    matches!(error, BlError::ValueError(_)),
+                    "mesh camera preflight returned an unexpected error: {error:?}"
+                );
                 assert_eq!(mesh.positions(access)?, before);
                 Ok(())
             })?;
@@ -403,7 +422,10 @@ mod tests {
             );
 
             scene.set_active_camera(access, None)?;
-            assert!(scene.active_camera(access)?.is_none());
+            assert!(
+                scene.active_camera(access)?.is_none(),
+                "clearing the active camera did not leave the scene empty"
+            );
             Ok(())
         })
     }

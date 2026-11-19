@@ -59,27 +59,36 @@ mod tests {
             assert!(
                 cube.vertex_group(access, "Group")
                     .expect("lookup")
-                    .is_some()
+                    .is_some(),
+                "group lookup should find the existing group"
             );
             assert!(
                 cube.vertex_group(access, "Nope")
                     .expect("lookup missing")
-                    .is_none()
+                    .is_none(),
+                "group lookup should miss an unknown group"
             );
             cube.remove_vertex_group(access, &group)
                 .expect("remove group");
             assert!(
                 cube.vertex_group(access, "Group")
                     .expect("lookup after remove")
-                    .is_none()
+                    .is_none(),
+                "removed group should be absent"
             );
 
             // clear_vertex_groups removes every group.
             cube.add_vertex_group(access, "A").expect("add A");
             cube.add_vertex_group(access, "B").expect("add B");
             cube.clear_vertex_groups(access).expect("clear");
-            assert!(cube.vertex_group(access, "A").expect("lookup A").is_none());
-            assert!(cube.vertex_group(access, "B").expect("lookup B").is_none());
+            assert!(
+                cube.vertex_group(access, "A").expect("lookup A").is_none(),
+                "clearing groups should remove group A"
+            );
+            assert!(
+                cube.vertex_group(access, "B").expect("lookup B").is_none(),
+                "clearing groups should remove group B"
+            );
         });
     }
 
@@ -109,10 +118,13 @@ mod tests {
             group
                 .assign(access, &[0], 2.0, VertexGroupAssign::Replace)
                 .expect("finite weight remains accepted for Blender clamping");
-            assert!(matches!(
-                group.vertex_weight(access, 0).expect("clamped weight"),
-                Some(weight) if (weight - 1.0).abs() < 1e-6
-            ));
+            assert!(
+                matches!(
+                    group.vertex_weight(access, 0).expect("clamped weight"),
+                    Some(weight) if (weight - 1.0).abs() < 1e-6
+                ),
+                "Blender should clamp the assigned weight to 1.0"
+            );
         });
     }
 

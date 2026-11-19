@@ -22,7 +22,10 @@ mod tests {
             } => {
                 assert_eq!(got_operation, operation);
                 assert_eq!(completed_steps, 1);
-                assert!(matches!(&*source, BlError::PyError(_)));
+                assert!(
+                    matches!(&*source, BlError::PyError(_)),
+                    "partial mutation should retain the Python setter error"
+                );
                 assert!(
                     source
                         .to_string()
@@ -270,6 +273,10 @@ def injected(self, name, value):
 
     #[test]
     #[ignore = "requires live Blender 5.2; run one test per process in the bpy image"]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "linear live-Blender scenario reads clearest as one sequence"
+    )]
     fn parenting_reports_partial_setter_failures_and_invalidates_evaluated_meshes() {
         use blr::prelude::{MeshGeometryExt, ObjectMethods};
 
@@ -286,20 +293,24 @@ def injected(self, name, value):
                     .expect("install parent failure");
             let first_result = first_child.parent_to(access, &parent, true);
             restore_setattr(&object_type, &original).expect("restore parent setter");
-            assert!(matches!(
-                first_result,
-                Err(BlError::PartialMutation {
-                    operation: "Object::parent_to",
-                    completed_steps: 0,
-                    source,
-                }) if matches!(&*source, BlError::PyError(error)
-                    if error.to_string().contains("injected second setter failure"))
-            ));
+            assert!(
+                matches!(
+                    first_result,
+                    Err(BlError::PartialMutation {
+                        operation: "Object::parent_to",
+                        completed_steps: 0,
+                        source,
+                    }) if matches!(&*source, BlError::PyError(error)
+                        if error.to_string().contains("injected second setter failure"))
+                ),
+                "first parent setter failure should report zero completed steps"
+            );
             assert!(
                 first_child
                     .parent(py)
                     .expect("parent after first failure")
-                    .is_none()
+                    .is_none(),
+                "failed first parent setter should leave the child unparented"
             );
             assert_eq!(
                 module
@@ -331,11 +342,17 @@ def injected(self, name, value):
                     .is_some(),
                 "the successful first setter must remain visible"
             );
-            assert!(matches!(
-                evaluated.positions(access),
-                Err(BlError::ValueError(message)) if message.contains("invalidated")
-            ));
-            assert!(evaluated.close(access).is_err());
+            assert!(
+                matches!(
+                    evaluated.positions(access),
+                    Err(BlError::ValueError(message)) if message.contains("invalidated")
+                ),
+                "parent mutation should invalidate the evaluated mesh"
+            );
+            assert!(
+                evaluated.close(access).is_err(),
+                "invalidated evaluated mesh should reject close"
+            );
             assert_eq!(
                 module
                     .getattr("calls")
@@ -358,7 +375,8 @@ def injected(self, name, value):
                 no_restore_child
                     .parent(py)
                     .expect("parent without restoration")
-                    .is_some()
+                    .is_some(),
+                "parenting without transform restoration should retain the parent"
             );
             assert_eq!(
                 module

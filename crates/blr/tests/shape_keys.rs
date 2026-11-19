@@ -74,11 +74,15 @@ mod tests {
             );
 
             // Lookup hit/miss.
-            assert!(cube.shape_key(access, "Morph").expect("lookup").is_some());
+            assert!(
+                cube.shape_key(access, "Morph").expect("lookup").is_some(),
+                "shape-key lookup must find the existing morph"
+            );
             assert!(
                 cube.shape_key(access, "Nope")
                     .expect("lookup missing")
-                    .is_none()
+                    .is_none(),
+                "shape-key lookup must miss an unknown key"
             );
 
             let bad = morph.set_positions(access, &[[0.0f32; 3]; 3]);
@@ -92,15 +96,22 @@ mod tests {
             assert!(
                 cube.shape_key(access, "Morph")
                     .expect("lookup after remove")
-                    .is_none()
+                    .is_none(),
+                "shape-key lookup must miss the removed morph"
             );
             cube.add_shape_key(access, "A", /* from_mix = */ false)
                 .expect("add A");
             cube.add_shape_key(access, "B", /* from_mix = */ false)
                 .expect("add B");
             cube.clear_shape_keys(access).expect("clear");
-            assert!(cube.shape_key(access, "A").expect("lookup A").is_none());
-            assert!(cube.shape_key(access, "B").expect("lookup B").is_none());
+            assert!(
+                cube.shape_key(access, "A").expect("lookup A").is_none(),
+                "shape-key clear must remove key A"
+            );
+            assert!(
+                cube.shape_key(access, "B").expect("lookup B").is_none(),
+                "shape-key clear must remove key B"
+            );
         });
     }
 
@@ -219,7 +230,10 @@ mod tests {
             owner.remove_shape_key(access, &local)?;
             let owner_after = shape_key_pointers(&owner)?;
             assert_eq!(owner_after.len(), 1);
-            assert!(!owner_after.contains(&local_pointer));
+            assert!(
+                !owner_after.contains(&local_pointer),
+                "shape-key removal must remove the local key pointer"
+            );
             assert_eq!(shape_key_pointers(&foreign_owner)?, foreign_before);
             Ok::<(), BlError>(())
         })

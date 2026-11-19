@@ -344,7 +344,10 @@ mod tests {
             .add(cube("Cube"))
             .expect("valid cube recipe is accepted");
         let before = scene.clone();
-        assert!(scene.add(cube("Cube")).is_err());
+        assert!(
+            scene.add(cube("Cube")).is_err(),
+            "a duplicate name must be rejected"
+        );
         assert_eq!(scene, before);
         assert!(
             scene
@@ -355,7 +358,8 @@ mod tests {
                         calc_uvs: false
                     }
                 ))
-                .is_err()
+                .is_err(),
+            "an empty name with a negative size must be rejected"
         );
         assert_eq!(scene, before);
     }
@@ -369,33 +373,49 @@ mod tests {
                 name: "bad\0name".into()
             })
         );
-        assert!(matches!(
-            scene.add(cube("offset").with_placement(PrimitivePlacement {
-                location: [f64::INFINITY, 0.0, 0.0],
-                ..PrimitivePlacement::default()
-            })),
-            Err(RecipeError::NonFinitePlacement {
-                field: "location",
-                index: 0,
-                ..
-            })
-        ));
-        assert!(matches!(
-            scene.add(cube("color").with_color([0.0, f64::NAN, 0.0, 1.0])),
-            Err(RecipeError::InvalidColor { index: 1, .. })
-        ));
-        assert!(matches!(
-            scene.add(cube("range").with_color([0.0, 1.01, 0.0, 1.0])),
-            Err(RecipeError::InvalidColor { index: 1, .. })
-        ));
-        assert!(scene.is_empty());
+        assert!(
+            matches!(
+                scene.add(cube("offset").with_placement(PrimitivePlacement {
+                    location: [f64::INFINITY, 0.0, 0.0],
+                    ..PrimitivePlacement::default()
+                })),
+                Err(RecipeError::NonFinitePlacement {
+                    field: "location",
+                    index: 0,
+                    ..
+                })
+            ),
+            "an infinite location must name its field and index"
+        );
+        assert!(
+            matches!(
+                scene.add(cube("color").with_color([0.0, f64::NAN, 0.0, 1.0])),
+                Err(RecipeError::InvalidColor { index: 1, .. })
+            ),
+            "a NaN color channel must be rejected at its index"
+        );
+        assert!(
+            matches!(
+                scene.add(cube("range").with_color([0.0, 1.01, 0.0, 1.0])),
+                Err(RecipeError::InvalidColor { index: 1, .. })
+            ),
+            "a color channel above 1.0 must be rejected at its index"
+        );
+        assert!(
+            scene.is_empty(),
+            "rejected recipes must leave the scene empty: {scene:?}"
+        );
     }
 
     #[test]
     fn retains_native_valid_values_without_browser_limits() {
         let mut scene = SceneRecipe::new();
         let long_name = format!("{}é", "x".repeat(127));
-        assert!(long_name.len() > 128);
+        assert!(
+            long_name.len() > 128,
+            "the fixture name must exceed the browser limit, got {} bytes",
+            long_name.len()
+        );
         scene
             .add(
                 MeshRecipe::new(

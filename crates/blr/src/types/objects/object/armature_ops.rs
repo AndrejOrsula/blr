@@ -87,7 +87,7 @@ pub(super) fn bone(
     name: &str,
 ) -> Result<Option<Bone>> {
     let py = access.checked_python()?;
-    python_helpers::get_opt(
+    python_helpers::get_optional(
         &object
             .bind(py)
             .getattr(intern!(py, "data"))?
@@ -117,7 +117,7 @@ pub(super) fn pose_bone(
         .bind(py)
         .getattr(intern!(py, "pose"))?
         .getattr(intern!(py, "bones"))?;
-    python_helpers::get_opt(&bones, py, name)
+    python_helpers::get_optional(&bones, py, name)
 }
 
 pub(super) fn pose_bones(object: &Object, access: SessionAccess<'_, '_>) -> Result<Vec<PoseBone>> {
@@ -159,14 +159,17 @@ mod tests {
         .expect_err("partial Edit entry must remain an error");
 
         assert_eq!(cleanup_calls, 1, "Object mode cleanup must run once");
-        assert!(matches!(
-            error,
-            BlError::PartialMutation {
-                operation: "object.mode_set",
-                completed_steps: 0,
-                ..
-            }
-        ));
+        assert!(
+            matches!(
+                error,
+                BlError::PartialMutation {
+                    operation: "object.mode_set",
+                    completed_steps: 0,
+                    ..
+                }
+            ),
+            "partial edit entry must retain its mode mutation error"
+        );
     }
 
     #[test]
@@ -186,17 +189,23 @@ mod tests {
 
         match error {
             BlError::PrimaryAndCleanup { primary, cleanup } => {
-                assert!(matches!(
-                    *primary,
-                    BlError::PartialMutation {
-                        operation: "object.mode_set",
-                        ..
-                    }
-                ));
-                assert!(matches!(
-                    *cleanup,
-                    BlError::ValueError(message) if message == "Object cleanup failed"
-                ));
+                assert!(
+                    matches!(
+                        *primary,
+                        BlError::PartialMutation {
+                            operation: "object.mode_set",
+                            ..
+                        }
+                    ),
+                    "primary error must retain the partial mode mutation"
+                );
+                assert!(
+                    matches!(
+                        *cleanup,
+                        BlError::ValueError(message) if message == "Object cleanup failed"
+                    ),
+                    "cleanup error must retain the object cleanup failure"
+                );
             }
             other => panic!("expected both errors to be retained, got {other:?}"),
         }
@@ -219,9 +228,12 @@ mod tests {
             cleanup_calls, 0,
             "preflight failure must not trigger cleanup"
         );
-        assert!(matches!(
-            error,
-            BlError::ValueError(message) if message == "preflight failed"
-        ));
+        assert!(
+            matches!(
+                error,
+                BlError::ValueError(message) if message == "preflight failed"
+            ),
+            "preflight error must remain unchanged"
+        );
     }
 }

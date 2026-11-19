@@ -714,25 +714,46 @@ def make_case(mode, old_present=True):
                     }
                     "before-write" => {
                         let error = result.expect_err("before-write failure must fail");
-                        assert!(matches!(error, BlError::PyError(_)));
+                        assert!(
+                            matches!(error, BlError::PyError(_)),
+                            "before-write failure returns a Python error"
+                        );
                         assert_eq!(actual_pointer, old_pointer);
-                        assert!(!contains_partial_mutation(&error));
+                        assert!(
+                            !contains_partial_mutation(&error),
+                            "before-write failure leaves assignment unchanged"
+                        );
                     }
                     "committed-on-error" | "readback-error" | "no-op-mismatch" => {
                         let error = result.expect_err("post-dispatch fault must fail");
-                        assert!(contains_partial_mutation(&error));
+                        assert!(
+                            contains_partial_mutation(&error),
+                            "post-dispatch failure reports partial mutation"
+                        );
                         assert_eq!(actual_pointer, old_pointer);
                     }
                     "wrong-mismatch" => {
                         let error = result.expect_err("mismatched assignment must fail");
-                        assert!(matches!(error, BlError::PrimaryAndCleanup { .. }));
-                        assert!(contains_partial_mutation(&error));
+                        assert!(
+                            matches!(error, BlError::PrimaryAndCleanup { .. }),
+                            "wrong assignment and rollback produce paired errors"
+                        );
+                        assert!(
+                            contains_partial_mutation(&error),
+                            "wrong assignment reports partial mutation"
+                        );
                         assert_eq!(actual_pointer, wrong_pointer);
                     }
                     "restore-failure" => {
                         let error = result.expect_err("restore failure must fail");
-                        assert!(matches!(error, BlError::PrimaryAndCleanup { .. }));
-                        assert!(contains_partial_mutation(&error));
+                        assert!(
+                            matches!(error, BlError::PrimaryAndCleanup { .. }),
+                            "restore failure produces a paired error"
+                        );
+                        assert!(
+                            contains_partial_mutation(&error),
+                            "restore failure reports partial mutation"
+                        );
                         let requested_pointer: i64 = requested
                             .call_method0(intern!(py, "as_pointer"))?
                             .extract()?;
@@ -762,8 +783,14 @@ def make_case(mode, old_present=True):
                 },
             )
             .expect_err("committed-on-error from None must fail");
-            assert!(contains_partial_mutation(&error));
-            assert!(group.getattr(intern!(py, "node_tree"))?.is_none());
+            assert!(
+                contains_partial_mutation(&error),
+                "assignment from no prior tree reports partial mutation"
+            );
+            assert!(
+                group.getattr(intern!(py, "node_tree"))?.is_none(),
+                "failed assignment from no prior tree restores none"
+            );
             Ok(())
         })
     }
@@ -857,7 +884,10 @@ for pointer in range(1, 100_000):
                 Ok(entries)
             };
 
-            assert!(tree_references(&get("ordered")?, (99, 99))?);
+            assert!(
+                tree_references(&get("ordered")?, (99, 99))?,
+                "ordered traversal finds the target tree"
+            );
             assert_eq!(
                 entries()?,
                 [
@@ -872,7 +902,10 @@ for pointer in range(1, 100_000):
                 "nested trees are entered in node order and the first match stops iteration"
             );
 
-            assert!(!tree_references(&get("diamond")?, (99, 99))?);
+            assert!(
+                !tree_references(&get("diamond")?, (99, 99))?,
+                "diamond traversal does not find an absent target"
+            );
             let entered = entries()?
                 .into_iter()
                 .filter(|entry| entry.starts_with("('nodes'"))
@@ -894,8 +927,14 @@ for pointer in range(1, 100_000):
             entries()?;
 
             let deep = get("deep")?;
-            assert!(tree_references(&deep, (0, 0))?);
-            assert!(!tree_references(&deep, (u64::MAX, -1))?);
+            assert!(
+                tree_references(&deep, (0, 0))?,
+                "deep traversal finds the root identity"
+            );
+            assert!(
+                !tree_references(&deep, (u64::MAX, -1))?,
+                "deep traversal does not find an absent identity"
+            );
             assert_eq!(
                 entries()?
                     .iter()

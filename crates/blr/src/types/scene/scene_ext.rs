@@ -1411,7 +1411,10 @@ mod tests {
     fn scene_property_writes_restore_all_prior_values_after_a_later_failure() {
         let (result, state) = fake_scene_property_plan(Some(1), None, None, false);
         let error = result.expect_err("the second property failure must fail");
-        assert!(has_partial(&error));
+        assert!(
+            has_partial(&error),
+            "property write failure must be partial"
+        );
         assert_eq!(state.borrow().values, [640, 480, 50]);
         assert_eq!(
             state.borrow().events,
@@ -1423,7 +1426,7 @@ mod tests {
     fn scene_property_noop_setter_is_detected_and_rolled_back() {
         let (result, state) = fake_scene_property_plan(None, Some(1), None, false);
         let error = result.expect_err("a silent scene property setter must fail readback");
-        assert!(has_partial(&error));
+        assert!(has_partial(&error), "no-op property setter must be partial");
         assert_eq!(state.borrow().values, [640, 480, 50]);
     }
 
@@ -1431,8 +1434,14 @@ mod tests {
     fn scene_property_restore_failure_preserves_the_primary_and_residual_value() {
         let (result, state) = fake_scene_property_plan(Some(1), None, Some(0), false);
         let error = result.expect_err("a failed scene property restore must fail");
-        assert!(has_partial(&error));
-        assert!(matches!(error, BlError::PrimaryAndCleanup { .. }));
+        assert!(
+            has_partial(&error),
+            "property restore failure must be partial"
+        );
+        assert!(
+            matches!(error, BlError::PrimaryAndCleanup { .. }),
+            "restore failure must preserve both errors"
+        );
         assert_eq!(state.borrow().values, [1920, 480, 50]);
     }
 
@@ -1545,8 +1554,15 @@ mod tests {
             result.is_ok(),
             "readback must see cache invalidation after setter dispatch: {result:?}"
         );
-        assert!(!state.borrow().reservation_live);
-        assert_eq!(state.borrow().invalidations, 1);
+        assert!(
+            !state.borrow().reservation_live,
+            "setter dispatch must invalidate reservations"
+        );
+        assert_eq!(
+            state.borrow().invalidations,
+            1,
+            "setter dispatch must invalidate once"
+        );
     }
 
     #[test]
@@ -1562,10 +1578,22 @@ mod tests {
             [fake_scene_camera_write(&state, Some(22), Some(11))],
         );
         let error = result.expect_err("the setter failure after assignment must fail");
-        assert!(has_partial(&error));
-        assert_eq!(state.borrow().identity, Some(11));
-        assert_eq!(state.borrow().dispatches, 2);
-        assert_eq!(state.borrow().invalidations, 2);
+        assert!(has_partial(&error), "camera setter failure must be partial");
+        assert_eq!(
+            state.borrow().identity,
+            Some(11),
+            "camera rollback must restore the prior identity"
+        );
+        assert_eq!(
+            state.borrow().dispatches,
+            2,
+            "camera failure must dispatch setter and rollback"
+        );
+        assert_eq!(
+            state.borrow().invalidations,
+            2,
+            "camera failure must invalidate both dispatches"
+        );
     }
 
     #[test]
@@ -1581,10 +1609,22 @@ mod tests {
                 [fake_scene_camera_write(&state, Some(22), Some(11))],
             );
             let error = result.expect_err("incorrect camera identity must fail readback");
-            assert!(has_partial(&error));
-            assert_eq!(state.borrow().identity, Some(11));
-            assert_eq!(state.borrow().dispatches, 2);
-            assert_eq!(state.borrow().invalidations, 2);
+            assert!(has_partial(&error), "wrong camera readback must be partial");
+            assert_eq!(
+                state.borrow().identity,
+                Some(11),
+                "camera rollback must restore the prior identity"
+            );
+            assert_eq!(
+                state.borrow().dispatches,
+                2,
+                "camera readback failure must dispatch rollback"
+            );
+            assert_eq!(
+                state.borrow().invalidations,
+                2,
+                "camera rollback dispatch must invalidate reservations"
+            );
         }
     }
 
@@ -1602,11 +1642,29 @@ mod tests {
             [fake_scene_camera_write(&state, Some(22), Some(11))],
         );
         let error = result.expect_err("the injected setter failure must fail");
-        assert!(matches!(&error, BlError::PrimaryAndCleanup { .. }));
-        assert!(has_partial(&error));
-        assert_eq!(state.borrow().identity, Some(22));
-        assert_eq!(state.borrow().dispatches, 2);
-        assert_eq!(state.borrow().invalidations, 2);
+        assert!(
+            matches!(&error, BlError::PrimaryAndCleanup { .. }),
+            "camera restore failure must pair errors"
+        );
+        assert!(
+            has_partial(&error),
+            "camera restore failure must be partial"
+        );
+        assert_eq!(
+            state.borrow().identity,
+            Some(22),
+            "failed rollback must retain the residual identity"
+        );
+        assert_eq!(
+            state.borrow().dispatches,
+            2,
+            "camera restore failure must dispatch rollback"
+        );
+        assert_eq!(
+            state.borrow().invalidations,
+            2,
+            "camera restore failure must invalidate both dispatches"
+        );
     }
 
     fn fake_world_plan(fail_at: usize) -> (Result<()>, Rc<RefCell<FakeSceneState>>) {
@@ -1668,42 +1726,67 @@ mod tests {
 
     #[test]
     fn pointer_postcondition_accepts_only_the_created_identity() {
-        assert!(validate_pointer_postcondition("scene world", 7, Some(7)).is_ok());
+        assert!(
+            validate_pointer_postcondition("scene world", 7, Some(7)).is_ok(),
+            "created world identity must pass postcondition"
+        );
         for actual in [None, Some(3), Some(8)] {
             let error = validate_pointer_postcondition("scene world", 7, actual)
                 .expect_err("missing or foreign identity must fail");
             assert!(
-                matches!(error, BlError::ValueError(message) if message.contains("scene world"))
+                matches!(error, BlError::ValueError(message) if message.contains("scene world")),
+                "pointer postcondition must reject a missing or foreign identity"
             );
         }
     }
 
     #[test]
     fn datablock_removal_requires_exact_identity_and_no_collateral_delta() {
-        assert!(validate_removed_datablock("world", 22, &[11, 22], &[11]).is_ok());
+        assert!(
+            validate_removed_datablock("world", 22, &[11, 22], &[11]).is_ok(),
+            "exact datablock removal must pass"
+        );
         for after in [vec![11, 22], vec![22], vec![11, 33]] {
             let error = validate_removed_datablock("world", 22, &[11, 22], &after)
                 .expect_err("a no-op or collateral removal must fail");
-            assert!(error.to_string().contains("collection identity/order"));
+            assert!(
+                error.to_string().contains("collection identity/order"),
+                "datablock removal must reject no-op and collateral changes"
+            );
         }
         let error = validate_removed_datablock("world", 22, &[11], &[])
             .expect_err("a foreign identity must not be removed");
-        assert!(error.to_string().contains("absent before removal"));
+        assert!(
+            error.to_string().contains("absent before removal"),
+            "datablock removal must reject an absent target"
+        );
     }
 
     #[test]
     fn scene_clear_readback_rejects_a_noop_setter() {
-        assert!(validate_scene_clear("scene world rollback", None).is_ok());
+        assert!(
+            validate_scene_clear("scene world rollback", None).is_ok(),
+            "cleared scene world must pass readback"
+        );
         let error = validate_scene_clear("scene world rollback", Some(22))
             .expect_err("a no-op scene clear must fail readback");
-        assert!(error.to_string().contains("did not clear"));
+        assert!(
+            error.to_string().contains("did not clear"),
+            "scene clear readback must reject a retained world"
+        );
     }
 
     #[test]
     fn world_postcondition_requires_node_mode() {
-        assert!(validate_world_use_nodes(true).is_ok());
+        assert!(
+            validate_world_use_nodes(true).is_ok(),
+            "world node mode must pass when enabled"
+        );
         let error = validate_world_use_nodes(false).expect_err("disabled nodes must fail");
-        assert!(matches!(error, BlError::ValueError(message) if message.contains("use_nodes")));
+        assert!(
+            matches!(error, BlError::ValueError(message) if message.contains("use_nodes")),
+            "world postcondition must reject disabled nodes"
+        );
     }
 
     #[test]
@@ -1714,7 +1797,10 @@ mod tests {
             |_| panic!("no visible world has no cleanup identity"),
         )
         .expect_err("failed world_add without visible world must fail");
-        assert!(has_partial(&error));
+        assert!(
+            has_partial(&error),
+            "world_add failure without visible world must be partial"
+        );
 
         let state = Rc::new(RefCell::new(Some(41_usize)));
         let cleanup_state = Rc::clone(&state);
@@ -1722,14 +1808,24 @@ mod tests {
             Err(BlError::ValueError("world_add failed".to_owned())),
             Ok(Some(41)),
             move |pointer| {
-                assert_eq!(pointer, 41);
+                assert_eq!(
+                    pointer, 41,
+                    "world cleanup must receive the created identity"
+                );
                 *cleanup_state.borrow_mut() = None;
                 Ok(())
             },
         )
         .expect_err("failed world_add with visible world must fail");
-        assert!(has_partial(&error));
-        assert_eq!(*state.borrow(), None);
+        assert!(
+            has_partial(&error),
+            "world_add cleanup success must retain partial failure"
+        );
+        assert_eq!(
+            *state.borrow(),
+            None,
+            "world_add cleanup must remove the created world"
+        );
 
         let state = Rc::new(RefCell::new(Some(42_usize)));
         let cleanup_state = Rc::clone(&state);
@@ -1737,29 +1833,51 @@ mod tests {
             Err(BlError::ValueError("world_add failed".to_owned())),
             Ok(Some(42)),
             move |pointer| {
-                assert_eq!(pointer, 42);
-                assert_eq!(*cleanup_state.borrow(), Some(42));
+                assert_eq!(
+                    pointer, 42,
+                    "world cleanup must receive the created identity"
+                );
+                assert_eq!(
+                    *cleanup_state.borrow(),
+                    Some(42),
+                    "failed cleanup must retain the created world"
+                );
                 Err(BlError::ValueError("world_remove failed".to_owned()))
             },
         )
         .expect_err("cleanup failure must preserve both structural errors");
-        assert!(has_partial(&error));
-        assert!(matches!(error, BlError::PrimaryAndCleanup { .. }));
-        assert_eq!(*state.borrow(), Some(42));
+        assert!(has_partial(&error), "world cleanup failure must be partial");
+        assert!(
+            matches!(error, BlError::PrimaryAndCleanup { .. }),
+            "world cleanup failure must pair errors"
+        );
+        assert_eq!(
+            *state.borrow(),
+            Some(42),
+            "failed world cleanup must retain the world"
+        );
 
         let error = classify_rigidbody_world_add(Ok(()), Ok(None), |_| {
             panic!("successful world_add without a world has no cleanup identity")
         })
         .expect_err("successful world_add without visible world must fail");
-        assert!(has_partial(&error));
+        assert!(
+            has_partial(&error),
+            "successful world_add without visible world must be partial"
+        );
 
         assert_eq!(
             classify_rigidbody_world_add(Ok(()), Ok(Some(43)), |_| Ok(())).expect("world identity"),
-            43
+            43,
+            "successful world_add must return the created identity"
         );
     }
 
     #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one case matrix reads clearest in sequence; each case carries its own context string"
+    )]
     fn scene_world_plan_reports_partial_and_restores_each_later_failure() {
         for fail_at in 0..=5 {
             let (result, state) = fake_world_plan(fail_at);
@@ -1776,17 +1894,29 @@ mod tests {
                 }
                 1 => {
                     assert_eq!(state.events, ["create", "extract", "remove_world"]);
-                    assert!(!state.world);
-                    assert!(!state.use_nodes);
+                    assert!(
+                        !state.world,
+                        "extract failure must remove the created world"
+                    );
+                    assert!(
+                        !state.use_nodes,
+                        "extract failure must leave node mode disabled"
+                    );
                 }
                 2 => {
                     assert_eq!(
                         state.events,
                         ["create", "extract", "use_nodes", "remove_world"]
                     );
-                    assert!(!state.world);
-                    assert!(!state.use_nodes);
-                    assert!(!state.assigned);
+                    assert!(
+                        !state.world,
+                        "use_nodes failure must remove the created world"
+                    );
+                    assert!(!state.use_nodes, "use_nodes failure must restore node mode");
+                    assert!(
+                        !state.assigned,
+                        "use_nodes failure must leave the scene unassigned"
+                    );
                 }
                 3 => {
                     assert_eq!(
@@ -1799,9 +1929,18 @@ mod tests {
                             "remove_world"
                         ]
                     );
-                    assert!(!state.world);
-                    assert!(!state.use_nodes);
-                    assert!(!state.assigned);
+                    assert!(
+                        !state.world,
+                        "node validation failure must remove the created world"
+                    );
+                    assert!(
+                        !state.use_nodes,
+                        "node validation failure must restore node mode"
+                    );
+                    assert!(
+                        !state.assigned,
+                        "node validation failure must leave the scene unassigned"
+                    );
                 }
                 4 => {
                     assert_eq!(
@@ -1816,9 +1955,15 @@ mod tests {
                             "remove_world"
                         ]
                     );
-                    assert!(!state.world);
-                    assert!(!state.use_nodes);
-                    assert!(!state.assigned);
+                    assert!(
+                        !state.world,
+                        "assignment failure must remove the created world"
+                    );
+                    assert!(
+                        !state.use_nodes,
+                        "assignment failure must restore node mode"
+                    );
+                    assert!(!state.assigned, "assignment failure must clear the scene");
                 }
                 5 => {
                     assert_eq!(
@@ -1834,9 +1979,18 @@ mod tests {
                             "remove_world"
                         ]
                     );
-                    assert!(!state.world);
-                    assert!(!state.use_nodes);
-                    assert!(!state.assigned);
+                    assert!(
+                        !state.world,
+                        "postcondition failure must remove the created world"
+                    );
+                    assert!(
+                        !state.use_nodes,
+                        "postcondition failure must restore node mode"
+                    );
+                    assert!(
+                        !state.assigned,
+                        "postcondition failure must clear the scene"
+                    );
                 }
                 _ => unreachable!(),
             }
@@ -1861,9 +2015,15 @@ mod tests {
             })
         })
         .expect_err("primary failure must run scene clear");
-        assert!(matches!(error, BlError::PrimaryAndCleanup { .. }));
-        assert!(has_partial(&error));
-        assert!(state.borrow().assigned);
+        assert!(
+            matches!(error, BlError::PrimaryAndCleanup { .. }),
+            "scene clear failure must pair errors"
+        );
+        assert!(has_partial(&error), "scene clear failure must be partial");
+        assert!(
+            state.borrow().assigned,
+            "failed scene clear must retain the assignment"
+        );
     }
 
     #[test]
@@ -1884,8 +2044,14 @@ mod tests {
             })
         })
         .expect_err("primary failure must run scene clear");
-        assert!(matches!(error, BlError::PrimaryAndCleanup { .. }));
-        assert!(state.borrow().assigned);
+        assert!(
+            matches!(error, BlError::PrimaryAndCleanup { .. }),
+            "no-op scene clear must pair errors"
+        );
+        assert!(
+            state.borrow().assigned,
+            "no-op scene clear must retain the assignment"
+        );
     }
 
     #[derive(Debug, Default, PartialEq, Eq)]
@@ -2013,9 +2179,19 @@ mod tests {
     fn rigidbody_world_cleanup_failure_after_success_is_partial() {
         let (result, state) = fake_rigidbody_world_plan(2, true);
         let error = result.expect_err("postcondition failure must fail");
-        assert!(has_partial(&error));
-        assert!(matches!(error, BlError::PrimaryAndCleanup { .. }));
-        assert_eq!(state.borrow().world, Some(41));
+        assert!(
+            has_partial(&error),
+            "rigid-body cleanup failure must be partial"
+        );
+        assert!(
+            matches!(error, BlError::PrimaryAndCleanup { .. }),
+            "rigid-body cleanup failure must pair errors"
+        );
+        assert_eq!(
+            state.borrow().world,
+            Some(41),
+            "failed rigid-body cleanup must retain the world"
+        );
     }
 
     #[test]
@@ -2027,14 +2203,17 @@ mod tests {
             Err(BlError::ValueError("override exit failed".to_owned())),
         )
         .expect_err("successful mutation with failed override cleanup must fail");
-        assert!(matches!(
-            error,
-            BlError::PartialMutation {
-                operation: "ensure rigid-body world",
-                completed_steps: 2,
-                source,
-            } if matches!(&*source, BlError::ValueError(message) if message == "override exit failed")
-        ));
+        assert!(
+            matches!(
+                error,
+                BlError::PartialMutation {
+                    operation: "ensure rigid-body world",
+                    completed_steps: 2,
+                    source,
+                } if matches!(&*source, BlError::ValueError(message) if message == "override exit failed")
+            ),
+            "override cleanup failure after mutation must be partial"
+        );
     }
 
     #[expect(
@@ -2254,8 +2433,14 @@ mod tests {
                 },
             );
             let error = result.expect_err("injected post-assignment failure must fail");
-            assert!(has_partial(&error));
-            assert!(matches!(error, BlError::PrimaryAndCleanup { .. }));
+            assert!(
+                has_partial(&error),
+                "compositor cleanup failure must be partial"
+            );
+            assert!(
+                matches!(error, BlError::PrimaryAndCleanup { .. }),
+                "compositor cleanup failure must pair errors"
+            );
             assert_eq!(
                 state.borrow().datablocks.len(),
                 if noop_remove { 2 } else { 0 }
@@ -2275,8 +2460,14 @@ mod tests {
                 },
             );
             let error = result.expect_err("injected assignment failure must fail");
-            assert!(has_partial(&error));
-            assert!(matches!(error, BlError::PrimaryAndCleanup { .. }));
+            assert!(
+                has_partial(&error),
+                "compositor clear failure must be partial"
+            );
+            assert!(
+                matches!(error, BlError::PrimaryAndCleanup { .. }),
+                "compositor clear failure must pair errors"
+            );
             assert_eq!(state.borrow().assigned, Some(22));
             assert_eq!(state.borrow().datablocks, [(11, "Comp".to_owned())]);
         }

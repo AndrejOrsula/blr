@@ -683,14 +683,21 @@ pub(crate) fn document_cache_probe_for_test() -> impl FnOnce() {
         },
     )
     .expect("snapshot lock");
-    assert!(ensure_deferred_mode_receiver(other).is_err());
+    assert!(
+        ensure_deferred_mode_receiver(other).is_err(),
+        "other receiver is blocked while a mode snapshot is deferred"
+    );
     move || {
         assert!(
             take_mode_context(receiver)
                 .expect("snapshot lock")
-                .is_none()
+                .is_none(),
+            "consuming the receiver snapshot removes its deferred ownership"
         );
-        assert!(ensure_deferred_mode_receiver(other).is_ok());
+        assert!(
+            ensure_deferred_mode_receiver(other).is_ok(),
+            "another receiver is allowed after snapshot consumption"
+        );
     }
 }
 
@@ -997,11 +1004,15 @@ mod tests {
             },
         )
         .expect("snapshot lock");
-        assert!(take_mode_context(token).expect("snapshot lock").is_some());
+        assert!(
+            take_mode_context(token).expect("snapshot lock").is_some(),
+            "snapshot lookup uses the complete object token"
+        );
         assert!(
             take_mode_context(same_uid_new_epoch)
                 .expect("snapshot lock")
-                .is_none()
+                .is_none(),
+            "same session UID in another document epoch must not match the snapshot"
         );
     }
 
@@ -1024,8 +1035,15 @@ mod tests {
         let consumed = take_mode_context(token)
             .expect("snapshot lock")
             .expect("snapshot must be present");
-        assert_eq!(consumed.selected, [] as [ObjectToken; 0]);
-        assert!(take_mode_context(token).expect("snapshot lock").is_none());
+        assert_eq!(
+            consumed.selected,
+            [] as [ObjectToken; 0],
+            "the consumed snapshot retains its empty selection"
+        );
+        assert!(
+            take_mode_context(token).expect("snapshot lock").is_none(),
+            "snapshot is consumed before restoration starts"
+        );
     }
 
     #[test]
@@ -1057,11 +1075,15 @@ mod tests {
         .expect("snapshot lock");
 
         clear_mode_context_for_object(deleted).expect("snapshot lock");
-        assert!(take_mode_context(deleted).expect("snapshot lock").is_none());
+        assert!(
+            take_mode_context(deleted).expect("snapshot lock").is_none(),
+            "deleting an object drops its own deferred snapshot"
+        );
         assert!(
             take_mode_context(retained)
                 .expect("snapshot lock")
-                .is_some()
+                .is_some(),
+            "deleting one object preserves snapshots for unrelated objects"
         );
     }
 
@@ -1115,17 +1137,20 @@ mod tests {
         assert!(
             take_mode_context(selected_reference)
                 .expect("snapshot lock")
-                .is_none()
+                .is_none(),
+            "removed object reference invalidates snapshots that selected it"
         );
         assert!(
             take_mode_context(active_reference)
                 .expect("snapshot lock")
-                .is_none()
+                .is_none(),
+            "removed object reference invalidates snapshots where it was active"
         );
         assert!(
             take_mode_context(unrelated)
                 .expect("snapshot lock")
-                .is_some()
+                .is_some(),
+            "removing one object preserves snapshots that do not reference it"
         );
         clear_mode_contexts().expect("snapshot lock");
     }
@@ -1160,8 +1185,14 @@ mod tests {
 
         clear_mode_contexts().expect("snapshot lock");
         clear_mode_contexts().expect("snapshot lock");
-        assert!(take_mode_context(first).expect("snapshot lock").is_none());
-        assert!(take_mode_context(second).expect("snapshot lock").is_none());
+        assert!(
+            take_mode_context(first).expect("snapshot lock").is_none(),
+            "clearing mode contexts removes the first snapshot"
+        );
+        assert!(
+            take_mode_context(second).expect("snapshot lock").is_none(),
+            "clearing mode contexts removes the second snapshot"
+        );
     }
 
     #[test]
@@ -1188,9 +1219,13 @@ mod tests {
         let error = ensure_deferred_mode_receiver(second)
             .expect_err("a second receiver cannot nest a deferred mode context");
         assert!(
-            matches!(error, BlError::ValueError(message) if message.contains("session_uid 51"))
+            matches!(error, BlError::ValueError(message) if message.contains("session_uid 51")),
+            "second receiver error identifies the existing deferred owner"
         );
-        assert!(has_mode_context(first).expect("snapshot lock"));
+        assert!(
+            has_mode_context(first).expect("snapshot lock"),
+            "rejected nesting preserves the original deferred snapshot"
+        );
         clear_mode_contexts().expect("snapshot lock");
     }
 
@@ -1230,7 +1265,10 @@ mod tests {
                 OriginCenter::Median,
             )
             .expect_err("poisoned deferred state must reject context work");
-            assert!(matches!(error, BlError::DependencyError(_)));
+            assert!(
+                matches!(error, BlError::DependencyError(_)),
+                "poisoned snapshot lock is reported as a dependency failure"
+            );
             assert!(
                 access.ensure_live().is_err(),
                 "poison must invalidate runtime"
@@ -1265,18 +1303,24 @@ mod tests {
 
         match error {
             BlError::PrimaryAndCleanup { primary, cleanup } => {
-                assert!(matches!(
-                    *primary,
-                    BlError::ValueError(message) if message == "isolation setup failed"
-                ));
-                assert!(matches!(
-                    *cleanup,
-                    BlError::PartialMutation {
-                        operation: MODE_SET_OPERATION,
-                        completed_steps: 0,
-                        source,
-                    } if matches!(&*source, BlError::ValueError(message) if message == "context restore failed")
-                ));
+                assert!(
+                    matches!(
+                        *primary,
+                        BlError::ValueError(message) if message == "isolation setup failed"
+                    ),
+                    "isolation failure preserves the primary error"
+                );
+                assert!(
+                    matches!(
+                        *cleanup,
+                        BlError::PartialMutation {
+                            operation: MODE_SET_OPERATION,
+                            completed_steps: 0,
+                            source,
+                        } if matches!(&*source, BlError::ValueError(message) if message == "context restore failed")
+                    ),
+                    "isolation failure wraps restoration error as a partial mutation"
+                );
             }
             other => panic!("expected dual diagnostics with partial cleanup, got {other:?}"),
         }
@@ -1292,18 +1336,24 @@ mod tests {
 
         match error {
             BlError::PrimaryAndCleanup { primary, cleanup } => {
-                assert!(matches!(
-                    *primary,
-                    BlError::ValueError(message) if message == "mode operator rejected"
-                ));
-                assert!(matches!(
-                    *cleanup,
-                    BlError::PartialMutation {
-                        operation: MODE_SET_OPERATION,
-                        completed_steps: 0,
-                        source,
-                    } if matches!(&*source, BlError::ValueError(message) if message == "context restore failed")
-                ));
+                assert!(
+                    matches!(
+                        *primary,
+                        BlError::ValueError(message) if message == "mode operator rejected"
+                    ),
+                    "mode failure preserves the operator error"
+                );
+                assert!(
+                    matches!(
+                        *cleanup,
+                        BlError::PartialMutation {
+                            operation: MODE_SET_OPERATION,
+                            completed_steps: 0,
+                            source,
+                        } if matches!(&*source, BlError::ValueError(message) if message == "context restore failed")
+                    ),
+                    "mode failure wraps context cleanup error as a partial mutation"
+                );
             }
             other => panic!("expected dual diagnostics with partial cleanup, got {other:?}"),
         }
@@ -1322,15 +1372,18 @@ mod tests {
         )
         .expect_err("existing partial cleanup must still fail");
 
-        assert!(matches!(
-            error,
-            BlError::PrimaryAndCleanup { cleanup, .. }
-                if matches!(*cleanup, BlError::PartialMutation {
-                    operation: "context restore",
-                    completed_steps: 0,
-                    ..
-                })
-        ));
+        assert!(
+            matches!(
+                error,
+                BlError::PrimaryAndCleanup { cleanup, .. }
+                    if matches!(*cleanup, BlError::PartialMutation {
+                        operation: "context restore",
+                        completed_steps: 0,
+                        ..
+                    })
+            ),
+            "an existing partial cleanup remains the cleanup error"
+        );
     }
 
     #[test]
@@ -1345,7 +1398,10 @@ mod tests {
             Ok(()),
             Ok(Object_mode::Edit),
         );
-        assert!(matches!(exact, (Ok(()), Some(Object_mode::Edit))));
+        assert!(
+            matches!(exact, (Ok(()), Some(Object_mode::Edit))),
+            "successful mode operation confirms the requested mode"
+        );
 
         let changed_error = reconcile_mode_result(
             Object_mode::Object,
@@ -1353,17 +1409,20 @@ mod tests {
             Err(BlError::ValueError("operator status rejected".to_owned())),
             Ok(Object_mode::Edit),
         );
-        assert!(matches!(
-            changed_error,
-            (
-                Err(BlError::PartialMutation {
-                    operation: "object.mode_set",
-                    completed_steps: 0,
-                    ..
-                }),
-                Some(Object_mode::Edit)
-            )
-        ));
+        assert!(
+            matches!(
+                changed_error,
+                (
+                    Err(BlError::PartialMutation {
+                        operation: "object.mode_set",
+                        completed_steps: 0,
+                        ..
+                    }),
+                    Some(Object_mode::Edit)
+                )
+            ),
+            "changed mode plus operator error is reported as an uncertain mutation"
+        );
 
         let unchanged_error = reconcile_mode_result(
             Object_mode::Object,
@@ -1371,17 +1430,20 @@ mod tests {
             Err(BlError::ValueError("operator status rejected".to_owned())),
             Ok(Object_mode::Object),
         );
-        assert!(matches!(
-            unchanged_error,
-            (
-                Err(BlError::PartialMutation {
-                    operation: "object.mode_set",
-                    completed_steps: 0,
-                    source,
-                }),
-                Some(Object_mode::Object)
-            ) if matches!(&*source, BlError::ValueError(message) if message == "operator status rejected")
-        ));
+        assert!(
+            matches!(
+                unchanged_error,
+                (
+                    Err(BlError::PartialMutation {
+                        operation: "object.mode_set",
+                        completed_steps: 0,
+                        source,
+                    }),
+                    Some(Object_mode::Object)
+                ) if matches!(&*source, BlError::ValueError(message) if message == "operator status rejected")
+            ),
+            "unchanged mode preserves the operator error as an uncertain mutation"
+        );
 
         let successful_readback_failure = reconcile_mode_result(
             Object_mode::Object,
@@ -1389,70 +1451,85 @@ mod tests {
             Ok(()),
             Err(BlError::ValueError("mode readback failed".to_owned())),
         );
-        assert!(matches!(
-            successful_readback_failure,
-            (
-                Err(BlError::PartialMutation {
-                    operation: "object.mode_set",
-                    completed_steps: 1,
-                    ..
-                }),
-                None
-            )
-        ));
+        assert!(
+            matches!(
+                successful_readback_failure,
+                (
+                    Err(BlError::PartialMutation {
+                        operation: "object.mode_set",
+                        completed_steps: 1,
+                        ..
+                    }),
+                    None
+                )
+            ),
+            "mode readback failure after operator success reports a completed mutation"
+        );
 
         let cleanup_after_success = finish_mode_set(
             Ok(()),
             Err(BlError::ValueError("override exit failed".to_owned())),
         )
         .expect_err("successful mode mutation with failed cleanup is partial");
-        assert!(matches!(
-            cleanup_after_success,
-            BlError::PartialMutation {
-                operation: "object.mode_set",
-                completed_steps: 1,
-                ..
-            }
-        ));
+        assert!(
+            matches!(
+                cleanup_after_success,
+                BlError::PartialMutation {
+                    operation: "object.mode_set",
+                    completed_steps: 1,
+                    ..
+                }
+            ),
+            "failed override cleanup after mode change reports partial mutation"
+        );
 
         let origin_cleanup = successful_mutation_cleanup(
             "object.origin_set",
             BlError::ValueError("context restore failed".to_owned()),
         );
-        assert!(matches!(
-            origin_cleanup,
-            BlError::PartialMutation {
-                operation: "object.origin_set",
-                completed_steps: 1,
-                ..
-            }
-        ));
+        assert!(
+            matches!(
+                origin_cleanup,
+                BlError::PartialMutation {
+                    operation: "object.origin_set",
+                    completed_steps: 1,
+                    ..
+                }
+            ),
+            "failed origin context cleanup reports partial mutation after origin change"
+        );
         let existing_partial = BlError::PartialMutation {
             operation: "existing.operation",
             completed_steps: 7,
             source: Box::new(BlError::ValueError("already partial".to_owned())),
         };
         let preserved_partial = successful_mutation_cleanup("object.origin_set", existing_partial);
-        assert!(matches!(
-            preserved_partial,
-            BlError::PartialMutation {
-                operation: "existing.operation",
-                completed_steps: 7,
-                ..
-            }
-        ));
+        assert!(
+            matches!(
+                preserved_partial,
+                BlError::PartialMutation {
+                    operation: "existing.operation",
+                    completed_steps: 7,
+                    ..
+                }
+            ),
+            "existing partial mutation details survive cleanup handling"
+        );
         let origin_failure = uncertain_mutation_failure(
             "object.origin_set",
             BlError::ValueError("operator status rejected".to_owned()),
         );
-        assert!(matches!(
-            origin_failure,
-            BlError::PartialMutation {
-                operation: "object.origin_set",
-                completed_steps: 0,
-                ..
-            }
-        ));
+        assert!(
+            matches!(
+                origin_failure,
+                BlError::PartialMutation {
+                    operation: "object.origin_set",
+                    completed_steps: 0,
+                    ..
+                }
+            ),
+            "origin operator failure is reported as an uncertain mutation"
+        );
     }
 
     #[test]
@@ -1522,12 +1599,16 @@ class FakeViewLayer:
             object.bind(py).setattr(intern!(py, "fail_select"), true)?;
             let selection_error = set_selected(py, &object, true, &view_layer)
                 .expect_err("a select_set failure after mutation must be visible");
-            assert!(matches!(selection_error, BlError::PyError(_)));
+            assert!(
+                matches!(selection_error, BlError::PyError(_)),
+                "selection write failure remains visible after mutation"
+            );
             assert!(
                 object
                     .bind(py)
                     .getattr(intern!(py, "selected"))?
-                    .extract::<bool>()?
+                    .extract::<bool>()?,
+                "failed selection write may already have changed the object's selected state"
             );
 
             object.bind(py).setattr(intern!(py, "fail_select"), false)?;
@@ -1536,7 +1617,8 @@ class FakeViewLayer:
                 !object
                     .bind(py)
                     .getattr(intern!(py, "selected"))?
-                    .extract::<bool>()?
+                    .extract::<bool>()?,
+                "successful deselection updates the object's selected state"
             );
 
             object
@@ -1544,10 +1626,13 @@ class FakeViewLayer:
                 .setattr(intern!(py, "fail_select_readback"), true)?;
             let selection_readback_error = set_selected(py, &object, true, &view_layer)
                 .expect_err("a selection readback mismatch must be visible");
-            assert!(matches!(
-                selection_readback_error,
-                BlError::ValueError(message) if message.contains("selection setter")
-            ));
+            assert!(
+                matches!(
+                    selection_readback_error,
+                    BlError::ValueError(message) if message.contains("selection setter")
+                ),
+                "selection readback mismatch is returned as a value error"
+            );
             object
                 .bind(py)
                 .setattr(intern!(py, "fail_select_readback"), false)?;
@@ -1559,14 +1644,17 @@ class FakeViewLayer:
                 Ok(())
             })
             .expect_err("an active setter failure after mutation must be visible");
-            assert!(matches!(
-                active_error,
-                BlError::PartialMutation {
-                    operation: "object.set_active",
-                    completed_steps: 0,
-                    source,
-                } if matches!(&*source, BlError::PyError(_))
-            ));
+            assert!(
+                matches!(
+                    active_error,
+                    BlError::PartialMutation {
+                        operation: "object.set_active",
+                        completed_steps: 0,
+                        source,
+                    } if matches!(&*source, BlError::PyError(_))
+                ),
+                "active write failure is reported as a partial mutation"
+            );
             let active = objects.bind(py).getattr(intern!(py, "active"))?;
             assert_eq!(python_helpers::rna_pointer(&active)?, 101);
 
@@ -1580,10 +1668,13 @@ class FakeViewLayer:
                 .setattr(intern!(py, "forced_readback"), &other_py)?;
             let active_readback_error = set_active_object(py, &view_layer, Some(&object))
                 .expect_err("an active readback mismatch must be visible");
-            assert!(matches!(
-                active_readback_error,
-                BlError::ValueError(message) if message.contains("active-object setter")
-            ));
+            assert!(
+                matches!(
+                    active_readback_error,
+                    BlError::ValueError(message) if message.contains("active-object setter")
+                ),
+                "active readback mismatch is returned as a value error"
+            );
             objects
                 .bind(py)
                 .setattr(intern!(py, "forced_readback"), py.None())?;
@@ -1591,7 +1682,10 @@ class FakeViewLayer:
             let active = objects.bind(py).getattr(intern!(py, "active"))?;
             assert_eq!(python_helpers::rna_pointer(&active)?, 101);
             set_active_object(py, &view_layer, None)?;
-            assert!(objects.bind(py).getattr(intern!(py, "active"))?.is_none());
+            assert!(
+                objects.bind(py).getattr(intern!(py, "active"))?.is_none(),
+                "clearing active object reads back as no active object"
+            );
             Ok(())
         })
     }
@@ -1867,11 +1961,11 @@ sys.modules['bpy.types'] = fake_types
             )
             .expect("deferred mode snapshot lock must be available");
             let origin_error = invoke_origin().expect_err("deferred owner must block origin_set");
-            assert!(matches!(origin_error, BlError::ValueError(message) if message.contains("deferred context")));
+            assert!(matches!(origin_error, BlError::ValueError(message) if message.contains("deferred context")), "origin operation rejects a receiver owned by another deferred context");
             assert_context(&[101, 202], 202)?;
             let active_error = set_active(&receiver, access)
                 .expect_err("deferred owner must block active assignment");
-            assert!(matches!(active_error, BlError::ValueError(message) if message.contains("deferred context")));
+            assert!(matches!(active_error, BlError::ValueError(message) if message.contains("deferred context")), "active assignment rejects a receiver owned by another deferred context");
             assert_context(&[101, 202], 202)?;
             assert_eq!(context.getattr(intern!(py, "operator_calls"))?.extract::<usize>()?, 0);
             clear_mode_contexts()?;
@@ -1884,7 +1978,7 @@ sys.modules['bpy.types'] = fake_types
                 .expect_err("unchanged mode operator failure must fail");
             assert!(unchanged_mode_error
                 .to_string()
-                .contains("injected unchanged mode operator failure"));
+                .contains("injected unchanged mode operator failure"), "unchanged mode operator fault remains in the returned error");
             assert!(matches!(
                 &unchanged_mode_error,
                 BlError::PartialMutation {
@@ -1892,7 +1986,7 @@ sys.modules['bpy.types'] = fake_types
                     completed_steps: 0,
                     source,
                 } if matches!(&**source, BlError::PyError(_))
-            ), "{unchanged_mode_error:?}");
+            ), "unchanged mode operator fault is preserved as an uncertain mutation: {unchanged_mode_error:?}");
             assert_context(&[101, 202], 202)?;
 
             // Every selection setter direction and readback path runs through production
@@ -1922,12 +2016,12 @@ sys.modules['bpy.types'] = fake_types
                         completed_steps: 0,
                         ..
                     }
-                ));
+                ), "production active setter failure reports an uncertain mutation");
                 assert_context(&[101, 202], 101)?;
 
                 reset("both")?;
                 set_flag(flag)?;
-                assert!(context.getattr(flag)?.extract::<bool>()?);
+                assert!(context.getattr(flag)?.extract::<bool>()?, "active fault injection is armed before origin operation");
                 drop(invoke_origin().expect_err("active fault must fail origin_set"));
                 assert_context(&[101, 202], 202)?;
             }
@@ -1936,7 +2030,7 @@ sys.modules['bpy.types'] = fake_types
             reset("both")?;
             set_flag("fail_postcondition")?;
             let postcondition_error = invoke_origin().expect_err("postcondition fault must fail");
-            assert!(matches!(postcondition_error, BlError::ValueError(_)));
+            assert!(matches!(postcondition_error, BlError::ValueError(_)), "failed isolation postcondition is returned as a value error");
             assert_context(&[101, 202], 202)?;
 
             // Preserve both a dispatched operator failure and a context-cleanup failure.
@@ -1944,11 +2038,11 @@ sys.modules['bpy.types'] = fake_types
             set_flag("fail_operator")?;
             set_flag("fail_restore_active")?;
             let dual_error = invoke_origin().expect_err("operator and restore faults must fail");
-            assert!(matches!(dual_error, BlError::PrimaryAndCleanup { .. }));
-            assert!(dual_error.to_string().contains("injected origin operator failure"));
+            assert!(matches!(dual_error, BlError::PrimaryAndCleanup { .. }), "operator and context restoration failures retain both errors");
+            assert!(dual_error.to_string().contains("injected origin operator failure"), "primary origin operator failure remains visible");
             assert!(dual_error
                 .to_string()
-                .contains("injected active restoration failure after write"));
+                .contains("injected active restoration failure after write"), "active restoration failure remains visible alongside the operator error");
             assert_context(&[101, 202], 202)?;
 
             // Override enter failure is joined with its one best-effort exit attempt; context
@@ -1956,7 +2050,7 @@ sys.modules['bpy.types'] = fake_types
             reset("both")?;
             set_flag("fail_enter")?;
             let enter_error = invoke_origin().expect_err("override enter fault must fail");
-            assert!(enter_error.to_string().contains("injected override enter failure"));
+            assert!(enter_error.to_string().contains("injected override enter failure"), "override enter failure is returned to the caller");
             assert_eq!(context.getattr(intern!(py, "exit_calls"))?.extract::<usize>()?, 1);
             assert_context(&[101, 202], 202)?;
             Ok(())
@@ -1965,6 +2059,10 @@ sys.modules['bpy.types'] = fake_types
     }
 
     #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one case matrix reads clearest in sequence; each case carries its own context string"
+    )]
     fn production_receiver_context_enter_and_exit_fault_fails_closed() {
         const CHILD: &str = "BLR_CONTEXT_ENTER_EXIT_FAULT_CHILD";
         if env::var_os(CHILD).is_none() {
@@ -2010,13 +2108,20 @@ sys.modules['bpy.types'] = fake_types
                 OriginCenter::Median,
             )
             .expect_err("enter and exit faults must fail");
-            assert!(matches!(error, BlError::PrimaryAndCleanup { .. }));
+            assert!(
+                matches!(error, BlError::PrimaryAndCleanup { .. }),
+                "override enter and exit faults preserve both errors"
+            );
             assert!(
                 error
                     .to_string()
-                    .contains("injected override enter failure")
+                    .contains("injected override enter failure"),
+                "override enter failure remains visible in the combined error"
             );
-            assert!(error.to_string().contains("injected override exit failure"));
+            assert!(
+                error.to_string().contains("injected override exit failure"),
+                "override exit failure remains visible in the combined error"
+            );
             assert_eq!(
                 context
                     .getattr(intern!(py, "enter_calls"))?
@@ -2044,17 +2149,23 @@ sys.modules['bpy.types'] = fake_types
                 1,
                 "poisoned access must prevent origin active-object restoration"
             );
-            assert!(matches!(
-                session.access(py),
-                Err(BlError::DependencyError(message)) if message.contains("invalidated")
-            ));
+            assert!(
+                matches!(
+                    session.access(py),
+                    Err(BlError::DependencyError(message)) if message.contains("invalidated")
+                ),
+                "override failure invalidates the runtime session"
+            );
 
             let active_writes = context
                 .getattr(intern!(py, "active_set_calls"))?
                 .extract::<usize>()?;
             let later_error = set_active(&receiver, access)
                 .expect_err("terminal runtime must reject later context writes");
-            assert!(matches!(later_error, BlError::StaleDocument { .. }));
+            assert!(
+                matches!(later_error, BlError::StaleDocument { .. }),
+                "invalidated runtime rejects subsequent active-object writes"
+            );
             assert_eq!(
                 context
                     .getattr(intern!(py, "active_set_calls"))?
@@ -2112,39 +2223,53 @@ sys.modules['bpy.types'] = fake_types
                 OriginCenter::Median,
             )
             .expect_err("exit fault must fail");
-            assert!(matches!(
-                error,
-                BlError::PartialMutation {
-                    operation: "object.origin_set",
-                    completed_steps: 1,
-                    ..
-                }
-            ));
-            assert!(error.to_string().contains("injected override exit failure"));
+            assert!(
+                matches!(
+                    error,
+                    BlError::PartialMutation {
+                        operation: "object.origin_set",
+                        completed_steps: 1,
+                        ..
+                    }
+                ),
+                "override exit failure after origin mutation reports partial mutation"
+            );
+            assert!(
+                error.to_string().contains("injected override exit failure"),
+                "override exit failure remains visible to caller"
+            );
             assert_eq!(
                 context
                     .getattr(intern!(py, "enter_calls"))?
                     .extract::<usize>()?,
-                1
+                1,
+                "receiver override enter runs once before exit failure"
             );
             assert_eq!(
                 context
                     .getattr(intern!(py, "exit_calls"))?
                     .extract::<usize>()?,
-                1
+                1,
+                "receiver override exit is attempted once"
             );
             assert_context(&[101], 101)?;
-            assert!(matches!(
-                session.access(py),
-                Err(BlError::DependencyError(message)) if message.contains("invalidated")
-            ));
+            assert!(
+                matches!(
+                    session.access(py),
+                    Err(BlError::DependencyError(message)) if message.contains("invalidated")
+                ),
+                "override exit failure invalidates the runtime session"
+            );
 
             let active_writes = context
                 .getattr(intern!(py, "active_set_calls"))?
                 .extract::<usize>()?;
             let later_error = set_active(&receiver, access)
                 .expect_err("terminal runtime must reject later context writes");
-            assert!(matches!(later_error, BlError::StaleDocument { .. }));
+            assert!(
+                matches!(later_error, BlError::StaleDocument { .. }),
+                "invalidated runtime rejects subsequent active-object writes"
+            );
             assert_eq!(
                 context
                     .getattr(intern!(py, "active_set_calls"))?
@@ -2173,7 +2298,10 @@ sys.modules['bpy.types'] = fake_types
             },
         )
         .expect("missing current document leaves snapshots untouched");
-        assert!(!has_mode_context(token).expect("snapshot lock"));
+        assert!(
+            !has_mode_context(token).expect("snapshot lock"),
+            "snapshot for a missing document is not retained"
+        );
     }
 
     #[test]
@@ -2217,7 +2345,10 @@ sys.modules['bpy.types'] = fake_types
                 ),
                 "{error:?}"
             );
-            assert!(error.to_string().contains("injected override exit failure"));
+            assert!(
+                error.to_string().contains("injected override exit failure"),
+                "mode operation returns the injected override exit failure"
+            );
             assert_eq!(
                 receiver
                     .bind(py)
@@ -2247,10 +2378,13 @@ sys.modules['bpy.types'] = fake_types
                 1,
                 "poisoned access must prevent active-object restoration"
             );
-            assert!(matches!(
-                session.access(py),
-                Err(BlError::DependencyError(message)) if message.contains("invalidated")
-            ));
+            assert!(
+                matches!(
+                    session.access(py),
+                    Err(BlError::DependencyError(message)) if message.contains("invalidated")
+                ),
+                "override exit fault invalidates the runtime before later operations"
+            );
             assert!(
                 !has_mode_context(token).expect("snapshot lock"),
                 "an invalidated runtime must not retain a deferred mode snapshot"
@@ -2331,12 +2465,23 @@ def restore():
                     .contains("injected temp_override exit failure"),
                 "{error}"
             );
-            assert_eq!(injection.getattr(intern!(py, "exits"))?.len()?, 1);
-            assert_eq!(receiver.mode(py)?, Object_mode::Edit);
-            assert!(matches!(
-                session.access(py),
-                Err(BlError::DependencyError(message)) if message.contains("invalidated")
-            ));
+            assert_eq!(
+                injection.getattr(intern!(py, "exits"))?.len()?,
+                1,
+                "failing override exit is invoked exactly once"
+            );
+            assert_eq!(
+                receiver.mode(py)?,
+                Object_mode::Edit,
+                "mode mutation remains applied despite override exit failure"
+            );
+            assert!(
+                matches!(
+                    session.access(py),
+                    Err(BlError::DependencyError(message)) if message.contains("invalidated")
+                ),
+                "live override exit fault invalidates the runtime session"
+            );
             assert!(
                 !has_mode_context(token).expect("snapshot lock"),
                 "an invalidated runtime must not retain a deferred mode snapshot"

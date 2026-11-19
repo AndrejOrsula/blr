@@ -1575,7 +1575,10 @@ mod tests {
         ];
         let requested = LinkEndpoint { from: 3, to: 30 };
         let after = [LinkEndpoint { from: 1, to: 10 }, requested];
-        assert!(validate_link_set(&before, &after, requested).is_err());
+        assert!(
+            validate_link_set(&before, &after, requested).is_err(),
+            "link set rejects a competing target link"
+        );
     }
 
     #[test]
@@ -1586,7 +1589,10 @@ mod tests {
         ];
         let requested = LinkEndpoint { from: 3, to: 20 };
         let after = [LinkEndpoint { from: 1, to: 10 }, requested];
-        assert!(validate_link_set(&before, &after, requested).is_err());
+        assert!(
+            validate_link_set(&before, &after, requested).is_err(),
+            "link set rejects replacement of a full target link"
+        );
     }
 
     #[test]
@@ -1617,7 +1623,10 @@ mod tests {
 
         // A substituted pre-existing return, an extra link, and a removed old link are all
         // ownership/postcondition failures.
-        assert!(validate_link_creation(&before, &after, requested, existing.pointer).is_err());
+        assert!(
+            validate_link_creation(&before, &after, requested, existing.pointer).is_err(),
+            "link creation rejects a pre-existing returned identity"
+        );
         let collateral = LinkSnapshot {
             pointer: 44,
             endpoint: LinkEndpoint { from: 4, to: 40 },
@@ -1630,9 +1639,13 @@ mod tests {
                 requested,
                 created.pointer
             )
-            .is_err()
+            .is_err(),
+            "link creation rejects a collateral addition"
         );
-        assert!(validate_link_creation(&before, &[created], requested, 33).is_err());
+        assert!(
+            validate_link_creation(&before, &[created], requested, 33).is_err(),
+            "link creation rejects removal of an existing link"
+        );
     }
 
     #[test]
@@ -1712,14 +1725,17 @@ links = FakeLinks([FakeLink(11, FakeSocket(1), FakeSocket(10))])
                 Ok(())
             });
 
-            assert!(matches!(
-                result,
-                Err(BlError::PartialMutation {
-                    operation: "link node sockets",
-                    completed_steps: 1,
-                    ..
-                })
-            ));
+            assert!(
+                matches!(
+                    result,
+                    Err(BlError::PartialMutation {
+                        operation: "link node sockets",
+                        completed_steps: 1,
+                        ..
+                    })
+                ),
+                "endpoint readback failure reports partial mutation"
+            );
             assert_eq!(links.len()?, 1, "only the pre-existing link remains");
             let (_, remaining) = snapshot_links(&links)?;
             assert_eq!(remaining, snapshots);
@@ -1754,7 +1770,8 @@ links = FakeLinks([FakeLink(11, FakeSocket(1), FakeSocket(10))])
                 LinkEndpoint { from: 3, to: 30 },
                 33
             )
-            .is_err()
+            .is_err(),
+            "link creation rejects metadata changes to existing links"
         );
     }
 
@@ -1763,13 +1780,28 @@ links = FakeLinks([FakeLink(11, FakeSocket(1), FakeSocket(10))])
         validate_node_creation(&[1, 2], &[1, 2, 3], 3).expect("one returned node was added");
         // A factory that returns an existing node while adding a different one is substitution,
         // not ownership of the new node.
-        assert!(validate_node_creation(&[1, 2], &[1, 2, 3], 1).is_err());
+        assert!(
+            validate_node_creation(&[1, 2], &[1, 2, 3], 1).is_err(),
+            "node creation rejects a pre-existing returned identity"
+        );
         // A collateral addition must not be hidden by the requested node's presence.
-        assert!(validate_node_creation(&[1, 2], &[1, 2, 3, 4], 3).is_err());
+        assert!(
+            validate_node_creation(&[1, 2], &[1, 2, 3, 4], 3).is_err(),
+            "node creation rejects a collateral addition"
+        );
         // A collateral removal must be rejected even when the returned node is present.
-        assert!(validate_node_creation(&[1, 2], &[1, 3], 3).is_err());
-        assert!(validate_node_creation(&[1, 2], &[1, 2, 4], 3).is_err());
-        assert!(validate_node_creation(&[1, 2], &[1, 2], 2).is_err());
+        assert!(
+            validate_node_creation(&[1, 2], &[1, 3], 3).is_err(),
+            "node creation rejects removal of an existing identity"
+        );
+        assert!(
+            validate_node_creation(&[1, 2], &[1, 2, 4], 3).is_err(),
+            "node creation rejects a missing returned identity"
+        );
+        assert!(
+            validate_node_creation(&[1, 2], &[1, 2], 2).is_err(),
+            "node creation rejects a returned identity absent from the collection"
+        );
     }
 
     #[test]
@@ -1854,9 +1886,18 @@ links = FakeLinks([FakeLink(11, FakeSocket(1), FakeSocket(10))])
     #[test]
     fn tree_identity_oracle_is_set_exact_not_name_or_order_based() {
         let before = [(1, 10), (2, 20)];
-        assert!(same_tree_identities(&before, &[(2, 20), (1, 10)]));
-        assert!(!same_tree_identities(&before, &[(1, 10), (3, 30)]));
-        assert!(!same_tree_identities(&before, &[(1, 10), (2, 20), (4, 40)]));
+        assert!(
+            same_tree_identities(&before, &[(2, 20), (1, 10)]),
+            "tree identity comparison ignores collection order"
+        );
+        assert!(
+            !same_tree_identities(&before, &[(1, 10), (3, 30)]),
+            "tree identity comparison detects a replaced identity"
+        );
+        assert!(
+            !same_tree_identities(&before, &[(1, 10), (2, 20), (4, 40)]),
+            "tree identity comparison detects an added identity"
+        );
     }
 
     #[test]
@@ -1916,21 +1957,28 @@ removal = [created]
                 .expect("the returned tree is the sole collection addition");
             assert!(
                 validate_tree_creation(&substitution, &existing, "GeometryNodeTree", &[(1, 10)])
-                    .is_err()
+                    .is_err(),
+                "tree creation rejects a pre-existing returned identity"
             );
             assert!(
                 validate_tree_creation(&addition, &created, "GeometryNodeTree", &[(1, 10)])
-                    .is_err()
+                    .is_err(),
+                "tree creation rejects a collateral addition"
             );
             assert!(
-                validate_tree_creation(&removal, &created, "GeometryNodeTree", &[(1, 10)]).is_err()
+                validate_tree_creation(&removal, &created, "GeometryNodeTree", &[(1, 10)]).is_err(),
+                "tree creation rejects removal of an existing identity"
             );
             assert!(
-                validate_tree_creation(&valid, &wrong, "GeometryNodeTree", &[(1, 10)]).is_err()
+                validate_tree_creation(&valid, &wrong, "GeometryNodeTree", &[(1, 10)]).is_err(),
+                "tree creation rejects a returned tree with the wrong RNA type"
             );
 
             let created_owned = created.clone().unbind();
-            assert!(remove_created_tree(&addition, &created_owned, &[(1, 10)]).is_err());
+            assert!(
+                remove_created_tree(&addition, &created_owned, &[(1, 10)]).is_err(),
+                "tree cleanup refuses uncertain collateral"
+            );
             assert_eq!(
                 addition.len()?,
                 3,
@@ -2004,15 +2052,18 @@ groups = FakeGroups()
                 })?;
                 Ok(())
             });
-            assert!(matches!(
-                result,
-                Err(BlError::PartialMutation {
-                    operation: "create node tree",
-                    completed_steps: 1,
-                    source,
-                }) if matches!(&*source, BlError::TypeError(message)
-                    if message.contains("WrongNodeTree"))
-            ));
+            assert!(
+                matches!(
+                    result,
+                    Err(BlError::PartialMutation {
+                        operation: "create node tree",
+                        completed_steps: 1,
+                        source,
+                    }) if matches!(&*source, BlError::TypeError(message)
+                        if message.contains("WrongNodeTree"))
+                ),
+                "tree RNA validation failure reports partial mutation"
+            );
             assert_eq!(
                 groups.len()?,
                 1,
@@ -2035,12 +2086,16 @@ groups = FakeGroups()
         assert!(
             source_error
                 .to_string()
-                .contains("output socket link limit")
+                .contains("output socket link limit"),
+            "full output limit reports the source socket"
         );
 
         let target_error = validate_link_limits(&before, requested, 0, 1, false)
             .expect_err("a full input limit must reject before links.new");
-        assert!(target_error.to_string().contains("input socket link limit"));
+        assert!(
+            target_error.to_string().contains("input socket link limit"),
+            "full input limit reports the target socket"
+        );
 
         validate_link_limits(&before, requested, 0, 0, true)
             .expect("zero means unlimited on both endpoints");
@@ -2099,8 +2154,14 @@ groups = FakeGroups()
     #[test]
     fn node_removal_oracle_requires_target_absence_and_preserves_other_identities() {
         validate_node_removal(&[1, 2, 3], &[1, 3], 2).expect("only the target was removed");
-        assert!(validate_node_removal(&[1, 2, 3], &[1, 2, 3], 2).is_err());
-        assert!(validate_node_removal(&[1, 2, 3], &[1], 2).is_err());
+        assert!(
+            validate_node_removal(&[1, 2, 3], &[1, 2, 3], 2).is_err(),
+            "node removal rejects a target that remains present"
+        );
+        assert!(
+            validate_node_removal(&[1, 2, 3], &[1], 2).is_err(),
+            "node removal rejects collateral identity loss"
+        );
     }
 
     #[derive(Debug, Default, PartialEq, Eq)]
@@ -2147,7 +2208,10 @@ groups = FakeGroups()
             });
 
             let error = result.expect_err("failure must fail");
-            assert!(matches!(error, BlError::PartialMutation { .. }));
+            assert!(
+                matches!(error, BlError::PartialMutation { .. }),
+                "link transaction failure reports partial mutation"
+            );
             if fail_at == 1 {
                 assert_eq!(state.borrow().links, before);
             } else {
@@ -2211,15 +2275,18 @@ links = FakeLinks([existing, returned, collateral])
             // A failed postcondition must not delete an unowned collateral link merely because it
             // is absent from the pre-snapshot. Exact cleanup refuses every removal instead.
             let collateral_result = remove_new_links(&links, &before, Some(33));
-            assert!(matches!(
-                collateral_result,
-                Err(BlError::PartialMutation {
-                    operation: "link node sockets",
-                    source,
-                    ..
-                }) if matches!(&*source, BlError::ValueError(message)
-                    if message.contains("collateral"))
-            ));
+            assert!(
+                matches!(
+                    collateral_result,
+                    Err(BlError::PartialMutation {
+                        operation: "link node sockets",
+                        source,
+                        ..
+                    }) if matches!(&*source, BlError::ValueError(message)
+                        if message.contains("collateral"))
+                ),
+                "link rollback refuses to remove links with collateral changes"
+            );
             assert_eq!(links.getattr(intern!(py, "items"))?.len()?, 3);
 
             // Once the collateral object is removed by the test fixture, rollback removes only
@@ -2237,12 +2304,14 @@ links = FakeLinks([existing, returned, collateral])
             assert!(
                 !existing
                     .getattr(intern!(py, "is_valid"))?
-                    .extract::<bool>()?
+                    .extract::<bool>()?,
+                "link rollback restores the existing validity flag"
             );
             assert!(
                 existing
                     .getattr(intern!(py, "is_muted"))?
-                    .extract::<bool>()?
+                    .extract::<bool>()?,
+                "link rollback restores the existing muted flag"
             );
             Ok(())
         })
@@ -2297,15 +2366,18 @@ links = FakeLinks([FakeLink(11, 1, 10, True), FakeLink(33, 3, 30, False)])
                 },
             }];
             let result = remove_new_links(&links, &before, Some(33));
-            assert!(matches!(
-                result,
-                Err(BlError::PartialMutation {
-                    operation: "link node sockets",
-                    source,
-                    ..
-                }) if matches!(&*source, BlError::ValueError(message)
-                    if message.contains("read-only is_hidden"))
-            ));
+            assert!(
+                matches!(
+                    result,
+                    Err(BlError::PartialMutation {
+                        operation: "link node sockets",
+                        source,
+                        ..
+                    }) if matches!(&*source, BlError::ValueError(message)
+                        if message.contains("read-only is_hidden"))
+                ),
+                "read-only metadata mismatch reports partial mutation"
+            );
             // The exact new link was removed, but the impossible computed-field restore remains a
             // truthful structural partial result rather than an exact-success claim.
             assert_eq!(links.getattr(intern!(py, "items"))?.len()?, 1);
@@ -2432,7 +2504,7 @@ tree = FakeTree()
                     completed_steps: 1,
                     ..
                 })
-            ));
+            ), "node wrapper extraction failure reports partial mutation");
 
             let nodes = tree.getattr(intern!(py, "nodes"))?;
             assert_eq!(nodes.len()?, 1, "only the pre-existing node remains");
@@ -2486,7 +2558,7 @@ tree = FakeTree()
                     operation: "add node",
                     ..
                 })
-            ));
+            ), "node RNA validation failure reports partial mutation");
             assert_eq!(
                 tree.getattr(intern!(py, "nodes"))?.getattr(intern!(py, "items"))?.len()?,
                 1,
@@ -2517,7 +2589,7 @@ tree = FakeTree()
                         completed_steps: 1,
                         ..
                     }) && matches!(*cleanup, BlError::PyError(_))
-            ));
+            ), "node cleanup failure preserves both errors");
             assert_eq!(
                 tree.getattr(intern!(py, "nodes"))?
                     .getattr(intern!(py, "items"))?
@@ -2554,7 +2626,7 @@ tree = FakeTree()
                     })
                     && matches!(&*cleanup, BlError::ValueError(message)
                         if message.contains("remained after removal"))
-            ));
+            ), "no-op node cleanup preserves the primary and cleanup errors");
             assert_eq!(
                 tree.getattr(intern!(py, "nodes"))?
                     .getattr(intern!(py, "items"))?
@@ -2589,7 +2661,7 @@ tree = FakeTree()
                     })
                     && matches!(&*cleanup, BlError::ValueError(message)
                         if message.contains("changed unrelated identity"))
-            ));
+            ), "collateral node cleanup preserves the primary and cleanup errors");
             assert_eq!(
                 tree.getattr(intern!(py, "nodes"))?
                     .getattr(intern!(py, "items"))?

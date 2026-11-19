@@ -34,25 +34,44 @@ fn python_errors_preserve_runtime_mapping_and_nested_causes() {
     });
 
     Python::attach(|py| {
-        assert!(dependency.is_instance_of::<PyRuntimeError>(py));
+        assert!(
+            dependency.is_instance_of::<PyRuntimeError>(py),
+            "dependency error maps to a runtime error"
+        );
         assert_eq!(dependency.value(py).to_string(), "runtime invalidated");
 
         let cause = paired.cause(py).expect("paired Python error is the cause");
-        assert!(cause.is_instance_of::<PyValueError>(py));
+        assert!(
+            cause.is_instance_of::<PyValueError>(py),
+            "paired python error remains the cause"
+        );
         assert_eq!(cause.value(py).to_string(), "paired python failure");
 
-        assert!(partial.is_instance_of::<PyRuntimeError>(py));
+        assert!(
+            partial.is_instance_of::<PyRuntimeError>(py),
+            "partial mutation error maps to a runtime error"
+        );
         let cause = partial.cause(py).expect("nested Python error is the cause");
-        assert!(cause.is_instance_of::<PyValueError>(py));
+        assert!(
+            cause.is_instance_of::<PyValueError>(py),
+            "partial mutation python error remains the cause"
+        );
         assert_eq!(cause.value(py).to_string(), "partial python failure");
 
-        assert!(cleanup_only.is_instance_of::<PyRuntimeError>(py));
-        assert!(cleanup_only.cause(py).is_none());
+        assert!(
+            cleanup_only.is_instance_of::<PyRuntimeError>(py),
+            "cleanup-only error maps to a runtime error"
+        );
+        assert!(
+            cleanup_only.cause(py).is_none(),
+            "cleanup-only error has no Python cause"
+        );
         assert!(
             cleanup_only
                 .value(py)
                 .to_string()
-                .contains("cleanup python failure")
+                .contains("cleanup python failure"),
+            "cleanup-only error includes the cleanup failure in its message"
         );
     });
 }

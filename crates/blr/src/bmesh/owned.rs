@@ -591,50 +591,41 @@ impl Debug for BmGeom {
     }
 }
 
+/// Refcount-only clones of `handles`; this does not inspect Blender state.
+fn clone_handles(access: SessionAccess<'_, '_>, handles: &[Py<PyAny>]) -> Vec<Py<PyAny>> {
+    let py = access.raw_python();
+    handles.iter().map(|h| h.clone_ref(py)).collect()
+}
+
 impl BmGeom {
-    /// A subset containing only this set's vertices (chainable into an operator).
-    #[must_use]
-    pub fn verts(&self, access: SessionAccess<'_, '_>) -> Self {
-        // Refcount-only clone; this does not inspect Blender state.
-        let py = access.raw_python();
+    /// A set with these handles and this set's owner and generation stamps.
+    fn subset(&self, verts: Vec<Py<PyAny>>, edges: Vec<Py<PyAny>>, faces: Vec<Py<PyAny>>) -> Self {
         Self {
-            verts: self.verts.iter().map(|h| h.clone_ref(py)).collect(),
-            edges: Vec::new(),
-            faces: Vec::new(),
+            verts,
+            edges,
+            faces,
             owner_id: self.owner_id,
             generation: self.generation,
             _not_send_sync: PhantomData,
         }
+    }
+
+    /// A subset containing only this set's vertices (chainable into an operator).
+    #[must_use]
+    pub fn verts(&self, access: SessionAccess<'_, '_>) -> Self {
+        self.subset(clone_handles(access, &self.verts), Vec::new(), Vec::new())
     }
 
     /// A subset containing only this set's edges.
     #[must_use]
     pub fn edges(&self, access: SessionAccess<'_, '_>) -> Self {
-        // Refcount-only clone; this does not inspect Blender state.
-        let py = access.raw_python();
-        Self {
-            verts: Vec::new(),
-            edges: self.edges.iter().map(|h| h.clone_ref(py)).collect(),
-            faces: Vec::new(),
-            owner_id: self.owner_id,
-            generation: self.generation,
-            _not_send_sync: PhantomData,
-        }
+        self.subset(Vec::new(), clone_handles(access, &self.edges), Vec::new())
     }
 
     /// A subset containing only this set's faces.
     #[must_use]
     pub fn faces(&self, access: SessionAccess<'_, '_>) -> Self {
-        // Refcount-only clone; this does not inspect Blender state.
-        let py = access.raw_python();
-        Self {
-            verts: Vec::new(),
-            edges: Vec::new(),
-            faces: self.faces.iter().map(|h| h.clone_ref(py)).collect(),
-            owner_id: self.owner_id,
-            generation: self.generation,
-            _not_send_sync: PhantomData,
-        }
+        self.subset(Vec::new(), Vec::new(), clone_handles(access, &self.faces))
     }
 
     /// The number of vertices, edges and faces in this set.
@@ -1101,9 +1092,18 @@ mod tests {
             assert_eq!(cleanup.field("generation"), Some("4"));
             let panic = capture.events_named("bmesh cleanup panicked; error ignored")[0];
             assert_eq!(panic.field("panic_category"), Some("text"));
-            assert!(!format!("{capture:?}").contains(secret_path));
-            assert!(operator_error.to_string().contains(secret_path));
-            assert!(cleanup_error.to_string().contains(secret_path));
+            assert!(
+                !format!("{capture:?}").contains(secret_path),
+                "captured tracing output must redact the secret path"
+            );
+            assert!(
+                operator_error.to_string().contains(secret_path),
+                "operator error must retain the secret path"
+            );
+            assert!(
+                cleanup_error.to_string().contains(secret_path),
+                "cleanup error must retain the secret path"
+            );
         });
     }
 
@@ -1253,7 +1253,10 @@ mod tests {
                 let mesh = Mesh::from_py_any(mesh_obj)?;
 
                 let first = BMesh::from_mesh(access, &mesh);
-                assert!(matches!(first, Err(BlError::PyError(_))));
+                assert!(
+                    matches!(first, Err(BlError::PyError(_))),
+                    "from_mesh failure must preserve the python error"
+                );
                 assert_eq!(stat(&stats, "new")?, 1);
                 assert_eq!(stat(&stats, "from_mesh")?, 1);
                 assert_eq!(stat(&stats, "free")?, 1);
@@ -1262,8 +1265,14 @@ mod tests {
                 let second = BMesh::from_mesh(access, &mesh);
                 match second {
                     Err(BlError::PrimaryAndCleanup { primary, cleanup }) => {
-                        assert!(primary.to_string().contains("from_mesh failure"));
-                        assert!(cleanup.to_string().contains("free failure"));
+                        assert!(
+                            primary.to_string().contains("from_mesh failure"),
+                            "from_mesh failure must remain the primary error"
+                        );
+                        assert!(
+                            cleanup.to_string().contains("free failure"),
+                            "free failure must remain the cleanup error"
+                        );
                     }
                     _ => panic!("from_mesh and free failures must both be preserved"),
                 }
@@ -1286,7 +1295,10 @@ mod tests {
                 stats.set_item("free_error", true)?;
                 let mut failed_close = BMesh::new(access)?;
                 let _ = failed_close.add_vert(access, [0.0, 0.0, 0.0])?;
-                assert!(failed_close.close(access).is_err());
+                assert!(
+                    failed_close.close(access).is_err(),
+                    "free failure must be returned on close"
+                );
                 py.import("gc")?.call_method0("collect")?;
                 assert_eq!(stat(&stats, "free")?, 4);
                 assert_eq!(stat(&stats, "vertex_dropped")?, 2);
@@ -1356,11 +1368,11 @@ mod tests {
                         let result = bmesh.with(access, |_access, _bm| -> Result<()> {
                             Err(BlError::ValueError("callback failure".to_owned()))
                         });
-                        assert!(matches!(result, Err(BlError::ValueError(message)) if message == "callback failure"));
+                        assert!(matches!(result, Err(BlError::ValueError(message)) if message == "callback failure"), "callback error must survive cleanup");
                     }
                     "cleanup-error" => {
                         let result = bmesh.with(access, |_access, _bm| Ok(()));
-                        assert!(matches!(result, Err(BlError::PyError(error)) if error.to_string().contains("free failure")));
+                        assert!(matches!(result, Err(BlError::PyError(error)) if error.to_string().contains("free failure")), "cleanup error must be returned after a successful callback");
                     }
                     "both-errors" => {
                         let result = bmesh.with(access, |_access, _bm| -> Result<()> {
@@ -1368,8 +1380,8 @@ mod tests {
                         });
                         match result {
                             Err(BlError::PrimaryAndCleanup { primary, cleanup }) => {
-                                assert!(primary.to_string().contains("callback failure"));
-                                assert!(cleanup.to_string().contains("free failure"));
+                                assert!(primary.to_string().contains("callback failure"), "callback failure must remain the primary error");
+                                assert!(cleanup.to_string().contains("free failure"), "free failure must remain the cleanup error");
                             }
                             other => panic!("callback and cleanup failures must both survive: {other:?}"),
                         }
@@ -1406,7 +1418,7 @@ mod tests {
                             callback_ran.set(true);
                             Ok(())
                         });
-                        assert!(matches!(result, Err(BlError::ValueError(_))));
+                        assert!(matches!(result, Err(BlError::ValueError(_))), "closed bmesh must reject the callback");
                         assert!(!callback_ran.get(), "closed owner must be rejected before callback");
                     }
                     other => panic!("unknown scoped BMesh scenario {other}"),
@@ -1482,7 +1494,7 @@ mod tests {
                 let lookup = bmesh
                     .run_op_inplace(py, "missing", &geom, &kwargs)
                     .expect_err("missing bmesh callable must fail during lookup");
-                assert!(matches!(lookup, BlError::PyError(_)));
+                assert!(matches!(lookup, BlError::PyError(_)), "missing operator lookup must return a Python error");
                 assert_eq!(bmesh.generation, 0);
 
                 // The fake operation records a mutation before raising. Once its callable was
@@ -1498,7 +1510,7 @@ mod tests {
                         completed_steps: 0,
                         source,
                     } if matches!(*source, BlError::PyError(_))
-                ));
+                ), "mutating operator failure must report partial mutation");
                 assert!(
                     stats
                         .get_item("mutated")?
@@ -1516,7 +1528,7 @@ mod tests {
                 assert!(matches!(
                     stale,
                     BlError::ValueError(message) if message.contains("BmGeom is stale")
-                ));
+                ), "failed operator dispatch must stale its geometry snapshot");
 
                 // Geometry-returning operators use the same poison boundary. The callable runs
                 // past its mutation point before raising, so its native Python error stays nested
@@ -1540,7 +1552,7 @@ mod tests {
                         completed_steps: 0,
                         source,
                     } if matches!(*source, BlError::PyError(_))
-                ));
+                ), "returning operator failure must report partial mutation");
                 assert!(
                     stats
                         .get_item("returning_mutated")?
@@ -1557,7 +1569,7 @@ mod tests {
                 assert!(matches!(
                     returning_stale,
                     BlError::ValueError(message) if message.contains("BmGeom is stale")
-                ));
+                ), "failed returning operator must stale its geometry snapshot");
 
                 // A successful Python call with an unusable result still crosses the returning
                 // operator boundary. Result conversion therefore reports PartialMutation and
@@ -1576,7 +1588,7 @@ mod tests {
                         completed_steps: 0,
                         source,
                     } if matches!(source.as_ref(), BlError::TypeError(message) if message.contains("did not return a dict"))
-                ));
+                ), "malformed returning result must report partial mutation");
                 assert_eq!(
                     stats
                         .get_item("returning_malformed")?
@@ -1593,7 +1605,7 @@ mod tests {
                 assert!(matches!(
                     malformed_stale,
                     BlError::ValueError(message) if message.contains("BmGeom is stale")
-                ));
+                ), "malformed returning result must stale its geometry snapshot");
                 bmesh.close(access)?;
                 Ok(())
             })
@@ -1671,38 +1683,53 @@ mod tests {
                 };
                 match scenario.as_ref() {
                     "lookup" => {
-                        assert!(matches!(result, Err(BlError::PyError(_))));
-                        assert!(matches!(
-                            still_reserved,
-                            BlError::ValueError(message)
-                                if message.contains("outstanding mesh temporary")
-                        ));
+                        assert!(
+                            matches!(result, Err(BlError::PyError(_))),
+                            "missing to_mesh callable must fail during lookup"
+                        );
+                        assert!(
+                            matches!(
+                                still_reserved,
+                                BlError::ValueError(message)
+                                    if message.contains("outstanding mesh temporary")
+                            ),
+                            "lookup failure must retain the evaluated mesh reservation"
+                        );
                         assert_eq!(events.len()?, 0);
                     }
                     "failure" => {
-                        assert!(matches!(
-                            result,
-                            Err(BlError::PartialMutation {
-                                operation: "BMesh::to_mesh",
-                                completed_steps: 0,
-                                source,
-                            }) if matches!(source.as_ref(), BlError::PyError(error)
-                                if error.to_string().contains("to_mesh failed after call"))
-                        ));
-                        assert!(matches!(
-                            still_reserved,
-                            BlError::ValueError(message)
-                                if message.contains("invalidated by a dependency-graph change")
-                        ));
+                        assert!(
+                            matches!(
+                                result,
+                                Err(BlError::PartialMutation {
+                                    operation: "BMesh::to_mesh",
+                                    completed_steps: 0,
+                                    source,
+                                }) if matches!(source.as_ref(), BlError::PyError(error)
+                                    if error.to_string().contains("to_mesh failed after call"))
+                            ),
+                            "dispatched to_mesh failure must report partial mutation"
+                        );
+                        assert!(
+                            matches!(
+                                still_reserved,
+                                BlError::ValueError(message)
+                                    if message.contains("invalidated by a dependency-graph change")
+                            ),
+                            "to_mesh failure must invalidate the evaluated mesh reservation"
+                        );
                         assert_eq!(events.extract::<Vec<String>>()?, ["called"]);
                     }
                     "success" => {
                         result?;
-                        assert!(matches!(
-                            still_reserved,
-                            BlError::ValueError(message)
-                                if message.contains("invalidated by a dependency-graph change")
-                        ));
+                        assert!(
+                            matches!(
+                                still_reserved,
+                                BlError::ValueError(message)
+                                    if message.contains("invalidated by a dependency-graph change")
+                            ),
+                            "successful to_mesh must invalidate the evaluated mesh reservation"
+                        );
                         assert_eq!(events.extract::<Vec<String>>()?, ["called"]);
                     }
                     _ => unreachable!(),
@@ -1797,7 +1824,7 @@ mod tests {
                         source,
                         ..
                     } if matches!(*source, BlError::PyError(_))
-                ));
+                ), "failed operator dispatch must report partial mutation");
                 assert_eq!(stat(&stats, "dropped_during_op")?, 1);
                 assert_eq!(bmesh.generation, 2);
                 assert!(bmesh.verts.is_empty(), "failed dispatch must clear the cache");
@@ -1820,14 +1847,14 @@ mod tests {
                 let exhausted_token = exhausted.add_vert(access, [0.0; 3])?;
                 let exhausted_geom = exhausted.stamp(super::BmGeom::default());
                 exhausted.run_op_inplace(py, "successful", &exhausted_geom, &PyDict::new(py))?;
-                assert!(exhausted.generation_exhausted);
+                assert!(exhausted.generation_exhausted, "generation overflow must mark the bmesh exhausted");
                 let stale = exhausted.add_edge(access, exhausted_token, exhausted_token);
                 assert!(
                     matches!(stale, Err(BlError::ValueError(ref message)) if message.contains("generation is exhausted")),
                     "generation exhaustion must reject tokens without wrapping, got {stale:?}"
                 );
                 let no_vertex = exhausted.add_vert(access, [2.0, 0.0, 0.0]);
-                assert!(matches!(no_vertex, Err(BlError::ValueError(_))));
+                assert!(matches!(no_vertex, Err(BlError::ValueError(_))), "exhausted bmesh must reject new vertices");
                 exhausted.close(access)?;
                 drop(exhausted);
                 assert_eq!(stat(&stats, "free")?, 2);

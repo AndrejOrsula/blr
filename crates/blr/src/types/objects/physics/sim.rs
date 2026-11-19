@@ -858,14 +858,17 @@ mod tests {
             Ok(())
         });
 
-        assert!(matches!(
-            result,
-            Err(BlError::PartialMutation {
-                operation: "enable collision physics",
-                completed_steps: 1,
-                source,
-            }) if matches!(&*source, BlError::ValueError(message) if message == "injected collision settings failure")
-        ));
+        assert!(
+            matches!(
+                result,
+                Err(BlError::PartialMutation {
+                    operation: "enable collision physics",
+                    completed_steps: 1,
+                    source,
+                }) if matches!(&*source, BlError::ValueError(message) if message == "injected collision settings failure")
+            ),
+            "first collision settings failure should report partial mutation"
+        );
         assert_eq!(
             *state.borrow(),
             FakeCollisionPd {
@@ -896,15 +899,18 @@ mod tests {
             )
         });
 
-        assert!(matches!(
-            result,
-            Err(BlError::PartialMutation {
-                operation: "enable collision physics",
-                completed_steps: 0,
-                source,
-            }) if matches!(&*source, BlError::ValueError(message)
-                if message == "injected collision allocation failure")
-        ));
+        assert!(
+            matches!(
+                result,
+                Err(BlError::PartialMutation {
+                    operation: "enable collision physics",
+                    completed_steps: 0,
+                    source,
+                }) if matches!(&*source, BlError::ValueError(message)
+                    if message == "injected collision allocation failure")
+            ),
+            "collision allocator failure before allocation should report partial mutation"
+        );
         assert_eq!(*state.borrow(), FakeCollisionPd::default());
     }
 
@@ -933,14 +939,17 @@ mod tests {
             )
         });
 
-        assert!(matches!(
-            result,
-            Err(BlError::PartialMutation {
-                operation: "enable collision physics",
-                completed_steps: 0,
-                source,
-            }) if matches!(&*source, BlError::ValueError(message) if message == "injected collision allocation failure")
-        ));
+        assert!(
+            matches!(
+                result,
+                Err(BlError::PartialMutation {
+                    operation: "enable collision physics",
+                    completed_steps: 0,
+                    source,
+                }) if matches!(&*source, BlError::ValueError(message) if message == "injected collision allocation failure")
+            ),
+            "collision allocator failure after allocation should report partial mutation"
+        );
         assert_eq!(
             *state.borrow(),
             FakeCollisionPd {

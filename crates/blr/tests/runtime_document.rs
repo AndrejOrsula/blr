@@ -74,32 +74,44 @@ fn empty_open_and_failed_load_update_document_epoch() -> BlResult<()> {
 
         let second = BlendProject::open(&session, &source)?;
         let stale_path = directory.path().join("stale.blend");
-        assert!(matches!(
-            first.save(&stale_path),
-            Err(BlError::StaleDocument { .. })
-        ));
+        assert!(
+            matches!(first.save(&stale_path), Err(BlError::StaleDocument { .. })),
+            "opening a document must stale the previous project"
+        );
 
         let current_path = directory.path().join("epoch-current.blend");
         second.save(&current_path)?;
 
         let invalid = directory.path().join("invalid.blend");
         fs::write(&invalid, b"not a Blender file")?;
-        assert!(BlendProject::open(&session, &invalid).is_err());
-        assert!(matches!(
-            second.save(&current_path),
-            Err(BlError::StaleDocument { .. })
-        ));
+        assert!(
+            BlendProject::open(&session, &invalid).is_err(),
+            "invalid project open must fail"
+        );
+        assert!(
+            matches!(
+                second.save(&current_path),
+                Err(BlError::StaleDocument { .. })
+            ),
+            "failed open must stale the previous project"
+        );
 
         let recovered = BlendProject::attach_current(&session)?;
         let recovered_path = directory.path().join("epoch-recovered.blend");
         recovered.save(&recovered_path)?;
-        assert!(recovered_path.is_file());
+        assert!(
+            recovered_path.is_file(),
+            "recovered project must save to disk"
+        );
 
         handlers.getattr("load_pre")?.call_method0("clear")?;
-        assert!(matches!(
-            session.with_python(|_| Ok(())),
-            Err(BlError::DependencyError(_))
-        ));
+        assert!(
+            matches!(
+                session.with_python(|_| Ok(())),
+                Err(BlError::DependencyError(_))
+            ),
+            "cleared load handler must invalidate safe access"
+        );
         Ok(())
     })
 }
@@ -133,18 +145,24 @@ fn raw_load_stales_projects_and_can_be_attached_once() -> BlResult<()> {
             .call((), Some(&kwargs))?;
 
         let stale_path = directory.path().join("raw-load-stale.blend");
-        assert!(matches!(
-            first.save(&stale_path),
-            Err(BlError::StaleDocument { .. })
-        ));
+        assert!(
+            matches!(first.save(&stale_path), Err(BlError::StaleDocument { .. })),
+            "raw load must stale the previous project"
+        );
         let attached = BlendProject::attach_current(&session)?;
-        assert!(matches!(
-            BlendProject::attach_current(&session),
-            Err(BlError::StaleDocument { .. })
-        ));
+        assert!(
+            matches!(
+                BlendProject::attach_current(&session),
+                Err(BlError::StaleDocument { .. })
+            ),
+            "current document must only be attached once"
+        );
         let attached_path = directory.path().join("raw-load-attached.blend");
         attached.save(&attached_path)?;
-        assert!(attached_path.is_file());
+        assert!(
+            attached_path.is_file(),
+            "attached project must save to disk"
+        );
         Ok(())
     })
 }
@@ -176,18 +194,25 @@ fn raw_failed_load_invalidates_then_allows_attachment() -> BlResult<()> {
                 .getattr("wm")?
                 .getattr("open_mainfile")?
                 .call((), Some(&kwargs))
-                .is_err()
+                .is_err(),
+            "raw open of an invalid file must fail"
         );
 
         let stale_path = directory.path().join("raw-failed-stale.blend");
-        assert!(matches!(
-            project.save(&stale_path),
-            Err(BlError::StaleDocument { .. })
-        ));
+        assert!(
+            matches!(
+                project.save(&stale_path),
+                Err(BlError::StaleDocument { .. })
+            ),
+            "failed raw load must stale the previous project"
+        );
         let attached = BlendProject::attach_current(&session)?;
         let recovered_path = directory.path().join("raw-failed-recovered.blend");
         attached.save(&recovered_path)?;
-        assert!(recovered_path.is_file());
+        assert!(
+            recovered_path.is_file(),
+            "attached project after failed load must save"
+        );
         Ok(())
     })
 }
@@ -235,13 +260,20 @@ text.use_module = True
             .getattr("data")?
             .getattr("texts")?
             .get_item("blr_b123_autorun.py")?;
-        assert!(text.getattr("use_module")?.extract::<bool>()?);
+        assert!(
+            text.getattr("use_module")?.extract::<bool>()?,
+            "embedded script must remain registered"
+        );
         let app = bpy.getattr("app")?;
-        assert!(app.getattr("autoexec_fail")?.extract::<bool>()?);
+        assert!(
+            app.getattr("autoexec_fail")?.extract::<bool>()?,
+            "auto execution failure must be reported"
+        );
         assert!(
             app.getattr("autoexec_fail_message")?
                 .extract::<String>()?
-                .contains("blr_b123_autorun.py")
+                .contains("blr_b123_autorun.py"),
+            "auto execution failure must identify the embedded script"
         );
         Ok(())
     })
@@ -264,7 +296,10 @@ fn persistent_handler_marker_change_invalidates_safe_access() -> BlResult<()> {
         let session = BlenderSession::from_attached(py)?;
         let handlers = py.import("bpy")?.getattr("app")?.getattr("handlers")?;
         let callback = handlers.getattr("load_pre")?.get_item(0)?;
-        assert!(callback.getattr("_bpy_persistent")?.is_none());
+        assert!(
+            callback.getattr("_bpy_persistent")?.is_none(),
+            "handler marker must begin unset"
+        );
         py.run(
             c"import sys\n\
 registry = sys.modules['_blr_runtime_handlers']\n\
@@ -286,11 +321,17 @@ registry._blr_load_pre_callback._bpy_persistent = True\n",
             ),
             "marker mutation must invalidate safe entry: {result:?}"
         );
-        assert!(!entered.get());
-        assert!(matches!(
-            BlendProject::attach_current(&session),
-            Err(BlError::DependencyError(_))
-        ));
+        assert!(
+            !entered.get(),
+            "invalid handler marker must block safe entry"
+        );
+        assert!(
+            matches!(
+                BlendProject::attach_current(&session),
+                Err(BlError::DependencyError(_))
+            ),
+            "invalid handler marker must block project attachment"
+        );
         Ok(())
     })
 }
@@ -322,15 +363,21 @@ fn replacing_handler_terminally_invalidates_safe_access() -> BlResult<()> {
             entered.set(true);
             Ok::<(), BlError>(())
         });
-        assert!(matches!(
-            result,
-            Err(BlError::DependencyError(ref message)) if message.contains("was removed")
-        ));
-        assert!(!entered.get());
-        assert!(matches!(
-            BlendProject::attach_current(&session),
-            Err(BlError::DependencyError(_))
-        ));
+        assert!(
+            matches!(
+                result,
+                Err(BlError::DependencyError(ref message)) if message.contains("was removed")
+            ),
+            "replaced handler must invalidate safe access"
+        );
+        assert!(!entered.get(), "replaced handler must block safe entry");
+        assert!(
+            matches!(
+                BlendProject::attach_current(&session),
+                Err(BlError::DependencyError(_))
+            ),
+            "replaced handler must block project attachment"
+        );
         Ok(())
     })
 }
@@ -362,15 +409,21 @@ fn duplicating_handler_terminally_invalidates_safe_access() -> BlResult<()> {
             entered.set(true);
             Ok::<(), BlError>(())
         });
-        assert!(matches!(
-            result,
-            Err(BlError::DependencyError(ref message)) if message.contains("duplicated")
-        ));
-        assert!(!entered.get());
-        assert!(matches!(
-            BlendProject::attach_current(&session),
-            Err(BlError::DependencyError(_))
-        ));
+        assert!(
+            matches!(
+                result,
+                Err(BlError::DependencyError(ref message)) if message.contains("duplicated")
+            ),
+            "duplicated handler must invalidate safe access"
+        );
+        assert!(!entered.get(), "duplicated handler must block safe entry");
+        assert!(
+            matches!(
+                BlendProject::attach_current(&session),
+                Err(BlError::DependencyError(_))
+            ),
+            "duplicated handler must block project attachment"
+        );
         Ok(())
     })
 }
@@ -402,15 +455,24 @@ fn native_handler_binding_tamper_terminally_invalidates_safe_access() -> BlResul
             entered.set(true);
             Ok::<(), BlError>(())
         });
-        assert!(matches!(
-            result,
-            Err(BlError::DependencyError(ref message)) if message.contains("native binding changed")
-        ));
-        assert!(!entered.get());
-        assert!(matches!(
-            BlendProject::attach_current(&session),
-            Err(BlError::DependencyError(_))
-        ));
+        assert!(
+            matches!(
+                result,
+                Err(BlError::DependencyError(ref message)) if message.contains("native binding changed")
+            ),
+            "changed native binding must invalidate safe access"
+        );
+        assert!(
+            !entered.get(),
+            "changed native binding must block safe entry"
+        );
+        assert!(
+            matches!(
+                BlendProject::attach_current(&session),
+                Err(BlError::DependencyError(_))
+            ),
+            "changed native binding must block project attachment"
+        );
         Ok(())
     })
 }
@@ -456,7 +518,8 @@ bpy.app.handlers.load_post.append(blr_extra_load_post)
         assert!(
             py.import("__main__")?
                 .getattr("blr_extra_post_sent")?
-                .extract::<bool>()?
+                .extract::<bool>()?,
+            "extra load handler must run during project transition"
         );
         assert!(
             result.is_err(),

@@ -290,29 +290,41 @@ macro_rules! string_enum {
                 assert!(matches!(
                     from_str_error,
                     $crate::BlError::ValueError(_)
-                ));
+                ), "unknown enum string should produce a value error");
 
                 ::pyo3::Python::initialize();
                 ::pyo3::Python::attach(|py| {
                     for (variant, repr) in [$( ($name::$variant, $repr), )+] {
                         let owned = ::pyo3::IntoPyObject::into_pyobject(variant, py).expect("enum should convert to a Python string");
-                        assert!(owned.is_instance_of::<::pyo3::types::PyString>());
+                        assert!(
+                            owned.is_instance_of::<::pyo3::types::PyString>(),
+                            "enum value should convert to a Python string"
+                        );
                         assert_eq!(owned.to_str().expect("enum string should be valid UTF-8"), repr);
                         assert_eq!(owned.extract::<$name>().expect("enum string should extract"), variant);
 
                         let borrowed = ::pyo3::IntoPyObject::into_pyobject(&variant, py).expect("enum reference should convert to a Python string");
-                        assert!(borrowed.is_instance_of::<::pyo3::types::PyString>());
+                        assert!(
+                            borrowed.is_instance_of::<::pyo3::types::PyString>(),
+                            "enum reference should convert to a Python string"
+                        );
                         assert_eq!(borrowed.to_str().expect("enum string should be valid UTF-8"), repr);
                         assert_eq!(borrowed.extract::<$name>().expect("enum string should extract"), variant);
                     }
 
                     let non_string = 7u8.into_pyobject(py).expect("integer should convert to a Python integer");
                     let type_error = non_string.extract::<$name>().expect_err("non-string Python value should be rejected");
-                    assert!(type_error.is_instance_of::<::pyo3::exceptions::PyTypeError>(py));
+                    assert!(
+                        type_error.is_instance_of::<::pyo3::exceptions::PyTypeError>(py),
+                        "non-string Python value should produce a type error"
+                    );
 
                     let unknown = ::pyo3::types::PyString::new(py, "nonsense");
                     let value_error = unknown.extract::<$name>().expect_err("unknown enum string should be rejected");
-                    assert!(value_error.is_instance_of::<::pyo3::exceptions::PyValueError>(py));
+                    assert!(
+                        value_error.is_instance_of::<::pyo3::exceptions::PyValueError>(py),
+                        "unknown enum string should produce a value error"
+                    );
                 });
             }
         }

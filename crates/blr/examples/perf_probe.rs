@@ -4262,7 +4262,10 @@ mod probe {
                     perf06_contention_checksum(*threads, successful_acquisitions),
                     Ok(*threads)
                 );
-                assert!(perf06_contention_checksum(*threads, successful_acquisitions - 1).is_err());
+                assert!(
+                    perf06_contention_checksum(*threads, successful_acquisitions - 1).is_err(),
+                    "PERF-06 contention checksum must reject a missing successful acquisition"
+                );
             }
         }
 
@@ -4281,31 +4284,56 @@ mod probe {
 
             let ids: HashSet<_> = cells.iter().map(|cell| cell.id()).collect();
             assert_eq!(ids.len(), cells.len(), "native cell IDs must be unique");
-            assert!(ids.contains("perf01/positions/production/vertices=1024"));
-            assert!(ids.contains("perf01/normals/prior-list-buffer/vertices=1048576"));
-            assert!(ids.contains("perf01/scalar-attributes/production/vertices=262144"));
-            assert!(ids.contains("perf01/vector-attributes/prior-list-buffer/vertices=16384"));
-            assert!(ids.contains("perf01/image-read/production/size=2048"));
-            assert!(ids.contains("perf01/image-write/production/size=256"));
-            assert!(ids.contains("perf03/bmesh/retention-faces/grid=256,K=8"));
+            assert!(
+                ids.contains("perf01/positions/production/vertices=1024"),
+                "PERF-01 positions production cell must be catalogued"
+            );
+            assert!(
+                ids.contains("perf01/normals/prior-list-buffer/vertices=1048576"),
+                "PERF-01 large normals prior-buffer cell must be catalogued"
+            );
+            assert!(
+                ids.contains("perf01/scalar-attributes/production/vertices=262144"),
+                "PERF-01 scalar attribute production cell must be catalogued"
+            );
+            assert!(
+                ids.contains("perf01/vector-attributes/prior-list-buffer/vertices=16384"),
+                "PERF-01 vector attribute prior-buffer cell must be catalogued"
+            );
+            assert!(
+                ids.contains("perf01/image-read/production/size=2048"),
+                "PERF-01 production image-read cell must be catalogued"
+            );
+            assert!(
+                ids.contains("perf01/image-write/production/size=256"),
+                "PERF-01 production image-write cell must be catalogued"
+            );
+            assert!(
+                ids.contains("perf03/bmesh/retention-faces/grid=256,K=8"),
+                "PERF-03 retained-face BMesh cell must be catalogued"
+            );
             assert!(ids.contains(
                 "perf04/selection/nonmember-receiver-absent-active-none/objects=1024,selected=512"
-            ));
-            assert!(ids.contains(
-                "perf04/selection/member-receiver-unselected-active-none/objects=1,selected=0"
-            ));
+            ), "PERF-04 nonmember receiver with no active object must be catalogued");
+            assert!(
+                ids.contains(
+                    "perf04/selection/member-receiver-unselected-active-none/objects=1,selected=0"
+                ),
+                "PERF-04 unselected member receiver with no active object must be catalogued"
+            );
             assert!(ids.contains(
                 "perf04/selection/member-receiver-unselected-active-receiver/objects=4,selected=0"
-            ));
+            ), "PERF-04 unselected member receiver as active object must be catalogued");
             assert!(ids.contains(
                 "perf04/selection/nonmember-receiver-absent-active-member/objects=1024,selected=512"
-            ));
+            ), "PERF-04 nonmember receiver with active member must be catalogued");
             assert!(
-                ids.contains("perf05/operator/operator-resolve-cold/operator=object.select_all")
+                ids.contains("perf05/operator/operator-resolve-cold/operator=object.select_all"),
+                "PERF-05 production operator resolver cell must be catalogued"
             );
             assert!(ids.contains(
                 "perf05/fake-operator/fake-operator-full-executor-warm/operator=object.select_all"
-            ));
+            ), "PERF-05 warm fake-operator executor cell must be catalogued");
         }
 
         #[test]
@@ -4389,17 +4417,31 @@ mod probe {
                 .map(|cell| perf01_operation_identity(cell.workload, cell.variant, cell.dimensions))
                 .collect();
             assert_eq!(identities.len(), cells.len());
-            assert!(identities.contains("BLR-PERF-01/positions-production/vertices=1024"));
-            assert!(identities.contains("BLR-PERF-01/normals-production/vertices=1024"));
+            assert!(
+                identities.contains("BLR-PERF-01/positions-production/vertices=1024"),
+                "PERF-01 positions operation identity must be stable"
+            );
+            assert!(
+                identities.contains("BLR-PERF-01/normals-production/vertices=1024"),
+                "PERF-01 normals operation identity must be stable"
+            );
             assert!(
                 identities
-                    .contains("BLR-PERF-01/scalar-attributes-prior-list-buffer/vertices=16384")
+                    .contains("BLR-PERF-01/scalar-attributes-prior-list-buffer/vertices=16384"),
+                "PERF-01 scalar prior-buffer operation identity must be stable"
             );
             assert!(
-                identities.contains("BLR-PERF-01/vector-attributes-production/vertices=1048576")
+                identities.contains("BLR-PERF-01/vector-attributes-production/vertices=1048576"),
+                "PERF-01 vector production operation identity must be stable"
             );
-            assert!(identities.contains("BLR-PERF-01/image-read-production/size=2048"));
-            assert!(identities.contains("BLR-PERF-01/image-write-prior-list-argument/size=512"));
+            assert!(
+                identities.contains("BLR-PERF-01/image-read-production/size=2048"),
+                "PERF-01 image-read operation identity must be stable"
+            );
+            assert!(
+                identities.contains("BLR-PERF-01/image-write-prior-list-argument/size=512"),
+                "PERF-01 prior-argument image-write identity must be stable"
+            );
         }
 
         #[test]
@@ -4449,7 +4491,8 @@ mod probe {
                     "candidate",
                     "unit",
                 )
-                .is_err()
+                .is_err(),
+                "PERF-01 exact oracle must reject a wrong mesh value"
             );
             assert!(
                 perf01_retain_exact(
@@ -4459,11 +4502,15 @@ mod probe {
                     "candidate",
                     "unit",
                 )
-                .is_err()
+                .is_err(),
+                "PERF-01 exact oracle must reject a truncated mesh result"
             );
             perf01_release_retained(&mut retained, expected.len(), "unit")
                 .expect("owned fixture output must release");
-            assert!(retained.is_empty());
+            assert!(
+                retained.is_empty(),
+                "PERF-01 retained output buffers must be released"
+            );
         }
 
         #[test]
@@ -4493,9 +4540,18 @@ mod probe {
             for &dimensions in PERF04_DIMENSIONS {
                 let (object_count, selected_count) =
                     perf04_dimension_values(dimensions).expect("declared dimensions parse");
-                assert!(PERF04_OBJECT_COUNTS.contains(&object_count));
-                assert!(PERF04_SELECTED_LEVELS.contains(&selected_count));
-                assert!(selected_count <= object_count);
+                assert!(
+                    PERF04_OBJECT_COUNTS.contains(&object_count),
+                    "PERF-04 object count must be a declared fixture level"
+                );
+                assert!(
+                    PERF04_SELECTED_LEVELS.contains(&selected_count),
+                    "PERF-04 selected count must be a declared fixture level"
+                );
+                assert!(
+                    selected_count <= object_count,
+                    "PERF-04 selected object count cannot exceed total objects"
+                );
             }
         }
 
@@ -4521,9 +4577,13 @@ mod probe {
                     );
                     assert!(
                         plan.receiver_index
-                            .is_none_or(|receiver| receiver < object_count)
+                            .is_none_or(|receiver| receiver < object_count),
+                        "PERF-04 receiver index must be within the fixture"
                     );
-                    assert!(plan.active_index.is_none_or(|active| active < object_count));
+                    assert!(
+                        plan.active_index.is_none_or(|active| active < object_count),
+                        "PERF-04 active object index must be within the fixture"
+                    );
                     seen_membership.insert(plan.membership);
                     seen_active.insert(scenario.active);
                     seen_receiver.insert(scenario.receiver);
@@ -4550,7 +4610,8 @@ mod probe {
                                 dimensions,
                                 variant,
                             )
-                            .is_err()
+                            .is_err(),
+                            "PERF-04 changed selected order must fail the restoration oracle"
                         );
                     }
                     let mut wrong_active = expected.clone();
@@ -4561,7 +4622,7 @@ mod probe {
                         dimensions,
                         variant,
                     )
-                    .is_err());
+                    .is_err(), "PERF-04 changed active object must fail the restoration oracle");
                     let mut wrong_membership = expected.clone();
                     wrong_membership.members.pop();
                     assert!(
@@ -4571,7 +4632,8 @@ mod probe {
                             dimensions,
                             variant,
                         )
-                        .is_err()
+                        .is_err(),
+                        "PERF-04 changed object membership must fail the restoration oracle"
                     );
                 }
             }
@@ -4584,23 +4646,47 @@ mod probe {
         fn perf04_fixture_boundaries_keep_only_feasible_active_cases() {
             let selected_other = perf04_variant("member-receiver-selected-active-other")
                 .expect("selected-other variant");
-            assert!(perf04_variant_supported(4, 1, selected_other));
-            assert!(!perf04_variant_supported(1, 1, selected_other));
+            assert!(
+                perf04_variant_supported(4, 1, selected_other),
+                "PERF-04 selected-other variant requires another object"
+            );
+            assert!(
+                !perf04_variant_supported(1, 1, selected_other),
+                "PERF-04 selected-other variant is infeasible with one selected object"
+            );
 
             let unselected_receiver = perf04_variant("member-receiver-unselected-active-receiver")
                 .expect("unselected receiver variant");
-            assert!(perf04_variant_supported(1, 0, unselected_receiver));
-            assert!(!perf04_variant_supported(1, 1, unselected_receiver));
+            assert!(
+                perf04_variant_supported(1, 0, unselected_receiver),
+                "PERF-04 unselected receiver variant is feasible with no selection"
+            );
+            assert!(
+                !perf04_variant_supported(1, 1, unselected_receiver),
+                "PERF-04 unselected receiver variant is infeasible when all are selected"
+            );
 
             let unselected_other = perf04_variant("member-receiver-unselected-active-other")
                 .expect("unselected-other variant");
-            assert!(perf04_variant_supported(4, 0, unselected_other));
-            assert!(!perf04_variant_supported(1, 0, unselected_other));
+            assert!(
+                perf04_variant_supported(4, 0, unselected_other),
+                "PERF-04 unselected-other variant requires multiple objects"
+            );
+            assert!(
+                !perf04_variant_supported(1, 0, unselected_other),
+                "PERF-04 unselected-other variant is infeasible with one object"
+            );
 
             let nonmember_active = perf04_variant("nonmember-receiver-absent-active-member")
                 .expect("nonmember active-member variant");
-            assert!(perf04_variant_supported(1, 0, nonmember_active));
-            assert!(perf04_variant_supported(1024, 512, nonmember_active));
+            assert!(
+                perf04_variant_supported(1, 0, nonmember_active),
+                "PERF-04 nonmember receiver may coexist with an active member in a singleton fixture"
+            );
+            assert!(
+                perf04_variant_supported(1024, 512, nonmember_active),
+                "PERF-04 nonmember receiver supports the largest declared fixture"
+            );
 
             let plan = perf04_fixture_plan(4, 0, unselected_other)
                 .expect("zero-selected unselected-other plan");
@@ -4625,20 +4711,22 @@ mod probe {
             assert_eq!(cell.workload, "bmesh");
             assert_eq!(cell.variant, "retention-faces");
             assert_eq!(cell.dimensions, "grid=256,K=8");
-            assert!(selected_fixture(
-                Some(cell),
-                "perf03",
-                "bmesh",
-                "grid=256,K=8"
-            ));
-            assert!(!selected_fixture(
-                Some(cell),
-                "perf03",
-                "bmesh",
-                "grid=512,K=8"
-            ));
-            assert!(selected_variant(Some(cell), "bmesh", "retention-faces"));
-            assert!(!selected_variant(Some(cell), "bmesh", "snapshot-faces"));
+            assert!(
+                selected_fixture(Some(cell), "perf03", "bmesh", "grid=256,K=8"),
+                "PERF-03 selected cell must match its exact dimensions"
+            );
+            assert!(
+                !selected_fixture(Some(cell), "perf03", "bmesh", "grid=512,K=8"),
+                "PERF-03 selected cell must reject different dimensions"
+            );
+            assert!(
+                selected_variant(Some(cell), "bmesh", "retention-faces"),
+                "PERF-03 selected variant must match the requested BMesh operation"
+            );
+            assert!(
+                !selected_variant(Some(cell), "bmesh", "snapshot-faces"),
+                "PERF-03 selected variant must reject a different BMesh operation"
+            );
         }
 
         #[test]
@@ -4691,15 +4779,30 @@ mod probe {
 
         #[test]
         fn perf06_runtime_child_result_requires_exact_marker() {
-            assert!(perf06_runtime_proof_ok(Some(0), PERF06_RUNTIME_MARKER));
-            assert!(perf06_runtime_proof_ok(
-                Some(0),
-                &format!("{PERF06_RUNTIME_MARKER}\n")
-            ));
-            assert!(!perf06_runtime_proof_ok(Some(0), "other"));
-            assert!(!perf06_runtime_proof_ok(Some(0), ""));
-            assert!(!perf06_runtime_proof_ok(Some(1), PERF06_RUNTIME_MARKER));
-            assert!(!perf06_runtime_proof_ok(None, PERF06_RUNTIME_MARKER));
+            assert!(
+                perf06_runtime_proof_ok(Some(0), PERF06_RUNTIME_MARKER),
+                "PERF-06 successful runtime child must emit the exact marker"
+            );
+            assert!(
+                perf06_runtime_proof_ok(Some(0), &format!("{PERF06_RUNTIME_MARKER}\n")),
+                "PERF-06 runtime proof must allow a trailing newline after the exact marker"
+            );
+            assert!(
+                !perf06_runtime_proof_ok(Some(0), "other"),
+                "PERF-06 runtime proof must reject a different marker"
+            );
+            assert!(
+                !perf06_runtime_proof_ok(Some(0), ""),
+                "PERF-06 runtime proof must reject an empty marker"
+            );
+            assert!(
+                !perf06_runtime_proof_ok(Some(1), PERF06_RUNTIME_MARKER),
+                "PERF-06 runtime proof must reject a failed child status"
+            );
+            assert!(
+                !perf06_runtime_proof_ok(None, PERF06_RUNTIME_MARKER),
+                "PERF-06 runtime proof must reject a missing child status"
+            );
         }
 
         #[test]
@@ -5051,7 +5154,8 @@ mod probe {
         fn perf02_oracle_accepts_exact_order_winding_lengths_and_bounds() {
             let expected = vec![vec![0, 1, 2, 3], vec![4, 5, 6, 7]];
             assert!(
-                perf02_assert_matches(&expected, &expected, 2, 4, 8, "candidate", "unit").is_ok()
+                perf02_assert_matches(&expected, &expected, 2, 4, 8, "candidate", "unit").is_ok(),
+                "PERF-02 face oracle must accept exact order, winding, lengths, and bounds"
             );
         }
 
@@ -5061,13 +5165,15 @@ mod probe {
             let wrong_lengths = vec![vec![0, 1, 2], vec![4, 5, 6, 7, 0]];
             assert!(
                 perf02_assert_matches(&expected, &wrong_lengths, 2, 4, 8, "candidate", "unit")
-                    .is_err()
+                    .is_err(),
+                "PERF-02 face oracle must reject malformed face lengths"
             );
 
             let out_of_bounds = vec![vec![0, 1, 2, 8], vec![4, 5, 6, 7]];
             assert!(
                 perf02_assert_matches(&expected, &out_of_bounds, 2, 4, 8, "candidate", "unit")
-                    .is_err()
+                    .is_err(),
+                "PERF-02 face oracle must reject out-of-bounds vertex indices"
             );
         }
 
@@ -5100,9 +5206,18 @@ mod probe {
 
         #[test]
         fn perf02_cleanup_refuses_foreign_identity_and_pairs_failures() {
-            assert!(perf02_require_identity(17, Some(17), "mesh").is_ok());
-            assert!(perf02_require_identity(17, Some(18), "mesh").is_err());
-            assert!(perf02_require_identity(17, None, "mesh").is_err());
+            assert!(
+                perf02_require_identity(17, Some(17), "mesh").is_ok(),
+                "PERF-02 mesh cleanup must accept the matching identity"
+            );
+            assert!(
+                perf02_require_identity(17, Some(18), "mesh").is_err(),
+                "PERF-02 mesh cleanup must reject a foreign identity"
+            );
+            assert!(
+                perf02_require_identity(17, None, "mesh").is_err(),
+                "PERF-02 mesh cleanup must reject a missing identity"
+            );
 
             let paired = perf02_join_cleanup(
                 Err("setup failed".to_owned()),
@@ -5150,7 +5265,7 @@ mod probe {
                 assert_eq!(success_meshes.len()?, 1);
                 assert!(success_meshes
                     .call_method1(intern!(py, "get"), ("target",))?
-                    .is_none());
+                    .is_none(), "PERF-02 successful cleanup must remove the target mesh");
                 assert_eq!(
                     success_meshes
                         .getattr(intern!(py, "remove_calls"))?
@@ -5167,7 +5282,7 @@ mod probe {
                     Some("target"),
                     Some(101),
                 )
-                .is_err());
+                .is_err(), "PERF-02 cleanup must reject a foreign mesh identity");
                 assert_eq!(foreign_meshes.len()?, 1);
                 assert_eq!(
                     foreign_meshes
@@ -5185,11 +5300,11 @@ mod probe {
                     Some("target"),
                     Some(101),
                 )
-                .is_err());
+                .is_err(), "PERF-02 cleanup must reject a removal operation that raises");
                 assert_eq!(raise_meshes.len()?, 1);
                 assert!(!raise_meshes
                     .call_method1(intern!(py, "get"), ("target",))?
-                    .is_none());
+                    .is_none(), "PERF-02 failed removal must leave the target mesh present");
                 assert_eq!(
                     raise_meshes
                         .getattr(intern!(py, "remove_calls"))?
@@ -5206,7 +5321,7 @@ mod probe {
                     Some("target"),
                     Some(101),
                 )
-                .is_err());
+                .is_err(), "PERF-02 cleanup must reject an unexpected collection count");
                 assert_eq!(count_meshes.len()?, 2);
 
                 let absence_meshes = get("absence_meshes");
@@ -5218,11 +5333,11 @@ mod probe {
                     Some("target"),
                     Some(101),
                 )
-                .is_err());
+                .is_err(), "PERF-02 cleanup must reject a target that remains in the collection");
                 assert_eq!(absence_meshes.len()?, 1);
                 assert!(!absence_meshes
                     .call_method1(intern!(py, "get"), ("target",))?
-                    .is_none());
+                    .is_none(), "PERF-02 failed absence check must leave the target mesh present");
                 Ok(())
             })
             .expect("fake cleanup paths must execute without Python errors");
@@ -5299,19 +5414,32 @@ mod probe {
         #[test]
         fn perf07_production_error_oracle_checks_exact_order_and_success() {
             let available = vec!["Present".to_owned()];
-            assert!(perf07_assert_validation(&[], &available, &[]).is_ok());
-            assert!(perf07_assert_validation(&["Present"], &available, &[]).is_ok());
+            assert!(
+                perf07_assert_validation(&[], &available, &[]).is_ok(),
+                "PERF-07 missing-name oracle must accept an empty request"
+            );
+            assert!(
+                perf07_assert_validation(&["Present"], &available, &[]).is_ok(),
+                "PERF-07 missing-name oracle must accept an available requested name"
+            );
             let requested = ["Missing.1", "Present", "Missing.0", "Missing.1"];
             let expected = ["Missing.1", "Missing.0", "Missing.1"];
-            assert!(perf07_assert_validation(&requested, &available, &expected).is_ok());
-            assert!(perf07_assert_validation(&requested, &available, &[]).is_err());
+            assert!(
+                perf07_assert_validation(&requested, &available, &expected).is_ok(),
+                "PERF-07 missing-name oracle must preserve exact duplicate order"
+            );
+            assert!(
+                perf07_assert_validation(&requested, &available, &[]).is_err(),
+                "PERF-07 missing-name oracle must reject an omitted missing name"
+            );
             assert!(
                 perf07_assert_validation(
                     &requested,
                     &available,
                     &["Missing.0", "Missing.1", "Missing.1"],
                 )
-                .is_err()
+                .is_err(),
+                "PERF-07 missing-name oracle must reject the wrong duplicate order"
             );
         }
 

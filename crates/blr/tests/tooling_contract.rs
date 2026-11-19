@@ -986,7 +986,8 @@ fn image_recipes_retry_transient_apt_fetches() {
     let bare = "FROM scratch\nRUN apt-get update && apt-get install -y a=1\n";
     assert!(
         apt_fetches_with_retries(bare, "fixture")
-            .is_err_and(|error| error.contains("apt fetch lacks -o Acquire::Retries=8"))
+            .is_err_and(|error| error.contains("apt fetch lacks -o Acquire::Retries=8")),
+        "apt fetch retry policy must reject an install block without retries"
     );
 }
 

@@ -38,11 +38,17 @@ mod tests {
                 .evaluated_mesh(access, &depsgraph)
                 .expect("evaluated mesh");
             let armature = Object::new_armature(access, [0.0; 3], [0.0; 3]).expect("armature");
-            assert!(matches!(
-                evaluated_mesh.positions(access),
-                Err(BlError::ValueError(message)) if message.contains("invalidated")
-            ));
-            assert!(evaluated_mesh.close(access).is_err());
+            assert!(
+                matches!(
+                    evaluated_mesh.positions(access),
+                    Err(BlError::ValueError(message)) if message.contains("invalidated")
+                ),
+                "evaluated mesh access rejects an invalidated mesh"
+            );
+            assert!(
+                evaluated_mesh.close(access).is_err(),
+                "evaluated mesh rejects repeated cleanup"
+            );
             armature.set_active(access).expect("armature active");
             armature
                 .set_mode(access, Object_mode::Edit)
@@ -58,7 +64,10 @@ mod tests {
                 armatures.len().expect("armatures after create"),
                 armature_count + 1
             );
-            assert!(armature.bones(access).expect("initial bones").is_empty());
+            assert!(
+                armature.bones(access).expect("initial bones").is_empty(),
+                "new armature starts with no bones"
+            );
 
             // A two-bone skeleton: child parented to root.
             armature
@@ -87,7 +96,8 @@ mod tests {
                 armature
                     .bone(access, "root")
                     .expect("root lookup")
-                    .is_some()
+                    .is_some(),
+                "root bone lookup finds the root bone"
             );
 
             let child = armature
@@ -114,14 +124,16 @@ mod tests {
                 armature
                     .bone_parent(access, &root)
                     .expect("root parent")
-                    .is_none()
+                    .is_none(),
+                "root bone has no parent"
             );
             // The generated nullable-pointer getter itself: an unparented ROOT bone reads back
             // as Ok(None) (previously an extraction Err on Python None).
             assert!(
                 root.parent(py)
                     .expect("root parent (generated getter)")
-                    .is_none()
+                    .is_none(),
+                "generated root parent getter returns none"
             );
 
             let head = child.head_local(py).expect("head_local");
@@ -136,7 +148,8 @@ mod tests {
                 armature
                     .bone(access, "Nope")
                     .expect("missing lookup")
-                    .is_none()
+                    .is_none(),
+                "missing bone lookup returns none"
             );
 
             // A zero-length bone (head == tail) -> ValueError BEFORE entering edit mode.
@@ -348,7 +361,8 @@ mod tests {
                 armature
                     .bone(access, "tiny_distinct")
                     .expect("tiny bone lookup")
-                    .is_some()
+                    .is_some(),
+                "tiny distinct bone remains present"
             );
 
             let before = armature

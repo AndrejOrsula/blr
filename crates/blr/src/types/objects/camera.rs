@@ -744,7 +744,10 @@ mod calibration_tests {
 
         let mut shear = reflection;
         shear[0][1] = 4e-6;
-        assert!(inverse_camera_transform(shear).is_err());
+        assert!(
+            inverse_camera_transform(shear).is_err(),
+            "sheared camera transform must be rejected"
+        );
     }
 
     #[test]
@@ -782,7 +785,13 @@ mod calibration_tests {
         let source = source_for_epsilon(0.9e-6);
         let world_to_camera =
             inverse_camera_transform(source).expect("basis within camera tolerance should invert");
-        assert!(validate_world_to_camera(world_to_camera).is_ok());
-        assert!(inverse_camera_transform(source_for_epsilon(1.0001e-6)).is_err());
+        assert!(
+            validate_world_to_camera(world_to_camera).is_ok(),
+            "camera basis within tolerance must remain valid after inversion"
+        );
+        assert!(
+            inverse_camera_transform(source_for_epsilon(1.0001e-6)).is_err(),
+            "camera basis beyond tolerance must be rejected"
+        );
     }
 }

@@ -330,7 +330,8 @@ mod tests {
                     .getattr(intern!(py, "constraints"))?
                     .try_iter()?
                     .next()
-                    .is_none()
+                    .is_none(),
+                "local constraint removal leaves owner empty"
             );
             let foreign_after_local_remove: Vec<usize> = foreign_owner
                 .bind(py)
@@ -369,7 +370,10 @@ mod tests {
                 ),
                 "a post-dispatch modifier failure must be structural: {error}"
             );
-            assert!(error.to_string().contains("injected modifier_add failure"));
+            assert!(
+                error.to_string().contains("injected modifier_add failure"),
+                "modifier add reports injected failure"
+            );
 
             let receiver_modifiers = receiver.modifiers(py)?.iter(py)?;
             assert_eq!(receiver_modifiers.len(), 1);
@@ -549,7 +553,8 @@ mod tests {
             assert!(
                 error
                     .to_string()
-                    .contains("injected modifier_remove failure")
+                    .contains("injected modifier_remove failure"),
+                "modifier removal reports injected failure"
             );
             assert_eq!(
                 stats
@@ -1029,6 +1034,10 @@ mod tests {
 
     #[test]
     #[ignore = "requires a live bpy runtime; run alone (one test per process) inside the bpy container"]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "linear live-Blender scenario reads clearest as one sequence"
+    )]
     fn receiver_scoped_object_operators_isolate_and_restore_context() -> BlResult<()> {
         Python::initialize();
         Python::attach(|py| -> BlResult<()> {
@@ -1068,18 +1077,23 @@ mod tests {
                         "active object was lost after rejected mode operation".to_owned(),
                     )
                 })?;
-            assert!(active_after_rejection.bind(py).is(other.bind(py).as_any()));
+            assert!(
+                active_after_rejection.bind(py).is(other.bind(py).as_any()),
+                "rejected mode change preserves active object"
+            );
             let selected_after_rejection = bpy::context_manifest::selected_objects(py)?;
             assert_eq!(selected_after_rejection.len(), 2);
             assert!(
                 selected_after_rejection
                     .iter()
-                    .any(|object| object.bind(py).is(receiver.bind(py).as_any()))
+                    .any(|object| object.bind(py).is(receiver.bind(py).as_any())),
+                "rejected mode change preserves receiver selection"
             );
             assert!(
                 selected_after_rejection
                     .iter()
-                    .any(|object| object.bind(py).is(other.bind(py).as_any()))
+                    .any(|object| object.bind(py).is(other.bind(py).as_any())),
+                "rejected mode change preserves other selection"
             );
 
             receiver.set_mode(access, Object_mode::Edit)?;
@@ -1102,7 +1116,10 @@ mod tests {
 
             let receiver_modifier = receiver.add_modifier(access, Modifier_type::Bevel)?;
             receiver.clear_modifiers(access)?;
-            assert!(receiver.modifiers(py)?.iter(py)?.is_empty());
+            assert!(
+                receiver.modifiers(py)?.iter(py)?.is_empty(),
+                "clearing receiver modifiers leaves receiver empty"
+            );
             let other_modifiers = other.modifiers(py)?.iter(py)?;
             assert_eq!(other_modifiers.len(), 1);
             assert_eq!(
@@ -1113,18 +1130,23 @@ mod tests {
             let active = bpy::context_manifest::active_object(py)?.ok_or_else(|| {
                 BlError::ValueError("active object was lost after scoped operator".to_owned())
             })?;
-            assert!(active.bind(py).is(other.bind(py).as_any()));
+            assert!(
+                active.bind(py).is(other.bind(py).as_any()),
+                "scoped operator preserves active object"
+            );
             let selected = bpy::context_manifest::selected_objects(py)?;
             assert_eq!(selected.len(), 2);
             assert!(
                 selected
                     .iter()
-                    .any(|object| object.bind(py).is(receiver.bind(py).as_any()))
+                    .any(|object| object.bind(py).is(receiver.bind(py).as_any())),
+                "scoped operator preserves receiver selection"
             );
             assert!(
                 selected
                     .iter()
-                    .any(|object| object.bind(py).is(other.bind(py).as_any()))
+                    .any(|object| object.bind(py).is(other.bind(py).as_any())),
+                "scoped operator preserves other selection"
             );
             let _ = receiver_modifier;
             Ok(())

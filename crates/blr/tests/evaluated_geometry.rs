@@ -50,14 +50,14 @@ mod tests {
                 Object::new_mesh_primitive_cube(access, 2.0, true, [0.0; 3], [0.0; 3], [1.0; 3])?;
             let graph = bpy::evaluated_depsgraph_get(py)?;
             let mut fresh = cube.evaluated_mesh(access, &graph)?;
-            assert!(matches!(
-                old.positions(access),
-                Err(BlError::StaleDocument { .. })
-            ));
-            assert!(matches!(
-                old.close(access),
-                Err(BlError::StaleDocument { .. })
-            ));
+            assert!(
+                matches!(old.positions(access), Err(BlError::StaleDocument { .. })),
+                "old mesh positions must reject a stale document"
+            );
+            assert!(
+                matches!(old.close(access), Err(BlError::StaleDocument { .. })),
+                "old mesh cleanup must reject a stale document"
+            );
             drop(old);
             assert_eq!(fresh.positions(access)?.len(), 8);
             fresh.close(access)?;
@@ -193,7 +193,10 @@ mod tests {
             assert_eq!(base.triangles(access).expect("base triangles").len(), 12);
             let base_faces = base.polygon_indices(access).expect("base faces");
             assert_eq!(base_faces.len(), 6);
-            assert!(base_faces.iter().all(|f| f.len() == 4));
+            assert!(
+                base_faces.iter().all(|f| f.len() == 4),
+                "base cube faces must be quads"
+            );
 
             // A Subsurf level-1 modifier subdivides on evaluation.
             let modifier = cube
@@ -232,15 +235,21 @@ mod tests {
             assert_ne!(eval_triangles.len(), 0);
             let eval_faces = evaluated.polygon_indices(access).expect("eval faces");
             assert_ne!(eval_faces.len(), 0);
-            assert!(eval_faces.iter().all(|f| f.len() >= 3));
+            assert!(
+                eval_faces.iter().all(|f| f.len() >= 3),
+                "evaluated faces need at least three vertices"
+            );
             evaluated.close(access).expect("close evaluated mesh");
             assert!(evaluated.close(access).is_ok(), "close must be idempotent");
-            assert!(matches!(
-                evaluated.positions(access),
-                Err(BlError::ResourceClosed {
-                    resource: "EvaluatedMesh"
-                })
-            ));
+            assert!(
+                matches!(
+                    evaluated.positions(access),
+                    Err(BlError::ResourceClosed {
+                        resource: "EvaluatedMesh"
+                    })
+                ),
+                "closed evaluated mesh positions must be unavailable"
+            );
 
             // Owned snapshot path: same vertex count, auto-cleared, closure Result propagates.
             let owned_count = cube
@@ -347,11 +356,17 @@ mod tests {
                 .expect("evaluated cube");
             mesh.set_int_attribute(access, "face_id", Attribute_domain::Face, &face_values)
                 .expect("rewrite face attribute");
-            assert!(matches!(
-                held.positions(access),
-                Err(BlError::ValueError(message)) if message.contains("invalidated")
-            ));
-            assert!(held.close(access).is_err());
+            assert!(
+                matches!(
+                    held.positions(access),
+                    Err(BlError::ValueError(message)) if message.contains("invalidated")
+                ),
+                "held mesh positions must reject invalidated geometry"
+            );
+            assert!(
+                held.close(access).is_err(),
+                "invalidated held mesh cleanup must fail"
+            );
         });
     }
 
@@ -625,7 +640,10 @@ mod tests {
                 .polygon_indices(access)
                 .expect("torus polygon indices");
             assert_eq!(faces.len(), 8 * 6);
-            assert!(faces.iter().all(|face| face.len() == 4));
+            assert!(
+                faces.iter().all(|face| face.len() == 4),
+                "evaluated torus faces must be quads"
+            );
             evaluated.close(access).expect("close evaluated torus mesh");
         });
     }
@@ -645,11 +663,14 @@ mod tests {
 
             let mut outer = cube.evaluated_mesh(access, &depsgraph).expect("outer mesh");
             let nested = cube.evaluated_mesh(access, &depsgraph);
-            assert!(matches!(
-                nested,
-                Err(BlError::ValueError(message))
-                    if message.contains("already has an outstanding")
-            ));
+            assert!(
+                matches!(
+                    nested,
+                    Err(BlError::ValueError(message))
+                        if message.contains("already has an outstanding")
+                ),
+                "nested evaluated mesh reservation must be rejected"
+            );
             assert_eq!(outer.positions(access).expect("outer positions").len(), 8);
             outer.close(access).expect("close outer mesh");
 
@@ -669,6 +690,10 @@ mod tests {
 
     #[test]
     #[ignore = "requires a live bpy interpreter; run in the bpy container"]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "linear live-Blender scenario reads clearest as one sequence"
+    )]
     fn held_evaluated_mesh_is_invalidated_by_non_node_mutations() {
         Python::initialize();
         Python::attach(|py| {
@@ -728,21 +753,33 @@ mod tests {
             let mut bmesh = BMesh::from_mesh(access, &bmesh_mesh).expect("BMesh from mesh");
             bmesh.to_mesh(access, &bmesh_mesh).expect("BMesh to mesh");
             bmesh.close(access).expect("close BMesh");
-            assert!(matches!(
-                bmesh_held.positions(access),
-                Err(BlError::ValueError(message)) if message.contains("invalidated")
-            ));
-            assert!(bmesh_held.close(access).is_err());
+            assert!(
+                matches!(
+                    bmesh_held.positions(access),
+                    Err(BlError::ValueError(message)) if message.contains("invalidated")
+                ),
+                "held mesh positions must reject BMesh invalidation"
+            );
+            assert!(
+                bmesh_held.close(access).is_err(),
+                "BMesh-invalidated mesh cleanup must fail"
+            );
 
             let mut frame_held = frame_cube
                 .evaluated_mesh(access, &depsgraph)
                 .expect("frame route evaluated mesh");
             scene.set_frame(access, 2).expect("set frame");
-            assert!(matches!(
-                frame_held.positions(access),
-                Err(BlError::ValueError(message)) if message.contains("invalidated")
-            ));
-            assert!(frame_held.close(access).is_err());
+            assert!(
+                matches!(
+                    frame_held.positions(access),
+                    Err(BlError::ValueError(message)) if message.contains("invalidated")
+                ),
+                "held mesh positions must reject frame invalidation"
+            );
+            assert!(
+                frame_held.close(access).is_err(),
+                "frame-invalidated mesh cleanup must fail"
+            );
 
             let mut attribute_held = attribute_cube
                 .evaluated_mesh(access, &depsgraph)
@@ -755,11 +792,17 @@ mod tests {
                     &[0.25; 8],
                 )
                 .expect("set attribute");
-            assert!(matches!(
-                attribute_held.positions(access),
-                Err(BlError::ValueError(message)) if message.contains("invalidated")
-            ));
-            assert!(attribute_held.close(access).is_err());
+            assert!(
+                matches!(
+                    attribute_held.positions(access),
+                    Err(BlError::ValueError(message)) if message.contains("invalidated")
+                ),
+                "held mesh positions must reject attribute invalidation"
+            );
+            assert!(
+                attribute_held.close(access).is_err(),
+                "attribute-invalidated mesh cleanup must fail"
+            );
 
             let mut transform_held = transform_cube
                 .evaluated_mesh(access, &depsgraph)
@@ -767,11 +810,17 @@ mod tests {
             transform_cube
                 .translate(access, [0.25, 0.0, 0.0])
                 .expect("translate");
-            assert!(matches!(
-                transform_held.positions(access),
-                Err(BlError::ValueError(message)) if message.contains("invalidated")
-            ));
-            assert!(transform_held.close(access).is_err());
+            assert!(
+                matches!(
+                    transform_held.positions(access),
+                    Err(BlError::ValueError(message)) if message.contains("invalidated")
+                ),
+                "held mesh positions must reject transform invalidation"
+            );
+            assert!(
+                transform_held.close(access).is_err(),
+                "transform-invalidated mesh cleanup must fail"
+            );
         });
     }
 
@@ -1115,11 +1164,17 @@ mod tests {
                 "frame-change handlers must not read a reservation that frame_set is about to \
                  stale"
             );
-            assert!(matches!(
-                held.borrow().positions(access),
-                Err(BlError::ValueError(message)) if message.contains("invalidated")
-            ));
-            assert!(held.borrow_mut().close(access).is_err());
+            assert!(
+                matches!(
+                    held.borrow().positions(access),
+                    Err(BlError::ValueError(message)) if message.contains("invalidated")
+                ),
+                "frame-change handlers must observe held mesh invalidation"
+            );
+            assert!(
+                held.borrow_mut().close(access).is_err(),
+                "frame-invalidated mesh cleanup must fail"
+            );
 
             let observations_after_frame = observed.borrow().clone();
             let stale_handler = registered[0].1.clone().unbind();

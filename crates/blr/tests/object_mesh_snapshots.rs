@@ -25,6 +25,10 @@ mod tests {
 
     #[test]
     #[ignore = "requires a live bpy interpreter; run in the bpy container"]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "linear live-Blender scenario reads clearest as one sequence"
+    )]
     fn snapshots_select_original_or_evaluated_and_transform_world_geometry() {
         Python::initialize();
         Python::attach(|py| {
@@ -61,7 +65,10 @@ mod tests {
                 )
                 .expect("original local snapshot");
             assert_eq!(original.positions.len(), 8);
-            assert!(!original.mirrored);
+            assert!(
+                !original.mirrored,
+                "original local snapshot is not mirrored"
+            );
 
             let evaluated = object
                 .mesh_snapshot(
@@ -71,14 +78,21 @@ mod tests {
                     &MeshSnapshotOptions::default(),
                 )
                 .expect("evaluated local snapshot");
-            assert!(evaluated.positions.len() > original.positions.len());
-            assert!(!evaluated.mirrored);
+            assert!(
+                evaluated.positions.len() > original.positions.len(),
+                "evaluated subdivision snapshot has more positions than the original"
+            );
+            assert!(
+                !evaluated.mirrored,
+                "evaluated local snapshot is not mirrored"
+            );
             assert!(
                 evaluated
                     .positions
                     .iter()
                     .flatten()
-                    .all(|value| value.abs() < 1.0)
+                    .all(|value| value.abs() < 1.0),
+                "evaluated local positions stay within the original cube bounds"
             );
 
             let world = object
@@ -99,9 +113,18 @@ mod tests {
                 reason = "expected cube coordinates are small and finite; f32 is the snapshot type"
             )]
             for (local, world) in evaluated.positions.iter().zip(&world.positions) {
-                assert!((world[0] - (-2.0 * f64::from(local[0]) + 10.0) as f32).abs() < 1e-4);
-                assert!((world[1] - (3.0 * f64::from(local[1]) - 3.0) as f32).abs() < 1e-4);
-                assert!((world[2] - (4.0 * f64::from(local[2]) + 5.0) as f32).abs() < 1e-4);
+                assert!(
+                    (world[0] - (-2.0 * f64::from(local[0]) + 10.0) as f32).abs() < 1e-4,
+                    "world x coordinate applies reflected scale and translation"
+                );
+                assert!(
+                    (world[1] - (3.0 * f64::from(local[1]) - 3.0) as f32).abs() < 1e-4,
+                    "world y coordinate applies scale and translation"
+                );
+                assert!(
+                    (world[2] - (4.0 * f64::from(local[2]) + 5.0) as f32).abs() < 1e-4,
+                    "world z coordinate applies scale and translation"
+                );
             }
 
             object
@@ -158,7 +181,7 @@ mod tests {
                 MeshCoordinateSpace::World,
                 &MeshSnapshotOptions::default(),
             )?;
-            assert_eq!(snapshot.positions.len(), 8);
+            assert_eq!(snapshot.positions.len(), 8, "original world cube has eight positions");
             assert!(
                 snapshot.positions.iter().any(|position| {
                     (position[0] - 7.0).abs() < 1e-5
@@ -186,7 +209,10 @@ mod tests {
                 MeshCoordinateSpace::World,
                 &MeshSnapshotOptions::default(),
             );
-            assert!(matches!(edit_mode, Err(BlError::ValueError(message)) if message.contains("Edit Mode")));
+            assert!(
+                matches!(edit_mode, Err(BlError::ValueError(message)) if message.contains("Edit Mode")),
+                "original world snapshot rejects edit mode"
+            );
             assert_eq!(
                 bpy.getattr(intern!(py, "context"))?
                     .getattr(intern!(py, "mode"))?
@@ -214,14 +240,33 @@ mod tests {
                 MeshCoordinateSpace::Local,
                 &MeshSnapshotOptions::default().with_normals(MeshSnapshotNormals::Both),
             )?;
-            assert_eq!(snapshot.positions.len(), 8);
-            assert_eq!(snapshot.vertex_normals.as_ref().map(Vec::len), Some(8));
-            assert_eq!(snapshot.corner_normals.as_ref().map(Vec::len), Some(24));
+            assert_eq!(
+                snapshot.positions.len(),
+                8,
+                "owned snapshot retains eight positions"
+            );
+            assert_eq!(
+                snapshot.vertex_normals.as_ref().map(Vec::len),
+                Some(8),
+                "owned snapshot retains eight vertex normals"
+            );
+            assert_eq!(
+                snapshot.corner_normals.as_ref().map(Vec::len),
+                Some(24),
+                "owned snapshot retains twenty-four corner normals"
+            );
 
             let positions = snapshot.positions.clone();
             let _replacement = BlendProject::empty(&session)?;
-            assert_eq!(snapshot.positions, positions);
-            assert_eq!(snapshot.triangles.len(), 12);
+            assert_eq!(
+                snapshot.positions, positions,
+                "owned positions survive document replacement"
+            );
+            assert_eq!(
+                snapshot.triangles.len(),
+                12,
+                "owned snapshot retains twelve triangles"
+            );
             Ok(())
         })
         .expect("live Blender interpreter should attach")
@@ -243,7 +288,10 @@ mod tests {
                 MeshCoordinateSpace::Local,
                 &MeshSnapshotOptions::default().with_attributes(["missing_attribute"]),
             );
-            assert!(matches!(missing, Err(BlError::ValueError(message)) if message.contains("not found")));
+            assert!(
+                matches!(missing, Err(BlError::ValueError(message)) if message.contains("not found")),
+                "missing attribute reports a value error"
+            );
 
             let recovered = object.mesh_snapshot(
                 access,
@@ -251,7 +299,7 @@ mod tests {
                 MeshCoordinateSpace::Local,
                 &MeshSnapshotOptions::default(),
             )?;
-            assert_eq!(recovered.positions.len(), 8);
+            assert_eq!(recovered.positions.len(), 8, "next snapshot succeeds after attribute failure");
             Ok(())
         })
         .expect("live Blender interpreter should attach")
@@ -278,8 +326,11 @@ mod tests {
                 &MeshSnapshotOptions::default()
                     .with_attributes(["same", "same"]),
             );
-            assert!(matches!(invalid, Err(BlError::ValueError(message)) if message.contains("duplicate")));
-            assert_eq!(held.positions(access)?.len(), 8);
+            assert!(
+                matches!(invalid, Err(BlError::ValueError(message)) if message.contains("duplicate")),
+                "duplicate attributes report a value error"
+            );
+            assert_eq!(held.positions(access)?.len(), 8, "held evaluated mesh remains reserved");
             held.close(access)?;
             Ok(())
         })
@@ -312,11 +363,21 @@ mod tests {
                 MeshCoordinateSpace::World,
                 &MeshSnapshotOptions::default(),
             );
-            assert!(matches!(invalid, Err(BlError::ValueError(message)) if message.contains("mesh object")));
+            assert!(
+                matches!(invalid, Err(BlError::ValueError(message)) if message.contains("mesh object")),
+                "original world snapshot rejects non-mesh objects"
+            );
             assert_eq!(held.positions(access)?.len(), 8);
-            assert!(active_before.is(view_layer.getattr(intern!(py, "objects"))?
-                .getattr(intern!(py, "active"))?));
-            assert_eq!(context.getattr(intern!(py, "mode"))?.extract::<String>()?, mode_before);
+            assert!(
+                active_before.is(view_layer.getattr(intern!(py, "objects"))?
+                    .getattr(intern!(py, "active"))?),
+                "invalid snapshot preserves the active object"
+            );
+            assert_eq!(
+                context.getattr(intern!(py, "mode"))?.extract::<String>()?,
+                mode_before,
+                "invalid snapshot preserves the interaction mode"
+            );
             held.close(access)?;
 
             let valid = mesh.mesh_snapshot(
@@ -325,7 +386,7 @@ mod tests {
                 MeshCoordinateSpace::World,
                 &MeshSnapshotOptions::default(),
             )?;
-            assert_eq!(valid.positions.len(), 8);
+            assert_eq!(valid.positions.len(), 8, "valid snapshot succeeds after invalid source");
             Ok(())
         })
         .expect("live Blender interpreter should attach")

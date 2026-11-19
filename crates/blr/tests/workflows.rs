@@ -58,12 +58,19 @@ fn invalid_asset_parameters_fail_before_creating_outputs() {
             "invalid {flag} {value} must not create output"
         );
     }
-    assert!(procedural_asset::Options::parse([]).is_err());
-    assert!(procedural_asset::Options::parse(["--output".into()]).is_err());
+    assert!(
+        procedural_asset::Options::parse([]).is_err(),
+        "empty arguments are rejected"
+    );
+    assert!(
+        procedural_asset::Options::parse(["--output".into()]).is_err(),
+        "missing output value is rejected"
+    );
     assert!(
         procedural_asset::Options::parse(["--help".into()])
             .expect("help")
-            .is_none()
+            .is_none(),
+        "help parsing returns no options"
     );
 }
 
@@ -222,9 +229,18 @@ fn asset_workflow_reopens_and_roundtrips_in_fresh_processes() -> BlResult<()> {
                     Ok(())
                 });
                 assert!(result.is_err(), "rendering into a directory must fail");
-                assert!(output.join("asset.glb").is_file());
-                assert!(output.join("preview.png").is_dir());
-                assert!(!output.join("manifest.json").exists());
+                assert!(
+                    output.join("asset.glb").is_file(),
+                    "partial workflow keeps the glb artifact"
+                );
+                assert!(
+                    output.join("preview.png").is_dir(),
+                    "failed render leaves preview path as directory"
+                );
+                assert!(
+                    !output.join("manifest.json").exists(),
+                    "failed workflow does not write manifest"
+                );
                 Ok(())
             }
             _ => panic!("unknown recipe test phase"),

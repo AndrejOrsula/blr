@@ -207,7 +207,10 @@ mod tests {
             let error = material
                 .set_base_color(access, [-0.5, 0.2, 0.3, 1.0])
                 .expect_err("Blender clamps a negative Base Color channel");
-            assert!(matches!(error, BlError::PartialMutation { .. }));
+            assert!(
+                matches!(error, BlError::PartialMutation { .. }),
+                "clamped Base Color write is reported as a partial mutation"
+            );
             let failure_invalidated = matches!(
                 failure_reservation.positions(access),
                 Err(BlError::ValueError(message)) if message.contains("invalidated")

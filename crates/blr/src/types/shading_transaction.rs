@@ -804,10 +804,13 @@ mod tests {
         };
 
         let result = execute_shader_writes("blocked shader write", [write]);
-        assert!(matches!(
-            result,
-            Err(BlError::DependencyError(message)) if message == "leading fence failed"
-        ));
+        assert!(
+            matches!(
+                result,
+                Err(BlError::DependencyError(message)) if message == "leading fence failed"
+            ),
+            "blocked shader write must preserve the fence error"
+        );
         assert_eq!(rollback_calls.get(), 0);
     }
 
@@ -1052,10 +1055,22 @@ mod tests {
         let mut messages = Vec::new();
         diagnostics(&error, &mut messages);
         assert_eq!(messages.len(), 4);
-        assert!(messages[0].contains("step 6 failed"));
-        assert!(messages[1].contains("rollback node normal failed"));
-        assert!(messages[2].contains("rollback node image failed"));
-        assert!(messages[3].contains("rollback image failed"));
+        assert!(
+            messages[0].contains("step 6 failed"),
+            "failed step must be reported"
+        );
+        assert!(
+            messages[1].contains("rollback node normal failed"),
+            "normal node rollback failure must be reported"
+        );
+        assert!(
+            messages[2].contains("rollback node image failed"),
+            "image node rollback failure must be reported"
+        );
+        assert!(
+            messages[3].contains("rollback image failed"),
+            "image rollback failure must be reported"
+        );
     }
 
     #[test]
@@ -1084,7 +1099,10 @@ mod tests {
         assert!(result.is_err(), "the injected binding failure must fail");
         let state = backend.state.borrow();
         assert_eq!(state.images, BTreeSet::from(["texture.png".to_owned()]));
-        assert!(state.nodes.is_empty());
+        assert!(
+            state.nodes.is_empty(),
+            "failed binding must roll back its node"
+        );
         assert_eq!(state.rollback_order, ["node:image"]);
     }
 
@@ -1103,7 +1121,10 @@ mod tests {
 
             let error = execute_borrowed_base_color(&backend, &"borrowed-image".to_owned())
                 .expect_err("injected borrowed-image graph failure must fail");
-            assert!(matches!(error, BlError::PartialMutation { .. }));
+            assert!(
+                matches!(error, BlError::PartialMutation { .. }),
+                "borrowed graph failure must report partial mutation"
+            );
             let state = backend.state.borrow();
             assert_eq!(state.images, BTreeSet::from(["borrowed-image".to_owned()]));
             assert_eq!(state.nodes, BTreeSet::from(["original-node".to_owned()]));
@@ -1137,7 +1158,8 @@ mod tests {
         let error = execute_borrowed_base_color(&backend, &"borrowed-image".to_owned())
             .expect_err("missing target input must fail before graph mutation");
         assert!(
-            matches!(error, BlError::ValueError(message) if message == "target input is unavailable")
+            matches!(error, BlError::ValueError(message) if message == "target input is unavailable"),
+            "missing target input must fail during preflight"
         );
         let state = backend.state.borrow();
         assert_eq!(state.attempt, 0, "preflight must not dispatch a write");
@@ -1165,22 +1187,28 @@ mod tests {
 
         let error = execute_texture_plan(&backend, "texture.png", TexturePlan::Roughness)
             .expect_err("a shared image must not be recolored");
-        assert!(matches!(
-            error,
-            BlError::PartialMutation {
-                operation: "install shader texture",
-                completed_steps: 1,
-                source,
-            } if matches!(&*source, BlError::ValueError(message)
-                if message == "cannot assign Non-Color to a pre-existing image datablock")
-        ));
+        assert!(
+            matches!(
+                error,
+                BlError::PartialMutation {
+                    operation: "install shader texture",
+                    completed_steps: 1,
+                    source,
+                } if matches!(&*source, BlError::ValueError(message)
+                    if message == "cannot assign Non-Color to a pre-existing image datablock")
+            ),
+            "pre-existing data image must be rejected after load"
+        );
         let state = backend.state.borrow();
         assert_eq!(
             state.attempt, 1,
             "no colorspace or graph write followed the load"
         );
         assert_eq!(state.images, BTreeSet::from(["texture.png".to_owned()]));
-        assert!(state.nodes.is_empty());
+        assert!(
+            state.nodes.is_empty(),
+            "rejected data map must not create nodes"
+        );
         assert_eq!(state.rollback_order, [] as [String; 0]);
     }
 
@@ -1295,7 +1323,7 @@ def make_images(mode):
                     &result,
                     Err(BlError::PartialMutation { operation, .. })
                         if *operation == "load shader image"
-                ));
+                ), "{mode} load failure must be reported as partial mutation");
                 let items = images.getattr(intern!(py, "items"))?;
                 assert_eq!(items.len()?, 1, "{mode} must remove its unique new image");
                 assert_eq!(
@@ -1320,7 +1348,7 @@ def make_images(mode):
                 &result,
                 Err(BlError::PartialMutation { operation, .. })
                     if *operation == "load shader image"
-            ));
+            ), "shared image extraction failure must be partial mutation");
             let items = images.getattr(intern!(py, "items"))?;
             assert_eq!(items.len()?, 1);
             assert_eq!(
@@ -1343,7 +1371,7 @@ def make_images(mode):
                 &result,
                 Err(BlError::PartialMutation { operation, .. })
                     if *operation == "load shader image"
-            ));
+            ), "ambiguous image load must be partial mutation");
             let items = images.getattr(intern!(py, "items"))?;
             assert_eq!(
                 items.len()?,
@@ -1365,7 +1393,7 @@ def make_images(mode):
                 &result,
                 Err(BlError::PartialMutation { operation, .. })
                     if *operation == "load shader image"
-            ));
+            ), "ambiguous pointer ownership must be partial mutation");
             let items = images.getattr(intern!(py, "items"))?;
             assert_eq!(items.len()?, 3);
             assert_eq!(
@@ -1390,7 +1418,7 @@ def make_images(mode):
                         && matches!(source.as_ref(), BlError::PrimaryAndCleanup { primary, cleanup }
                             if matches!(primary.as_ref(), BlError::PyError(_))
                                 && matches!(cleanup.as_ref(), BlError::PyError(_)))
-            ));
+            ), "image cleanup failure must be reported with both errors");
             assert_eq!(images.getattr(intern!(py, "items"))?.len()?, 2);
 
             let images = make_images.call1(("snapshot_error",))?;
@@ -1400,7 +1428,7 @@ def make_images(mode):
                 &result,
                 Err(BlError::PartialMutation { operation, .. })
                     if *operation == "load shader image"
-            ));
+            ), "unavailable post-load snapshot must be partial mutation");
             assert_eq!(
                 images.getattr(intern!(py, "items"))?.len()?,
                 2,
@@ -1414,7 +1442,7 @@ def make_images(mode):
                 &result,
                 Err(BlError::PartialMutation { operation, .. })
                     if *operation == "load shader image"
-            ));
+            ), "unexpected image addition must be retained and reported");
             assert_eq!(
                 images.getattr(intern!(py, "items"))?.len()?,
                 2,
@@ -1428,7 +1456,7 @@ def make_images(mode):
                 &result,
                 Err(BlError::PartialMutation { operation, .. })
                     if *operation == "load shader image"
-            ));
+            ), "unowned returned image must be retained and reported");
             assert_eq!(
                 images.getattr(intern!(py, "items"))?.len()?,
                 2,
@@ -1442,7 +1470,7 @@ def make_images(mode):
                 &result,
                 Err(BlError::PartialMutation { operation, .. })
                     if *operation == "load shader image"
-            ));
+            ), "removed pre-existing image must be reported");
             assert_eq!(
                 images.getattr(intern!(py, "items"))?.len()?,
                 1,
@@ -1456,7 +1484,7 @@ def make_images(mode):
                 &result,
                 Err(BlError::PartialMutation { operation, .. })
                     if *operation == "load shader image"
-            ));
+            ), "stray image cleanup failure must be reported");
             let items = images.getattr(intern!(py, "items"))?;
             assert_eq!(items.len()?, 2);
             assert_eq!(
@@ -1480,7 +1508,7 @@ def make_images(mode):
                             && matches!(source.as_ref(), BlError::PrimaryAndCleanup { cleanup, .. }
                                 if matches!(cleanup.as_ref(), BlError::ValueError(message)
                                     if message.contains("image rollback")))
-                ));
+                ), "{mode} cleanup failure must retain the primary load error");
                 let expected_len = if mode == "cleanup_noop" { 2 } else { 0 };
                 assert_eq!(
                     images.getattr(intern!(py, "items"))?.len()?,
@@ -1558,16 +1586,19 @@ def make_node(mode):
             set_image_non_color(&image)?;
             let image = make_image.call1(("mismatch",))?;
             let error = set_image_non_color(&image).expect_err("silent colorspace no-op");
-            assert!(matches!(
-                error,
-                BlError::ValueError(message)
-                    if message.contains("shader image colorspace readback mismatch")
-            ));
+            assert!(
+                matches!(
+                    error,
+                    BlError::ValueError(message)
+                        if message.contains("shader image colorspace readback mismatch")
+                ),
+                "colorspace setter failure must be reported"
+            );
             let image = make_image.call1(("error",))?;
-            assert!(matches!(
-                set_image_non_color(&image),
-                Err(BlError::PyError(_))
-            ));
+            assert!(
+                matches!(set_image_non_color(&image), Err(BlError::PyError(_))),
+                "colorspace assignment error must propagate"
+            );
 
             let image = make_image.call1(("ok",))?;
             let node = make_node.call1(("ok",))?;
@@ -1575,16 +1606,22 @@ def make_node(mode):
             let node = make_node.call1(("mismatch",))?;
             let error =
                 bind_image_with_readback(&node, &image).expect_err("silent image binding no-op");
-            assert!(matches!(
-                error,
-                BlError::ValueError(message)
-                    if message.contains("shader image binding readback mismatch")
-            ));
+            assert!(
+                matches!(
+                    error,
+                    BlError::ValueError(message)
+                        if message.contains("shader image binding readback mismatch")
+                ),
+                "image binding mismatch must be reported"
+            );
             let node = make_node.call1(("error",))?;
-            assert!(matches!(
-                bind_image_with_readback(&node, &image),
-                Err(BlError::PyError(_))
-            ));
+            assert!(
+                matches!(
+                    bind_image_with_readback(&node, &image),
+                    Err(BlError::PyError(_))
+                ),
+                "image binding error must propagate"
+            );
             Ok(())
         })
         .expect("texture setter readback test must initialize Python");
@@ -1897,14 +1934,17 @@ sys.modules['bpy.types'] = fake_types
                         ),
                     ],
                 );
-                assert!(matches!(
-                    result,
-                    Err(BlError::PartialMutation {
-                        operation: "set material PBR",
-                        completed_steps,
-                        ..
-                    }) if completed_steps == fail_at
-                ));
+                assert!(
+                    matches!(
+                        result,
+                        Err(BlError::PartialMutation {
+                            operation: "set material PBR",
+                            completed_steps,
+                            ..
+                        }) if completed_steps == fail_at
+                    ),
+                    "PBR write failure must report completed mutations"
+                );
                 assert_eq!(color.default_value(py)?, color_previous);
                 assert_eq!(metallic.default_value(py)?, metallic_previous);
                 assert_eq!(roughness.default_value(py)?, roughness_previous);
@@ -1940,14 +1980,17 @@ sys.modules['bpy.types'] = fake_types
                         ),
                     ],
                 );
-                assert!(matches!(
-                    result,
-                    Err(BlError::PartialMutation {
-                        operation: "set world background",
-                        completed_steps,
-                        ..
-                    }) if completed_steps == fail_at
-                ));
+                assert!(
+                    matches!(
+                        result,
+                        Err(BlError::PartialMutation {
+                            operation: "set world background",
+                            completed_steps,
+                            ..
+                        }) if completed_steps == fail_at
+                    ),
+                    "world background failure must report completed mutations"
+                );
                 assert_eq!(color.default_value(py)?, color_previous);
                 assert_eq!(strength.default_value(py)?, strength_previous);
             }
@@ -1968,14 +2011,17 @@ sys.modules['bpy.types'] = fake_types
                 )],
             )
             .expect_err("a silently clamped descriptor must be rejected");
-            assert!(matches!(
-                error,
-                BlError::PartialMutation {
-                    operation: "set material PBR",
-                    completed_steps: 0,
-                    ..
-                }
-            ));
+            assert!(
+                matches!(
+                    error,
+                    BlError::PartialMutation {
+                        operation: "set material PBR",
+                        completed_steps: 0,
+                        ..
+                    }
+                ),
+                "clamped metallic write must be rejected as partial mutation"
+            );
             assert_eq!(metallic.default_value(py)?, previous);
 
             let sockets =
@@ -2002,18 +2048,27 @@ sys.modules['bpy.types'] = fake_types
             let mut messages = Vec::new();
             diagnostics(&error, &mut messages);
             assert_eq!(messages.len(), 2);
-            assert!(messages[0].contains("primary socket failure"));
-            assert!(messages[1].contains("restore setter failed"));
-            assert!(matches!(
-                error,
-                BlError::PrimaryAndCleanup { primary, cleanup }
-                    if matches!(*primary, BlError::PartialMutation {
-                        operation: "set material PBR",
-                        completed_steps: 0,
-                        ..
-                    })
-                    && matches!(*cleanup, BlError::PyError(_))
-            ));
+            assert!(
+                messages[0].contains("primary socket failure"),
+                "primary socket error must be first"
+            );
+            assert!(
+                messages[1].contains("restore setter failed"),
+                "restore setter error must be second"
+            );
+            assert!(
+                matches!(
+                    error,
+                    BlError::PrimaryAndCleanup { primary, cleanup }
+                        if matches!(*primary, BlError::PartialMutation {
+                            operation: "set material PBR",
+                            completed_steps: 0,
+                            ..
+                        })
+                        && matches!(*cleanup, BlError::PyError(_))
+                ),
+                "socket write and restore failures must both be preserved"
+            );
 
             let sockets =
                 make_sockets_with_options(py, make_sockets, 99, &[("silent_restore", true)])?;
@@ -2036,17 +2091,20 @@ sys.modules['bpy.types'] = fake_types
                 )],
             )
             .expect_err("a silent rollback no-op must be rejected");
-            assert!(matches!(
-                error,
-                BlError::PrimaryAndCleanup { primary, cleanup }
-                    if matches!(*primary, BlError::PartialMutation {
-                        operation: "set material PBR",
-                        completed_steps: 0,
-                        ..
-                    })
-                    && matches!(&*cleanup, BlError::ValueError(message)
-                        if message.contains("restore material PBR Base Color readback mismatch"))
-            ));
+            assert!(
+                matches!(
+                    error,
+                    BlError::PrimaryAndCleanup { primary, cleanup }
+                        if matches!(*primary, BlError::PartialMutation {
+                            operation: "set material PBR",
+                            completed_steps: 0,
+                            ..
+                        })
+                        && matches!(&*cleanup, BlError::ValueError(message)
+                            if message.contains("restore material PBR Base Color readback mismatch"))
+                ),
+                "silent socket restore must report both failures"
+            );
             Ok(())
         });
     }
@@ -2119,7 +2177,8 @@ sys.modules['bpy.types'] = fake_types
             assert!(
                 !reservation
                     .is_active()
-                    .expect("reservation state must be readable after the setter")
+                    .expect("reservation state must be readable after the setter"),
+                "reservation must be invalidated after the setter"
             );
             Ok(())
         });
@@ -2215,14 +2274,17 @@ sys.modules['bpy.types'] = fake_types
                 fake_pbr_writes(py, &color, &metallic, &roughness, pbr_request)?,
             )
             .expect_err("the injected Roughness setter failure must fail");
-            assert!(matches!(
-                error,
-                BlError::PartialMutation {
-                    operation: "set material PBR",
-                    completed_steps: 2,
-                    ..
-                }
-            ));
+            assert!(
+                matches!(
+                    error,
+                    BlError::PartialMutation {
+                        operation: "set material PBR",
+                        completed_steps: 2,
+                        ..
+                    }
+                ),
+                "failed PBR write must report completed mutations"
+            );
             assert_eq!(
                 (
                     color.default_value(py)?,
@@ -2250,10 +2312,13 @@ sys.modules['bpy.types'] = fake_types
                 let ShaderInputWrite { apply, rollback } =
                     writes.into_iter().nth(index).expect("three PBR writes");
                 let failed_write = outstanding_reservation(slot);
-                assert!(matches!(
-                    apply(),
-                    DispatchOutcome::Attempted(Err(BlError::PyError(_)))
-                ));
+                assert!(
+                    matches!(
+                        apply(),
+                        DispatchOutcome::Attempted(Err(BlError::PyError(_)))
+                    ),
+                    "failed socket dispatch must be observed"
+                );
                 assert!(
                     !failed_write
                         .is_active()
@@ -2283,13 +2348,16 @@ sys.modules['bpy.types'] = fake_types
                 previous,
             );
             let clamped = outstanding_reservation(40);
-            assert!(matches!(
-                apply(),
-                DispatchOutcome::Attempted(Err(
-                    BlError::ValueError(message)
-                ))
-                    if message.contains("set material PBR Metallic readback mismatch")
-            ));
+            assert!(
+                matches!(
+                    apply(),
+                    DispatchOutcome::Attempted(Err(
+                        BlError::ValueError(message)
+                    ))
+                        if message.contains("set material PBR Metallic readback mismatch")
+                ),
+                "clamped socket write must be rejected"
+            );
             assert!(
                 !clamped
                     .is_active()
@@ -2321,7 +2389,10 @@ sys.modules['bpy.types'] = fake_types
             );
             apply().into_result()?;
             let failed_restore = outstanding_reservation(50);
-            assert!(matches!(rollback(), Err(BlError::PyError(_))));
+            assert!(
+                matches!(rollback(), Err(BlError::PyError(_))),
+                "restore setter error must propagate"
+            );
             assert!(
                 !failed_restore
                     .is_active()
@@ -2344,11 +2415,14 @@ sys.modules['bpy.types'] = fake_types
             );
             apply().into_result()?;
             let silent_restore = outstanding_reservation(60);
-            assert!(matches!(
-                rollback(),
-                Err(BlError::ValueError(message))
-                    if message.contains("restore material PBR Base Color readback mismatch")
-            ));
+            assert!(
+                matches!(
+                    rollback(),
+                    Err(BlError::ValueError(message))
+                        if message.contains("restore material PBR Base Color readback mismatch")
+                ),
+                "silent restore must be rejected by readback"
+            );
             assert!(
                 !silent_restore
                     .is_active()

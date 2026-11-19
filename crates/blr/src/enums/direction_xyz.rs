@@ -206,8 +206,14 @@ mod axis_enum_tests {
                     .into_pyobject(py)
                     .expect("borrowed AxisEnum converts to a Python string");
 
-                assert!(owned.is_instance_of::<PyString>());
-                assert!(borrowed.is_instance_of::<PyString>());
+                assert!(
+                    owned.is_instance_of::<PyString>(),
+                    "owned axis enum converts to Python string"
+                );
+                assert!(
+                    borrowed.is_instance_of::<PyString>(),
+                    "borrowed axis enum converts to Python string"
+                );
                 assert_eq!(
                     owned.to_str().expect("converted axis is valid UTF-8"),
                     expected
@@ -252,7 +258,10 @@ mod tests {
         let try_from_error = DirectionXYZ::try_from("nonsense").unwrap_err();
         let from_str_error = "nonsense".parse::<DirectionXYZ>().unwrap_err();
         assert_eq!(from_str_error.to_string(), try_from_error.to_string());
-        assert!(matches!(from_str_error, BlError::ValueError(_)));
+        assert!(
+            matches!(from_str_error, BlError::ValueError(_)),
+            "invalid axis string returns value error"
+        );
     }
 
     #[test]
@@ -274,8 +283,14 @@ mod tests {
                     .into_pyobject(py)
                     .expect("borrowed DirectionXYZ converts to a Python string");
 
-                assert!(owned.is_instance_of::<PyString>());
-                assert!(borrowed.is_instance_of::<PyString>());
+                assert!(
+                    owned.is_instance_of::<PyString>(),
+                    "owned direction converts to Python string"
+                );
+                assert!(
+                    borrowed.is_instance_of::<PyString>(),
+                    "borrowed direction converts to Python string"
+                );
                 assert_eq!(
                     owned.to_str().expect("converted axis is valid UTF-8"),
                     expected
@@ -316,14 +331,23 @@ mod tests {
                 .into_pyobject(py)
                 .expect("invalid-axis test string is representable in Python");
             let error = invalid.extract::<DirectionXYZ>().unwrap_err();
-            assert!(error.is_instance_of::<PyValueError>(py));
-            assert!(error.to_string().contains("Invalid axis: nonsense"));
+            assert!(
+                error.is_instance_of::<PyValueError>(py),
+                "invalid axis extraction returns value error"
+            );
+            assert!(
+                error.to_string().contains("Invalid axis: nonsense"),
+                "invalid axis error includes the rejected token"
+            );
 
             let not_a_string = 42_u8
                 .into_pyobject(py)
                 .expect("non-string test integer is representable in Python");
             let error = not_a_string.extract::<DirectionXYZ>().unwrap_err();
-            assert!(error.is_instance_of::<PyTypeError>(py));
+            assert!(
+                error.is_instance_of::<PyTypeError>(py),
+                "non-string axis extraction returns type error"
+            );
         });
     }
 }

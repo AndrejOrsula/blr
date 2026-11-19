@@ -254,11 +254,26 @@ mod tests {
     #[test]
     fn empty_registry_skips_every_family() {
         let registry = InvalidationRegistry::new();
-        assert!(!registry.has_active_overrides());
-        assert!(!registry.invalidate_overrides());
-        assert!(registry.clear_document_caches().is_empty());
-        assert!(registry.ensure_evaluated_meshes_healthy().is_ok());
-        assert!(registry.invalidate_evaluated_meshes().is_ok());
+        assert!(
+            !registry.has_active_overrides(),
+            "empty registry has no active overrides"
+        );
+        assert!(
+            !registry.invalidate_overrides(),
+            "empty registry has no overrides to invalidate"
+        );
+        assert!(
+            registry.clear_document_caches().is_empty(),
+            "empty registry has no document cache results"
+        );
+        assert!(
+            registry.ensure_evaluated_meshes_healthy().is_ok(),
+            "empty registry has no evaluated meshes to check"
+        );
+        assert!(
+            registry.invalidate_evaluated_meshes().is_ok(),
+            "empty registry has no evaluated meshes to invalidate"
+        );
     }
 
     #[test]
@@ -273,13 +288,19 @@ mod tests {
         let results = registry.clear_document_caches();
         assert_eq!(
             *CALLS.lock().expect("call log"),
-            ["objects", "node_items", "physics"]
+            ["objects", "node_items", "physics"],
+            "document cache hooks run in declared order"
         );
-        assert_eq!(results.len(), 3);
-        assert!(results[0].is_ok());
+        assert_eq!(
+            results.len(),
+            3,
+            "each registered cache hook returns a result"
+        );
+        assert!(results[0].is_ok(), "object cache hook succeeds");
         assert!(
-            matches!(&results[1], Err(BlError::DependencyError(message)) if message == "node items")
+            matches!(&results[1], Err(BlError::DependencyError(message)) if message == "node items"),
+            "node item cache hook preserves its failure"
         );
-        assert!(results[2].is_ok());
+        assert!(results[2].is_ok(), "physics cache hook succeeds");
     }
 }

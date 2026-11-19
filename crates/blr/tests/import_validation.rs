@@ -244,7 +244,10 @@ fn ply_importer_keeps_numeric_axis_and_path_preflight() {
     let error = invalid_direct
         .operator_request(&path)
         .expect_err("direct struct literal must still validate axis pair");
-    assert!(matches!(error, BlError::ValueError(message) if message.contains("axis pair")));
+    assert!(
+        matches!(error, BlError::ValueError(message) if message.contains("axis pair")),
+        "direct struct literal axis pair must be rejected"
+    );
 
     for (mode, token) in [
         (PlyImportColors::None, "NONE"),
@@ -266,5 +269,8 @@ fn ply_importer_keeps_numeric_axis_and_path_preflight() {
     let error = PlyImporter::default()
         .operator_request(&wrong_extension)
         .expect_err("wrong importer extension must fail preflight");
-    assert!(matches!(error, BlError::ValueError(message) if message.contains("extension")));
+    assert!(
+        matches!(error, BlError::ValueError(message) if message.contains("extension")),
+        "wrong importer extension must be rejected"
+    );
 }

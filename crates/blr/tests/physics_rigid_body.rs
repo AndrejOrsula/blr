@@ -159,12 +159,18 @@ fn rigid_body_round_trip() {
                     .use_margin(false),
             )
             .expect("create passive body");
-        assert!(matches!(
-            rigid_body.r#type(py).expect("read passive body type"),
-            RigidBodyObject_type::Passive
-        ));
+        assert!(
+            matches!(
+                rigid_body.r#type(py).expect("read passive body type"),
+                RigidBodyObject_type::Passive
+            ),
+            "passive rigid-body type round-trips"
+        );
         assert_eq!(rigid_body.mass(py).expect("read passive body mass"), 2.0);
-        assert!(!rigid_body.use_margin(py).expect("read passive body margin"));
+        assert!(
+            !rigid_body.use_margin(py).expect("read passive body margin"),
+            "passive rigid-body margin setting round-trips"
+        );
         assert_eq!(
             rigid_body
                 .collision_margin(py)
@@ -174,7 +180,8 @@ fn rigid_body_round_trip() {
         assert!(
             cube.rigid_body_object(access)
                 .expect("lookup cube body")
-                .is_some()
+                .is_some(),
+            "cube has a rigid body after creation"
         );
 
         let updated = cube
@@ -189,12 +196,18 @@ fn rigid_body_round_trip() {
                     .use_margin(true),
             )
             .expect("update body to active");
-        assert!(matches!(
-            updated.r#type(py).expect("read active body type"),
-            RigidBodyObject_type::Active
-        ));
+        assert!(
+            matches!(
+                updated.r#type(py).expect("read active body type"),
+                RigidBodyObject_type::Active
+            ),
+            "updated rigid-body type is active"
+        );
         assert_eq!(updated.mass(py).expect("read active body mass"), 3.0);
-        assert!(updated.use_margin(py).expect("read active body margin"));
+        assert!(
+            updated.use_margin(py).expect("read active body margin"),
+            "active rigid-body margin setting round-trips"
+        );
         assert_eq!(
             updated
                 .collision_margin(py)
@@ -219,14 +232,18 @@ fn rigid_body_round_trip() {
                 &other,
             )
             .expect("create hinge constraint");
-        assert!(matches!(
-            constraint.r#type(py).expect("read hinge constraint type"),
-            RigidBodyConstraint_type::Hinge
-        ));
+        assert!(
+            matches!(
+                constraint.r#type(py).expect("read hinge constraint type"),
+                RigidBodyConstraint_type::Hinge
+            ),
+            "constraint type round-trips as hinge"
+        );
         assert!(
             !constraint
                 .use_breaking(py)
-                .expect("read hinge breaking setting")
+                .expect("read hinge breaking setting"),
+            "hinge constraint breaking setting round-trips as disabled"
         );
         assert_eq!(
             constraint
@@ -237,7 +254,8 @@ fn rigid_body_round_trip() {
         assert!(
             cube.rigid_body_constraint_object(access)
                 .expect("lookup cube constraint")
-                .is_some()
+                .is_some(),
+            "cube has a rigid-body constraint after creation"
         );
 
         let updated_constraint = cube
@@ -253,16 +271,20 @@ fn rigid_body_round_trip() {
                 &other,
             )
             .expect("update constraint to fixed");
-        assert!(matches!(
-            updated_constraint
-                .r#type(py)
-                .expect("read fixed constraint type"),
-            RigidBodyConstraint_type::Fixed
-        ));
+        assert!(
+            matches!(
+                updated_constraint
+                    .r#type(py)
+                    .expect("read fixed constraint type"),
+                RigidBodyConstraint_type::Fixed
+            ),
+            "updated constraint type is fixed"
+        );
         assert!(
             updated_constraint
                 .use_breaking(py)
-                .expect("read fixed breaking setting")
+                .expect("read fixed breaking setting"),
+            "fixed constraint breaking setting round-trips as enabled"
         );
         assert_eq!(
             updated_constraint
@@ -276,13 +298,15 @@ fn rigid_body_round_trip() {
         assert!(
             cube.rigid_body_constraint_object(access)
                 .expect("lookup removed constraint")
-                .is_none()
+                .is_none(),
+            "constraint lookup is empty after removal"
         );
         cube.remove_rigid_body(access).expect("remove active body");
         assert!(
             cube.rigid_body_object(access)
                 .expect("lookup removed body")
-                .is_none()
+                .is_none(),
+            "rigid-body lookup is empty after removal"
         );
     });
 }
@@ -301,8 +325,14 @@ fn invalid_rigid_body_numbers_fail_before_role_or_world_creation() {
         let error = object
             .enable_rigid_body(access, &RigidBodySpec::default().mass(f64::INFINITY))
             .expect_err("invalid rigid-body mass must fail during preflight");
-        assert!(matches!(error, BlError::ValueError(_)));
-        assert!(object.rigid_body_object(access)?.is_none());
+        assert!(
+            matches!(error, BlError::ValueError(_)),
+            "infinite rigid-body mass is rejected as a value error"
+        );
+        assert!(
+            object.rigid_body_object(access)?.is_none(),
+            "invalid mass leaves the object without a rigid body"
+        );
 
         let other = Object::new_empty(access, [1.0, 0.0, 0.0], [0.0; 3])?;
         let error = object
@@ -313,8 +343,14 @@ fn invalid_rigid_body_numbers_fail_before_role_or_world_creation() {
                 &other,
             )
             .expect_err("invalid constraint threshold must fail during preflight");
-        assert!(matches!(error, BlError::ValueError(_)));
-        assert!(object.rigid_body_constraint_object(access)?.is_none());
+        assert!(
+            matches!(error, BlError::ValueError(_)),
+            "oversized constraint threshold is rejected as a value error"
+        );
+        assert!(
+            object.rigid_body_constraint_object(access)?.is_none(),
+            "invalid threshold leaves the object without a constraint"
+        );
         let world_after = scene.bind(py).getattr(intern!(py, "rigidbody_world"))?;
         assert_eq!(world_before.is_none(), world_after.is_none());
         Ok(())

@@ -100,48 +100,75 @@ mod validation_tests {
     #[test]
     fn value_setters_enable_their_flag_and_flag_setters_keep_the_value() {
         let margin = RigidBodySpec::default().collision_margin(0.25);
-        assert!(margin.use_margin);
+        assert!(margin.use_margin, "collision margin value enables its flag");
         let margin = margin.use_margin(false);
-        assert!(!margin.use_margin);
+        assert!(
+            !margin.use_margin,
+            "collision margin flag setter disables the flag"
+        );
         assert_eq!(margin.collision_margin, 0.25);
         assert!(
             RigidBodySpec::default()
                 .use_margin(false)
                 .collision_margin(0.5)
-                .use_margin
+                .use_margin,
+            "setting collision margin enables its flag"
         );
 
         let breaking = RigidBodyConstraintSpec::default().breaking_threshold(3.0);
-        assert!(breaking.use_breaking);
+        assert!(
+            breaking.use_breaking,
+            "breaking threshold value enables its flag"
+        );
         let breaking = breaking.use_breaking(false);
-        assert!(!breaking.use_breaking);
+        assert!(
+            !breaking.use_breaking,
+            "breaking threshold flag setter disables the flag"
+        );
         assert_eq!(breaking.breaking_threshold, 3.0);
         assert!(
             RigidBodyConstraintSpec::default()
                 .use_breaking(false)
                 .breaking_threshold(4.0)
-                .use_breaking
+                .use_breaking,
+            "setting breaking threshold enables its flag"
         );
 
         let distance = ForceFieldSpec::default().distance_max(7.0);
-        assert!(distance.use_max_distance);
+        assert!(
+            distance.use_max_distance,
+            "distance maximum value enables its flag"
+        );
         let distance = distance.use_max_distance(false);
-        assert!(!distance.use_max_distance);
+        assert!(
+            !distance.use_max_distance,
+            "distance maximum flag setter disables the flag"
+        );
         assert_eq!(distance.distance_max, 7.0);
         assert!(
             ForceFieldSpec::default()
                 .use_max_distance(false)
                 .distance_max(8.0)
-                .use_max_distance
+                .use_max_distance,
+            "setting distance maximum enables its flag"
         );
     }
 
     #[test]
     fn supported_specs_validate_all_configured_integer_fields() {
         for value in [i64::from(i32::MIN), i64::from(i32::MAX)] {
-            assert!(ForceFieldSpec::default().seed(value).validate().is_ok());
-            assert!(ParticleSpec::default().count(value).validate().is_ok());
-            assert!(ClothSpec::default().quality(value).validate().is_ok());
+            assert!(
+                ForceFieldSpec::default().seed(value).validate().is_ok(),
+                "force field seed accepts i32 boundaries"
+            );
+            assert!(
+                ParticleSpec::default().count(value).validate().is_ok(),
+                "particle count accepts i32 boundaries"
+            );
+            assert!(
+                ClothSpec::default().quality(value).validate().is_ok(),
+                "cloth quality accepts i32 boundaries"
+            );
         }
         for value in [
             i64::from(i32::MIN) - 1,
@@ -149,10 +176,22 @@ mod validation_tests {
             i64::MIN,
             i64::MAX,
         ] {
-            assert!(ForceFieldSpec::default().seed(value).validate().is_err());
-            assert!(ParticleSpec::default().count(value).validate().is_err());
-            assert!(ClothSpec::default().quality(value).validate().is_err());
+            assert!(
+                ForceFieldSpec::default().seed(value).validate().is_err(),
+                "force field seed rejects values outside i32"
+            );
+            assert!(
+                ParticleSpec::default().count(value).validate().is_err(),
+                "particle count rejects values outside i32"
+            );
+            assert!(
+                ClothSpec::default().quality(value).validate().is_err(),
+                "cloth quality rejects values outside i32"
+            );
         }
-        assert!(ForceFieldSpec::default().seed(0).validate().is_ok());
+        assert!(
+            ForceFieldSpec::default().seed(0).validate().is_ok(),
+            "force field seed accepts zero"
+        );
     }
 }

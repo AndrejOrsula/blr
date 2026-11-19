@@ -488,12 +488,14 @@ def unregister():
             assert!(
                 modules
                     .get_item("blr_live_submodule_probe.first")?
-                    .is_some()
+                    .is_some(),
+                "first registered submodule should be present in sys.modules",
             );
             assert!(
                 modules
                     .get_item("blr_live_submodule_probe.second")?
-                    .is_some()
+                    .is_some(),
+                "second registered submodule should be present in sys.modules",
             );
 
             unregister.call0()?;
@@ -510,17 +512,25 @@ def unregister():
                     "first.unregister",
                 ]
             );
-            assert!(package_module.getattr(intern!(py, "first")).is_err());
-            assert!(package_module.getattr(intern!(py, "second")).is_err());
+            assert!(
+                package_module.getattr(intern!(py, "first")).is_err(),
+                "first submodule attribute should be removed from the package",
+            );
+            assert!(
+                package_module.getattr(intern!(py, "second")).is_err(),
+                "second submodule attribute should be removed from the package",
+            );
             assert!(
                 modules
                     .get_item("blr_live_submodule_probe.first")?
-                    .is_none()
+                    .is_none(),
+                "first unregistered submodule should be absent from sys.modules",
             );
             assert!(
                 modules
                     .get_item("blr_live_submodule_probe.second")?
-                    .is_none()
+                    .is_none(),
+                "second unregistered submodule should be absent from sys.modules",
             );
             Ok(())
         })

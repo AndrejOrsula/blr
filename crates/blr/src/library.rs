@@ -1061,9 +1061,18 @@ mod tests {
 
         assert_eq!(event.field("status"), Some("error"));
         assert_eq!(event.field("category"), Some("value"));
-        assert!(event.field("error").is_none());
-        assert!(!format!("{event:?}").contains(secret_path));
-        assert!(error.to_string().contains(secret_path));
+        assert!(
+            event.field("error").is_none(),
+            "library trace omits error details"
+        );
+        assert!(
+            !format!("{event:?}").contains(secret_path),
+            "library trace debug output omits secret paths"
+        );
+        assert!(
+            error.to_string().contains(secret_path),
+            "library error retains its path"
+        );
     }
     use crate::project::BlendProject;
     use crate::runtime::BlenderSession;
@@ -1230,7 +1239,8 @@ data = FakeData()\n",
                 &available,
                 Path::new("scene.blend"),
             )
-            .is_ok()
+            .is_ok(),
+            "empty requested object names are accepted"
         );
         assert!(
             super::validate_requested_names(
@@ -1239,7 +1249,8 @@ data = FakeData()\n",
                 &available,
                 Path::new("scene.blend"),
             )
-            .is_ok()
+            .is_ok(),
+            "present requested object names are accepted"
         );
     }
 
@@ -1254,11 +1265,14 @@ data = FakeData()\n",
             Path::new("scene.blend"),
         )
         .expect_err("missing names must fail validation");
-        assert!(matches!(
-            error,
-            BlError::ValueError(message)
-                if message == "objects [\"Missing.1\", \"Missing.0\", \"Missing.1\"] not found in \"scene.blend\" (available: [\"Present\", \"AlsoPresent\"])"
-        ));
+        assert!(
+            matches!(
+                error,
+                BlError::ValueError(message)
+                    if message == "objects [\"Missing.1\", \"Missing.0\", \"Missing.1\"] not found in \"scene.blend\" (available: [\"Present\", \"AlsoPresent\"])"
+            ),
+            "missing requested object names preserve order and duplicates"
+        );
     }
 
     #[test]
@@ -1277,11 +1291,14 @@ data = FakeData()\n",
             Path::new("scene.blend"),
         )
         .expect_err("missing owned names must fail validation");
-        assert!(matches!(
-            error,
-            BlError::ValueError(message)
-                if message == "objects [\"Missing.1\", \"Missing.0\", \"Missing.1\"] not found in \"scene.blend\" (available: [\"Present\", \"AlsoPresent\"])"
-        ));
+        assert!(
+            matches!(
+                error,
+                BlError::ValueError(message)
+                    if message == "objects [\"Missing.1\", \"Missing.0\", \"Missing.1\"] not found in \"scene.blend\" (available: [\"Present\", \"AlsoPresent\"])"
+            ),
+            "owned missing object names preserve the existing diagnostic"
+        );
     }
 
     struct PanickingName;
@@ -1342,10 +1359,13 @@ data = FakeData()\n",
                 false,
                 || Ok(()),
             );
-            assert!(matches!(
-                result,
-                Err(BlError::ValueError(message)) if message == "file \"missing-library-preflight.blend\" does not exist"
-            ));
+            assert!(
+                matches!(
+                    result,
+                    Err(BlError::ValueError(message)) if message == "file \"missing-library-preflight.blend\" does not exist"
+                ),
+                "missing library preflight returns its file error"
+            );
         });
     }
 
@@ -1385,11 +1405,14 @@ data = FakeData()\n",
             Path::new("assets/scene \"révisé\"/∆.blend"),
         )
         .expect_err("missing names must fail validation");
-        assert!(matches!(
-            error,
-            BlError::ValueError(message)
-                if message == "collections [\"Нужен\", \"Нужен\", \"é\"] not found in \"assets/scene \\\"révisé\\\"/∆.blend\" (available: [\"Присутствует\", \"Present\"])"
-        ));
+        assert!(
+            matches!(
+                error,
+                BlError::ValueError(message)
+                    if message == "collections [\"Нужен\", \"Нужен\", \"é\"] not found in \"assets/scene \\\"révisé\\\"/∆.blend\" (available: [\"Присутствует\", \"Present\"])"
+            ),
+            "missing collection diagnostic preserves unicode and quoted path"
+        );
     }
 
     #[test]
@@ -1411,17 +1434,50 @@ data = FakeData()\n",
             panic!("missing names must retain the ValueError variant");
         };
 
-        assert!(message.len() <= super::MISSING_NAMES_DIAGNOSTIC_MAX_BYTES);
-        assert!(message.contains("UsefulMissing"));
-        assert!(message.contains("UsefulTail"));
-        assert!(message.contains("Available0"));
-        assert!(message.contains("diagnostic truncated"));
-        assert!(message.contains("missing count 3"));
-        assert!(message.contains("available count 4000"));
-        assert!(message.contains("omitted 1"));
-        assert!(message.contains("path omitted 1"));
-        assert!(!message.contains(&long_name));
-        assert!(!message.contains(&long_path));
+        assert!(
+            message.len() <= super::MISSING_NAMES_DIAGNOSTIC_MAX_BYTES,
+            "missing name diagnostic stays within its byte limit"
+        );
+        assert!(
+            message.contains("UsefulMissing"),
+            "missing name diagnostic retains a useful missing name"
+        );
+        assert!(
+            message.contains("UsefulTail"),
+            "missing name diagnostic retains its useful tail"
+        );
+        assert!(
+            message.contains("Available0"),
+            "missing name diagnostic retains available names"
+        );
+        assert!(
+            message.contains("diagnostic truncated"),
+            "missing name diagnostic reports truncation"
+        );
+        assert!(
+            message.contains("missing count 3"),
+            "missing name diagnostic reports missing count"
+        );
+        assert!(
+            message.contains("available count 4000"),
+            "missing name diagnostic reports available count"
+        );
+        assert!(
+            message.contains("omitted 1"),
+            "missing name diagnostic reports omitted names"
+        );
+        assert!(
+            message.contains("path omitted 1"),
+            "missing name diagnostic reports omitted path bytes"
+        );
+        assert!(
+            !message.contains(&long_name),
+            "missing name diagnostic omits oversized names"
+        );
+        assert!(
+            !message.contains(&long_path),
+            "missing name diagnostic omits oversized paths"
+        );
     }
 
     fn assert_fake_context_exit(
@@ -1490,7 +1546,10 @@ data = FakeData()\n",
                 .extract::<usize>()?,
             1
         );
-        assert!(context.getattr(intern!(py, "closed"))?.extract::<bool>()?);
+        assert!(
+            context.getattr(intern!(py, "closed"))?.extract::<bool>()?,
+            "library context exit closes the context"
+        );
         Ok(())
     }
 
@@ -1545,12 +1604,14 @@ data = FakeData()\n",
             assert!(
                 context
                     .getattr(intern!(py, "seen_value"))?
-                    .is(expected.value(py))
+                    .is(expected.value(py)),
+                "library context exit receives the original python value"
             );
             assert!(
                 context
                     .getattr(intern!(py, "seen_traceback"))?
-                    .is(&expected_traceback)
+                    .is(&expected_traceback),
+                "library context exit receives the original traceback"
             );
             assert_closed_once(py, &context)?;
             Ok(())
@@ -1570,7 +1631,8 @@ data = FakeData()\n",
             match &result {
                 Err(error) => {
                     assert!(
-                        matches!(error, BlError::ValueError(message) if message == "missing name")
+                        matches!(error, BlError::ValueError(message) if message == "missing name"),
+                        "library context preserves validation failure"
                     );
                 }
                 Ok(()) => panic!("validation failure must remain the primary result"),
@@ -1589,7 +1651,10 @@ data = FakeData()\n",
                     .to_string_lossy(),
                 "missing name"
             );
-            assert!(context.getattr(intern!(py, "seen_traceback"))?.is_none());
+            assert!(
+                context.getattr(intern!(py, "seen_traceback"))?.is_none(),
+                "library context receives no traceback for validation errors"
+            );
             assert_closed_once(py, &context)
         })
     }
@@ -1624,7 +1689,10 @@ data = FakeData()\n",
                     .to_string_lossy(),
                 "assignment failure"
             );
-            assert!(context.getattr(intern!(py, "seen_traceback"))?.is_none());
+            assert!(
+                context.getattr(intern!(py, "seen_traceback"))?.is_none(),
+                "library context receives no traceback after assignment failure"
+            );
             assert_closed_once(py, &context)
         })
     }
@@ -1648,9 +1716,18 @@ data = FakeData()\n",
                 Ok(_) => panic!("exit failure must be returned"),
                 Err(error) => panic!("exit failure must be partial, got {error:?}"),
             }
-            assert!(context.getattr(intern!(py, "seen_type"))?.is_none());
-            assert!(context.getattr(intern!(py, "seen_value"))?.is_none());
-            assert!(context.getattr(intern!(py, "seen_traceback"))?.is_none());
+            assert!(
+                context.getattr(intern!(py, "seen_type"))?.is_none(),
+                "successful exit receives no error type"
+            );
+            assert!(
+                context.getattr(intern!(py, "seen_value"))?.is_none(),
+                "successful exit receives no error value"
+            );
+            assert!(
+                context.getattr(intern!(py, "seen_traceback"))?.is_none(),
+                "successful exit receives no traceback"
+            );
             assert_closed_once(py, &context)
         })
     }
@@ -1662,9 +1739,18 @@ data = FakeData()\n",
             let context = new_context(py, false, false, true)?;
             let result = finish_library_context(py, &context, Ok::<_, BlError>(7_u8));
             assert_eq!(result?, 7);
-            assert!(context.getattr(intern!(py, "seen_type"))?.is_none());
-            assert!(context.getattr(intern!(py, "seen_value"))?.is_none());
-            assert!(context.getattr(intern!(py, "seen_traceback"))?.is_none());
+            assert!(
+                context.getattr(intern!(py, "seen_type"))?.is_none(),
+                "successful body exit receives no error type"
+            );
+            assert!(
+                context.getattr(intern!(py, "seen_value"))?.is_none(),
+                "successful body exit receives no error value"
+            );
+            assert!(
+                context.getattr(intern!(py, "seen_traceback"))?.is_none(),
+                "successful body exit receives no traceback"
+            );
             assert_closed_once(py, &context)
         })
     }
@@ -1717,10 +1803,13 @@ data = FakeData()\n",
                 &context,
                 Err::<(), _>(BlError::ValueError("body failure".to_owned())),
             );
-            assert!(matches!(
-                result,
-                Err(BlError::ValueError(message)) if message == "body failure"
-            ));
+            assert!(
+                matches!(
+                    result,
+                    Err(BlError::ValueError(message)) if message == "body failure"
+                ),
+                "body failure remains primary when exit succeeds"
+            );
             assert_closed_once(py, &context)
         })
     }
@@ -1823,14 +1912,20 @@ data = FakeData()\n",
 
         match super::abandon_library_context(body(), invalid(), false) {
             BlError::PrimaryAndCleanup { primary, cleanup } => {
-                assert!(matches!(*primary, BlError::ValueError(_)));
+                assert!(
+                    matches!(*primary, BlError::ValueError(_)),
+                    "unassigned body failure remains primary"
+                );
                 assert_terminal(&cleanup);
             }
             other => panic!("expected body plus liveness errors, got {other:?}"),
         }
         match super::abandon_library_context(body(), invalid(), true) {
             BlError::PrimaryAndCleanup { primary, cleanup } => {
-                assert!(matches!(*primary, BlError::PartialMutation { .. }));
+                assert!(
+                    matches!(*primary, BlError::PartialMutation { .. }),
+                    "assigned body failure reports partial mutation"
+                );
                 assert_terminal(&cleanup);
             }
             other => panic!("expected partial body plus liveness errors, got {other:?}"),
@@ -1880,10 +1975,13 @@ data = FakeData()\n",
             );
             match result {
                 Err(BlError::PrimaryAndCleanup { primary, cleanup }) => {
-                    assert!(matches!(
-                        *primary,
-                        BlError::ValueError(message) if message == "missing name"
-                    ));
+                    assert!(
+                        matches!(
+                            *primary,
+                            BlError::ValueError(message) if message == "missing name"
+                        ),
+                        "unassigned missing name remains primary"
+                    );
                     assert_python_error(py, &cleanup, "RuntimeError", "exit failure")?;
                 }
                 other => panic!("expected body plus pre-assignment exit errors, got {other:?}"),
@@ -1932,18 +2030,24 @@ data = FakeData()\n",
             );
             match result {
                 Err(BlError::PrimaryAndCleanup { primary, cleanup }) => {
-                    assert!(matches!(
-                        *primary,
-                        BlError::PartialMutation {
-                            operation: "load library datablocks",
-                            completed_steps: 0,
-                            source,
-                        } if matches!(*source, BlError::PyError(_))
-                    ));
-                    assert!(matches!(
-                        *cleanup,
-                        BlError::ValueError(message) if message == "rollback failure"
-                    ));
+                    assert!(
+                        matches!(
+                            *primary,
+                            BlError::PartialMutation {
+                                operation: "load library datablocks",
+                                completed_steps: 0,
+                                source,
+                            } if matches!(*source, BlError::PyError(_))
+                        ),
+                        "assigned failure reports partial mutation as primary"
+                    );
+                    assert!(
+                        matches!(
+                            *cleanup,
+                            BlError::ValueError(message) if message == "rollback failure"
+                        ),
+                        "rollback failure remains cleanup error"
+                    );
                 }
                 other => panic!("expected partial boundary plus cleanup, got {other:?}"),
             }
@@ -1965,20 +2069,26 @@ data = FakeData()\n",
             );
             match result {
                 Err(BlError::PrimaryAndCleanup { primary, cleanup }) => {
-                    assert!(matches!(
-                        primary.as_ref(),
-                        BlError::PartialMutation {
-                            operation: "load library datablocks",
-                            completed_steps: 0,
-                            source,
-                        } if matches!(source.as_ref(), BlError::PyError(_))
-                    ));
-                    assert!(matches!(
-                        cleanup.as_ref(),
-                        BlError::PrimaryAndCleanup { primary, cleanup }
-                            if matches!(primary.as_ref(), BlError::PyError(_))
-                                && matches!(cleanup.as_ref(), BlError::ValueError(message) if message == "rollback failure")
-                    ));
+                    assert!(
+                        matches!(
+                            primary.as_ref(),
+                            BlError::PartialMutation {
+                                operation: "load library datablocks",
+                                completed_steps: 0,
+                                source,
+                            } if matches!(source.as_ref(), BlError::PyError(_))
+                        ),
+                        "assignment failure reports partial mutation as primary"
+                    );
+                    assert!(
+                        matches!(
+                            cleanup.as_ref(),
+                            BlError::PrimaryAndCleanup { primary, cleanup }
+                                if matches!(primary.as_ref(), BlError::PyError(_))
+                                    && matches!(cleanup.as_ref(), BlError::ValueError(message) if message == "rollback failure")
+                        ),
+                        "exit and rollback errors remain paired cleanup diagnostics"
+                    );
                 }
                 other => {
                     panic!("expected assignment, exit, and rollback diagnostics, got {other:?}")
@@ -1991,26 +2101,32 @@ data = FakeData()\n",
     #[test]
     fn post_exit_extraction_failure_is_ordinary_only_after_exact_rollback() {
         let primary = BlError::TypeError("typed extraction failed".to_owned());
-        assert!(matches!(
-            super::finish_library_post_exit_error(primary, Ok(()), 1),
-            BlError::TypeError(message) if message == "typed extraction failed"
-        ));
+        assert!(
+            matches!(
+                super::finish_library_post_exit_error(primary, Ok(()), 1),
+                BlError::TypeError(message) if message == "typed extraction failed"
+            ),
+            "successful rollback preserves the extraction error"
+        );
 
         let primary = BlError::TypeError("typed extraction failed".to_owned());
-        assert!(matches!(
-            super::finish_library_post_exit_error(
-                primary,
-                Err(BlError::ValueError("rollback unknown".to_owned())),
-                1,
+        assert!(
+            matches!(
+                super::finish_library_post_exit_error(
+                    primary,
+                    Err(BlError::ValueError("rollback unknown".to_owned())),
+                    1,
+                ),
+                BlError::PrimaryAndCleanup { primary, cleanup }
+                    if matches!(primary.as_ref(), BlError::PartialMutation {
+                        operation: "load library datablocks",
+                        completed_steps: 1,
+                        source,
+                    } if matches!(source.as_ref(), BlError::TypeError(message) if message == "typed extraction failed"))
+                        && matches!(cleanup.as_ref(), BlError::ValueError(message) if message == "rollback unknown")
             ),
-            BlError::PrimaryAndCleanup { primary, cleanup }
-                if matches!(primary.as_ref(), BlError::PartialMutation {
-                    operation: "load library datablocks",
-                    completed_steps: 1,
-                    source,
-                } if matches!(source.as_ref(), BlError::TypeError(message) if message == "typed extraction failed"))
-                    && matches!(cleanup.as_ref(), BlError::ValueError(message) if message == "rollback unknown")
-        ));
+            "failed rollback pairs its error with partial mutation"
+        );
     }
 
     #[test]
@@ -2148,11 +2264,14 @@ data = FakeData()\n",
                         "RuntimeError",
                         "remove failure for pointer 206",
                     )?;
-                    assert!(matches!(
-                        delta.as_ref(),
-                        BlError::ValueError(message)
-                            if message == "library rollback left a non-baseline bpy.data identity delta"
-                    ));
+                    assert!(
+                        matches!(
+                            delta.as_ref(),
+                            BlError::ValueError(message)
+                                if message == "library rollback left a non-baseline bpy.data identity delta"
+                        ),
+                        "rollback reports identity delta after cleanup"
+                    );
                     Ok(())
                 },
             )
@@ -2262,11 +2381,14 @@ bpy.ops = types.SimpleNamespace(wm=types.SimpleNamespace(read_factory_settings=r
             }));
             assert!(unwind.is_err(), "custom name conversion must panic");
             assert_eq!(stat::<usize>(&stats, "load_calls")?, 0);
-            assert!(matches!(
-                replacement.append_objects("missing-reentrant-library.blend", &["Wanted"]),
-                Err(BlError::ValueError(message))
-                    if message == "file \"missing-reentrant-library.blend\" does not exist"
-            ));
+            assert!(
+                matches!(
+                    replacement.append_objects("missing-reentrant-library.blend", &["Wanted"]),
+                    Err(BlError::ValueError(message))
+                        if message == "file \"missing-reentrant-library.blend\" does not exist"
+                ),
+                "replacement project remains usable after name conversion panic"
+            );
             Ok(())
         })
     }

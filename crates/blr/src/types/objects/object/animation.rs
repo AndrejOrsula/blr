@@ -202,61 +202,97 @@ mod tests {
 
     #[test]
     fn transform_preflight_accepts_finite_nonunit_and_identity_values() {
-        assert!(validate_finite("location", &[1.0, -2.0, 3.0]).is_ok());
-        assert!(validate_quaternion(&[2.0, 0.0, 0.0, 0.0]).is_ok());
-        assert!(validate_axis_angle(&[0.0, 0.0, 0.0, 0.0]).is_ok());
-        assert!(validate_axis_angle(&[1.0, 2.0, 0.0, 0.0]).is_ok());
+        assert!(
+            validate_finite("location", &[1.0, -2.0, 3.0]).is_ok(),
+            "finite location values are accepted"
+        );
+        assert!(
+            validate_quaternion(&[2.0, 0.0, 0.0, 0.0]).is_ok(),
+            "nonunit quaternion values are accepted"
+        );
+        assert!(
+            validate_axis_angle(&[0.0, 0.0, 0.0, 0.0]).is_ok(),
+            "zero angle accepts a zero axis"
+        );
+        assert!(
+            validate_axis_angle(&[1.0, 2.0, 0.0, 0.0]).is_ok(),
+            "nonzero angle accepts a nonzero axis"
+        );
     }
 
     #[test]
     fn transform_preflight_rejects_nonfinite_components() {
         for value in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
-            assert!(matches!(
-                validate_finite("scale", &[1.0, value, 1.0]),
-                Err(BlError::ValueError(message)) if message.contains("scale")
-            ));
+            assert!(
+                matches!(
+                    validate_finite("scale", &[1.0, value, 1.0]),
+                    Err(BlError::ValueError(message)) if message.contains("scale")
+                ),
+                "nonfinite scale components are rejected"
+            );
         }
-        assert!(matches!(
-            validate_quaternion(&[1.0, f64::NAN, 0.0, 0.0]),
-            Err(BlError::ValueError(message)) if message.contains("rotation_quaternion")
-        ));
-        assert!(matches!(
-            validate_axis_angle(&[0.0, 0.0, 0.0, f64::INFINITY]),
-            Err(BlError::ValueError(message)) if message.contains("rotation_axis_angle")
-        ));
+        assert!(
+            matches!(
+                validate_quaternion(&[1.0, f64::NAN, 0.0, 0.0]),
+                Err(BlError::ValueError(message)) if message.contains("rotation_quaternion")
+            ),
+            "nonfinite quaternion components are rejected"
+        );
+        assert!(
+            matches!(
+                validate_axis_angle(&[0.0, 0.0, 0.0, f64::INFINITY]),
+                Err(BlError::ValueError(message)) if message.contains("rotation_axis_angle")
+            ),
+            "nonfinite axis angle components are rejected"
+        );
     }
 
     #[test]
     fn transform_preflight_rejects_degenerate_rotation_values() {
-        assert!(matches!(
-            validate_quaternion(&[0.0; 4]),
-            Err(BlError::ValueError(message)) if message.contains("all zero")
-        ));
-        assert!(matches!(
-            validate_axis_angle(&[0.5, 0.0, 0.0, 0.0]),
-            Err(BlError::ValueError(message)) if message.contains("zero axis")
-        ));
-        assert!(validate_axis_angle(&[0.0, 0.0, 0.0, 0.0]).is_ok());
+        assert!(
+            matches!(
+                validate_quaternion(&[0.0; 4]),
+                Err(BlError::ValueError(message)) if message.contains("all zero")
+            ),
+            "all zero quaternion values are rejected"
+        );
+        assert!(
+            matches!(
+                validate_axis_angle(&[0.5, 0.0, 0.0, 0.0]),
+                Err(BlError::ValueError(message)) if message.contains("zero axis")
+            ),
+            "nonzero angle with zero axis is rejected"
+        );
+        assert!(
+            validate_axis_angle(&[0.0, 0.0, 0.0, 0.0]).is_ok(),
+            "zero angle accepts a zero axis"
+        );
     }
 
     #[test]
     fn false_insertion_result_counts_as_a_completed_call() {
         let error = transaction::run("Object::keyframe_transform_for_rotation_mode", |runner| {
             let inserted = runner.non_restorable_step(|| Ok(false))?;
-            assert!(!inserted);
+            assert!(
+                !inserted,
+                "false insertion result still counts as a completed call"
+            );
             runner.non_restorable_step(|| {
                 Err::<(), _>(BlError::ValueError("injected dispatch failure".to_owned()))
             })
         })
         .expect_err("second failed dispatch must be partial");
-        assert!(matches!(
-            error,
-            BlError::PartialMutation {
-                completed_steps: 1,
-                source,
-                ..
-            } if matches!(&*source, BlError::ValueError(message) if message.contains("injected dispatch failure"))
-        ));
+        assert!(
+            matches!(
+                error,
+                BlError::PartialMutation {
+                    completed_steps: 1,
+                    source,
+                    ..
+                } if matches!(&*source, BlError::ValueError(message) if message.contains("injected dispatch failure"))
+            ),
+            "partial mutation preserves the failed dispatch cause"
+        );
     }
 
     #[test]
@@ -278,14 +314,17 @@ mod tests {
 
         assert_eq!(attempted, ["location", "rotation_euler"]);
         assert_eq!(mutated, ["location", "rotation_euler"]);
-        assert!(matches!(
-            error,
-            BlError::PartialMutation {
-                operation: "Object::keyframe_transform",
-                completed_steps: 1,
-                source,
-            } if matches!(&*source, BlError::ValueError(message)
-                if message.contains("uncertain rotation insertion"))
-        ));
+        assert!(
+            matches!(
+                error,
+                BlError::PartialMutation {
+                    operation: "Object::keyframe_transform",
+                    completed_steps: 1,
+                    source,
+                } if matches!(&*source, BlError::ValueError(message)
+                    if message.contains("uncertain rotation insertion"))
+            ),
+            "partial mutation preserves the uncertain rotation failure"
+        );
     }
 }

@@ -524,10 +524,13 @@ mod tests {
                 ))
             })
         });
-        assert!(matches!(
-            result,
-            Err(BlError::DependencyError(message)) if message == "leading fence failed"
-        ));
+        assert!(
+            matches!(
+                result,
+                Err(BlError::DependencyError(message)) if message == "leading fence failed"
+            ),
+            "blocked dispatch returns its leading fence error"
+        );
     }
 
     #[test]
@@ -547,7 +550,10 @@ mod tests {
                 },
             )
         });
-        assert!(matches!(result, Err(BlError::DependencyError(_))));
+        assert!(
+            matches!(result, Err(BlError::DependencyError(_))),
+            "blocked dispatch preserves the dependency error"
+        );
         assert_eq!(inverse_calls.get(), 0);
     }
 
@@ -560,14 +566,17 @@ mod tests {
                 )))
             })
         });
-        assert!(matches!(
-            result,
-            Err(BlError::PartialMutation {
-                operation: "attempted dispatch",
-                completed_steps: 0,
-                source,
-            }) if matches!(&*source, BlError::ValueError(message) if message == "setter failed")
-        ));
+        assert!(
+            matches!(
+                result,
+                Err(BlError::PartialMutation {
+                    operation: "attempted dispatch",
+                    completed_steps: 0,
+                    source,
+                }) if matches!(&*source, BlError::ValueError(message) if message == "setter failed")
+            ),
+            "attempted dispatch reports uncertain mutation"
+        );
     }
 
     #[test]
@@ -580,14 +589,17 @@ mod tests {
                 ))
             })
         });
-        assert!(matches!(
-            result,
-            Err(BlError::PartialMutation {
-                operation: "prior irreversible dispatch",
-                completed_steps: 1,
-                source,
-            }) if matches!(&*source, BlError::DependencyError(message) if message == "later leading fence failed")
-        ));
+        assert!(
+            matches!(
+                result,
+                Err(BlError::PartialMutation {
+                    operation: "prior irreversible dispatch",
+                    completed_steps: 1,
+                    source,
+                }) if matches!(&*source, BlError::DependencyError(message) if message == "later leading fence failed")
+            ),
+            "failed dispatch after irreversible work reports partial mutation"
+        );
     }
 
     #[derive(Debug, Default, PartialEq, Eq)]
@@ -832,9 +844,18 @@ mod tests {
         let mut messages = Vec::new();
         diagnostic_messages(&error, &mut messages);
         assert_eq!(messages.len(), 3);
-        assert!(messages[0].contains("step pair failed"));
-        assert!(messages[1].contains("rollback output failed"));
-        assert!(messages[2].contains("rollback input failed"));
+        assert!(
+            messages[0].contains("step pair failed"),
+            "diagnostics retain the primary error"
+        );
+        assert!(
+            messages[1].contains("rollback output failed"),
+            "diagnostics retain the output rollback error"
+        );
+        assert!(
+            messages[2].contains("rollback input failed"),
+            "diagnostics retain the input rollback error"
+        );
         assert_eq!(
             graph.borrow().rollback_order,
             ["output", "input"],
@@ -854,14 +875,17 @@ mod tests {
         })
         .expect_err("non-restorable failure must fail");
 
-        assert!(matches!(
-            error,
-            BlError::PartialMutation {
-                operation: "recording zone",
-                completed_steps: 0,
-                ..
-            }
-        ));
+        assert!(
+            matches!(
+                error,
+                BlError::PartialMutation {
+                    operation: "recording zone",
+                    completed_steps: 0,
+                    ..
+                }
+            ),
+            "failed rollback reports partial mutation"
+        );
     }
 
     #[test]
@@ -878,14 +902,17 @@ mod tests {
         })
         .expect_err("later failure must fail");
 
-        assert!(matches!(
-            error,
-            BlError::PartialMutation {
-                operation: "irreversible plan",
-                completed_steps: 1,
-                ..
-            }
-        ));
+        assert!(
+            matches!(
+                error,
+                BlError::PartialMutation {
+                    operation: "irreversible plan",
+                    completed_steps: 1,
+                    ..
+                }
+            ),
+            "failed irreversible plan reports partial mutation"
+        );
     }
 
     #[test]
@@ -963,7 +990,10 @@ mod tests {
                 "rollback actions are indexed in execution (reverse registration) order"
             );
             assert_eq!(event.field("cleanup_category"), Some("value"));
-            assert!(!format!("{event:?}").contains(expected));
+            assert!(
+                !format!("{event:?}").contains(expected),
+                "panic payload is excluded from rollback diagnostics"
+            );
         }
 
         let completed = log.events_named("mutation rollback completed")[0];
@@ -1000,8 +1030,14 @@ mod tests {
         let Err(BlError::PrimaryAndCleanup { primary, cleanup }) = result else {
             panic!("both errors must remain returned: {result:?}");
         };
-        assert!(primary.to_string().contains(primary_path));
-        assert!(cleanup.to_string().contains(cleanup_path));
+        assert!(
+            primary.to_string().contains(primary_path),
+            "primary error retains its path"
+        );
+        assert!(
+            cleanup.to_string().contains(cleanup_path),
+            "cleanup error retains its path"
+        );
         assert_eq!(
             capture.events_named("mutation rollback started")[0].field("primary_category"),
             Some("partial_mutation")
@@ -1010,8 +1046,14 @@ mod tests {
             capture.events_named("rollback action failed")[0].field("cleanup_category"),
             Some("value")
         );
-        assert!(!format!("{capture:?}").contains(primary_path));
-        assert!(!format!("{capture:?}").contains(cleanup_path));
+        assert!(
+            !format!("{capture:?}").contains(primary_path),
+            "tracing omits the primary path"
+        );
+        assert!(
+            !format!("{capture:?}").contains(cleanup_path),
+            "tracing omits the cleanup path"
+        );
     }
 
     #[test]
@@ -1146,7 +1188,10 @@ mod tests {
             runner.register_rollback(|| Err(BlError::ValueError("inverse failed".to_owned())));
             Err(BlError::ValueError("plan failed".to_owned()))
         });
-        assert!(matches!(returned, Err(BlError::PrimaryAndCleanup { .. })));
+        assert!(
+            matches!(returned, Err(BlError::PrimaryAndCleanup { .. })),
+            "rollback failure returns both errors"
+        );
         assert!(
             !invalidated(),
             "a returned rollback failure keeps its paired error and the runtime"
@@ -1328,7 +1373,7 @@ mod tests {
         });
 
         assert_eq!(later_inverse_calls.get(), 0);
-        assert!(invalidated());
+        assert!(invalidated(), "poisoned rollback invalidates the runtime");
         let Err(BlError::PrimaryAndCleanup { primary, cleanup }) = result else {
             panic!("skipped rollback must retain primary and cleanup errors: {result:?}");
         };
@@ -1342,14 +1387,18 @@ mod tests {
         };
         assert_eq!(operation, "poisoned rollback");
         assert_eq!(completed_steps, 1);
-        assert!(matches!(
-            *source,
-            BlError::ValueError(message) if message == "primary plan failure"
-        ));
+        assert!(
+            matches!(
+                *source,
+                BlError::ValueError(message) if message == "primary plan failure"
+            ),
+            "partial mutation retains the primary plan error"
+        );
         assert!(
             cleanup
                 .to_string()
-                .contains("rollback skipped 1 remaining action")
+                .contains("rollback skipped 1 remaining action"),
+            "cleanup reports the skipped rollback action"
         );
     }
 
@@ -1401,7 +1450,8 @@ mod tests {
         );
         assert_eq!(primary.kind(), BlErrorKind::PartialMutation);
         assert!(
-            matches!(&*cleanup, BlError::ValueError(message) if message == "rollback input failed")
+            matches!(&*cleanup, BlError::ValueError(message) if message == "rollback input failed"),
+            "cleanup retains the failed inverse error"
         );
     }
 
@@ -1416,10 +1466,17 @@ mod tests {
         diagnostic_messages(&error, &mut messages);
         assert_eq!(messages.len(), 3, "{messages:?}");
         assert!(
-            messages[0].starts_with("reversible zone failed after 2 completed mutation step(s)")
+            messages[0].starts_with("reversible zone failed after 2 completed mutation step(s)"),
+            "partial mutation diagnostic reports completed steps"
         );
-        assert!(messages[1].contains("rollback output failed"));
-        assert!(messages[2].contains("rollback input failed"));
+        assert!(
+            messages[1].contains("rollback output failed"),
+            "diagnostics retain the output rollback error"
+        );
+        assert!(
+            messages[2].contains("rollback input failed"),
+            "diagnostics retain the input rollback error"
+        );
     }
 
     #[test]
@@ -1545,14 +1602,17 @@ mod tests {
         let Err(BlError::PrimaryAndCleanup { primary, cleanup }) = result else {
             panic!("a skipped rollback must retain primary and cleanup errors: {result:?}");
         };
-        assert!(matches!(
-            *primary,
-            BlError::PartialMutation {
-                operation: "reloading inverse",
-                completed_steps: 0,
-                ..
-            }
-        ));
+        assert!(
+            matches!(
+                *primary,
+                BlError::PartialMutation {
+                    operation: "reloading inverse",
+                    completed_steps: 0,
+                    ..
+                }
+            ),
+            "document change makes rollback a partial mutation"
+        );
         assert!(
             cleanup.to_string().contains(
                 "rollback skipped 2 remaining action(s) because the Blender document changed"
@@ -1576,7 +1636,10 @@ mod tests {
         });
 
         assert_eq!(*order.borrow(), ["second", "first"]);
-        assert!(matches!(result, Err(BlError::ValueError(_))));
+        assert!(
+            matches!(result, Err(BlError::ValueError(_))),
+            "exact rollback preserves the primary error"
+        );
         assert!(!invalidated(), "an exact rollback keeps the runtime live");
     }
 
@@ -1603,7 +1666,10 @@ mod tests {
             Err::<(), _>(BlError::ValueError("plan failed".to_owned()))
         });
 
-        assert!(matches!(result, Err(BlError::ValueError(_))));
+        assert!(
+            matches!(result, Err(BlError::ValueError(_))),
+            "runtime-free rollback preserves the primary error"
+        );
         assert_eq!(calls.get(), 1);
     }
 }

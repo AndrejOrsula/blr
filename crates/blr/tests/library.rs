@@ -283,18 +283,24 @@ mod tests {
             }
 
             let before_missing = after_materials;
-            assert!(matches!(
-                project.append_objects(&src, &["MissingDeltaObject"]),
-                Err(BlError::ValueError(_))
-            ));
+            assert!(
+                matches!(
+                    project.append_objects(&src, &["MissingDeltaObject"]),
+                    Err(BlError::ValueError(_))
+                ),
+                "append_objects with an absent borrowed name must return ValueError"
+            );
             let after_missing = snapshot_data(py)?;
             assert_eq!(before_missing, after_missing);
 
             let owned_missing = vec![String::from("MissingOwnedDeltaObject")];
-            assert!(matches!(
-                project.append_objects(&src, &owned_missing),
-                Err(BlError::ValueError(_))
-            ));
+            assert!(
+                matches!(
+                    project.append_objects(&src, &owned_missing),
+                    Err(BlError::ValueError(_))
+                ),
+                "append_objects with an absent owned name must return ValueError"
+            );
             assert_eq!(after_missing, snapshot_data(py)?);
             Ok(())
         })

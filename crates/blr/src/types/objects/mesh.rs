@@ -531,38 +531,59 @@ mod tests {
     fn mesh_input_validation_rejects_out_of_range_indices_before_mutation() {
         let edge = validate_mesh_input(&[[0.0, 0.0, 0.0]], &[[0, 1]], &[])
             .expect_err("out-of-range edge must be rejected");
-        assert!(matches!(edge, BlError::ValueError(message) if message.contains("edge 0")));
+        assert!(
+            matches!(edge, BlError::ValueError(message) if message.contains("edge 0")),
+            "out-of-range edge should report its index"
+        );
 
         let face = validate_mesh_input(&[[0.0, 0.0, 0.0]], &[], &[vec![0, 1, 0]])
             .expect_err("out-of-range face must be rejected");
-        assert!(matches!(face, BlError::ValueError(message) if message.contains("face 0")));
+        assert!(
+            matches!(face, BlError::ValueError(message) if message.contains("face 0")),
+            "out-of-range face should report its index"
+        );
     }
 
     #[test]
     fn mesh_input_validation_rejects_invalid_shapes_before_mutation() {
         let edge = validate_mesh_input(&[[0.0, 0.0, 0.0]], &[[0, 0]], &[])
             .expect_err("zero-length edge must be rejected");
-        assert!(matches!(edge, BlError::ValueError(message) if message.contains("edge 0")));
+        assert!(
+            matches!(edge, BlError::ValueError(message) if message.contains("edge 0")),
+            "zero-length edge should report its index"
+        );
 
         let face = validate_mesh_input(&[[0.0, 0.0, 0.0]], &[], &[vec![0, 0]])
             .expect_err("face with fewer than three corners must be rejected");
-        assert!(matches!(face, BlError::ValueError(message) if message.contains("face 0")));
+        assert!(
+            matches!(face, BlError::ValueError(message) if message.contains("face 0")),
+            "short face should report its index"
+        );
     }
 
     #[test]
     fn mesh_input_validation_rejects_non_finite_vertices_before_mutation() {
         let error = validate_mesh_input(&[[f64::NAN, 0.0, 0.0]], &[], &[])
             .expect_err("non-finite coordinates must be rejected");
-        assert!(matches!(error, BlError::ValueError(message) if message.contains("vertex 0")));
+        assert!(
+            matches!(error, BlError::ValueError(message) if message.contains("vertex 0")),
+            "non-finite coordinate error should report its vertex"
+        );
     }
 
     #[test]
     fn mesh_input_validation_rejects_finite_coordinates_that_overflow_f32() {
         let oversized = 1e308_f64;
-        assert!(oversized.is_finite());
+        assert!(
+            oversized.is_finite(),
+            "test coordinate should be finite in f64"
+        );
         let error = validate_mesh_input(&[[oversized, 0.0, 0.0]], &[], &[])
             .expect_err("coordinates that overflow Blender f32 must be rejected");
-        assert!(matches!(error, BlError::ValueError(message) if message.contains("f32")));
+        assert!(
+            matches!(error, BlError::ValueError(message) if message.contains("f32")),
+            "f32 storage overflow should be rejected"
+        );
     }
 
     #[test]
@@ -583,11 +604,14 @@ mod tests {
             &[vec![0, 0, 1]],
         )
         .expect_err("adjacent repeated face corner must be rejected");
-        assert!(matches!(
-            adjacent,
-            BlError::ValueError(message)
-                if message == "face 0 repeats vertex index 0 at corner 1; face corners must form a simple cycle"
-        ));
+        assert!(
+            matches!(
+                adjacent,
+                BlError::ValueError(message)
+                    if message == "face 0 repeats vertex index 0 at corner 1; face corners must form a simple cycle"
+            ),
+            "adjacent repeated face corner should be rejected"
+        );
 
         let non_adjacent = validate_mesh_input(
             &[[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [1.0, 1.0, 0.0]],
@@ -595,11 +619,14 @@ mod tests {
             &[vec![0, 1, 2, 1]],
         )
         .expect_err("non-adjacent repeated face corner must be rejected");
-        assert!(matches!(
-            non_adjacent,
-            BlError::ValueError(message)
-                if message == "face 0 repeats vertex index 1 at corner 3; face corners must form a simple cycle"
-        ));
+        assert!(
+            matches!(
+                non_adjacent,
+                BlError::ValueError(message)
+                    if message == "face 0 repeats vertex index 1 at corner 3; face corners must form a simple cycle"
+            ),
+            "non-adjacent repeated face corner should be rejected"
+        );
 
         let repeated_closing_corner = validate_mesh_input(
             &[[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [1.0, 1.0, 0.0]],
@@ -607,11 +634,14 @@ mod tests {
             &[vec![0, 1, 2, 0]],
         )
         .expect_err("an explicit closing corner must be rejected");
-        assert!(matches!(
-            repeated_closing_corner,
-            BlError::ValueError(message)
-                if message == "face 0 repeats vertex index 0 at corner 3; face corners must form a simple cycle"
-        ));
+        assert!(
+            matches!(
+                repeated_closing_corner,
+                BlError::ValueError(message)
+                    if message == "face 0 repeats vertex index 0 at corner 3; face corners must form a simple cycle"
+            ),
+            "explicit closing face corner should be rejected"
+        );
     }
 
     #[test]
@@ -727,11 +757,15 @@ mod tests {
                 vec!["clear_geometry", "from_pydata", "validate"]
             );
             let kwargs = validate_mesh.getattr(intern!(py, "validate_kwargs"))?;
-            assert!(!kwargs.get_item(intern!(py, "verbose"))?.extract::<bool>()?);
+            assert!(
+                !kwargs.get_item(intern!(py, "verbose"))?.extract::<bool>()?,
+                "mesh validation should disable verbose output"
+            );
             assert!(
                 kwargs
                     .get_item(intern!(py, "clean_customdata"))?
-                    .extract::<bool>()?
+                    .extract::<bool>()?,
+                "mesh validation should clean custom data"
             );
 
             let repair_mesh = mesh_type.call1(("repair",))?;
@@ -744,14 +778,17 @@ mod tests {
                 &faces,
             )
             .expect_err("reported Blender repair");
-            assert!(matches!(
-                error,
-                BlError::PartialMutation {
-                    operation: "populate mesh from data",
-                    completed_steps: 3,
-                    source,
-                } if matches!(&*source, BlError::ValueError(message) if message.contains("injected-repair"))
-            ));
+            assert!(
+                matches!(
+                    error,
+                    BlError::PartialMutation {
+                        operation: "populate mesh from data",
+                        completed_steps: 3,
+                        source,
+                    } if matches!(&*source, BlError::ValueError(message) if message.contains("injected-repair"))
+                ),
+                "reported geometry repair should preserve the partial mutation error"
+            );
             assert_eq!(
                 repair_mesh
                     .getattr(intern!(py, "calls"))?
@@ -763,6 +800,10 @@ mod tests {
     }
 
     #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one case matrix reads clearest in sequence; each case carries its own context string"
+    )]
     fn mesh_receiver_preflight_rejects_unsafe_state_before_clear() -> result::Result<()> {
         Python::initialize();
         Python::attach(|py| -> result::Result<()> {
@@ -855,7 +896,8 @@ mod tests {
                 )
                 .expect_err("unsafe receiver state must be rejected before clear_geometry");
                 assert!(
-                    matches!(error, BlError::ValueError(message) if message.contains(expected_message))
+                    matches!(error, BlError::ValueError(message) if message.contains(expected_message)),
+                    "unsafe receiver state should produce a value error"
                 );
                 assert_eq!(
                     fake.getattr(intern!(py, "clear_calls"))?

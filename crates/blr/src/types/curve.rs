@@ -901,8 +901,14 @@ mod transaction_tests {
             }),
         };
         let error = execute_spline_plan(&backend, &plan).expect_err("creation is blocked");
-        assert!(matches!(error, BlError::DependencyError(_)));
-        assert!(backend.state.borrow().splines.is_empty());
+        assert!(
+            matches!(error, BlError::DependencyError(_)),
+            "blocked spline creation preserves its dependency error"
+        );
+        assert!(
+            backend.state.borrow().splines.is_empty(),
+            "blocked spline creation leaves no spline"
+        );
         assert_eq!(
             backend.state.borrow().rollback_order.as_slice(),
             &[] as &[&'static str]
@@ -919,9 +925,15 @@ mod transaction_tests {
             }),
         };
         let error = execute_spline_plan(&backend, &plan).expect_err("first spline step is blocked");
-        assert!(matches!(error, BlError::DependencyError(_)));
+        assert!(
+            matches!(error, BlError::DependencyError(_)),
+            "blocked spline step preserves its dependency error"
+        );
         let state = backend.state.borrow();
-        assert!(state.splines.is_empty());
+        assert!(
+            state.splines.is_empty(),
+            "blocked spline step restores the spline"
+        );
         assert_eq!(state.rollback_order, ["spline"]);
     }
 
@@ -936,7 +948,10 @@ mod transaction_tests {
             }),
         };
         let error = execute_spline_plan(&backend, &plan).expect_err("first spline step is blocked");
-        assert!(matches!(error, BlError::PrimaryAndCleanup { .. }));
+        assert!(
+            matches!(error, BlError::PrimaryAndCleanup { .. }),
+            "failed spline restoration preserves both errors"
+        );
         assert_eq!(backend.state.borrow().rollback_order, ["spline"]);
     }
 
@@ -951,44 +966,68 @@ mod transaction_tests {
             }),
         };
         let error = execute_spline_plan(&backend, &plan).expect_err("last step must fail");
-        assert!(matches!(error, BlError::PrimaryAndCleanup { .. }));
+        assert!(
+            matches!(error, BlError::PrimaryAndCleanup { .. }),
+            "spline removal failure preserves both errors"
+        );
         assert_eq!(backend.state.borrow().rollback_order, ["spline"]);
-        assert!(error.to_string().contains("step"));
-        assert!(error.to_string().contains("removing spline failed"));
+        assert!(
+            error.to_string().contains("step"),
+            "primary spline step error remains visible"
+        );
+        assert!(
+            error.to_string().contains("removing spline failed"),
+            "spline removal error remains visible"
+        );
     }
 
     #[test]
     fn spline_plans_prevalidate_empty_and_unrepresentable_points() {
-        assert!(matches!(poly_plan(&[], false), Err(BlError::ValueError(_))));
-        assert!(matches!(
-            nurbs_plan(
-                iter::empty(),
-                NurbsOptions {
-                    order: 2,
-                    cyclic: false,
-                    endpoint: false,
-                }
+        assert!(
+            matches!(poly_plan(&[], false), Err(BlError::ValueError(_))),
+            "empty poly spline is rejected"
+        );
+        assert!(
+            matches!(
+                nurbs_plan(
+                    iter::empty(),
+                    NurbsOptions {
+                        order: 2,
+                        cyclic: false,
+                        endpoint: false,
+                    }
+                ),
+                Err(BlError::ValueError(_))
             ),
-            Err(BlError::ValueError(_))
-        ));
-        assert!(matches!(
-            bezier_plan(&[[f64::NAN, 0.0, 0.0]], false),
-            Err(BlError::ValueError(_))
-        ));
-        assert!(matches!(
-            bezier_plan(&[[f64::from(f32::MAX) * 2.0, 0.0, 0.0]], false),
-            Err(BlError::ValueError(_))
-        ));
-        assert!(matches!(
-            nurbs_plan(
-                [[0.0, 0.0, 0.0, f64::INFINITY]],
-                NurbsOptions {
-                    order: 2,
-                    cyclic: false,
-                    endpoint: false,
-                }
+            "empty NURBS spline is rejected"
+        );
+        assert!(
+            matches!(
+                bezier_plan(&[[f64::NAN, 0.0, 0.0]], false),
+                Err(BlError::ValueError(_))
             ),
-            Err(BlError::ValueError(_))
-        ));
+            "non-finite Bezier coordinates are rejected"
+        );
+        assert!(
+            matches!(
+                bezier_plan(&[[f64::from(f32::MAX) * 2.0, 0.0, 0.0]], false),
+                Err(BlError::ValueError(_))
+            ),
+            "unrepresentable Bezier coordinates are rejected"
+        );
+        assert!(
+            matches!(
+                nurbs_plan(
+                    [[0.0, 0.0, 0.0, f64::INFINITY]],
+                    NurbsOptions {
+                        order: 2,
+                        cyclic: false,
+                        endpoint: false,
+                    }
+                ),
+                Err(BlError::ValueError(_))
+            ),
+            "non-finite NURBS weights are rejected"
+        );
     }
 }

@@ -91,14 +91,21 @@ mod tracing_tests {
 
         assert_eq!(event.field("status"), Some("error"));
         assert_eq!(event.field("category"), Some("value"));
-        assert!(event.field("error").is_none());
-        assert!(!format!("{event:?}").contains(secret_path));
+        assert!(
+            event.field("error").is_none(),
+            "lifecycle failure event must omit the error field"
+        );
+        assert!(
+            !format!("{event:?}").contains(secret_path),
+            "lifecycle failure event must omit the private filepath"
+        );
         assert!(
             result
                 .as_ref()
                 .unwrap_err()
                 .to_string()
-                .contains(secret_path)
+                .contains(secret_path),
+            "returned lifecycle error must retain the private filepath"
         );
     }
 }
@@ -563,7 +570,10 @@ mod tests {
     #[test]
     fn save_filepath_preserves_lone_blend_filename_case_insensitively() {
         for path in [".blend", ".BLEND", "nested/.bLeNd"] {
-            assert!(Path::new(path).extension().is_none());
+            assert!(
+                Path::new(path).extension().is_none(),
+                "lone blend filename must have no parsed extension"
+            );
             assert_eq!(
                 BlendProject::check_save_filepath(path).expect("lone blend filename is valid"),
                 PathBuf::from(path)
@@ -584,20 +594,26 @@ mod tests {
     fn save_filepath_rejects_trailing_dot_as_empty_extension() {
         // A trailing dot has a present, empty extension; it is not treated as an extensionless
         // path and therefore does not receive `.blend`.
-        assert!(matches!(
-            BlendProject::check_save_filepath("scene."),
-            Err(BlError::ValueError(message))
-                if message == "Invalid file extension (expected: 'blend', actual: '')"
-        ));
+        assert!(
+            matches!(
+                BlendProject::check_save_filepath("scene."),
+                Err(BlError::ValueError(message))
+                    if message == "Invalid file extension (expected: 'blend', actual: '')"
+            ),
+            "trailing-dot filepath must be rejected as an empty extension"
+        );
     }
 
     #[test]
     fn save_filepath_rejects_non_blend_extension() {
-        assert!(matches!(
-            BlendProject::check_save_filepath("scene.blend1"),
-            Err(BlError::ValueError(message))
-                if message == "Invalid file extension (expected: 'blend', actual: 'blend1')"
-        ));
+        assert!(
+            matches!(
+                BlendProject::check_save_filepath("scene.blend1"),
+                Err(BlError::ValueError(message))
+                    if message == "Invalid file extension (expected: 'blend', actual: 'blend1')"
+            ),
+            "non-blend filepath extension must be rejected"
+        );
     }
 
     #[test]
@@ -608,10 +624,13 @@ mod tests {
             directory.path().display()
         );
 
-        assert!(matches!(
-            BlendProject::check_save_filepath(directory.path()),
-            Err(BlError::ValueError(message)) if message == expected
-        ));
+        assert!(
+            matches!(
+                BlendProject::check_save_filepath(directory.path()),
+                Err(BlError::ValueError(message)) if message == expected
+            ),
+            "directory filepath must be rejected"
+        );
     }
 
     #[cfg(unix)]
@@ -624,11 +643,14 @@ mod tests {
             b's', b'c', b'e', b'n', b'e', b'.', 0xff,
         ]));
 
-        assert!(matches!(
-            BlendProject::check_save_filepath(filepath),
-            Err(BlError::ValueError(message))
-                if message == "Invalid file extension (expected: 'blend', actual: '�')"
-        ));
+        assert!(
+            matches!(
+                BlendProject::check_save_filepath(filepath),
+                Err(BlError::ValueError(message))
+                    if message == "Invalid file extension (expected: 'blend', actual: '�')"
+            ),
+            "non-utf8 filepath extension must be rejected"
+        );
     }
 
     #[test]
@@ -644,27 +666,39 @@ mod tests {
 
             let second = BlendProject::open(&session, &saved)?;
             let stale_save = directory.path().join("stale.blend");
-            assert!(matches!(
-                first.save(&stale_save),
-                Err(BlError::StaleDocument { .. })
-            ));
+            assert!(
+                matches!(first.save(&stale_save), Err(BlError::StaleDocument { .. })),
+                "project from replaced document must not save"
+            );
 
             let current_save = directory.path().join("epoch-current.blend");
             second.save(&current_save)?;
-            assert!(current_save.is_file());
+            assert!(
+                current_save.is_file(),
+                "current project save must create the blend file"
+            );
 
             let invalid_blend = directory.path().join("invalid.blend");
             fs::write(&invalid_blend, b"not a Blender file")?;
-            assert!(BlendProject::open(&session, &invalid_blend).is_err());
-            assert!(matches!(
-                second.save(&current_save),
-                Err(BlError::StaleDocument { .. })
-            ));
+            assert!(
+                BlendProject::open(&session, &invalid_blend).is_err(),
+                "invalid blend file must fail to open"
+            );
+            assert!(
+                matches!(
+                    second.save(&current_save),
+                    Err(BlError::StaleDocument { .. })
+                ),
+                "failed document replacement must stale the previous project"
+            );
 
             let recovered = BlendProject::attach_current(&session)?;
             let recovered_save = directory.path().join("epoch-recovered.blend");
             recovered.save(&recovered_save)?;
-            assert!(recovered_save.is_file());
+            assert!(
+                recovered_save.is_file(),
+                "recovered project save must create the blend file"
+            );
             Ok(())
         })
     }

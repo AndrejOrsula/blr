@@ -407,7 +407,10 @@ mod tests {
         let ((), log) = with_capture(|| {
             tracing::info!("before nested");
             let nested = try_with_capture(|| tracing::info!("nested must not record"));
-            assert!(matches!(nested, Err(CaptureError::Nested)));
+            assert!(
+                matches!(nested, Err(CaptureError::Nested)),
+                "nested capture should be rejected"
+            );
             tracing::info!("after nested");
         });
         assert_eq!(log.event_messages(), ["before nested", "after nested"]);

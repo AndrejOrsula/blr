@@ -900,33 +900,59 @@ mod tests {
                 },
                 max_pixels: 1
             })
-            .is_err()
+            .is_err(),
+            "empty pass selection is rejected"
         );
         assert!(
             validate_options(&RenderObservationOptions {
                 max_pixels: 0,
                 ..RenderObservationOptions::default()
             })
-            .is_err()
+            .is_err(),
+            "zero pixel budget is rejected"
         );
     }
 
     #[test]
     fn pixel_budget_rejects_over_limit_and_overflow() {
-        assert!(validate_pixel_budget(4, 4, 15).is_err());
-        assert!(validate_pixel_budget(u32::MAX, u32::MAX, DEFAULT_MAX_PIXELS).is_err());
+        assert!(
+            validate_pixel_budget(4, 4, 15).is_err(),
+            "pixel budget below image size is rejected"
+        );
+        assert!(
+            validate_pixel_budget(u32::MAX, u32::MAX, DEFAULT_MAX_PIXELS).is_err(),
+            "pixel count overflow is rejected"
+        );
         if usize::BITS == 32 {
-            assert!(validate_pixel_budget(u32::MAX, u32::MAX, usize::MAX).is_err());
+            assert!(
+                validate_pixel_budget(u32::MAX, u32::MAX, usize::MAX).is_err(),
+                "pixel count overflow is rejected on 32-bit targets"
+            );
         }
-        assert!(validate_pixel_budget(4, 4, 16).is_ok_and(|pixels| pixels == 16));
+        assert!(
+            validate_pixel_budget(4, 4, 16).is_ok_and(|pixels| pixels == 16),
+            "pixel count at the budget is accepted"
+        );
     }
 
     #[test]
     fn conversion_rejects_nonfinite_and_non_integral_values() {
-        assert!(to_rgba(vec![0.0, 0.0, f32::NAN, 1.0], 1).is_err());
-        assert!(to_indices(vec![0.0, 2.0]).is_ok_and(|values| values == [0, 2]));
-        assert!(to_indices(vec![1.5]).is_err());
-        assert!(to_indices(vec![f32::INFINITY]).is_err());
+        assert!(
+            to_rgba(vec![0.0, 0.0, f32::NAN, 1.0], 1).is_err(),
+            "non-finite color samples are rejected"
+        );
+        assert!(
+            to_indices(vec![0.0, 2.0]).is_ok_and(|values| values == [0, 2]),
+            "integral object indices are converted"
+        );
+        assert!(
+            to_indices(vec![1.5]).is_err(),
+            "non-integral object indices are rejected"
+        );
+        assert!(
+            to_indices(vec![f32::INFINITY]).is_err(),
+            "infinite object indices are rejected"
+        );
     }
 
     #[test]
@@ -939,8 +965,11 @@ mod tests {
             Err(BlError::ValueError("restore failed".to_owned())),
             || poisoned.set(true),
         );
-        assert!(poisoned.get());
-        assert!(matches!(result, Err(BlError::PrimaryAndCleanup { .. })));
+        assert!(poisoned.get(), "cleanup failure poisons the session");
+        assert!(
+            matches!(result, Err(BlError::PrimaryAndCleanup { .. })),
+            "primary and cleanup errors are paired"
+        );
 
         let poisoned = Cell::new(false);
         let result = combine_capture_result(
@@ -948,7 +977,10 @@ mod tests {
             Err(BlError::ValueError("close failed".to_owned())),
             || poisoned.set(true),
         );
-        assert!(poisoned.get());
-        assert!(matches!(result, Err(BlError::ValueError(message)) if message == "close failed"));
+        assert!(poisoned.get(), "cleanup failure poisons the session");
+        assert!(
+            matches!(result, Err(BlError::ValueError(message)) if message == "close failed"),
+            "cleanup error is returned without a primary error"
+        );
     }
 }

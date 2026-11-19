@@ -680,28 +680,46 @@ mod tests {
     fn socket_postcondition_accepts_only_requested_direction_and_family() {
         assert!(
             validate_socket_postcondition("INPUT", "NodeSocketFloat", "INPUT", "NodeSocketFloat",)
-                .is_ok()
+                .is_ok(),
+            "matching socket direction and family must pass"
         );
         assert!(
             validate_socket_postcondition("OUTPUT", "NodeSocketFloat", "INPUT", "NodeSocketFloat",)
-                .is_err()
+                .is_err(),
+            "socket direction mismatch must fail"
         );
         assert!(
             validate_socket_postcondition("INPUT", "NodeSocketInt", "INPUT", "NodeSocketFloat",)
-                .is_err()
+                .is_err(),
+            "socket family mismatch must fail"
         );
     }
 
     #[test]
     fn socket_creation_requires_one_new_returned_pointer() {
-        assert!(validate_socket_creation(&[11, 22], &[11, 22, 33], 33).is_ok());
+        assert!(
+            validate_socket_creation(&[11, 22], &[11, 22, 33], 33).is_ok(),
+            "one returned socket addition must pass"
+        );
         // A substituted pre-existing handle must fail even when the collection did grow.
-        assert!(validate_socket_creation(&[11, 22], &[11, 22, 33], 11).is_err());
+        assert!(
+            validate_socket_creation(&[11, 22], &[11, 22, 33], 11).is_err(),
+            "a pre-existing returned socket must fail"
+        );
         // A foreign handle must fail even when a different socket was appended.
-        assert!(validate_socket_creation(&[11, 22], &[11, 22, 33], 44).is_err());
+        assert!(
+            validate_socket_creation(&[11, 22], &[11, 22, 33], 44).is_err(),
+            "a foreign returned socket must fail"
+        );
         // Collateral removal and an extra addition are both rejected by the exact delta check.
-        assert!(validate_socket_creation(&[11, 22], &[11, 33], 33).is_err());
-        assert!(validate_socket_creation(&[11, 22], &[11, 22, 33, 44], 33).is_err());
+        assert!(
+            validate_socket_creation(&[11, 22], &[11, 33], 33).is_err(),
+            "collateral socket removal must fail"
+        );
+        assert!(
+            validate_socket_creation(&[11, 22], &[11, 22, 33, 44], 33).is_err(),
+            "an extra socket addition must fail"
+        );
     }
 
     #[test]
@@ -711,17 +729,25 @@ mod tests {
                 NodeTreeInterfaceSocket_attribute_domain::Face,
                 NodeTreeInterfaceSocket_attribute_domain::Face,
             )
-            .is_ok()
+            .is_ok(),
+            "matching attribute domains must pass"
         );
         assert!(
             validate_attribute_domain_readback(
                 NodeTreeInterfaceSocket_attribute_domain::Face,
                 NodeTreeInterfaceSocket_attribute_domain::Point,
             )
-            .is_err()
+            .is_err(),
+            "attribute domain mismatch must fail"
         );
-        assert!(validate_default_attribute_name_readback("density", "density").is_ok());
-        assert!(validate_default_attribute_name_readback("density", "other").is_err());
+        assert!(
+            validate_default_attribute_name_readback("density", "density").is_ok(),
+            "matching default attribute names must pass"
+        );
+        assert!(
+            validate_default_attribute_name_readback("density", "other").is_err(),
+            "default attribute name mismatch must fail"
+        );
     }
 
     #[test]

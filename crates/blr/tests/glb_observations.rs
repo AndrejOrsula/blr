@@ -75,7 +75,8 @@ bpy.context.scene.unit_settings.scale_length = 0.01
         assert!(
             exported
                 .coordinate_policy
-                .contains("export ignores scene scale_length")
+                .contains("export ignores scene scale_length"),
+            "observed export should report its coordinate policy"
         );
         let output_file = exported
             .output_file
@@ -89,7 +90,10 @@ bpy.context.scene.unit_settings.scale_length = 0.01
             .expect("observed export includes final selection");
         assert_eq!(export_selection.len(), 1);
         assert_eq!(export_selection[0].name, "E09Triangle");
-        assert!(glb.is_file());
+        assert!(
+            glb.is_file(),
+            "observed GLB export should create the output file"
+        );
 
         let imported_project = BlendProject::empty(&session).expect("fresh import document");
         session
@@ -117,7 +121,8 @@ bpy.context.collection.objects.link(sentinel)
         assert!(
             created_objects
                 .iter()
-                .all(|object| object.name != "E09PreImportSentinel")
+                .all(|object| object.name != "E09PreImportSentinel"),
+            "GLB import should not report the pre-import sentinel as newly created"
         );
         let triangle = created_objects
             .iter()
@@ -133,7 +138,8 @@ bpy.context.collection.objects.link(sentinel)
         assert!(
             import_selection
                 .iter()
-                .any(|object| object.name == "E09Triangle")
+                .any(|object| object.name == "E09Triangle"),
+            "import report should include the imported triangle in final selection"
         );
         assert_eq!(imported.scene_unit_scale_before, 1.0);
         assert_eq!(imported.scene_unit_scale_after, Some(1.0));
@@ -220,16 +226,20 @@ bpy.ops = types.SimpleNamespace(import_scene=types.SimpleNamespace(gltf=_blr_cre
         let failure = failure_project
             .import_glb_observed(&GltfImporter::default(), &glb)
             .expect_err("injected import failure after object creation");
-        assert!(matches!(
-            &failure.source,
-            BlError::PartialMutation { source, .. }
-                if matches!(&**source, BlError::PyError(_))
-        ));
+        assert!(
+            matches!(
+                &failure.source,
+                BlError::PartialMutation { source, .. }
+                    if matches!(&**source, BlError::PyError(_))
+            ),
+            "injected import failure should be reported as a partial Python mutation"
+        );
         assert!(
             failure
                 .source
                 .to_string()
-                .contains("E09 injected import failure")
+                .contains("E09 injected import failure"),
+            "injected Python import failure should remain in the reported cause"
         );
         let partial = failure.report.expect("partial import report retained");
         let created = partial
@@ -246,9 +256,13 @@ bpy.ops = types.SimpleNamespace(import_scene=types.SimpleNamespace(gltf=_blr_cre
         assert!(
             selection
                 .iter()
-                .any(|object| object.name == "E09PartialImport")
+                .any(|object| object.name == "E09PartialImport"),
+            "partial import report should include the retained object in final selection"
         );
-        assert!(failure.observation_errors.is_empty());
+        assert!(
+            failure.observation_errors.is_empty(),
+            "partial import should have no observation errors"
+        );
         session
             .with_python(|access| {
                 access.raw_python().run(

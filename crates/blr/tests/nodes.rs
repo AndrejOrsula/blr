@@ -272,16 +272,24 @@ mod tests {
                 tree.try_find_node(access, input_name.as_str())?
                     .expect("group input exists")
                     .bind(py)
-                    .eq(group_in.bind(py))?
+                    .eq(group_in.bind(py))?,
+                "name lookup preserves group input identity"
             );
-            assert!(tree.try_find_node(access, "Missing")?.is_none());
+            assert!(
+                tree.try_find_node(access, "Missing")?.is_none(),
+                "name lookup returns none for a missing node"
+            );
             assert!(
                 tree.try_find_node_of::<GeometryNodeExtrudeMesh>(access)?
                     .expect("extrude node exists")
                     .bind(py)
-                    .eq(extrude.bind(py))?
+                    .eq(extrude.bind(py))?,
+                "typed lookup preserves extrude node identity"
             );
-            assert!(tree.try_find_node_of::<GeometryNodeBake>(access)?.is_none());
+            assert!(
+                tree.try_find_node_of::<GeometryNodeBake>(access)?.is_none(),
+                "typed lookup returns none when no bake node exists"
+            );
             // Generic unlinked-default setter on a bool socket.
             extrude.set_input(access, "Individual", false)?;
 
@@ -370,13 +378,20 @@ mod tests {
             );
             assert_ne!(held.positions(access)?, [] as [[f32; 3]; 0]);
             let out_of_range = math.set_input_at(access, usize::MAX, 4.0);
-            assert!(matches!(out_of_range, Err(BlError::ValueError(_))));
+            assert!(
+                matches!(out_of_range, Err(BlError::ValueError(_))),
+                "out-of-range input update returns a value error"
+            );
             assert_ne!(held.positions(access)?, [] as [[f32; 3]; 0]);
-            assert!(math.set_input_at(access, 1, FailingPyConversion).is_err());
+            assert!(
+                math.set_input_at(access, 1, FailingPyConversion).is_err(),
+                "indexed input update reports conversion failure"
+            );
             assert_ne!(held.positions(access)?, [] as [[f32; 3]; 0]);
             assert!(
                 math.set_input(access, "Value", FailingPyConversion)
-                    .is_err()
+                    .is_err(),
+                "named input update reports conversion failure"
             );
             assert_ne!(held.positions(access)?, [] as [[f32; 3]; 0]);
 
@@ -385,14 +400,20 @@ mod tests {
                 invalid_value.is_err(),
                 "Blender rejects a vector for a float socket"
             );
-            assert!(matches!(
-                held.positions(access),
-                Err(BlError::ValueError(message)) if message.contains("invalidated")
-            ));
-            assert!(matches!(
-                held.close(access),
-                Err(BlError::ValueError(message)) if message.contains("cleanup is unavailable")
-            ));
+            assert!(
+                matches!(
+                    held.positions(access),
+                    Err(BlError::ValueError(message)) if message.contains("invalidated")
+                ),
+                "failed input update invalidates the held evaluated mesh"
+            );
+            assert!(
+                matches!(
+                    held.close(access),
+                    Err(BlError::ValueError(message)) if message.contains("cleanup is unavailable")
+                ),
+                "invalidated evaluated mesh cannot be closed safely"
+            );
 
             // The old evaluated object's slot remains poisoned after dispatch invalidation and
             // its safe failed close. Use a different evaluated object to cover a successful write.
@@ -407,14 +428,20 @@ mod tests {
             let depsgraph = bpy::evaluated_depsgraph_get(py)?;
             let mut held = success_cube.evaluated_mesh(access, &depsgraph)?;
             math.set_input_at(access, 1, 3.0)?;
-            assert!(matches!(
-                held.positions(access),
-                Err(BlError::ValueError(message)) if message.contains("invalidated")
-            ));
-            assert!(matches!(
-                held.close(access),
-                Err(BlError::ValueError(message)) if message.contains("cleanup is unavailable")
-            ));
+            assert!(
+                matches!(
+                    held.positions(access),
+                    Err(BlError::ValueError(message)) if message.contains("invalidated")
+                ),
+                "successful input update invalidates the held evaluated mesh"
+            );
+            assert!(
+                matches!(
+                    held.close(access),
+                    Err(BlError::ValueError(message)) if message.contains("cleanup is unavailable")
+                ),
+                "invalidated evaluated mesh cannot be closed safely"
+            );
 
             // output_at: positional output access matches the by-name lookup; out-of-range errors.
             assert_eq!(
@@ -462,10 +489,10 @@ mod tests {
             }
 
             // find_node miss is a ValueError too.
-            assert!(matches!(
-                tree.find_node(access, "Nope"),
-                Err(BlError::ValueError(_))
-            ));
+            assert!(
+                matches!(tree.find_node(access, "Nope"), Err(BlError::ValueError(_))),
+                "missing named node returns a value error"
+            );
 
             // Geometry-first guard: non-empty interface rejects add_geometry_io.
             let tree2 = GeometryNodeTree::new(access, "WrongOrder")?;
@@ -473,13 +500,16 @@ mod tests {
                 .group_interface(access)?
                 .expect("node tree interface")
                 .add_input::<NodeSocketFloat>(access, "Scale")?;
-            assert!(matches!(
-                tree2
-                    .group_interface(access)?
-                    .expect("node tree interface")
-                    .add_geometry_io(access),
-                Err(BlError::ValueError(_))
-            ));
+            assert!(
+                matches!(
+                    tree2
+                        .group_interface(access)?
+                        .expect("node tree interface")
+                        .add_geometry_io(access),
+                    Err(BlError::ValueError(_))
+                ),
+                "geometry sockets must be added before named interface sockets"
+            );
 
             // as_nodes wrong-downcast contract.
             let cube = Object::new_mesh_primitive_cube(
@@ -504,10 +534,13 @@ mod tests {
                 .expect("node tree interface")
                 .add_geometry_io(access)?;
             let modifier = cube.add_geometry_nodes(access, &geometry_node_tree)?;
-            assert!(matches!(
-                modifier.set_input(access, "Nope", 1.0),
-                Err(BlError::ValueError(_))
-            ));
+            assert!(
+                matches!(
+                    modifier.set_input(access, "Nope", 1.0),
+                    Err(BlError::ValueError(_))
+                ),
+                "unknown modifier input returns a value error"
+            );
             Ok(())
         })
     }
@@ -543,12 +576,18 @@ mod tests {
             // `properties.inputs.name` is an inherited PropertyGroup attribute. The interface
             // socket named `name` must win and receive the first value.
             modifier.set_input(access, "name", 2.0_f64)?;
-            assert!((modifier.input_value::<f64>(access, "name")? - 2.0).abs() < 1e-6);
+            assert!(
+                (modifier.input_value::<f64>(access, "name")? - 2.0).abs() < 1e-6,
+                "interface-name lookup reads the first assigned value"
+            );
 
             // A key matching one socket's identifier and another socket's name follows the same
             // interface-name-first rule; the second socket receives the write.
             modifier.set_input(access, "Socket_2", 3.0_f64)?;
-            assert!((modifier.input_value::<f64>(access, "Socket_2")? - 3.0).abs() < 1e-6);
+            assert!(
+                (modifier.input_value::<f64>(access, "Socket_2")? - 3.0).abs() < 1e-6,
+                "interface-name lookup reads the colliding socket value"
+            );
 
             let inputs = modifier
                 .bind(py)
@@ -571,7 +610,8 @@ mod tests {
                     .extract::<f64>()?
                     - 3.0)
                     .abs()
-                    < 1e-6
+                    < 1e-6,
+                "identifier collision stores the value on the matching socket"
             );
             Ok(())
         })
@@ -974,7 +1014,10 @@ mod tests {
             let tree = GeometryNodeTree::new(access, "NodeFailureMatrix")?;
             let interface = tree.group_interface(access)?.expect("node tree interface");
             let before = node_tree_state(py, &tree, &interface)?;
-            assert!(tree.add_group::<GeometryNodeGroup>(access, &tree).is_err());
+            assert!(
+                tree.add_group::<GeometryNodeGroup>(access, &tree).is_err(),
+                "group preflight rejects assigning a tree to itself"
+            );
             assert_eq!(node_tree_state(py, &tree, &interface)?, before);
 
             // The generated base setter can otherwise silently leave a wrong-family tree
@@ -989,7 +1032,8 @@ mod tests {
             let before = node_tree_state(py, &tree, &interface)?;
             assert!(
                 tree.add_group::<GeometryNodeGroup>(access, &forged_geometry_tree)
-                    .is_err()
+                    .is_err(),
+                "group preflight rejects a wrong-family tree"
             );
             assert_eq!(node_tree_state(py, &tree, &interface)?, before);
 
@@ -1030,7 +1074,10 @@ foreign_geometry_tree = FakeGeometryTree()
 
             // A wrong-family factory request fails before the node collection changes.
             let before = node_tree_state(py, &tree, &interface)?;
-            assert!(tree.add_node_by_name(access, "ShaderNodeTexImage").is_err());
+            assert!(
+                tree.add_node_by_name(access, "ShaderNodeTexImage").is_err(),
+                "node factory rejects a wrong-family node"
+            );
             assert_eq!(node_tree_state(py, &tree, &interface)?, before);
 
             // Interface readback checks the requested direction and RNA socket family.
@@ -1050,7 +1097,10 @@ foreign_geometry_tree = FakeGeometryTree()
                 "NodeSocketFloat"
             );
             let before = node_tree_state(py, &tree, &interface)?;
-            assert!(interface.add_geometry_io(access).is_err());
+            assert!(
+                interface.add_geometry_io(access).is_err(),
+                "geometry sockets cannot follow a named interface socket"
+            );
             assert_eq!(node_tree_state(py, &tree, &interface)?, before);
 
             // Keep a pre-existing link so invalid endpoint checks prove the complete collection
@@ -1062,7 +1112,10 @@ foreign_geometry_tree = FakeGeometryTree()
             tree.link_sockets(access, &output, &sink.input(access, "Value")?)?;
             let before = node_tree_state(py, &tree, &interface)?;
             let before_links = link_identity_state(py, &tree)?;
-            assert!(tree.link_sockets(access, &input, &output).is_err());
+            assert!(
+                tree.link_sockets(access, &input, &output).is_err(),
+                "link creation rejects reversed socket directions"
+            );
             assert_eq!(node_tree_state(py, &tree, &interface)?, before);
             assert_eq!(
                 link_identity_state(py, &tree)?,
@@ -1075,7 +1128,10 @@ foreign_geometry_tree = FakeGeometryTree()
             let foreign_output = foreign_math.output(access, "Value")?;
             let before = node_tree_state(py, &tree, &interface)?;
             let before_links = link_identity_state(py, &tree)?;
-            assert!(tree.link_sockets(access, &foreign_output, &output).is_err());
+            assert!(
+                tree.link_sockets(access, &foreign_output, &output).is_err(),
+                "link creation rejects sockets from a foreign tree"
+            );
             assert_eq!(node_tree_state(py, &tree, &interface)?, before);
             assert_eq!(
                 link_identity_state(py, &tree)?,
@@ -1125,7 +1181,8 @@ foreign_geometry_tree = FakeGeometryTree()
             assert!(
                 recursive_sub
                     .add_group::<GeometryNodeGroup>(access, &recursive_parent)
-                    .is_err()
+                    .is_err(),
+                "group assignment rejects indirect recursion"
             );
             assert_eq!(
                 node_tree_state(py, &recursive_sub, &recursive_sub_interface)?,
@@ -1270,12 +1327,14 @@ foreign_geometry_tree = FakeGeometryTree()
             assert!(
                 !existing
                     .getattr(intern!(py, "is_valid"))?
-                    .extract::<bool>()?
+                    .extract::<bool>()?,
+                "test setup marks the existing link invalid"
             );
             assert!(
                 existing
                     .getattr(intern!(py, "is_muted"))?
-                    .extract::<bool>()?
+                    .extract::<bool>()?,
+                "test setup marks the existing link muted"
             );
 
             // Blender 5.2 may change the existing link's validity/mute metadata while inserting a
@@ -1300,12 +1359,14 @@ foreign_geometry_tree = FakeGeometryTree()
             assert!(
                 !restored
                     .getattr(intern!(py, "is_valid"))?
-                    .extract::<bool>()?
+                    .extract::<bool>()?,
+                "rollback preserves the existing link invalid state"
             );
             assert!(
                 restored
                     .getattr(intern!(py, "is_muted"))?
-                    .extract::<bool>()?
+                    .extract::<bool>()?,
+                "rollback preserves the existing link mute state"
             );
             Ok(())
         })

@@ -611,8 +611,8 @@ fn debug_checker_accepts_plain_state_formatting() {
             }
         }
         #[derive(Debug)]
-        pub struct Scope<'a> {
-            handle: &'a mut Handle,
+        pub struct Scope<'handle> {
+            handle: &'handle mut Handle,
             raw: Py<PyAny>,
             _marker: PhantomData<Rc<()>>,
         }

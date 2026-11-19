@@ -134,7 +134,10 @@ mod tests {
                 }
 
                 // A pre-existing curve on a different rotation path must survive unchanged.
-                assert!(object.insert_keyframe(access, "rotation_euler", Some(2))?);
+                assert!(
+                    object.insert_keyframe(access, "rotation_euler", Some(2))?,
+                    "pre-existing rotation_euler keyframe insertion failed"
+                );
                 let before_location = object.location(py)?;
                 let before_scale = object.scale(py)?;
                 let before_euler = object.rotation_euler(py)?;
@@ -221,7 +224,10 @@ mod tests {
             let error = quaternion
                 .keyframe_transform_for_rotation_mode(access, Some(7))
                 .expect_err("zero quaternion must be rejected");
-            assert!(matches!(error, BlError::ValueError(message) if message.contains("zero")));
+            assert!(
+                matches!(error, BlError::ValueError(message) if message.contains("zero")),
+                "zero quaternion error must be a value error mentioning zero"
+            );
             assert_eq!(action_curves(py, &quaternion)?, Vec::new());
 
             let axis_angle = Object::new_empty(access, [0.0; 3], [0.0; 3])?;
@@ -230,7 +236,10 @@ mod tests {
             let error = axis_angle
                 .keyframe_transform_for_rotation_mode(access, Some(7))
                 .expect_err("nonzero angle with zero axis must be rejected");
-            assert!(matches!(error, BlError::ValueError(message) if message.contains("axis")));
+            assert!(
+                matches!(error, BlError::ValueError(message) if message.contains("axis")),
+                "zero axis error must be a value error mentioning axis"
+            );
             assert_eq!(action_curves(py, &axis_angle)?, Vec::new());
 
             let identity = Object::new_empty(access, [0.0; 3], [0.0; 3])?;
@@ -239,7 +248,8 @@ mod tests {
             assert!(
                 identity
                     .keyframe_transform_for_rotation_mode(access, Some(7))?
-                    .all_inserted()
+                    .all_inserted(),
+                "zero-angle axis-angle identity must key all transform channels"
             );
             Ok(())
         })
@@ -331,7 +341,10 @@ mod tests {
             let object = Object::new_empty(access, [0.0; 3], [0.0; 3])?;
 
             // Preserve an existing quaternion curve while Euler is active for the first insert.
-            assert!(object.insert_keyframe(access, "rotation_quaternion", Some(20))?);
+            assert!(
+                object.insert_keyframe(access, "rotation_quaternion", Some(20))?,
+                "pre-existing quaternion keyframe insertion failed"
+            );
             let sequence = [
                 (Object_rotation_mode::Xzy, "rotation_euler", 1),
                 (Object_rotation_mode::Quaternion, "rotation_quaternion", 2),
@@ -408,23 +421,33 @@ mod tests {
 
             let result = object.keyframe_transform_for_rotation_mode(access, Some(6));
             object_type.setattr("keyframe_insert", original)?;
-            assert!(matches!(
-                result,
-                Err(BlError::PartialMutation {
-                    operation: "Object::keyframe_transform_for_rotation_mode",
-                    completed_steps: 1,
-                    source,
-                    ..
-                }) if matches!(&*source, BlError::PyError(error) if error.to_string().contains("injected rotation keyframe failure"))
-            ));
+            assert!(
+                matches!(
+                    result,
+                    Err(BlError::PartialMutation {
+                        operation: "Object::keyframe_transform_for_rotation_mode",
+                        completed_steps: 1,
+                        source,
+                        ..
+                    }) if matches!(&*source, BlError::PyError(error) if error.to_string().contains("injected rotation keyframe failure"))
+                ),
+                "injected rotation failure must report one completed keyframe step"
+            );
             let curves = action_curves(py, &object)?;
-            assert!(curves.iter().any(|(path, _, _)| path == "location"));
+            assert!(
+                curves.iter().any(|(path, _, _)| path == "location"),
+                "location curve from the completed keyframe step must remain"
+            );
             assert!(
                 curves
                     .iter()
-                    .all(|(path, _, _)| path != "rotation_quaternion")
+                    .all(|(path, _, _)| path != "rotation_quaternion"),
+                "failed quaternion keyframe insertion must leave no quaternion curve"
             );
-            assert!(curves.iter().all(|(path, _, _)| path != "scale"));
+            assert!(
+                curves.iter().all(|(path, _, _)| path != "scale"),
+                "scale curve must not be inserted after quaternion failure"
+            );
             Ok(())
         })
     }
@@ -452,20 +475,32 @@ mod tests {
 
             let result = object.keyframe_transform(access, Some(9));
             object_type.setattr("keyframe_insert", original)?;
-            assert!(matches!(
-                result,
-                Err(BlError::PartialMutation {
-                    operation: "Object::keyframe_transform",
-                    completed_steps: 1,
-                    source,
-                }) if matches!(&*source, BlError::PyError(error)
-                    if error.to_string().contains("injected legacy rotation keyframe failure after insertion"))
-            ));
+            assert!(
+                matches!(
+                    result,
+                    Err(BlError::PartialMutation {
+                        operation: "Object::keyframe_transform",
+                        completed_steps: 1,
+                        source,
+                    }) if matches!(&*source, BlError::PyError(error)
+                        if error.to_string().contains("injected legacy rotation keyframe failure after insertion"))
+                ),
+                "injected legacy rotation failure must report one completed keyframe step"
+            );
 
             let curves = action_curves(py, &object)?;
-            assert!(curves.iter().any(|(path, _, _)| path == "location"));
-            assert!(curves.iter().any(|(path, _, _)| path == "rotation_euler"));
-            assert!(curves.iter().all(|(path, _, _)| path != "scale"));
+            assert!(
+                curves.iter().any(|(path, _, _)| path == "location"),
+                "legacy keyframe failure must preserve the prior location curve"
+            );
+            assert!(
+                curves.iter().any(|(path, _, _)| path == "rotation_euler"),
+                "legacy keyframe failure after insertion must preserve the Euler curve"
+            );
+            assert!(
+                curves.iter().all(|(path, _, _)| path != "scale"),
+                "legacy keyframe failure must prevent later scale insertion"
+            );
             Ok(())
         })
     }
@@ -478,9 +513,12 @@ mod tests {
             rotation: false,
             scale: true,
         };
-        assert!(!outcome.all_inserted());
-        assert!(outcome.location);
-        assert!(!outcome.rotation);
-        assert!(outcome.scale);
+        assert!(
+            !outcome.all_inserted(),
+            "a false rotation result must make the combined outcome incomplete"
+        );
+        assert!(outcome.location, "location result must remain true");
+        assert!(!outcome.rotation, "rotation result must remain false");
+        assert!(outcome.scale, "scale result must remain true");
     }
 }

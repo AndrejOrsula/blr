@@ -185,26 +185,29 @@ mod tests {
     fn only_the_expected_vertex_group_error_means_absent() {
         Python::initialize();
         Python::try_attach(|py| {
-            assert!(is_vertex_not_in_group(
-                py,
-                &PyRuntimeError::new_err(VERTEX_NOT_IN_GROUP)
-            ));
-            assert!(is_vertex_not_in_group(
-                py,
-                &PyRuntimeError::new_err(BLENDER_VERTEX_NOT_IN_GROUP)
-            ));
-            assert!(!is_vertex_not_in_group(
-                py,
-                &PyRuntimeError::new_err("Error: Vertex not in group\nextra context")
-            ));
-            assert!(!is_vertex_not_in_group(
-                py,
-                &PyRuntimeError::new_err("another Blender failure")
-            ));
-            assert!(!is_vertex_not_in_group(
-                py,
-                &PyValueError::new_err(VERTEX_NOT_IN_GROUP)
-            ));
+            assert!(
+                is_vertex_not_in_group(py, &PyRuntimeError::new_err(VERTEX_NOT_IN_GROUP)),
+                "exact vertex group runtime error should mean absent"
+            );
+            assert!(
+                is_vertex_not_in_group(py, &PyRuntimeError::new_err(BLENDER_VERTEX_NOT_IN_GROUP)),
+                "blender vertex group runtime error should mean absent"
+            );
+            assert!(
+                !is_vertex_not_in_group(
+                    py,
+                    &PyRuntimeError::new_err("Error: Vertex not in group\nextra context")
+                ),
+                "runtime error with extra context should remain distinct"
+            );
+            assert!(
+                !is_vertex_not_in_group(py, &PyRuntimeError::new_err("another Blender failure")),
+                "unrelated runtime error should remain distinct"
+            );
+            assert!(
+                !is_vertex_not_in_group(py, &PyValueError::new_err(VERTEX_NOT_IN_GROUP)),
+                "matching value error should remain distinct"
+            );
         })
         .expect("initialized test interpreter should be attachable");
     }
@@ -219,7 +222,10 @@ mod tests {
                 dispatched.set(true);
                 Ok(())
             });
-            assert!(matches!(result, Err(BlError::ValueError(_))));
+            assert!(
+                matches!(result, Err(BlError::ValueError(_))),
+                "non-finite weight should return a value error"
+            );
             assert!(!dispatched.get(), "non-finite weight reached bpy dispatch");
         }
     }
@@ -235,7 +241,7 @@ mod tests {
                 Ok(())
             })
             .expect("finite out-of-range weights remain Blender-clamped");
-            assert!(dispatched.get());
+            assert!(dispatched.get(), "finite weight should reach dispatch");
         }
     }
 }

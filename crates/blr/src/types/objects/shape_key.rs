@@ -200,12 +200,18 @@ mod tests {
 
     #[test]
     fn shape_key_positions_require_finite_coordinates() {
-        assert!(validate_positions(&[[0.0, -1.0, f32::MAX]]).is_ok());
+        assert!(
+            validate_positions(&[[0.0, -1.0, f32::MAX]]).is_ok(),
+            "finite shape-key coordinates are accepted"
+        );
         for value in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
-            assert!(matches!(
-                validate_positions(&[[0.0, value, 1.0]]),
-                Err(BlError::ValueError(message)) if message.contains("vertex 0, component 1")
-            ));
+            assert!(
+                matches!(
+                    validate_positions(&[[0.0, value, 1.0]]),
+                    Err(BlError::ValueError(message)) if message.contains("vertex 0, component 1")
+                ),
+                "non-finite shape-key coordinates are rejected"
+            );
         }
     }
 }

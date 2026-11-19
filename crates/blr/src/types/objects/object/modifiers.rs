@@ -528,14 +528,20 @@ mod tests {
         .expect_err("the second removal should stop the sequence");
 
         assert_eq!(attempted, ["first", "second"]);
-        assert!(matches!(
-            error,
-            BlError::PartialMutation {
-                operation: "clear modifiers",
-                completed_steps: 1,
-                source,
-            } if matches!(&*source, BlError::ValueError(message) if message == "second removal preflight")
-        ));
+        assert!(
+            matches!(
+                error,
+                BlError::PartialMutation {
+                    operation: "clear modifiers",
+                    completed_steps: 1,
+                    source,
+                } if matches!(
+                    &*source,
+                    BlError::ValueError(message) if message == "second removal preflight"
+                )
+            ),
+            "clear must report one completed removal and the second removal's preflight error",
+        );
     }
 
     #[test]
@@ -548,10 +554,13 @@ mod tests {
         .expect_err("the first removal should fail preflight");
 
         assert_eq!(attempted, ["first"]);
-        assert!(matches!(
-            error,
-            BlError::ValueError(message) if message == "modifier is not a member"
-        ));
+        assert!(
+            matches!(
+                error,
+                BlError::ValueError(message) if message == "modifier is not a member"
+            ),
+            "a first removal rejected for nonmembership must return the original value error",
+        );
     }
 
     #[test]
@@ -568,18 +577,24 @@ mod tests {
         .expect_err("a dispatched first removal remains uncertain");
 
         assert_eq!(attempted, ["first"]);
-        assert!(matches!(
-            error,
-            BlError::PartialMutation {
-                operation: "clear modifiers",
-                completed_steps: 0,
-                source,
-            } if matches!(&*source, BlError::PartialMutation {
-                operation: "remove modifier",
-                completed_steps: 0,
-                source,
-            } if matches!(&**source, BlError::ValueError(message) if message == "dispatched removal failed"))
-        ));
+        assert!(
+            matches!(
+                error,
+                BlError::PartialMutation {
+                    operation: "clear modifiers",
+                    completed_steps: 0,
+                    source,
+                } if matches!(&*source, BlError::PartialMutation {
+                    operation: "remove modifier",
+                    completed_steps: 0,
+                    source,
+                } if matches!(
+                    &**source,
+                    BlError::ValueError(message) if message == "dispatched removal failed"
+                ))
+            ),
+            "clear must retain the dispatched first removal's uncertainty with zero completions",
+        );
     }
 
     #[test]
@@ -591,8 +606,14 @@ mod tests {
         });
         let event = capture.events_named("evaluated mesh cleanup failed after callback panic")[0];
         assert_eq!(event.field("category"), Some("value"));
-        assert!(!format!("{event:?}").contains(secret_path));
-        assert!(error.to_string().contains(secret_path));
+        assert!(
+            !format!("{event:?}").contains(secret_path),
+            "cleanup tracing after a callback panic must omit the file path",
+        );
+        assert!(
+            error.to_string().contains(secret_path),
+            "the evaluated mesh cleanup error must retain its file path, got {error:?}",
+        );
     }
     use crate::runtime::BlenderSession;
     use crate::types::collection::CollectionExt;
@@ -810,21 +831,30 @@ mod tests {
                 stats.set_item("to_mesh_error", true)?;
 
                 let result = object.evaluated_mesh(access, &depsgraph);
-                assert!(matches!(result, Err(BlError::PyError(_))));
+                assert!(
+                    matches!(result, Err(BlError::PyError(_))),
+                    "acquisition must surface the to_mesh exception, got {result:?}",
+                );
                 assert_eq!(stat(&stats, "to_mesh")?, 1);
                 assert_eq!(
                     stat(&stats, "to_mesh_clear")?,
                     1,
                     "a failed to_mesh call still owns one best-effort clear"
                 );
-                assert!(slot_is_none(&stats)?);
+                assert!(
+                    slot_is_none(&stats)?,
+                    "cleanup after to_mesh raises must empty the slot"
+                );
 
                 stats.set_item("to_mesh_error", false)?;
                 let mut recovered = object.evaluated_mesh(access, &depsgraph)?;
                 assert_eq!(stat(&stats, "to_mesh")?, 2);
                 recovered.close(access)?;
                 assert_eq!(stat(&stats, "to_mesh_clear")?, 2);
-                assert!(slot_is_none(&stats)?);
+                assert!(
+                    slot_is_none(&stats)?,
+                    "closing the mesh acquired after the to_mesh exception must empty its slot",
+                );
                 Ok(())
             })
         })
@@ -852,20 +882,29 @@ mod tests {
                 stats.set_item("non_mesh", true)?;
 
                 let result = object.evaluated_mesh(access, &depsgraph);
-                assert!(matches!(
-                    result,
-                    Err(BlError::ValueError(message)) if message.contains("not a mesh")
-                ));
+                assert!(
+                    matches!(
+                        result,
+                        Err(BlError::ValueError(message)) if message.contains("not a mesh")
+                    ),
+                    "acquisition must report that to_mesh returned a non-mesh object",
+                );
                 assert_eq!(stat(&stats, "to_mesh")?, 1);
                 assert_eq!(stat(&stats, "to_mesh_clear")?, 1);
-                assert!(slot_is_none(&stats)?);
+                assert!(
+                    slot_is_none(&stats)?,
+                    "cleanup must empty the slot holding the invalid non-mesh return",
+                );
 
                 stats.set_item("non_mesh", false)?;
                 let mut recovered = object.evaluated_mesh(access, &depsgraph)?;
                 assert_eq!(stat(&stats, "to_mesh")?, 2);
                 recovered.close(access)?;
                 assert_eq!(stat(&stats, "to_mesh_clear")?, 2);
-                assert!(slot_is_none(&stats)?);
+                assert!(
+                    slot_is_none(&stats)?,
+                    "closing the valid mesh after extraction recovers must empty its slot",
+                );
                 Ok(())
             })
         })
@@ -893,13 +932,19 @@ mod tests {
                 let evaluated = object.evaluated_mesh(access, &depsgraph)?;
                 drop(evaluated);
                 assert_eq!(stat(&stats, "to_mesh_clear")?, 1);
-                assert!(slot_is_none(&stats)?);
+                assert!(
+                    slot_is_none(&stats)?,
+                    "drop must empty the unclosed mesh slot"
+                );
 
                 let mut recovered = object.evaluated_mesh(access, &depsgraph)?;
                 recovered.close(access)?;
                 assert_eq!(stat(&stats, "to_mesh")?, 2);
                 assert_eq!(stat(&stats, "to_mesh_clear")?, 2);
-                assert!(slot_is_none(&stats)?);
+                assert!(
+                    slot_is_none(&stats)?,
+                    "explicit close after a drop and reacquire must empty the slot again",
+                );
                 Ok(())
             })
         })
@@ -930,20 +975,32 @@ mod tests {
                 let result = object.evaluated_mesh(access, &depsgraph);
                 match result {
                     Err(BlError::PrimaryAndCleanup { primary, cleanup }) => {
-                        assert!(primary.to_string().contains("to_mesh failure"));
-                        assert!(cleanup.to_string().contains("to_mesh_clear failure"));
+                        assert!(
+                            primary.to_string().contains("to_mesh failure"),
+                            "the to_mesh exception must stay primary, got {primary:?}",
+                        );
+                        assert!(
+                            cleanup.to_string().contains("to_mesh_clear failure"),
+                            "clear failure must accompany the to_mesh error, got {cleanup:?}",
+                        );
                     }
                     _ => panic!("expected both evaluated-mesh failures"),
                 }
                 assert_eq!(stat(&stats, "to_mesh")?, 1);
                 assert_eq!(stat(&stats, "to_mesh_clear")?, 1);
-                assert!(!slot_is_none(&stats)?);
+                assert!(
+                    !slot_is_none(&stats)?,
+                    "the temporary allocated by the failed to_mesh must survive a failed clear",
+                );
 
                 let retry = object.evaluated_mesh(access, &depsgraph);
-                assert!(matches!(
-                    retry,
-                    Err(BlError::ValueError(message)) if message.contains("uncertain")
-                ));
+                assert!(
+                    matches!(
+                        retry,
+                        Err(BlError::ValueError(message)) if message.contains("uncertain")
+                    ),
+                    "reacquisition must reject the uncertain slot left by the to_mesh exception",
+                );
                 assert_eq!(stat(&stats, "to_mesh")?, 1);
                 Ok(())
             })?;
@@ -959,7 +1016,10 @@ mod tests {
                 assert_eq!(stat(&stats, "to_mesh")?, 2);
                 recovered.close(fresh_access)?;
                 assert_eq!(stat(&stats, "to_mesh_clear")?, 2);
-                assert!(slot_is_none(&stats)?);
+                assert!(
+                    slot_is_none(&stats)?,
+                    "after a document reload, explicit close must empty the recovered slot",
+                );
                 Ok(())
             })?;
             Ok(())
@@ -998,10 +1058,19 @@ mod tests {
                 let (explicit_object, _) = fake_handles(py)?;
                 let mut evaluated = explicit_object.evaluated_mesh(access, &depsgraph)?;
 
-                assert!(evaluated.close(access).is_err());
+                assert!(
+                    evaluated.close(access).is_err(),
+                    "the first explicit close must report the injected clear failure",
+                );
                 assert_eq!(stat(&stats, "to_mesh_clear")?, 2);
-                assert!(!slot_is_none(&stats)?);
-                assert!(evaluated.close(access).is_ok());
+                assert!(
+                    !slot_is_none(&stats)?,
+                    "the temporary must remain in Blender's slot after explicit clear fails",
+                );
+                assert!(
+                    evaluated.close(access).is_ok(),
+                    "closing the consumed guard again must be a successful no-op",
+                );
                 drop(evaluated);
                 assert_eq!(
                     stat(&stats, "to_mesh_clear")?,
@@ -1035,18 +1104,28 @@ mod tests {
                 let mut outer = object.evaluated_mesh(access, &depsgraph)?;
 
                 let nested = object.evaluated_mesh(access, &depsgraph);
-                assert!(matches!(
-                    nested,
-                    Err(BlError::ValueError(message)) if message.contains("already has an outstanding")
-                ));
+                assert!(
+                    matches!(
+                        nested,
+                        Err(BlError::ValueError(message))
+                            if message.contains("already has an outstanding")
+                    ),
+                    "nested acquisition must report the outstanding mesh reservation",
+                );
                 assert_eq!(stat(&stats, "to_mesh")?, 1);
                 assert_eq!(stat(&stats, "replaced")?, 0);
                 assert_eq!(stat(&stats, "to_mesh_clear")?, 0);
-                assert!(!slot_is_none(&stats)?);
+                assert!(
+                    !slot_is_none(&stats)?,
+                    "nested acquisition must preserve the outer slot"
+                );
 
                 outer.close(access)?;
                 assert_eq!(stat(&stats, "to_mesh_clear")?, 1);
-                assert!(slot_is_none(&stats)?);
+                assert!(
+                    slot_is_none(&stats)?,
+                    "the original guard must still clear its slot after nested acquisition fails",
+                );
                 Ok(())
             })
         })
@@ -1078,10 +1157,14 @@ mod tests {
                 collection.unlink_object(access, &unrelated)?;
                 assert_eq!(stat(&stats, "unlinks")?, 1);
                 let nested = object.evaluated_mesh(access, &depsgraph);
-                assert!(matches!(
-                    nested,
-                    Err(BlError::ValueError(message)) if message.contains("invalidated by a dependency-graph change")
-                ));
+                assert!(
+                    matches!(
+                        nested,
+                        Err(BlError::ValueError(message))
+                            if message.contains("invalidated by a dependency-graph change")
+                    ),
+                    "unlinking an unrelated object must invalidate the mesh reservation",
+                );
                 assert_eq!(stat(&stats, "to_mesh")?, 1);
                 assert_eq!(stat(&stats, "replaced")?, 0);
                 assert_eq!(stat(&stats, "to_mesh_clear")?, 0);
@@ -1089,12 +1172,18 @@ mod tests {
                 let close_error = outer
                     .close(access)
                     .expect_err("a graph mutation invalidates every evaluated reservation");
-                assert!(matches!(
-                    close_error,
-                    BlError::ValueError(message) if message.contains("owner was invalidated")
-                ));
+                assert!(
+                    matches!(
+                        close_error,
+                        BlError::ValueError(message) if message.contains("owner was invalidated")
+                    ),
+                    "close after an unrelated unlink must report invalidated ownership",
+                );
                 assert_eq!(stat(&stats, "to_mesh_clear")?, 0);
-                assert!(!slot_is_none(&stats)?);
+                assert!(
+                    !slot_is_none(&stats)?,
+                    "the invalidated guard must preserve the temporary after an unrelated unlink",
+                );
                 Ok(())
             })
         })
@@ -1130,26 +1219,35 @@ mod tests {
                 let rejection = wrong
                     .unlink_object(access, &object)
                     .expect_err("wrong-collection unlink must fail before dispatch");
-                assert!(matches!(
-                    rejection,
-                    BlError::ValueError(message) if message.contains("not a member")
-                ));
+                assert!(
+                    matches!(
+                        rejection,
+                        BlError::ValueError(message) if message.contains("not a member")
+                    ),
+                    "unlink preflight must report that the object is absent from the collection",
+                );
 
                 let Err(nested) = object.evaluated_mesh(access, &depsgraph) else {
                     panic!(
                         "a proven preflight rejection must preserve the outstanding reservation"
                     );
                 };
-                assert!(matches!(
-                    nested,
-                    BlError::ValueError(message)
-                        if message.contains("already has an outstanding")
-                ));
+                assert!(
+                    matches!(
+                        nested,
+                        BlError::ValueError(message)
+                            if message.contains("already has an outstanding")
+                    ),
+                    "rejected unlink must leave the original mesh reserved against reacquisition",
+                );
                 assert_eq!(stat(&stats, "unlinks")?, 0);
                 assert_eq!(stat(&stats, "to_mesh")?, 1);
                 outer.close(access)?;
                 assert_eq!(stat(&stats, "to_mesh_clear")?, 1);
-                assert!(slot_is_none(&stats)?);
+                assert!(
+                    slot_is_none(&stats)?,
+                    "after unlink preflight rejects, the original owner must still clear its slot",
+                );
                 Ok(())
             })
         })
@@ -1185,24 +1283,33 @@ mod tests {
                 let rejection = unregistered
                     .delete(access)
                     .expect_err("delete must fail before dispatch for an unregistered object");
-                assert!(matches!(
-                    rejection,
-                    BlError::ValueError(message) if message.contains("not present")
-                ));
+                assert!(
+                    matches!(
+                        rejection,
+                        BlError::ValueError(message) if message.contains("not present")
+                    ),
+                    "delete preflight must report that the target is absent from blend data",
+                );
 
                 let Err(nested) = object.evaluated_mesh(access, &depsgraph) else {
                     panic!("a proven delete preflight rejection must preserve the outstanding reservation");
                 };
-                assert!(matches!(
-                    nested,
-                    BlError::ValueError(message)
-                        if message.contains("already has an outstanding")
-                ));
+                assert!(
+                    matches!(
+                        nested,
+                        BlError::ValueError(message)
+                            if message.contains("already has an outstanding")
+                    ),
+                    "rejected deletion must keep the reservation blocking a second acquisition",
+                );
                 assert_eq!(stat(&stats, "deleted")?, 0);
                 assert_eq!(stat(&stats, "to_mesh")?, 1);
                 outer.close(access)?;
                 assert_eq!(stat(&stats, "to_mesh_clear")?, 1);
-                assert!(slot_is_none(&stats)?);
+                assert!(
+                    slot_is_none(&stats)?,
+                    "the original guard must still clear the temporary after delete is rejected",
+                );
                 Ok(())
             })
         })
@@ -1233,11 +1340,14 @@ mod tests {
                 collection.unlink_object(access, &object)?;
                 assert_eq!(stat(&stats, "unlinks")?, 1);
                 let nested = object.evaluated_mesh(access, &depsgraph);
-                assert!(matches!(
-                    nested,
-                    Err(BlError::ValueError(message))
-                        if message.contains("invalidated by a dependency-graph change")
-                ));
+                assert!(
+                    matches!(
+                        nested,
+                        Err(BlError::ValueError(message))
+                            if message.contains("invalidated by a dependency-graph change")
+                    ),
+                    "unlinking the owner must block reacquisition through its invalidated slot",
+                );
                 assert_eq!(stat(&stats, "to_mesh")?, 1);
                 assert_eq!(stat(&stats, "replaced")?, 0);
                 assert_eq!(stat(&stats, "to_mesh_clear")?, 0);
@@ -1245,13 +1355,19 @@ mod tests {
                 let close_error = outer
                     .close(access)
                     .expect_err("an owner invalidated by unlink cannot safely clear the temporary");
-                assert!(matches!(
-                    close_error,
-                    BlError::ValueError(message)
-                        if message.contains("owner was invalidated")
-                ));
+                assert!(
+                    matches!(
+                        close_error,
+                        BlError::ValueError(message)
+                            if message.contains("owner was invalidated")
+                    ),
+                    "the guard must report invalidated ownership when its object is unlinked",
+                );
                 assert_eq!(stat(&stats, "to_mesh_clear")?, 0);
-                assert!(!slot_is_none(&stats)?);
+                assert!(
+                    !slot_is_none(&stats)?,
+                    "closing the unlinked owner's guard must leave the temporary in place",
+                );
                 Ok(())
             })
         })
@@ -1302,10 +1418,13 @@ mod tests {
                 panic!("concurrent reservations both failed: {first}; {second}")
             }
         };
-        assert!(matches!(
-            loser,
-            BlError::ValueError(message) if message.contains("already has an outstanding")
-        ));
+        assert!(
+            matches!(
+                loser,
+                BlError::ValueError(message) if message.contains("already has an outstanding")
+            ),
+            "the losing worker must report the winning worker's outstanding reservation",
+        );
         drop(winner);
     }
 
@@ -1333,20 +1452,32 @@ mod tests {
                 let result = object.evaluated_mesh(access, &depsgraph);
                 match result {
                     Err(BlError::PrimaryAndCleanup { primary, cleanup }) => {
-                        assert!(primary.to_string().contains("not a mesh"));
-                        assert!(cleanup.to_string().contains("to_mesh_clear failure"));
+                        assert!(
+                            primary.to_string().contains("not a mesh"),
+                            "the primary error must identify the non-mesh return, got {primary:?}",
+                        );
+                        assert!(
+                            cleanup.to_string().contains("to_mesh_clear failure"),
+                            "the clear error must accompany the extraction error, got {cleanup:?}",
+                        );
                     }
                     _ => panic!("expected non-mesh and cleanup failures"),
                 }
                 assert_eq!(stat(&stats, "to_mesh")?, 1);
                 assert_eq!(stat(&stats, "to_mesh_clear")?, 1);
-                assert!(!slot_is_none(&stats)?);
+                assert!(
+                    !slot_is_none(&stats)?,
+                    "failed extraction and cleanup must leave the non-mesh return in the slot",
+                );
 
                 let retry = object.evaluated_mesh(access, &depsgraph);
-                assert!(matches!(
-                    retry,
-                    Err(BlError::ValueError(message)) if message.contains("uncertain")
-                ));
+                assert!(
+                    matches!(
+                        retry,
+                        Err(BlError::ValueError(message)) if message.contains("uncertain")
+                    ),
+                    "reacquisition must reject the uncertain slot left after extraction fails",
+                );
                 assert_eq!(stat(&stats, "to_mesh")?, 1);
                 assert_eq!(stat(&stats, "replaced")?, 0);
                 Ok(())
@@ -1381,20 +1512,32 @@ mod tests {
                     });
                 match result {
                     Err(BlError::PrimaryAndCleanup { primary, cleanup }) => {
-                        assert!(primary.to_string().contains("callback failure"));
-                        assert!(cleanup.to_string().contains("to_mesh_clear failure"));
+                        assert!(
+                            primary.to_string().contains("callback failure"),
+                            "the user callback error must stay primary, got {primary:?}",
+                        );
+                        assert!(
+                            cleanup.to_string().contains("to_mesh_clear failure"),
+                            "the clear error must accompany the callback error, got {cleanup:?}",
+                        );
                     }
                     _ => panic!("expected callback and cleanup failures"),
                 }
                 assert_eq!(stat(&stats, "to_mesh")?, 1);
                 assert_eq!(stat(&stats, "to_mesh_clear")?, 1);
-                assert!(!slot_is_none(&stats)?);
+                assert!(
+                    !slot_is_none(&stats)?,
+                    "a failed clear after the callback error must leave the temporary in its slot",
+                );
 
                 let retry = object.evaluated_mesh(access, &depsgraph);
-                assert!(matches!(
-                    retry,
-                    Err(BlError::ValueError(message)) if message.contains("uncertain")
-                ));
+                assert!(
+                    matches!(
+                        retry,
+                        Err(BlError::ValueError(message)) if message.contains("uncertain")
+                    ),
+                    "reacquisition must reject the uncertain slot left by failed callback cleanup",
+                );
                 assert_eq!(stat(&stats, "to_mesh")?, 1);
                 assert_eq!(stat(&stats, "replaced")?, 0);
                 Ok(())
@@ -1434,38 +1577,53 @@ mod tests {
                 assert_eq!(stat(&stats, "to_mesh_clear")?, 0);
 
                 let stale_read = old.positions(fresh_access);
-                assert!(matches!(
-                    stale_read,
-                    Err(BlError::StaleDocument {
-                        actual_epoch: Some(_),
-                        ..
-                    })
-                ));
+                assert!(
+                    matches!(
+                        stale_read,
+                        Err(BlError::StaleDocument {
+                            actual_epoch: Some(_),
+                            ..
+                        })
+                    ),
+                    "old mesh reads must report the newer document epoch, got {stale_read:?}",
+                );
                 assert_eq!(
                     stat(&stats, "mesh_reads")?,
                     0,
                     "stale geometry reads must be rejected before Python collection access"
                 );
 
-                assert!(matches!(
-                    old.close(fresh_access),
-                    Err(BlError::StaleDocument {
-                        actual_epoch: Some(_),
-                        ..
-                    })
-                ));
-                assert!(matches!(
-                    old.positions(fresh_access),
-                    Err(BlError::ResourceClosed {
-                        resource: "EvaluatedMesh"
-                    })
-                ));
+                assert!(
+                    matches!(
+                        old.close(fresh_access),
+                        Err(BlError::StaleDocument {
+                            actual_epoch: Some(_),
+                            ..
+                        })
+                    ),
+                    "closing the old mesh must report that it belongs to a superseded epoch",
+                );
+                assert!(
+                    matches!(
+                        old.positions(fresh_access),
+                        Err(BlError::ResourceClosed {
+                            resource: "EvaluatedMesh"
+                        })
+                    ),
+                    "the rejected stale close must still consume the old mesh guard",
+                );
                 assert_eq!(stat(&stats, "to_mesh_clear")?, 0);
-                assert!(!slot_is_none(&stats)?);
+                assert!(
+                    !slot_is_none(&stats)?,
+                    "the stale guard must leave the new document's mesh in the reused slot",
+                );
 
                 current.close(fresh_access)?;
                 assert_eq!(stat(&stats, "to_mesh_clear")?, 1);
-                assert!(slot_is_none(&stats)?);
+                assert!(
+                    slot_is_none(&stats)?,
+                    "the new document's guard must be able to clear the reused slot",
+                );
                 Ok(())
             })?;
             Ok(())
@@ -1505,16 +1663,26 @@ mod tests {
                 assert_eq!(stat(&stats, "to_mesh_clear")?, 0);
 
                 let old_close = old.close(access);
-                assert!(matches!(
-                    old_close,
-                    Err(BlError::ValueError(message)) if message.contains("owner was invalidated")
-                ));
+                assert!(
+                    matches!(
+                        old_close,
+                        Err(BlError::ValueError(message))
+                            if message.contains("owner was invalidated")
+                    ),
+                    "closing the deleted owner's mesh must report invalidation at {old_pointer:#x}",
+                );
                 assert_eq!(stat(&stats, "to_mesh_clear")?, 0);
-                assert!(!slot_is_none(&stats)?);
+                assert!(
+                    !slot_is_none(&stats)?,
+                    "the deleted owner's guard must leave the replacement mesh in its slot",
+                );
 
                 current.close(access)?;
                 assert_eq!(stat(&stats, "to_mesh_clear")?, 1);
-                assert!(slot_is_none(&stats)?);
+                assert!(
+                    slot_is_none(&stats)?,
+                    "the replacement owner must clear its own mesh after same-epoch pointer reuse",
+                );
                 Ok(())
             })
         })

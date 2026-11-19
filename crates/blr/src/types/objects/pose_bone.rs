@@ -207,64 +207,98 @@ mod tests {
         let (angle, axis) = checked_axis_angle([0.0, 0.0, 0.0, 0.0]).expect("identity");
         assert_eq!(
             UnitQuaternion::from_axis_angle(&axis, angle),
-            UnitQuaternion::identity()
+            UnitQuaternion::identity(),
+            "zero-angle zero-axis pose rotation must be identity"
         );
-        assert!(matches!(
-            checked_axis_angle([1.0, 0.0, 0.0, 0.0]),
-            Err(BlError::ValueError(_))
-        ));
-        assert!(matches!(
-            checked_axis_angle([f64::NAN, 1.0, 0.0, 0.0]),
-            Err(BlError::ValueError(_))
-        ));
-        assert!(matches!(
-            checked_axis_angle([1.0, f64::INFINITY, 0.0, 0.0]),
-            Err(BlError::ValueError(_))
-        ));
+        assert!(
+            matches!(
+                checked_axis_angle([1.0, 0.0, 0.0, 0.0]),
+                Err(BlError::ValueError(_))
+            ),
+            "nonzero pose rotation must reject a zero axis"
+        );
+        assert!(
+            matches!(
+                checked_axis_angle([f64::NAN, 1.0, 0.0, 0.0]),
+                Err(BlError::ValueError(_))
+            ),
+            "pose axis-angle validation must reject non-finite values"
+        );
+        assert!(
+            matches!(
+                checked_axis_angle([1.0, f64::INFINITY, 0.0, 0.0]),
+                Err(BlError::ValueError(_))
+            ),
+            "pose axis-angle validation must reject infinite axes"
+        );
         let (_, axis) = checked_axis_angle([1.0, f64::MAX, 0.0, 0.0]).expect("finite axis");
-        assert!((axis.as_ref().x - 1.0).abs() < f64::EPSILON);
+        assert!(
+            (axis.as_ref().x - 1.0).abs() < f64::EPSILON,
+            "large finite pose axes must normalize without overflow"
+        );
     }
 
     #[test]
     fn quaternion_validation_rejects_zero_and_non_finite_inputs() {
-        assert!(checked_quaternion([2.0, 0.0, 0.0, 0.0]).is_ok());
-        assert!(matches!(
-            checked_quaternion([0.0; 4]),
-            Err(BlError::ValueError(message)) if message.contains("all zero")
-        ));
+        assert!(
+            checked_quaternion([2.0, 0.0, 0.0, 0.0]).is_ok(),
+            "finite nonzero pose quaternions must pass validation"
+        );
+        assert!(
+            matches!(
+                checked_quaternion([0.0; 4]),
+                Err(BlError::ValueError(message)) if message.contains("all zero")
+            ),
+            "zero pose quaternions must be rejected"
+        );
         for value in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
-            assert!(matches!(
-                checked_quaternion([1.0, value, 0.0, 0.0]),
-                Err(BlError::ValueError(message)) if message.contains("finite")
-            ));
+            assert!(
+                matches!(
+                    checked_quaternion([1.0, value, 0.0, 0.0]),
+                    Err(BlError::ValueError(message)) if message.contains("finite")
+                ),
+                "non-finite pose quaternion components must be rejected"
+            );
         }
     }
 
     #[test]
     fn setter_quaternion_preflight_rejects_nonfinite_and_zero_norm() {
-        assert!(checked_rotation_wxyz(&UnitQuaternion::identity()).is_ok());
+        assert!(
+            checked_rotation_wxyz(&UnitQuaternion::identity()).is_ok(),
+            "identity pose rotations must pass setter preflight"
+        );
         for value in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
-            assert!(matches!(
-                checked_rotation_wxyz(&UnitQuaternion::new_unchecked(
-                    nalgebra::Quaternion::new(value, 0.0, 0.0, 0.0)
-                )),
-                Err(BlError::ValueError(message)) if message.contains("finite")
-            ));
+            assert!(
+                matches!(
+                    checked_rotation_wxyz(&UnitQuaternion::new_unchecked(
+                        nalgebra::Quaternion::new(value, 0.0, 0.0, 0.0)
+                    )),
+                    Err(BlError::ValueError(message)) if message.contains("finite")
+                ),
+                "non-finite pose setter rotations must be rejected"
+            );
         }
-        assert!(matches!(
-            checked_rotation_wxyz(&UnitQuaternion::new_unchecked(nalgebra::Quaternion::new(
-                0.0, 0.0, 0.0, 0.0,
-            ))),
-            Err(BlError::ValueError(message)) if message.contains("non-zero")
-        ));
-        assert!(matches!(
-            checked_rotation_wxyz(&UnitQuaternion::new_unchecked(nalgebra::Quaternion::new(
-                f64::MAX,
-                f64::MAX,
-                f64::MAX,
-                f64::MAX,
-            ))),
-            Err(BlError::ValueError(message)) if message.contains("norm")
-        ));
+        assert!(
+            matches!(
+                checked_rotation_wxyz(&UnitQuaternion::new_unchecked(nalgebra::Quaternion::new(
+                    0.0, 0.0, 0.0, 0.0,
+                ))),
+                Err(BlError::ValueError(message)) if message.contains("non-zero")
+            ),
+            "zero-norm pose setter rotations must be rejected"
+        );
+        assert!(
+            matches!(
+                checked_rotation_wxyz(&UnitQuaternion::new_unchecked(nalgebra::Quaternion::new(
+                    f64::MAX,
+                    f64::MAX,
+                    f64::MAX,
+                    f64::MAX,
+                ))),
+                Err(BlError::ValueError(message)) if message.contains("norm")
+            ),
+            "overflowing pose setter rotation norms must be rejected"
+        );
     }
 }

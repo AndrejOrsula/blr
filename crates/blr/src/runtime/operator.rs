@@ -286,7 +286,10 @@ mod tests {
             };
 
             let outer = FakeBpyGuard::install(py, &previous)?;
-            assert!(fails_after_install().is_err());
+            assert!(
+                fails_after_install().is_err(),
+                "fake installation failure must propagate"
+            );
             assert!(
                 bound_to(&previous)?,
                 "an early error must restore the binding"
@@ -316,7 +319,10 @@ mod tests {
             );
 
             modules.del_item("bpy")?;
-            assert!(fails_after_install().is_err());
+            assert!(
+                fails_after_install().is_err(),
+                "fake installation failure must propagate after removal"
+            );
             assert!(
                 modules.get_item("bpy")?.is_none(),
                 "an absent binding must stay absent"
@@ -327,7 +333,10 @@ mod tests {
                 Some(original) => {
                     assert!(bound_to(original)?, "outer guard must restore original bpy");
                 }
-                None => assert!(modules.get_item("bpy")?.is_none()),
+                None => assert!(
+                    modules.get_item("bpy")?.is_none(),
+                    "outer guard must preserve absent bpy binding"
+                ),
             }
             Ok(())
         })
@@ -379,12 +388,14 @@ fake_bpy.ops.test.failed = failed\n",
         assert!(
             cancelled
                 .expect_err("CANCELLED must be rejected")
-                .contains("CANCELLED")
+                .contains("CANCELLED"),
+            "cancelled status must be rejected"
         );
         assert!(
             malformed
                 .expect_err("a non-set return must be rejected")
-                .contains("expected a Python set")
+                .contains("expected a Python set"),
+            "malformed status must be rejected"
         );
     }
 
@@ -446,7 +457,7 @@ fake_bpy.ops.test.failed = failed\n",
             // Missing operator lookup is proven preflight and cannot be a partial mutation.
             let lookup = ops_call(py, "test", "missing", &kwargs)
                 .expect_err("missing operator must fail before dispatch");
-            assert!(matches!(lookup, BlError::PyError(_)));
+            assert!(matches!(lookup, BlError::PyError(_)), "missing operator must fail during preflight");
             let still_reserved =
                 EvaluatedMeshReservation::reserve(
                     0x5107_0000_0000_0001,
@@ -457,7 +468,7 @@ fake_bpy.ops.test.failed = failed\n",
                 still_reserved,
                 Err(BlError::ValueError(message))
                     if message.contains("outstanding mesh temporary")
-            ));
+            ), "preflight rejection must preserve the outstanding reservation");
 
             let calls = globals
                 .get_item("calls")?
@@ -473,7 +484,7 @@ fake_bpy.ops.test.failed = failed\n",
                     completed_steps: 0,
                     source,
                 } if matches!(*source, BlError::PyError(_))
-            ));
+            ), "dispatch exception must report uncertain partial mutation");
             let poisoned =
                 EvaluatedMeshReservation::reserve(
                     0x5107_0000_0000_0001,
@@ -484,7 +495,7 @@ fake_bpy.ops.test.failed = failed\n",
                 poisoned,
                 Err(BlError::ValueError(message))
                     if message.contains("invalidated by a dependency-graph change")
-            ));
+            ), "dependency graph change must poison the reservation");
             let malformed = ops_call(py, "test", "malformed", &kwargs)
                 .expect_err("malformed status must fail");
             assert!(matches!(
@@ -494,7 +505,7 @@ fake_bpy.ops.test.failed = failed\n",
                     completed_steps: 0,
                     source,
                 } if matches!(source.as_ref(), BlError::OperatorOutcome(OperatorOutcomeError::MalformedStatusSet { .. }))
-            ));
+            ), "malformed status must report uncertain partial mutation");
             let cancelled = ops_call(py, "test", "cancelled", &kwargs)
                 .expect_err("cancelled status must fail");
             assert!(matches!(
@@ -504,7 +515,7 @@ fake_bpy.ops.test.failed = failed\n",
                     completed_steps: 0,
                     source,
                 } if matches!(source.as_ref(), BlError::OperatorOutcome(OperatorOutcomeError::Cancelled { statuses }) if statuses == &[OperatorStatus::Cancelled])
-            ));
+            ), "cancelled status must report uncertain partial mutation");
 
             assert_eq!(
                 calls.get_item("raises")?.extract::<i32>()?,
@@ -582,7 +593,10 @@ fake_bpy.ops.test.failed = failed\n",
                     "bpy operator completed",
                 ]
             );
-            assert!(log.warn_events().is_empty());
+            assert!(
+                log.warn_events().is_empty(),
+                "successful dispatch must not emit warnings"
+            );
             for event in &log.events {
                 assert_eq!(
                     event.span.as_deref(),
@@ -611,7 +625,10 @@ fake_bpy.ops.test.failed = failed\n",
             let warns = log.warn_events();
             assert_eq!(warns.len(), 1);
             assert_eq!(warns[0].field("category"), Some("adapter"));
-            assert!(!format!("{log:?}").contains(secret_path));
+            assert!(
+                !format!("{log:?}").contains(secret_path),
+                "trace output must redact private paths"
+            );
 
             // Malformed status set: the parse failure owns its single warning.
             let (result, log) = with_capture(|| ops_call(py, "test", "malformed", &kwargs));
@@ -624,7 +641,8 @@ fake_bpy.ops.test.failed = failed\n",
             assert!(
                 error
                     .to_string()
-                    .contains("expected a Python set of string statuses")
+                    .contains("expected a Python set of string statuses"),
+                "malformed status error must retain its reason"
             );
 
             // Unknown operator statuses are preserved in the returned error and represented by
@@ -632,8 +650,14 @@ fake_bpy.ops.test.failed = failed\n",
             let secret_status = "/private/users/alice/unknown-status.blend";
             let (result, log) = with_capture(|| ops_call(py, "test", "unknown", &kwargs));
             let error = result.expect_err("unknown status must be rejected");
-            assert!(error.to_string().contains(secret_status));
-            assert!(!format!("{log:?}").contains(secret_status));
+            assert!(
+                error.to_string().contains(secret_status),
+                "returned error must preserve unknown status"
+            );
+            assert!(
+                !format!("{log:?}").contains(secret_status),
+                "trace output must redact unknown status values"
+            );
             assert_eq!(
                 log.events_named("bpy operator returned parsed status")[0].field("statuses"),
                 Some("[\"<unknown>\"]")
@@ -747,7 +771,8 @@ fake_bpy.ops.test.failed = failed\n",
                 kwargs
                     .get_item("boolean")?
                     .expect("kwargs must preserve the boolean argument")
-                    .extract::<bool>()?
+                    .extract::<bool>()?,
+                "kwargs must preserve the boolean argument"
             );
             assert_eq!(
                 kwargs
@@ -783,8 +808,14 @@ fake_bpy.ops.test.failed = failed\n",
             let tokens = token_value
                 .cast::<PySet>()
                 .map_err(|error| BlError::TypeError(error.to_string()))?;
-            assert!(tokens.contains("ALPHA")?);
-            assert!(tokens.contains("BETA")?);
+            assert!(
+                tokens.contains("ALPHA")?,
+                "kwargs must preserve the ALPHA token"
+            );
+            assert!(
+                tokens.contains("BETA")?,
+                "kwargs must preserve the BETA token"
+            );
             assert_eq!(
                 kwargs
                     .get_item("filepath")?
@@ -800,12 +831,18 @@ fake_bpy.ops.test.failed = failed\n",
             );
             let returned = perf_probe::call_resolved(access, &resolved, &kwargs)?;
             let outcome = perf_probe::outcome_only(access, &returned)?;
-            assert!(outcome.is_finished());
+            assert!(
+                outcome.is_finished(),
+                "decomposed operator outcome must finish"
+            );
 
             let request =
                 OperatorRequest::new(OperatorId::new("test", "capture"), arguments.clone());
             let executor_outcome = BlenderOperatorExecutor::new(access).execute(&request)?;
-            assert!(executor_outcome.is_finished());
+            assert!(
+                executor_outcome.is_finished(),
+                "executor operator outcome must finish"
+            );
 
             let bpy = py.import("bpy")?;
             assert_eq!(bpy.getattr("call_count")?.extract::<u32>()?, 2);
@@ -818,7 +855,8 @@ fake_bpy.ops.test.failed = failed\n",
                 last_kwargs
                     .get_item("boolean")?
                     .expect("executor kwargs must preserve the boolean argument")
-                    .extract::<bool>()?
+                    .extract::<bool>()?,
+                "executor kwargs must preserve the boolean argument"
             );
             assert_eq!(
                 last_kwargs
@@ -854,8 +892,14 @@ fake_bpy.ops.test.failed = failed\n",
             let last_tokens = last_tokens_value
                 .cast::<PySet>()
                 .map_err(|error| BlError::TypeError(error.to_string()))?;
-            assert!(last_tokens.contains("ALPHA")?);
-            assert!(last_tokens.contains("BETA")?);
+            assert!(
+                last_tokens.contains("ALPHA")?,
+                "executor kwargs must preserve the ALPHA token"
+            );
+            assert!(
+                last_tokens.contains("BETA")?,
+                "executor kwargs must preserve the BETA token"
+            );
             assert_eq!(
                 last_kwargs
                     .get_item("filepath")?
@@ -867,12 +911,15 @@ fake_bpy.ops.test.failed = failed\n",
             let cancelled = perf_probe::resolve_only(access, "test", "cancelled")?;
             let cancelled_result = perf_probe::call_resolved(access, &cancelled, &kwargs)?;
             let cancelled_outcome = perf_probe::outcome_only(access, &cancelled_result);
-            assert!(matches!(
-                cancelled_outcome,
-                Err(OperatorExecutionError::Outcome(
-                    OperatorOutcomeError::Cancelled { .. }
-                ))
-            ));
+            assert!(
+                matches!(
+                    cancelled_outcome,
+                    Err(OperatorExecutionError::Outcome(
+                        OperatorOutcomeError::Cancelled { .. }
+                    ))
+                ),
+                "cancelled executor outcome must remain a cancellation error"
+            );
             Ok(())
         })
         .expect("PERF-05 fake bpy decomposition test must complete");
@@ -898,7 +945,10 @@ bpy.context.view_layer.objects.active = None
             let kwargs = PyDict::new(py);
             let error = ops_call(py, "object", "delete", &kwargs)
                 .expect_err("deleting with no selected objects must not complete");
-            assert!(error.to_string().contains("CANCELLED"));
+            assert!(
+                error.to_string().contains("CANCELLED"),
+                "live cancelled operator must report its status"
+            );
             Ok(())
         })
         .expect("live cancellation probe failed");

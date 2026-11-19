@@ -222,19 +222,25 @@ fn collection_is_empty_reports_state_and_stale_access() -> Result<()> {
             NodeItemCollection::from_node(&node, "bundle_items", ItemKind::NodeCombineBundle)?;
         let access = session.access(py)?;
 
-        assert!(collection.is_empty(access)?);
+        assert!(collection.is_empty(access)?, "new collection starts empty");
         node.getattr("bundle_items")?
             .call_method1("append", (py.None(),))?;
         assert_eq!(collection.len(access)?, 1);
-        assert!(!collection.is_empty(access)?);
+        assert!(
+            !collection.is_empty(access)?,
+            "appended item makes collection nonempty"
+        );
 
         let handlers = py.import("bpy")?.getattr("app")?.getattr("handlers")?;
         handlers.getattr("load_pre")?.get_item(0)?.call0()?;
         handlers.getattr("load_post")?.get_item(0)?.call0()?;
-        assert!(matches!(
-            collection.is_empty(access),
-            Err(BlError::StaleDocument { .. })
-        ));
+        assert!(
+            matches!(
+                collection.is_empty(access),
+                Err(BlError::StaleDocument { .. })
+            ),
+            "document transition makes collection stale"
+        );
         Ok(())
     })?;
     Ok(())
@@ -293,21 +299,30 @@ fn poisoned_generation_cache_fails_closed() -> Result<()> {
             let _guard = cache.lock().expect("cache starts unpoisoned");
             panic!("poison node item generation cache");
         });
-        assert!(poisoner.join().is_err());
+        assert!(poisoner.join().is_err(), "poisoner thread panics");
 
-        assert!(matches!(
-            collection_generation(&identity),
-            Err(BlError::DependencyError(_))
-        ));
-        assert!(matches!(
-            invalidate_node_generations(&identity.node),
-            Err(BlError::DependencyError(_))
-        ));
+        assert!(
+            matches!(
+                collection_generation(&identity),
+                Err(BlError::DependencyError(_))
+            ),
+            "poisoned cache rejects generation lookup"
+        );
+        assert!(
+            matches!(
+                invalidate_node_generations(&identity.node),
+                Err(BlError::DependencyError(_))
+            ),
+            "poisoned cache rejects node invalidation"
+        );
         assert_eq!(issued.current(), 0, "poison must not mutate issued cells");
-        assert!(matches!(
-            session.current_document_epoch(),
-            Err(BlError::DependencyError(_))
-        ));
+        assert!(
+            matches!(
+                session.current_document_epoch(),
+                Err(BlError::DependencyError(_))
+            ),
+            "poisoned cache fails document epoch lookup"
+        );
         Ok(())
     })?;
     Ok(())
@@ -368,7 +383,10 @@ fn collection_generation_overflow_does_not_mutate_state() {
         .bump()
         .expect_err("maximum generation must overflow");
 
-    assert!(error.to_string().contains("generation overflowed"));
+    assert!(
+        error.to_string().contains("generation overflowed"),
+        "overflow error reports generation exhaustion"
+    );
     assert_eq!(generation.current(), u64::MAX);
 }
 
@@ -412,9 +430,18 @@ fn collection_identity_is_stable_per_node_and_attribute() {
     let input_generation = collection_generation(&input).expect("generation cache available");
     let other_generation = collection_generation(&other_owner).expect("generation cache available");
 
-    assert!(Arc::ptr_eq(&bundle_generation, &same_generation));
-    assert!(!Arc::ptr_eq(&bundle_generation, &input_generation));
-    assert!(!Arc::ptr_eq(&bundle_generation, &other_generation));
+    assert!(
+        Arc::ptr_eq(&bundle_generation, &same_generation),
+        "same node and attribute share generation"
+    );
+    assert!(
+        !Arc::ptr_eq(&bundle_generation, &input_generation),
+        "different attribute has separate generation"
+    );
+    assert!(
+        !Arc::ptr_eq(&bundle_generation, &other_generation),
+        "different node has separate generation"
+    );
     bundle_generation
         .bump()
         .expect("bundle generation increment should not overflow");
@@ -795,7 +822,7 @@ fn stale_key_rejects_before_injected_python_item_access() {
             // any Python attribute access.
             assert!(key
                 .item_at_epoch(py, ItemCapability::Name, identity.epoch + 1)
-                .is_err());
+                .is_err(), "key rejects a different document epoch");
             let calls = globals
                 .get_item("calls")?
                 .ok_or_else(|| BlError::ValueError("test call counter was not created".into()))?;
@@ -806,7 +833,7 @@ fn stale_key_rejects_before_injected_python_item_access() {
             state.bump()?;
             assert!(key
                 .item_at_epoch(py, ItemCapability::Name, identity.epoch)
-                .is_err());
+                .is_err(), "key rejects a stale generation");
             let calls = globals
                 .get_item("calls")?
                 .ok_or_else(|| BlError::ValueError("test call counter was not created".into()))?;
@@ -870,7 +897,7 @@ fn stale_collection_rejects_before_injected_python_node_access() {
                 kind: ItemKind::NodeCombineBundle,
             };
 
-            assert!(collection.node(py).is_err());
+            assert!(collection.node(py).is_err(), "stale collection rejects node access");
             let calls = globals
                 .get_item("calls")?
                 .ok_or_else(|| BlError::ValueError("test call counter was not created".into()))?;
@@ -979,7 +1006,7 @@ fn every_item_family_shares_generation_and_rejects_stale_before_python() {
 
                 assert!(key
                     .item_at_epoch(py, ItemCapability::Name, identity.epoch + 1)
-                    .is_err());
+                    .is_err(), "item family rejects a different document epoch");
                 let calls = globals
                     .get_item("calls")?
                     .ok_or_else(|| BlError::ValueError("test call counter was not created".into()))?;
@@ -988,7 +1015,7 @@ fn every_item_family_shares_generation_and_rejects_stale_before_python() {
                 state.bump()?;
                 assert!(key
                     .item_at_epoch(py, ItemCapability::Name, identity.epoch)
-                    .is_err());
+                    .is_err(), "item family rejects a stale generation");
                 let calls = globals
                     .get_item("calls")?
                     .ok_or_else(|| BlError::ValueError("test call counter was not created".into()))?;
@@ -1061,7 +1088,10 @@ fn item_mutation_failure_at_each_step_is_exact_or_truthfully_partial() {
             Ok(())
         });
         let error = result.expect_err("failure must fail");
-        assert!(contains_partial_mutation(&error));
+        assert!(
+            contains_partial_mutation(&error),
+            "failed item mutation reports partial state"
+        );
         if fail_at == 1 {
             assert_eq!(
                 state.borrow().items,
@@ -1259,31 +1289,49 @@ fn property_setter_failure_positions_preserve_state_and_invalidation_truth() {
             PropertyFailure::BeforeWrite => {
                 assert_eq!(state.value, "old");
                 assert_eq!(state.restore_attempts, 0);
-                assert!(matches!(result, Err(BlError::ValueError(_))));
+                assert!(
+                    matches!(result, Err(BlError::ValueError(_))),
+                    "pre-write failure preserves its value error"
+                );
             }
             PropertyFailure::RestoreError => {
                 assert_eq!(state.value, "new");
                 assert_eq!(state.restore_attempts, 1);
-                assert!(matches!(result, Err(BlError::PrimaryAndCleanup { .. })));
-                assert!(contains_error_text(
-                    &result.expect_err("restore failure must fail"),
-                    "property restore failed"
-                ));
+                assert!(
+                    matches!(result, Err(BlError::PrimaryAndCleanup { .. })),
+                    "restore error pairs primary and cleanup failures"
+                );
+                assert!(
+                    contains_error_text(
+                        &result.expect_err("restore failure must fail"),
+                        "property restore failed"
+                    ),
+                    "restore error is preserved in paired failure"
+                );
             }
             PropertyFailure::RestoreReadbackMismatch => {
                 assert_eq!(state.value, "old");
                 assert_eq!(state.restore_attempts, 1);
-                assert!(matches!(result, Err(BlError::PrimaryAndCleanup { .. })));
-                assert!(contains_error_text(
-                    &result.expect_err("restore readback failure must fail"),
-                    "rollback readback mismatch"
-                ));
+                assert!(
+                    matches!(result, Err(BlError::PrimaryAndCleanup { .. })),
+                    "restore mismatch pairs primary and cleanup failures"
+                );
+                assert!(
+                    contains_error_text(
+                        &result.expect_err("restore readback failure must fail"),
+                        "rollback readback mismatch"
+                    ),
+                    "restore readback mismatch is preserved in paired failure"
+                );
             }
             _ => {
                 assert_eq!(state.value, "old");
                 assert_eq!(state.restore_attempts, 1);
                 let error = result.expect_err("property failure must fail");
-                assert!(contains_partial_mutation(&error));
+                assert!(
+                    contains_partial_mutation(&error),
+                    "property failure reports partial state"
+                );
             }
         }
         drop(state);
@@ -1318,7 +1366,10 @@ fn property_setter_failure_positions_preserve_state_and_invalidation_truth() {
     )
     .expect("preflight reservation");
     let preflight: Result<()> = Err(BlError::ValueError("preflight rejected".into()));
-    assert!(preflight.is_err());
+    assert!(
+        preflight.is_err(),
+        "preflight rejection fails before reservation mutation"
+    );
     let Err(duplicate) = EvaluatedMeshReservation::reserve(
         50,
         51,
@@ -1326,7 +1377,10 @@ fn property_setter_failure_positions_preserve_state_and_invalidation_truth() {
     ) else {
         panic!("preflight reservation must still own its test key");
     };
-    assert!(duplicate.to_string().contains("already has an outstanding"));
+    assert!(
+        duplicate.to_string().contains("already has an outstanding"),
+        "preflight preserves unrelated reservation"
+    );
     drop(reservation);
 }
 
@@ -1390,15 +1444,24 @@ fn node_removal_retires_issued_cells_and_reissues_fresh_generations() {
         attribute: CollectionAttribute::Bundle,
     })
     .expect("generation cache available");
-    assert!(Arc::ptr_eq(
-        &removed,
-        &collection_generation(&identity).expect("generation cache available")
-    ));
+    assert!(
+        Arc::ptr_eq(
+            &removed,
+            &collection_generation(&identity).expect("generation cache available")
+        ),
+        "repeated lookup returns the issued generation"
+    );
 
     invalidate_node_generations(&node).expect("node invalidation should advance generation");
-    assert!(removed.is_retired());
+    assert!(
+        removed.is_retired(),
+        "node invalidation retires removed generation"
+    );
     assert_eq!(removed.current(), 1);
-    assert!(!unrelated.is_retired());
+    assert!(
+        !unrelated.is_retired(),
+        "node invalidation preserves unrelated generation"
+    );
     assert_eq!(unrelated.current(), 0);
 
     // Repeated invalidation before a reissue still reaches the retired cell.
@@ -1406,20 +1469,29 @@ fn node_removal_retires_issued_cells_and_reissues_fresh_generations() {
     assert_eq!(removed.current(), 2);
 
     let replacement = collection_generation(&identity).expect("generation cache available");
-    assert!(!Arc::ptr_eq(&removed, &replacement));
-    assert!(!replacement.is_retired());
+    assert!(
+        !Arc::ptr_eq(&removed, &replacement),
+        "replacement receives a fresh generation"
+    );
+    assert!(!replacement.is_retired(), "fresh generation is active");
     assert_eq!(replacement.current(), 0);
-    assert!(Arc::ptr_eq(
-        &replacement,
-        &collection_generation(&identity).expect("generation cache available")
-    ));
+    assert!(
+        Arc::ptr_eq(
+            &replacement,
+            &collection_generation(&identity).expect("generation cache available")
+        ),
+        "replacement lookup reuses its fresh generation"
+    );
     assert!(
         removed.is_retired(),
         "reissue must not revive the removed node's cell"
     );
 
     invalidate_node_generations(&node).expect("node invalidation should advance generation");
-    assert!(replacement.is_retired());
+    assert!(
+        replacement.is_retired(),
+        "later node invalidation retires replacement generation"
+    );
     assert_eq!(
         removed.current(),
         2,
@@ -1431,7 +1503,10 @@ fn node_removal_retires_issued_cells_and_reissues_fresh_generations() {
 #[test]
 fn collection_indices_use_checked_i64_conversion() {
     let past_i64 = usize::try_from(i64::MAX).expect("64-bit usize holds i64::MAX") + 1;
-    assert!(checked_i64_index(past_i64, "from_index").is_err());
+    assert!(
+        checked_i64_index(past_i64, "from_index").is_err(),
+        "index above i64 range is rejected"
+    );
 }
 
 #[test]
@@ -1460,9 +1535,15 @@ fn node_invalidation_retires_all_collections_before_reporting_overflow() {
     overflow.current.store(u64::MAX, Ordering::Release);
 
     let error = invalidate_node_generations(&node).expect_err("overflow must be reported");
-    assert!(matches!(error, BlError::ValueError(message) if message.contains("overflowed")));
-    assert!(overflow.is_retired());
-    assert!(bumpable.is_retired());
+    assert!(
+        matches!(error, BlError::ValueError(message) if message.contains("overflowed")),
+        "node invalidation reports generation overflow"
+    );
+    assert!(overflow.is_retired(), "overflowing generation is retired");
+    assert!(
+        bumpable.is_retired(),
+        "other node generations retire after overflow"
+    );
     assert_eq!(
         bumpable.current(),
         1,

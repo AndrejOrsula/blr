@@ -350,7 +350,7 @@ enum RawPythonAllowance {
 fn raw_python_scope_allowed(file: &Path, scope: &str) -> Option<RawPythonAllowance> {
     let file = file.to_string_lossy();
     match (file.as_ref(), scope) {
-        ("bmesh/owned.rs", "verts" | "edges" | "faces")
+        ("bmesh/owned.rs", "clone_handles")
         | ("types/shading_transaction.rs", "clone_image" | "clone_node" | "target") => {
             Some(RawPythonAllowance::CloneRef { clone_calls: 1 })
         }
@@ -578,14 +578,14 @@ fn assert_explicit_test_module_source_fixtures() {
 #[test]
 fn public_hand_layer_has_no_implicit_raw_python_entry() {
     let source_root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
-    assert!(is_explicit_test_module_source(
-        &source_root,
-        Path::new("types/nodes/items/tests.rs"),
-    ));
-    assert!(!is_explicit_test_module_source(
-        &source_root,
-        Path::new("types/nodes/items/key.rs"),
-    ));
+    assert!(
+        is_explicit_test_module_source(&source_root, Path::new("types/nodes/items/tests.rs"),),
+        "the explicit test module source must be recognized"
+    );
+    assert!(
+        !is_explicit_test_module_source(&source_root, Path::new("types/nodes/items/key.rs"),),
+        "a production source must not be recognized as a test module"
+    );
 
     assert_explicit_test_module_source_fixtures();
     let mut violations = Vec::new();
@@ -666,11 +666,9 @@ fn raw_python_guard_scans_macro_bodies_and_accepts_only_exact_probe_or_clone_sco
     );
 
     let adjacent_binding_fixture = r"
-        fn verts(access: Access, handles: Handles) -> Geometry {
+        fn clone_handles(access: Access, handles: Handles) -> Vec<Handle> {
             let py = access.raw_python();
-            Geometry {
-                verts: handles.iter().map(|handle| handle.clone_ref(py)).collect(),
-            }
+            handles.iter().map(|handle| handle.clone_ref(py)).collect()
         }
     ";
     assert_eq!(
@@ -774,14 +772,30 @@ fn retained_runtime_guard_rejects_terminal_invalidation() {
         process_runtime.is_some(),
         "process runtime type must remain present"
     );
-    assert!(source.contains("fn ensure_live(&self) -> BlResult<()>"));
-    assert!(source.contains("self.state() != SessionState::Active"));
-    assert!(source.contains("self.session.runtime.process.ensure_live()"));
-    assert!(source.contains("self.ensure_live()?;\n        Ok(self.py)"));
-    assert!(source.contains("pub(crate) fn ensure_live_if_initialized() -> BlResult<()>"));
+    assert!(
+        source.contains("fn ensure_live(&self) -> BlResult<()>"),
+        "the runtime liveness guard must remain defined"
+    );
+    assert!(
+        source.contains("self.state() != SessionState::Active"),
+        "the runtime liveness guard must reject inactive sessions"
+    );
+    assert!(
+        source.contains("self.session.runtime.process.ensure_live()"),
+        "session access must check process liveness"
+    );
+    assert!(
+        source.contains("self.ensure_live()?;\n        Ok(self.py)"),
+        "python access must check liveness before returning the interpreter"
+    );
+    assert!(
+        source.contains("pub(crate) fn ensure_live_if_initialized() -> BlResult<()>"),
+        "initialized runtime liveness checks must remain available"
+    );
     assert!(
         source.contains(
             "runtime::session::tests::retained_runtime_guard_rejects_terminal_invalidation"
-        )
+        ),
+        "the retained runtime regression test must remain referenced"
     );
 }

@@ -128,12 +128,7 @@ fn run_cube_probe(py: Python<'_>, size: f64) -> PyResult<(f64, usize, usize, usi
 }
 
 fn run_cube_probe_inner(py: Python<'_>, size: f64) -> BlResult<CubeReport> {
-    if RUNTIME_CLEANUP_UNCERTAIN.load(Ordering::Acquire) {
-        return Err(BlError::DependencyError(
-            "a previous cube cleanup was uncertain; restart the Blender process before another probe"
-                .to_owned(),
-        ));
-    }
+    ensure_cleanup_certain()?;
     let session = BlenderSession::from_attached(py)?;
     run_cube_recipe(&session, size)
 }
@@ -158,138 +153,181 @@ pub struct CubeReport {
 /// Returns an error when an earlier cube cleanup was uncertain, `size` is outside the accepted
 /// range, Blender rejects the creation or snapshot, the observed geometry differs from a cube,
 /// or cleanup fails; a cleanup failure after an earlier error is reported with both errors.
-#[expect(
-    clippy::too_many_lines,
-    reason = "one transaction creates, observes and removes the cube with exact-identity rollback"
-)]
 pub fn run_cube_recipe(session: &BlenderSession, size: f64) -> BlResult<CubeReport> {
+    ensure_cleanup_certain()?;
+    validate_cube_size(size)?;
+    session.with_python(|access| {
+        let py = access.raw_python();
+        let target = CubeTarget::capture(py)?;
+        let cube = create_cube(access, size)?;
+        let identity = catch_panic("cube identity capture panicked", || {
+            cube_identity(py, &cube)
+        });
+        let observation = observe_identified_cube(access, &cube, identity.as_ref(), &target, size);
+        let cleanup = catch_panic(
+            "cube object or mesh cleanup panicked; deletion state may be uncertain",
+            || cleanup_cube(cube, access, identity.as_ref().ok().copied(), &target),
+        );
+        if cleanup.is_err() {
+            RUNTIME_CLEANUP_UNCERTAIN.store(true, Ordering::Release);
+        }
+        with_cleanup(observation, cleanup)
+    })
+}
+
+/// Refuses new work after a cube cleanup whose outcome could not be proven.
+fn ensure_cleanup_certain() -> BlResult<()> {
     if RUNTIME_CLEANUP_UNCERTAIN.load(Ordering::Acquire) {
         return Err(BlError::DependencyError(
             "a previous cube cleanup was uncertain; restart the Blender process before another probe"
                 .to_owned(),
         ));
     }
-    if !size.is_finite() || !(MIN_CUBE_SIZE..=MAX_CUBE_SIZE).contains(&size) {
-        return Err(BlError::ValueError(format!(
-            "cube size must be finite and within {MIN_CUBE_SIZE}..={MAX_CUBE_SIZE}; got {size:?}"
-        )));
-    }
+    Ok(())
+}
 
-    session.with_python(|access| {
-        let py = access.raw_python();
+fn validate_cube_size(size: f64) -> BlResult<()> {
+    if size.is_finite() && (MIN_CUBE_SIZE..=MAX_CUBE_SIZE).contains(&size) {
+        return Ok(());
+    }
+    Err(BlError::ValueError(format!(
+        "cube size must be finite and within {MIN_CUBE_SIZE}..={MAX_CUBE_SIZE}; got {size:?}"
+    )))
+}
+
+/// Runs `step`, reporting a panic as a dependency error prefixed with `context`.
+fn catch_panic<T>(context: &str, step: impl FnOnce() -> BlResult<T>) -> BlResult<T> {
+    panic::catch_unwind(AssertUnwindSafe(step)).unwrap_or_else(|payload| {
+        Err(BlError::DependencyError(format!(
+            "{context}: {}",
+            panic_message(payload.as_ref())
+        )))
+    })
+}
+
+/// Reports the primary result unless cleanup failed; two failures are paired in order.
+fn with_cleanup<T>(primary: BlResult<T>, cleanup: BlResult<()>) -> BlResult<T> {
+    match (primary, cleanup) {
+        (Ok(value), Ok(())) => Ok(value),
+        (Err(primary), Err(cleanup)) => Err(BlError::PrimaryAndCleanup {
+            primary: Box::new(primary),
+            cleanup: Box::new(cleanup),
+        }),
+        (Err(error), Ok(())) | (Ok(_), Err(error)) => Err(error),
+    }
+}
+
+/// Session identities of the cube object and its mesh data.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct CubeIdentity {
+    object_uid: i64,
+    mesh_uid: i64,
+}
+
+/// The ID collections the recipe touches and their identities before it ran.
+struct CubeTarget<'py> {
+    objects: Bound<'py, PyAny>,
+    meshes: Bound<'py, PyAny>,
+    objects_before: HashSet<i64>,
+    meshes_before: HashSet<i64>,
+}
+
+impl<'py> CubeTarget<'py> {
+    fn capture(py: Python<'py>) -> BlResult<Self> {
         let bpy_data = py.import("bpy")?.getattr("data")?;
         let objects = bpy_data.getattr("objects")?;
         let meshes = bpy_data.getattr("meshes")?;
-        let objects_before = id_session_uids(&objects)?;
-        let meshes_before = id_session_uids(&meshes)?;
-        let cube = match panic::catch_unwind(AssertUnwindSafe(|| {
-            Object::new_mesh_primitive_cube(access, size, true, [0.0; 3], [0.0; 3], [1.0; 3])
-        })) {
-            Ok(Ok(cube)) => cube,
-            Ok(Err(error)) => {
-                if matches!(error, BlError::PartialMutation { .. }) {
-                    RUNTIME_CLEANUP_UNCERTAIN.store(true, Ordering::Release);
-                }
-                return Err(error);
-            }
-            Err(payload) => {
+        Ok(Self {
+            objects_before: id_session_uids(&objects)?,
+            meshes_before: id_session_uids(&meshes)?,
+            objects,
+            meshes,
+        })
+    }
+}
+
+fn observe_identified_cube(
+    access: SessionAccess<'_, '_>,
+    cube: &Object,
+    identity: Result<&CubeIdentity, &BlError>,
+    target: &CubeTarget<'_>,
+    size: f64,
+) -> BlResult<CubeReport> {
+    match identity {
+        Err(error) => Err(BlError::DependencyError(format!(
+            "cube identity capture failed: {error}"
+        ))),
+        Ok(identity) => catch_panic("cube observation panicked", || {
+            observe_cube(access, cube, *identity, target, size)
+        }),
+    }
+}
+
+fn create_cube(access: SessionAccess<'_, '_>, size: f64) -> BlResult<Object> {
+    match panic::catch_unwind(AssertUnwindSafe(|| {
+        Object::new_mesh_primitive_cube(access, size, true, [0.0; 3], [0.0; 3], [1.0; 3])
+    })) {
+        Ok(Ok(cube)) => Ok(cube),
+        Ok(Err(error)) => {
+            if matches!(error, BlError::PartialMutation { .. }) {
                 RUNTIME_CLEANUP_UNCERTAIN.store(true, Ordering::Release);
-                return Err(BlError::DependencyError(format!(
-                    "cube creation panicked; scene state may be uncertain: {}",
-                    panic_message(payload.as_ref())
-                )));
             }
-        };
-
-        let identities = panic::catch_unwind(AssertUnwindSafe(|| {
-            let object_uid = cube.bind(py).getattr("session_uid")?.extract::<i64>()?;
-            let mesh = cube.bind(py).getattr("data")?;
-            if mesh.is_none() {
-                return Err(BlError::ValueError(
-                    "created cube has no mesh data".to_owned(),
-                ));
-            }
-            let mesh_uid = mesh.getattr("session_uid")?.extract::<i64>()?;
-            Ok::<_, BlError>((object_uid, mesh_uid))
-        }))
-        .unwrap_or_else(|payload| {
-            Err(BlError::DependencyError(format!(
-                "cube identity capture panicked: {}",
-                panic_message(payload.as_ref())
-            )))
-        });
-
-        let observation = match &identities {
-            Err(error) => Err(BlError::DependencyError(format!(
-                "cube identity capture failed: {error}"
-            ))),
-            Ok((object_uid, mesh_uid)) => panic::catch_unwind(AssertUnwindSafe(|| {
-                if objects_before.contains(object_uid) {
-                    return Err(BlError::ValueError(
-                        "created cube object identity existed before the recipe".to_owned(),
-                    ));
-                }
-                if meshes_before.contains(mesh_uid) {
-                    return Err(BlError::ValueError(
-                        "created cube reused pre-existing mesh data".to_owned(),
-                    ));
-                }
-                let snapshot = cube.mesh_snapshot(
-                    access,
-                    MeshSnapshotSource::Original,
-                    MeshCoordinateSpace::Local,
-                    &MeshSnapshotOptions::default(),
-                )?;
-                validate_cube(
-                    &snapshot.positions,
-                    snapshot.edges.len(),
-                    snapshot.triangles.len(),
-                    size,
-                )
-            }))
-            .unwrap_or_else(|payload| {
-                Err(BlError::DependencyError(format!(
-                    "cube observation panicked: {}",
-                    panic_message(payload.as_ref())
-                )))
-            }),
-        };
-
-        let cleanup = panic::catch_unwind(AssertUnwindSafe(|| {
-            cleanup_cube(
-                cube,
-                access,
-                identities.as_ref().ok().copied(),
-                &objects,
-                &meshes,
-                &objects_before,
-                &meshes_before,
-            )
-        }))
-        .unwrap_or_else(|payload| {
-            Err(BlError::DependencyError(format!(
-                "cube object or mesh cleanup panicked; deletion state may be uncertain: {}",
-                panic_message(payload.as_ref())
-            )))
-        });
-        if cleanup.is_err() {
+            Err(error)
+        }
+        Err(payload) => {
             RUNTIME_CLEANUP_UNCERTAIN.store(true, Ordering::Release);
+            Err(BlError::DependencyError(format!(
+                "cube creation panicked; scene state may be uncertain: {}",
+                panic_message(payload.as_ref())
+            )))
         }
+    }
+}
 
-        match (observation, cleanup) {
-            (Ok((vertices, edges, triangles)), Ok(())) => Ok(CubeReport {
-                size,
-                vertices,
-                edges,
-                triangles,
-            }),
-            (Err(primary), Err(cleanup)) => Err(BlError::PrimaryAndCleanup {
-                primary: Box::new(primary),
-                cleanup: Box::new(cleanup),
-            }),
-            (Err(error), Ok(())) | (Ok(_), Err(error)) => Err(error),
-        }
+fn cube_identity(py: Python<'_>, cube: &Object) -> BlResult<CubeIdentity> {
+    let object_uid = cube.bind(py).getattr("session_uid")?.extract::<i64>()?;
+    let mesh = cube.bind(py).getattr("data")?;
+    if mesh.is_none() {
+        return Err(BlError::ValueError(
+            "created cube has no mesh data".to_owned(),
+        ));
+    }
+    let mesh_uid = mesh.getattr("session_uid")?.extract::<i64>()?;
+    Ok(CubeIdentity {
+        object_uid,
+        mesh_uid,
     })
+}
+
+fn observe_cube(
+    access: SessionAccess<'_, '_>,
+    cube: &Object,
+    identity: CubeIdentity,
+    target: &CubeTarget<'_>,
+    size: f64,
+) -> BlResult<CubeReport> {
+    if target.objects_before.contains(&identity.object_uid) {
+        return Err(BlError::ValueError(
+            "created cube object identity existed before the recipe".to_owned(),
+        ));
+    }
+    if target.meshes_before.contains(&identity.mesh_uid) {
+        return Err(BlError::ValueError(
+            "created cube reused pre-existing mesh data".to_owned(),
+        ));
+    }
+    let snapshot = cube.mesh_snapshot(
+        access,
+        MeshSnapshotSource::Original,
+        MeshCoordinateSpace::Local,
+        &MeshSnapshotOptions::default(),
+    )?;
+    validate_cube(
+        &snapshot.positions,
+        snapshot.edges.len(),
+        snapshot.triangles.len(),
+        size,
+    )
 }
 
 fn id_session_uids(collection: &Bound<'_, PyAny>) -> BlResult<HashSet<i64>> {
@@ -514,128 +552,74 @@ fn find_id_by_session_uid<'py>(
     Ok(found)
 }
 
-fn combine_cleanup_errors(
-    object_error: Option<BlError>,
-    mesh_error: Option<BlError>,
-) -> BlResult<()> {
-    match (object_error, mesh_error) {
-        (None, None) => Ok(()),
-        (Some(error), None) | (None, Some(error)) => Err(error),
-        (Some(object), Some(mesh)) => Err(BlError::PrimaryAndCleanup {
-            primary: Box::new(object),
-            cleanup: Box::new(mesh),
-        }),
-    }
-}
-
-fn cleanup_cube<'py>(
+fn cleanup_cube(
     cube: Object,
-    access: SessionAccess<'_, 'py>,
-    identities: Option<(i64, i64)>,
-    objects: &Bound<'py, PyAny>,
-    meshes: &Bound<'py, PyAny>,
-    objects_before: &HashSet<i64>,
-    meshes_before: &HashSet<i64>,
+    access: SessionAccess<'_, '_>,
+    identity: Option<CubeIdentity>,
+    target: &CubeTarget<'_>,
 ) -> BlResult<()> {
-    let Some((object_uid, mesh_uid)) = identities else {
-        let object_delete = cube.delete(access);
-        let identity_error = BlError::DependencyError(
-            "created cube mesh identity was unavailable; mesh removal could not be proven"
-                .to_owned(),
+    let Some(identity) = identity else {
+        return with_cleanup(
+            cube.delete(access),
+            Err(BlError::DependencyError(
+                "created cube mesh identity was unavailable; mesh removal could not be proven"
+                    .to_owned(),
+            )),
         );
-        return match object_delete {
-            Ok(()) => Err(identity_error),
-            Err(object) => Err(BlError::PrimaryAndCleanup {
-                primary: Box::new(object),
-                cleanup: Box::new(identity_error),
-            }),
-        };
     };
-
-    if objects_before.contains(&object_uid) {
+    if target.objects_before.contains(&identity.object_uid) {
         return Err(BlError::ValueError(
             "refusing to delete a cube object that existed before the recipe".to_owned(),
         ));
     }
-
-    let object_delete = cube.delete(access);
-    let mut object_error = object_delete.err();
-    match id_session_uids(objects) {
-        Ok(uids) if !uids.contains(&object_uid) => {}
-        Ok(_) => {
-            let postcondition = BlError::ValueError(
-                "created cube remains in bpy.data.objects after delete".to_owned(),
-            );
-            object_error = Some(match object_error {
-                Some(error) => BlError::PrimaryAndCleanup {
-                    primary: Box::new(error),
-                    cleanup: Box::new(postcondition),
-                },
-                None => postcondition,
-            });
-            return combine_cleanup_errors(object_error, None);
-        }
-        Err(error) => {
-            object_error = Some(match object_error {
-                Some(object) => BlError::PrimaryAndCleanup {
-                    primary: Box::new(object),
-                    cleanup: Box::new(error),
-                },
-                None => error,
-            });
-            return combine_cleanup_errors(object_error, None);
-        }
+    let deleted = cube.delete(access);
+    let object_gone = ensure_removed(
+        &target.objects,
+        identity.object_uid,
+        "created cube remains in bpy.data.objects after delete",
+    );
+    if object_gone.is_err() {
+        return with_cleanup(deleted, object_gone);
     }
+    with_cleanup(deleted, remove_cube_mesh(identity.mesh_uid, target))
+}
 
-    let mesh_error = if meshes_before.contains(&mesh_uid) {
-        Some(BlError::ValueError(
+fn remove_cube_mesh(mesh_uid: i64, target: &CubeTarget<'_>) -> BlResult<()> {
+    if target.meshes_before.contains(&mesh_uid) {
+        return Err(BlError::ValueError(
             "refusing to remove mesh data that existed before the recipe".to_owned(),
-        ))
-    } else {
-        match find_id_by_session_uid(meshes, mesh_uid) {
-            Err(error) => Some(error),
-            Ok(None) => None,
-            Ok(Some(mesh)) => {
-                match mesh
-                    .getattr("users")
-                    .and_then(|users| users.extract::<usize>())
-                {
-                    Err(error) => Some(error.into()),
-                    Ok(users) if users != 0 => Some(BlError::ValueError(format!(
-                        "refusing to remove created mesh with {users} user(s)"
-                    ))),
-                    Ok(_) => {
-                        let removal = meshes.call_method1("remove", (&mesh,)).map(|_| ());
-                        match id_session_uids(meshes) {
-                            Ok(uids) if !uids.contains(&mesh_uid) => removal.err().map(Into::into),
-                            Ok(_) => {
-                                let postcondition = BlError::ValueError(
-                                    "created mesh remains in bpy.data.meshes after remove"
-                                        .to_owned(),
-                                );
-                                Some(match removal {
-                                    Err(error) => BlError::PrimaryAndCleanup {
-                                        primary: Box::new(error.into()),
-                                        cleanup: Box::new(postcondition),
-                                    },
-                                    Ok(()) => postcondition,
-                                })
-                            }
-                            Err(error) => Some(match removal {
-                                Err(remove) => BlError::PrimaryAndCleanup {
-                                    primary: Box::new(remove.into()),
-                                    cleanup: Box::new(error),
-                                },
-                                Ok(()) => error,
-                            }),
-                        }
-                    }
-                }
-            }
-        }
+        ));
+    }
+    let Some(mesh) = find_id_by_session_uid(&target.meshes, mesh_uid)? else {
+        return Ok(());
     };
+    let users = mesh.getattr("users")?.extract::<usize>()?;
+    if users != 0 {
+        return Err(BlError::ValueError(format!(
+            "refusing to remove created mesh with {users} user(s)"
+        )));
+    }
+    let removal = target
+        .meshes
+        .call_method1("remove", (&mesh,))
+        .map(|_| ())
+        .map_err(Into::into);
+    with_cleanup(
+        removal,
+        ensure_removed(
+            &target.meshes,
+            mesh_uid,
+            "created mesh remains in bpy.data.meshes after remove",
+        ),
+    )
+}
 
-    combine_cleanup_errors(object_error, mesh_error)
+/// Proves an ID left `collection`; `message` names the remaining ID.
+fn ensure_removed(collection: &Bound<'_, PyAny>, uid: i64, message: &str) -> BlResult<()> {
+    if id_session_uids(collection)?.contains(&uid) {
+        return Err(BlError::ValueError(message.to_owned()));
+    }
+    Ok(())
 }
 
 fn validate_cube(
@@ -643,7 +627,7 @@ fn validate_cube(
     edge_count: usize,
     triangle_count: usize,
     size: f64,
-) -> BlResult<(usize, usize, usize)> {
+) -> BlResult<CubeReport> {
     if positions.len() != 8 || edge_count != 12 || triangle_count != 12 {
         return Err(BlError::ValueError(format!(
             "cube geometry mismatch: expected 8 vertices, 12 edges and 12 triangles; got {}, {edge_count}, {triangle_count}",
@@ -681,7 +665,12 @@ fn validate_cube(
         }
     }
 
-    Ok((positions.len(), edge_count, triangle_count))
+    Ok(CubeReport {
+        size,
+        vertices: positions.len(),
+        edges: edge_count,
+        triangles: triangle_count,
+    })
 }
 
 // BEGIN GENERATED: protocol limits from web/protocol/spec.json (web/build/protocol-limits.mjs)
@@ -940,33 +929,18 @@ fn python_execution_from_json(json: &str) -> PythonExecution {
 
 /// Temporary context state used only when a GUI operation has to leave Edit Mode to read mesh data.
 struct GuiContextSnapshot {
-    view_layer_objects: Py<PyAny>,
-    selected: Vec<Py<PyAny>>,
-    active: Option<Py<PyAny>>,
+    scene: SceneContextSnapshot,
     active_mode: Option<String>,
 }
 
 impl GuiContextSnapshot {
     fn capture(py: Python<'_>) -> PyResult<Self> {
-        let context = py.import("bpy")?.getattr("context")?;
-        let view_layer_objects = context.getattr("view_layer")?.getattr("objects")?;
-        let active = view_layer_objects.getattr("active")?;
-        let active_mode = if active.is_none() {
-            None
-        } else {
-            Some(active.getattr("mode")?.extract::<String>()?)
+        let scene = SceneContextSnapshot::capture(py)?;
+        let active_mode = match &scene.active {
+            None => None,
+            Some(active) => Some(active.bind(py).getattr("mode")?.extract::<String>()?),
         };
-        let selected = context
-            .getattr("selected_objects")?
-            .try_iter()?
-            .map(|object| object.map(Bound::unbind))
-            .collect::<PyResult<Vec<_>>>()?;
-        Ok(Self {
-            view_layer_objects: view_layer_objects.unbind(),
-            selected,
-            active: (!active.is_none()).then(|| active.unbind()),
-            active_mode,
-        })
+        Ok(Self { scene, active_mode })
     }
 
     fn leave_edit_mode(&self, py: Python<'_>, expected_epoch: u64) -> BlResult<()> {
@@ -980,7 +954,7 @@ impl GuiContextSnapshot {
 
     fn restore(&self, py: Python<'_>, expected_epoch: u64) -> BlResult<()> {
         ensure_gui_epoch(expected_epoch)?;
-        let view_layer_objects = self.view_layer_objects.bind(py);
+        let view_layer_objects = self.scene.view_layer_objects.bind(py);
         let context = py.import("bpy")?.getattr("context")?;
         let mut first_error = None;
         match context.getattr("selected_objects") {
@@ -1000,13 +974,13 @@ impl GuiContextSnapshot {
             },
             Err(error) => record_cleanup_error(&mut first_error, error.into()),
         }
-        for object in &self.selected {
+        for object in &self.scene.selected {
             if let Err(error) = object.bind(py).call_method1("select_set", (true,)) {
                 record_cleanup_error(&mut first_error, error.into());
             }
             ensure_gui_epoch(expected_epoch)?;
         }
-        let active = self.active.as_ref().map(|object| object.bind(py));
+        let active = self.scene.active.as_ref().map(|object| object.bind(py));
         if let Err(error) = view_layer_objects.setattr("active", active) {
             record_cleanup_error(&mut first_error, error.into());
         }
@@ -3877,9 +3851,13 @@ mod tests {
         assert!(
             defaults
                 .iter()
-                .all(|item| item.placement == PrimitivePlacement::default())
+                .all(|item| item.placement == PrimitivePlacement::default()),
+            "default placements are preserved"
         );
-        assert!(defaults.iter().all(|item| item.color == [1.0; 4]));
+        assert!(
+            defaults.iter().all(|item| item.color == [1.0; 4]),
+            "default colors are preserved"
+        );
 
         assert_eq!(
             explicit[0].primitive,
@@ -3998,7 +3976,10 @@ mod tests {
         ] {
             let command: SceneCommand =
                 serde_json::from_str(command_text).expect("valid cone command must deserialize");
-            assert!(normalize_scene(&command).is_ok());
+            assert!(
+                normalize_scene(&command).is_ok(),
+                "cone boundary command normalizes"
+            );
         }
     }
 
@@ -4015,7 +3996,10 @@ mod tests {
         let BlError::PyError(error) = error else {
             panic!("expected original Python exception, got {error:?}");
         };
-        assert!(error.is_instance(py, expected));
+        assert!(
+            error.is_instance(py, expected),
+            "error retains expected Python exception type"
+        );
     }
 
     #[test]
@@ -4940,5 +4924,91 @@ data = Data()
                 "unexpected error: {at_limit}"
             );
         });
+    }
+
+    #[test]
+    fn cube_size_accepts_only_finite_sizes_in_range() {
+        for size in [super::MIN_CUBE_SIZE, 1.0, super::MAX_CUBE_SIZE] {
+            super::validate_cube_size(size)
+                .unwrap_or_else(|error| panic!("size {size} must be accepted: {error}"));
+        }
+        for size in [
+            f64::NAN,
+            f64::INFINITY,
+            super::MIN_CUBE_SIZE / 2.0,
+            super::MAX_CUBE_SIZE * 2.0,
+        ] {
+            assert!(
+                matches!(super::validate_cube_size(size), Err(BlError::ValueError(_))),
+                "size {size} must be rejected as a value error"
+            );
+        }
+    }
+
+    #[test]
+    fn cube_validation_reports_counts_for_an_exact_cube() {
+        let positions: Vec<[f32; 3]> = (0..8_u8)
+            .map(|corner| [0, 1, 2].map(|axis| if corner >> axis & 1 == 1 { 1.0 } else { -1.0 }))
+            .collect();
+        let report = super::validate_cube(&positions, 12, 12, 2.0).expect("exact cube validates");
+        assert_eq!(
+            report,
+            super::CubeReport {
+                size: 2.0,
+                vertices: 8,
+                edges: 12,
+                triangles: 12,
+            },
+            "report names each observed count"
+        );
+        assert!(
+            matches!(
+                super::validate_cube(&positions, 12, 12, 4.0),
+                Err(BlError::ValueError(_))
+            ),
+            "corners of a different size must be rejected"
+        );
+    }
+
+    #[test]
+    fn cleanup_outcome_keeps_the_primary_and_pairs_both_failures() {
+        let value = || -> blr::BlResult<u8> { Ok(7) };
+        let error = |text: &str| BlError::ValueError(text.to_owned());
+        assert_eq!(
+            super::with_cleanup(value(), Ok(())).ok(),
+            Some(7),
+            "both succeed"
+        );
+        assert!(
+            matches!(super::with_cleanup(value(), Err(error("c"))), Err(BlError::ValueError(m)) if m == "c"),
+            "cleanup failure alone surfaces"
+        );
+        assert!(
+            matches!(super::with_cleanup::<u8>(Err(error("p")), Ok(())), Err(BlError::ValueError(m)) if m == "p"),
+            "primary failure alone surfaces"
+        );
+        assert!(
+            matches!(
+                super::with_cleanup::<u8>(Err(error("p")), Err(error("c"))),
+                Err(BlError::PrimaryAndCleanup { primary, cleanup })
+                    if matches!(*primary, BlError::ValueError(ref m) if m == "p")
+                        && matches!(*cleanup, BlError::ValueError(ref m) if m == "c")
+            ),
+            "both failures are paired in order"
+        );
+    }
+
+    #[test]
+    fn panic_guard_turns_a_panic_into_a_dependency_error() {
+        let caught = super::catch_panic::<()>("probe step panicked", || panic!("boom"));
+        assert!(
+            matches!(caught, Err(BlError::DependencyError(ref m)) if m == "probe step panicked: boom"),
+            "panic message is prefixed with the context, got {caught:?}"
+        );
+        assert_eq!(
+            super::catch_panic("probe step panicked", || Ok(3_u8)).ok(),
+            Some(3),
+            "a normal result passes through"
+        );
     }
 }

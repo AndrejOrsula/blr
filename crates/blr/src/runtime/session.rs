@@ -456,61 +456,49 @@ impl ProcessRuntime {
         Ok(())
     }
 
-    fn finish_project_transition(&self, success: bool) -> BlResult<()> {
-        self.finish_project_transition_with_cleanup(success, || self.clear_document_caches_safely())
+    fn finish_project_transition(&self) -> BlResult<()> {
+        self.finish_project_transition_with_cleanup(|| self.clear_document_caches_safely())
     }
 
     fn finish_project_transition_with_cleanup(
         &self,
-        success: bool,
         clear_caches: impl FnOnce() -> BlResult<bool>,
     ) -> BlResult<()> {
         self.ensure_not_terminal()?;
-        let failure = {
-            let mut lifecycle = self.lock(&self.lifecycle).ok_or_else(invalidated_runtime)?;
-            if lifecycle.state != SessionState::Active {
-                return Err(invalidated_runtime());
+        let mut lifecycle = self.lock(&self.lifecycle).ok_or_else(invalidated_runtime)?;
+        if lifecycle.state != SessionState::Active {
+            return Err(invalidated_runtime());
+        }
+        let completed = matches!(
+            lifecycle.document,
+            DocumentState::Transitioning(TransitionOrigin::Project)
+        ) && lifecycle.project_callback_phase
+            == Some(ProjectCallbackPhase::Completed);
+        let failure = if completed {
+            match Self::allocate_epoch(&mut lifecycle) {
+                Ok(epoch) => {
+                    lifecycle.document = DocumentState::Ready {
+                        epoch,
+                        ownership: ReadyOwnership::Project,
+                    };
+                    lifecycle.project_callback_phase = None;
+                    return Ok(());
+                }
+                Err(error) => error,
             }
-            if !success {
-                Self::invalidate_document_locked(&mut lifecycle);
-                None
-            } else if matches!(
-                lifecycle.document,
-                DocumentState::Transitioning(TransitionOrigin::Project)
-            ) && lifecycle.project_callback_phase == Some(ProjectCallbackPhase::Completed)
-            {
-                let epoch = match Self::allocate_epoch(&mut lifecycle) {
-                    Ok(epoch) => epoch,
-                    Err(error) => {
-                        Self::invalidate_document_locked(&mut lifecycle);
-                        drop(lifecycle);
-                        return finish_transition_with_cleanup(Some(error), clear_caches());
-                    }
-                };
-                lifecycle.document = DocumentState::Ready {
-                    epoch,
-                    ownership: ReadyOwnership::Project,
-                };
-                lifecycle.project_callback_phase = None;
-                return Ok(());
-            } else {
-                let error = if lifecycle.project_callback_phase
-                    == Some(ProjectCallbackPhase::Ambiguous)
-                {
-                    BlError::DependencyError(
-                        "Blender document load callbacks were ambiguous during the project transition"
-                            .to_owned(),
-                    )
-                } else {
-                    BlError::DependencyError(
-                        "Blender document load completed without invoking load_post".to_owned(),
-                    )
-                };
-                Self::invalidate_document_locked(&mut lifecycle);
-                Some(error)
-            }
+        } else if lifecycle.project_callback_phase == Some(ProjectCallbackPhase::Ambiguous) {
+            BlError::DependencyError(
+                "Blender document load callbacks were ambiguous during the project transition"
+                    .to_owned(),
+            )
+        } else {
+            BlError::DependencyError(
+                "Blender document load completed without invoking load_post".to_owned(),
+            )
         };
-        finish_transition_with_cleanup(failure, clear_caches())
+        Self::invalidate_document_locked(&mut lifecycle);
+        drop(lifecycle);
+        Err(failed_transition(failure, clear_caches()))
     }
 
     fn claim_document(&self, expected: DocumentState) -> BlResult<u64> {
@@ -611,18 +599,14 @@ fn retain_cache_clear_error(failure: &mut Option<BlError>, error: BlError) {
     });
 }
 
-fn finish_transition_with_cleanup(
-    failure: Option<BlError>,
-    cleanup: BlResult<bool>,
-) -> BlResult<()> {
-    match (failure, cleanup) {
-        (Some(primary), Err(cleanup)) => Err(BlError::PrimaryAndCleanup {
-            primary: Box::new(primary),
+/// A failed transition's error, paired with a cache-cleanup failure when both happen.
+fn failed_transition(failure: BlError, cleanup: BlResult<bool>) -> BlError {
+    match cleanup {
+        Err(cleanup) => BlError::PrimaryAndCleanup {
+            primary: Box::new(failure),
             cleanup: Box::new(cleanup),
-        }),
-        (Some(primary), Ok(_)) => Err(primary),
-        (None, Err(cleanup)) => Err(cleanup),
-        (None, Ok(_)) => Ok(()),
+        },
+        Ok(_) => failure,
     }
 }
 
@@ -699,7 +683,7 @@ impl<'session> DocumentTransitionGuard<'session> {
     }
 
     pub(crate) fn finish(&mut self) -> BlResult<()> {
-        let result = self.session.finish_document_transition(true);
+        let result = self.session.finish_document_transition();
         self.started = false;
         result
     }
@@ -1074,9 +1058,9 @@ impl SessionRuntime {
         self.process.begin_project_transition()
     }
 
-    fn finish_document_transition(&self, success: bool) -> BlResult<()> {
+    fn finish_document_transition(&self) -> BlResult<()> {
         thread_safety::ensure_current_thread(self.process.owner_thread)?;
-        self.process.finish_project_transition(success)
+        self.process.finish_project_transition()
     }
 
     fn fail_document_transition(&self) -> BlResult<()> {
@@ -1688,8 +1672,8 @@ impl BlenderSession {
         DocumentTransitionGuard::new(self)
     }
 
-    pub(crate) fn finish_document_transition(&self, success: bool) -> BlResult<()> {
-        self.runtime.finish_document_transition(success)
+    pub(crate) fn finish_document_transition(&self) -> BlResult<()> {
+        self.runtime.finish_document_transition()
     }
 
     pub(crate) fn fail_document_transition(&self) -> BlResult<()> {
@@ -2005,7 +1989,10 @@ mod tests {
                 let _guard = mutex.lock().expect("test mutex starts unpoisoned");
                 panic!("poison test mutex");
             });
-            assert!(worker.join().is_err());
+            assert!(
+                worker.join().is_err(),
+                "worker must panic while holding the mutex"
+            );
         });
     }
 
@@ -2019,34 +2006,43 @@ mod tests {
             !lifecycle.is_terminal(),
             "poison is detected on lock access"
         );
-        assert!(matches!(
-            lifecycle.ensure_live(),
-            Err(BlError::DependencyError(_))
-        ));
-        assert!(lifecycle.is_terminal());
+        assert!(
+            matches!(lifecycle.ensure_live(), Err(BlError::DependencyError(_))),
+            "reading a poisoned lifecycle lock must report a dependency error",
+        );
+        assert!(
+            lifecycle.is_terminal(),
+            "lifecycle lock poison must terminalize the process"
+        );
         assert_eq!(lifecycle.lifecycle().state, SessionState::Invalidated);
-        assert!(matches!(
-            lifecycle.activate(),
-            Err(BlError::DependencyError(_))
-        ));
+        assert!(
+            matches!(lifecycle.activate(), Err(BlError::DependencyError(_))),
+            "a poisoned lifecycle must reject activation",
+        );
         assert!(lifecycle.is_terminal(), "terminal state must stay sticky");
 
         let handlers = ProcessRuntime::new(owner_thread);
         poison_mutex(&handlers.handlers);
         assert!(!handlers.is_terminal(), "poison is detected on lock access");
-        assert!(matches!(
-            handlers.handler_identities(),
-            Err(BlError::DependencyError(_))
-        ));
-        assert!(handlers.is_terminal());
-        assert!(matches!(
-            handlers.ensure_live(),
-            Err(BlError::DependencyError(_))
-        ));
-        assert!(matches!(
-            handlers.activate(),
-            Err(BlError::DependencyError(_))
-        ));
+        assert!(
+            matches!(
+                handlers.handler_identities(),
+                Err(BlError::DependencyError(_))
+            ),
+            "a poisoned handler registry lock must block identity lookup",
+        );
+        assert!(
+            handlers.is_terminal(),
+            "handler lock poison must terminalize the process"
+        );
+        assert!(
+            matches!(handlers.ensure_live(), Err(BlError::DependencyError(_))),
+            "liveness must reject the process after handler lock poison",
+        );
+        assert!(
+            matches!(handlers.activate(), Err(BlError::DependencyError(_))),
+            "activation must stay blocked after handler lock poison",
+        );
         assert!(handlers.is_terminal(), "terminal state must stay sticky");
     }
 
@@ -2059,7 +2055,10 @@ mod tests {
             .join()
             .expect("process liveness check must not panic")
             .expect_err("off-owner access must be rejected");
-        assert!(matches!(error, BlError::ValueError(_)));
+        assert!(
+            matches!(error, BlError::ValueError(_)),
+            "process liveness must report the thread violation first, got {error:?}",
+        );
 
         let runtime = SessionRuntime::active_for_test(owner_thread);
         runtime.process.mark_terminal();
@@ -2067,7 +2066,10 @@ mod tests {
             .join()
             .expect("session entry check must not panic")
             .expect_err("off-owner session entry must be rejected");
-        assert!(matches!(error, BlError::ValueError(_)));
+        assert!(
+            matches!(error, BlError::ValueError(_)),
+            "session entry must report the thread violation first, got {error:?}",
+        );
     }
 
     #[test]
@@ -2086,19 +2088,28 @@ mod tests {
         let Some(BlError::PrimaryAndCleanup { primary, cleanup }) = failure else {
             panic!("all cache clear errors must be retained");
         };
-        assert!(matches!(
-            *primary,
-            BlError::PrimaryAndCleanup { primary, cleanup }
-                if matches!(*primary, BlError::ValueError(ref message) if message == "first")
-                    && matches!(*cleanup, BlError::DependencyError(ref message) if message == "second")
-        ));
-        assert!(matches!(
-            *cleanup,
-            BlError::StaleDocument {
-                expected_epoch: 3,
-                actual_epoch: Some(4),
-            }
-        ));
+        assert!(
+            matches!(
+                *primary,
+                BlError::PrimaryAndCleanup { primary, cleanup }
+                    if matches!(*primary, BlError::ValueError(ref message) if message == "first")
+                        && matches!(
+                            *cleanup,
+                            BlError::DependencyError(ref message) if message == "second"
+                        )
+            ),
+            "the first cache failure must precede the second in the error chain",
+        );
+        assert!(
+            matches!(
+                *cleanup,
+                BlError::StaleDocument {
+                    expected_epoch: 3,
+                    actual_epoch: Some(4),
+                }
+            ),
+            "the cache error chain must end with stale epochs 3 and 4, got {cleanup:?}",
+        );
     }
 
     #[test]
@@ -2111,24 +2122,33 @@ mod tests {
         process.load_pre();
         process.load_pre();
 
-        let result = process.finish_project_transition_with_cleanup(true, || {
+        let result = process.finish_project_transition_with_cleanup(|| {
             process.mark_terminal();
             Err(BlError::DependencyError("cache cleanup failed".into()))
         });
         let Err(BlError::PrimaryAndCleanup { primary, cleanup }) = result else {
             panic!("transition and cleanup errors must both be returned: {result:?}");
         };
-        assert!(matches!(
-            *primary,
-            BlError::DependencyError(ref message)
-                if message.contains("callbacks were ambiguous")
-        ));
-        assert!(matches!(
-            *cleanup,
-            BlError::DependencyError(ref message) if message == "cache cleanup failed"
-        ));
+        assert!(
+            matches!(
+                *primary,
+                BlError::DependencyError(ref message)
+                    if message.contains("callbacks were ambiguous")
+            ),
+            "the primary error must identify ambiguous load callbacks, got {primary:?}",
+        );
+        assert!(
+            matches!(
+                *cleanup,
+                BlError::DependencyError(ref message) if message == "cache cleanup failed"
+            ),
+            "the callback error must retain its cache cleanup failure, got {cleanup:?}",
+        );
         assert_eq!(process.document(), DocumentState::Invalidated);
-        assert!(process.is_terminal());
+        assert!(
+            process.is_terminal(),
+            "cleanup failure after ambiguous callbacks is terminal"
+        );
     }
 
     #[test]
@@ -2142,23 +2162,32 @@ mod tests {
         process.load_post();
         process.set_next_epoch_for_test(u64::MAX);
 
-        let result = process.finish_project_transition_with_cleanup(true, || {
+        let result = process.finish_project_transition_with_cleanup(|| {
             process.mark_terminal();
             Err(BlError::DependencyError("cache cleanup failed".into()))
         });
         let Err(BlError::PrimaryAndCleanup { primary, cleanup }) = result else {
             panic!("epoch and cleanup errors must both be returned: {result:?}");
         };
-        assert!(matches!(
-            *primary,
-            BlError::ValueError(ref message) if message.contains("epoch overflowed")
-        ));
-        assert!(matches!(
-            *cleanup,
-            BlError::DependencyError(ref message) if message == "cache cleanup failed"
-        ));
+        assert!(
+            matches!(
+                *primary,
+                BlError::ValueError(ref message) if message.contains("epoch overflowed")
+            ),
+            "the primary error must identify document epoch overflow, got {primary:?}",
+        );
+        assert!(
+            matches!(
+                *cleanup,
+                BlError::DependencyError(ref message) if message == "cache cleanup failed"
+            ),
+            "the epoch overflow error must retain the cache cleanup failure, got {cleanup:?}",
+        );
         assert_eq!(process.document(), DocumentState::Invalidated);
-        assert!(process.is_terminal());
+        assert!(
+            process.is_terminal(),
+            "failed cache cleanup after epoch overflow is terminal"
+        );
     }
 
     #[test]
@@ -2174,12 +2203,20 @@ mod tests {
                 Err(BlError::DependencyError("cache cleanup failed".into()))
             },
         );
-        assert!(matches!(
-            error,
-            BlError::PrimaryAndCleanup { primary, cleanup }
-                if matches!(*primary, BlError::ValueError(ref message) if message == "operator failed")
-                    && matches!(*cleanup, BlError::DependencyError(ref message) if message == "cache cleanup failed")
-        ));
+        assert!(
+            matches!(
+                error,
+                BlError::PrimaryAndCleanup { primary, cleanup }
+                    if matches!(
+                        *primary,
+                        BlError::ValueError(ref message) if message == "operator failed"
+                    ) && matches!(
+                        *cleanup,
+                        BlError::DependencyError(ref message) if message == "cache cleanup failed"
+                    )
+            ),
+            "explicit transition failure must pair the operator error with its cleanup error",
+        );
         assert!(!transition.started, "cleanup must remain at-most-once");
         assert_eq!(session.runtime.process.state(), SessionState::Invalidated);
         transition
@@ -2197,8 +2234,14 @@ mod tests {
         let event = capture.events_named("blender session compatibility rejected")[0];
         assert_eq!(event.field("status"), Some("error"));
         assert_eq!(event.field("category"), Some("dependency"));
-        assert!(!format!("{event:?}").contains(secret_path));
-        assert!(error.to_string().contains(secret_path));
+        assert!(
+            !format!("{event:?}").contains(secret_path),
+            "compatibility rejection tracing must omit the interpreter path",
+        );
+        assert!(
+            error.to_string().contains(secret_path),
+            "the returned compatibility error must keep the interpreter path, got {error:?}",
+        );
     }
 
     // Override state needs Python managers, and a live override changes each transition's outcome
@@ -2247,21 +2290,18 @@ mod tests {
             assert_document_cache_fanout(|| transition(&process));
         }
         // Seed AFTER begin so this proves finish's own failure clear, not begin's clear.
-        for success in [false, true] {
-            let process = ProcessRuntime::active_for_test(thread::current().id());
-            process
-                .begin_project_transition()
-                .expect("begin transition");
-            assert_document_cache_fanout(|| {
-                let result = process.finish_project_transition(success);
-                if success {
-                    assert!(matches!(result, Err(BlError::DependencyError(_))));
-                } else {
-                    result.expect("failed dispatch finishes without claiming a document");
-                }
-                assert_eq!(process.document(), DocumentState::Invalidated);
-            });
-        }
+        let process = ProcessRuntime::active_for_test(thread::current().id());
+        process
+            .begin_project_transition()
+            .expect("begin transition");
+        assert_document_cache_fanout(|| {
+            let result = process.finish_project_transition();
+            assert!(
+                matches!(result, Err(BlError::DependencyError(_))),
+                "finish without load_post must report a dependency error, got {result:?}"
+            );
+            assert_eq!(process.document(), DocumentState::Invalidated);
+        });
         // Seed AFTER begin so this proves load_post_fail's project-phase clear.
         let process = ProcessRuntime::active_for_test(thread::current().id());
         process
@@ -2289,10 +2329,13 @@ mod tests {
         process.load_post();
         process.set_next_epoch_for_test(u64::MAX);
         assert_document_cache_fanout(|| {
-            assert!(matches!(
-                process.finish_project_transition(true),
-                Err(BlError::ValueError(_))
-            ));
+            assert!(
+                matches!(
+                    process.finish_project_transition(),
+                    Err(BlError::ValueError(_))
+                ),
+                "epoch overflow during project finish must report a value error",
+            );
             assert_eq!(process.document(), DocumentState::Invalidated);
         });
     }
@@ -2313,7 +2356,10 @@ mod tests {
             })
             .join()
             .expect("wrong-thread probe should not panic");
-            assert!(result);
+            assert!(
+                result,
+                "initialization off the owner thread must return a value error"
+            );
             return;
         }
 
@@ -2354,9 +2400,12 @@ mod tests {
             output.status.success(),
             "libtest no-match control changed: {stdout}"
         );
-        assert!(stdout.lines().any(|line| {
-            line.starts_with("test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured;")
-        }));
+        assert!(
+            stdout.lines().any(|line| {
+                line.starts_with("test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured;")
+            }),
+            "the unmatched filter must produce a zero-test summary, got {stdout}",
+        );
         assert!(
             test_child::validate_child_test_passed(&output, missing_test).is_err(),
             "zero-test child must fail the exact-child-result assertion"
@@ -2386,9 +2435,16 @@ mod tests {
         });
 
         assert!(
-            matches!(result, Err(BlError::DependencyError(message)) if message.contains("invalidated"))
+            matches!(
+                result,
+                Err(BlError::DependencyError(message)) if message.contains("invalidated")
+            ),
+            "the cloned session must report invalidation when attaching to Python",
         );
-        assert!(!closure_called.get());
+        assert!(
+            !closure_called.get(),
+            "an invalidated clone must never enter the Python closure"
+        );
         assert_eq!(clone.runtime.process.state(), SessionState::Invalidated);
     }
 
@@ -2412,14 +2468,20 @@ mod tests {
             let session = BlenderSession::from_attached(py)?;
             let access = session.access(py)?;
             let epoch = access.temp_override_epoch()?;
-            assert!(access.ensure_document_epoch(epoch).is_ok());
-            assert!(matches!(
-                access.ensure_document_epoch(epoch + 1),
-                Err(BlError::StaleDocument {
-                    expected_epoch,
-                    actual_epoch: Some(actual),
-                }) if expected_epoch == epoch + 1 && actual == epoch
-            ));
+            assert!(
+                access.ensure_document_epoch(epoch).is_ok(),
+                "safe access must accept the startup document at epoch {epoch}",
+            );
+            assert!(
+                matches!(
+                    access.ensure_document_epoch(epoch + 1),
+                    Err(BlError::StaleDocument {
+                        expected_epoch,
+                        actual_epoch: Some(actual),
+                    }) if expected_epoch == epoch + 1 && actual == epoch
+                ),
+                "stale access must report the requested epoch and startup epoch {epoch}",
+            );
             Ok::<(), BlError>(())
         })
         .expect("startup document epoch check");
@@ -2449,41 +2511,59 @@ mod tests {
             let _project = BlendProject::empty(&session)?;
             let access = session.access(py)?;
             let epoch = access.temp_override_epoch()?;
-            assert!(access.ensure_live().is_ok());
-            assert!(access.ensure_document_epoch(epoch).is_ok());
-            assert!(matches!(
-                access.ensure_document_epoch(epoch + 1),
-                Err(BlError::StaleDocument { .. })
-            ));
+            assert!(access.ensure_live().is_ok(), "access must be live before override failure");
+            assert!(
+                access.ensure_document_epoch(epoch).is_ok(),
+                "access must accept the active project's epoch {epoch}",
+            );
+            assert!(
+                matches!(
+                    access.ensure_document_epoch(epoch + 1),
+                    Err(BlError::StaleDocument { .. })
+                ),
+                "access must reject a project epoch newer than {epoch}",
+            );
 
             let overrides = PyDict::new(py);
             let mut guard = TempOverride::new(access, &overrides)?;
-            assert!(matches!(
-                guard.close(access),
-                Err(BlError::PyError(_))
-            ));
+            assert!(
+                matches!(guard.close(access), Err(BlError::PyError(_))),
+                "closing the override must return the injected Python exit error",
+            );
 
-            assert!(matches!(
-                access.ensure_live(),
-                Err(BlError::DependencyError(message)) if message.contains("invalidated")
-            ));
-            assert!(matches!(
-                access.checked_python(),
-                Err(BlError::DependencyError(message)) if message.contains("invalidated")
-            ));
-            assert!(matches!(
-                TempOverride::new(access, &overrides),
-                Err(BlError::DependencyError(message)) if message.contains("invalidated")
-            ));
+            assert!(
+                matches!(
+                    access.ensure_live(),
+                    Err(BlError::DependencyError(message)) if message.contains("invalidated")
+                ),
+                "failed override exit must invalidate retained access",
+            );
+            assert!(
+                matches!(
+                    access.checked_python(),
+                    Err(BlError::DependencyError(message)) if message.contains("invalidated")
+                ),
+                "retained access must deny Python after override exit fails",
+            );
+            assert!(
+                matches!(
+                    TempOverride::new(access, &overrides),
+                    Err(BlError::DependencyError(message)) if message.contains("invalidated")
+                ),
+                "invalidated access must refuse to open another override",
+            );
             let request = OperatorRequest::new(
                 OperatorId::new("test", "operation"),
                 OperatorArguments::new(),
             );
             let mut executor = crate::runtime::BlenderOperatorExecutor::new(access);
-            assert!(matches!(
-                OperatorExecutor::execute(&mut executor, &request),
-                Err(OperatorExecutionError::Adapter(_))
-            ));
+            assert!(
+                matches!(
+                    OperatorExecutor::execute(&mut executor, &request),
+                    Err(OperatorExecutionError::Adapter(_))
+                ),
+                "an executor holding invalidated access must fail at the adapter boundary",
+            );
             assert_eq!(
                 py.import("bpy")?
                     .getattr("context")?
@@ -2525,30 +2605,42 @@ mod tests {
             let access = session.access(py)?;
             let process = Arc::clone(&session.runtime.process);
             let next_epoch = process.lifecycle().next_epoch;
-            assert!(access.ensure_live().is_ok());
-            assert!(Arc::ptr_eq(&process, &sibling.runtime.process));
+            assert!(access.ensure_live().is_ok(), "the retained guard must start live");
+            assert!(
+                Arc::ptr_eq(&process, &sibling.runtime.process),
+                "cloning the session must share the live process runtime",
+            );
 
             let wrong_thread = Arc::clone(&process);
             let error = thread::spawn(move || wrong_thread.ensure_live())
                 .join()
                 .expect("owner check must not panic")
                 .expect_err("the non-owner must be rejected");
-            assert!(matches!(
-                error,
-                BlError::ValueError(message)
-                    if message == "Cannot use the Python API of Blender from a thread other than its owner."
-            ));
+            assert!(
+                matches!(
+                    error,
+                    BlError::ValueError(message)
+                        if message == "Cannot use the Python API of Blender from a thread other than its owner."
+                ),
+                "off-owner liveness must return the Blender thread ownership error",
+            );
             assert_eq!(process.lifecycle().next_epoch, next_epoch);
 
             process.invalidate();
             process.invalidate();
             assert_eq!(process.state(), SessionState::Invalidated);
             assert_eq!(process.lifecycle().next_epoch, next_epoch);
-            assert!(Arc::ptr_eq(&process, &sibling.runtime.process));
-            assert!(matches!(
-                access.ensure_live(),
-                Err(BlError::DependencyError(message)) if message.contains("invalidated")
-            ));
+            assert!(
+                Arc::ptr_eq(&process, &sibling.runtime.process),
+                "the clone must keep the same process runtime after repeated invalidation",
+            );
+            assert!(
+                matches!(
+                    access.ensure_live(),
+                    Err(BlError::DependencyError(message)) if message.contains("invalidated")
+                ),
+                "a retained guard must observe terminal state on its next liveness query",
+            );
             Ok::<(), BlError>(())
         })
         .expect("retained-runtime-guard child must complete");
@@ -2566,10 +2658,13 @@ mod tests {
 
         first.runtime.invalidate();
 
-        assert!(matches!(
-            second.runtime.ensure_entry(),
-            Err(BlError::DependencyError(message)) if message.contains("invalidated")
-        ));
+        assert!(
+            matches!(
+                second.runtime.ensure_entry(),
+                Err(BlError::DependencyError(message)) if message.contains("invalidated")
+            ),
+            "a separate session must reject entry after the shared runtime is invalidated",
+        );
     }
 
     #[test]
@@ -2580,38 +2675,59 @@ mod tests {
 
         let _ = session.runtime.process.invalidate_document();
 
-        assert!(matches!(
-            project.save("stale.blend"),
-            Err(BlError::StaleDocument { .. })
-        ));
-        assert!(matches!(
-            project.save(""),
-            Err(BlError::StaleDocument { .. })
-        ));
-        assert!(matches!(
-            project.import_default("unsupported.invalid"),
-            Err(BlError::StaleDocument { .. })
-        ));
-        assert!(matches!(
-            project.export_default("unsupported.invalid"),
-            Err(BlError::StaleDocument { .. })
-        ));
-        assert!(matches!(
-            project.import(&ObjImporter::default(), "missing.obj"),
-            Err(BlError::StaleDocument { .. })
-        ));
-        assert!(matches!(
-            project.export(&ObjExporter::default(), "stale.obj"),
-            Err(BlError::StaleDocument { .. })
-        ));
-        assert!(matches!(
-            project.append_objects("missing-library.blend", &[] as &[&str]),
-            Err(BlError::StaleDocument { .. })
-        ));
-        assert!(matches!(
-            project.link_objects("missing-library.blend", &[] as &[&str]),
-            Err(BlError::StaleDocument { .. })
-        ));
+        assert!(
+            matches!(
+                project.save("stale.blend"),
+                Err(BlError::StaleDocument { .. })
+            ),
+            "saving a project whose document was invalidated must report staleness",
+        );
+        assert!(
+            matches!(project.save(""), Err(BlError::StaleDocument { .. })),
+            "stale document rejection must precede empty save path validation",
+        );
+        assert!(
+            matches!(
+                project.import_default("unsupported.invalid"),
+                Err(BlError::StaleDocument { .. })
+            ),
+            "stale document rejection must precede import format selection",
+        );
+        assert!(
+            matches!(
+                project.export_default("unsupported.invalid"),
+                Err(BlError::StaleDocument { .. })
+            ),
+            "stale document rejection must precede export format selection",
+        );
+        assert!(
+            matches!(
+                project.import(&ObjImporter::default(), "missing.obj"),
+                Err(BlError::StaleDocument { .. })
+            ),
+            "stale document rejection must precede access to the missing obj input",
+        );
+        assert!(
+            matches!(
+                project.export(&ObjExporter::default(), "stale.obj"),
+                Err(BlError::StaleDocument { .. })
+            ),
+            "an invalidated project must reject explicit obj export before Python entry",
+        );
+        assert!(
+            matches!(
+                project.append_objects("missing-library.blend", &[] as &[&str]),
+                Err(BlError::StaleDocument { .. })
+            ),
+            "append must reject an invalidated document before resolving the source library",
+        );
+        assert!(
+            matches!(
+                project.link_objects("missing-library.blend", &[] as &[&str]),
+                Err(BlError::StaleDocument { .. })
+            ),
+            "link must reject an invalidated document even for an empty object list",
+        );
     }
 
     #[test]
@@ -2667,26 +2783,41 @@ mod tests {
             let import_path =
                 env::temp_dir().join(format!("blr-stale-import-{}.obj", process::id()));
             fs::write(&import_path, b"not dispatched")?;
-            assert!(matches!(
-                project.save("stale.blend"),
-                Err(BlError::StaleDocument { .. })
-            ));
-            assert!(matches!(
-                project.import(&ObjImporter::default(), &import_path),
-                Err(BlError::StaleDocument { .. })
-            ));
-            assert!(matches!(
-                project.export(&ObjExporter::default(), "stale.obj"),
-                Err(BlError::StaleDocument { .. })
-            ));
-            assert!(matches!(
-                project.append_objects("missing-library.blend", &[] as &[&str]),
-                Err(BlError::StaleDocument { .. })
-            ));
-            assert!(matches!(
-                project.link_objects("missing-library.blend", &[] as &[&str]),
-                Err(BlError::StaleDocument { .. })
-            ));
+            assert!(
+                matches!(
+                    project.save("stale.blend"),
+                    Err(BlError::StaleDocument { .. })
+                ),
+                "save must reject the old project after the load callbacks replace its document",
+            );
+            assert!(
+                matches!(
+                    project.import(&ObjImporter::default(), &import_path),
+                    Err(BlError::StaleDocument { .. })
+                ),
+                "obj import into the replaced document must report staleness for {import_path:?}",
+            );
+            assert!(
+                matches!(
+                    project.export(&ObjExporter::default(), "stale.obj"),
+                    Err(BlError::StaleDocument { .. })
+                ),
+                "obj export from the replaced document must fail before operator dispatch",
+            );
+            assert!(
+                matches!(
+                    project.append_objects("missing-library.blend", &[] as &[&str]),
+                    Err(BlError::StaleDocument { .. })
+                ),
+                "append into a replaced document must fail before the library loader runs",
+            );
+            assert!(
+                matches!(
+                    project.link_objects("missing-library.blend", &[] as &[&str]),
+                    Err(BlError::StaleDocument { .. })
+                ),
+                "link into a replaced document must report staleness before library dispatch",
+            );
             py.run(
                 c"assert counter == {'save': 0, 'import': 0, 'export': 0, 'library': 0}\n",
                 None,
@@ -2757,7 +2888,7 @@ mod tests {
             DocumentState::Transitioning(TransitionOrigin::Project)
         );
         process
-            .finish_project_transition(true)
+            .finish_project_transition()
             .expect("one matching callback pair should complete the transition");
         assert_eq!(
             process.document(),
@@ -2785,7 +2916,10 @@ mod tests {
             process.document(),
             DocumentState::Transitioning(TransitionOrigin::Project)
         );
-        assert!(process.finish_project_transition(true).is_err());
+        assert!(
+            process.finish_project_transition().is_err(),
+            "project finish must reject nested load callback pairs",
+        );
         assert_eq!(process.document(), DocumentState::Invalidated);
     }
 
@@ -2811,7 +2945,10 @@ mod tests {
             process.document(),
             DocumentState::Transitioning(TransitionOrigin::Project)
         );
-        assert!(process.finish_project_transition(true).is_err());
+        assert!(
+            process.finish_project_transition().is_err(),
+            "project finish must reject a second pair after the outer load completed",
+        );
         assert_eq!(process.document(), DocumentState::Invalidated);
     }
 
@@ -2829,7 +2966,10 @@ mod tests {
             process.document(),
             DocumentState::Transitioning(TransitionOrigin::Project)
         );
-        assert!(process.finish_project_transition(true).is_err());
+        assert!(
+            process.finish_project_transition().is_err(),
+            "project finish must reject a load_post without a matching load_pre",
+        );
         assert_eq!(process.document(), DocumentState::Invalidated);
     }
 
@@ -2850,7 +2990,10 @@ mod tests {
             process.document(),
             DocumentState::Transitioning(TransitionOrigin::Project)
         );
-        assert!(process.finish_project_transition(true).is_err());
+        assert!(
+            process.finish_project_transition().is_err(),
+            "a later successful load pair must not erase the earlier load failure",
+        );
         assert_eq!(process.document(), DocumentState::Invalidated);
     }
 
@@ -2865,10 +3008,13 @@ mod tests {
         process.load_pre();
         process.load_post();
 
-        assert!(matches!(
-            process.finish_project_transition(true),
-            Err(BlError::ValueError(message)) if message.contains("epoch overflowed")
-        ));
+        assert!(
+            matches!(
+                process.finish_project_transition(),
+                Err(BlError::ValueError(message)) if message.contains("epoch overflowed")
+            ),
+            "a valid load pair must still fail if assigning its document epoch would overflow",
+        );
         assert_eq!(process.document(), DocumentState::Invalidated);
         assert_eq!(process.lifecycle().next_epoch, u64::MAX);
     }
@@ -2955,13 +3101,22 @@ mod tests {
                 Ok::<(), BlError>(())
             });
 
-            assert!(entered.get());
-            assert!(matches!(result, Err(BlError::StaleDocument { .. })));
+            assert!(
+                entered.get(),
+                "the callback must run from inside an admitted Python closure"
+            );
+            assert!(
+                matches!(result, Err(BlError::StaleDocument { .. })),
+                "reentrant load failure must override the successful closure, got {result:?}",
+            );
             assert_eq!(session.runtime.document(), DocumentState::Invalidated);
-            assert!(matches!(
-                project.save("reentrant-stale.blend"),
-                Err(BlError::StaleDocument { .. })
-            ));
+            assert!(
+                matches!(
+                    project.save("reentrant-stale.blend"),
+                    Err(BlError::StaleDocument { .. })
+                ),
+                "the project must reject save after the reentrant load failure",
+            );
             Ok::<(), BlError>(())
         })
         .expect("reentrant load-post-fail child must complete");
@@ -2996,17 +3151,23 @@ mod tests {
         })
         .join()
         .expect("foreign callback thread should join");
-        assert!(callback_succeeded);
+        assert!(
+            callback_succeeded,
+            "the off-owner load_pre callback must return normally"
+        );
 
         let entered = Cell::new(false);
         let result = session.with_python(|_| {
             entered.set(true);
             Ok::<(), BlError>(())
         });
-        assert!(matches!(
-            result,
-            Err(BlError::DependencyError(message)) if message.contains("invalidated")
-        ));
+        assert!(
+            matches!(
+                result,
+                Err(BlError::DependencyError(message)) if message.contains("invalidated")
+            ),
+            "the foreign load callback must invalidate the session before its next Python entry",
+        );
         assert!(!entered.get(), "stale entry must fail before Python body");
     }
 
@@ -3019,13 +3180,16 @@ mod tests {
             .begin_document_transition()
             .expect("active test session should begin a transition");
 
-        let result = session.runtime.finish_document_transition(true);
+        let result = session.runtime.finish_document_transition();
 
-        assert!(matches!(
-            result,
-            Err(BlError::DependencyError(message))
-                if message.contains("without invoking load_post")
-        ));
+        assert!(
+            matches!(
+                result,
+                Err(BlError::DependencyError(message))
+                    if message.contains("without invoking load_post")
+            ),
+            "finishing without load_post must identify the missing callback",
+        );
         assert_eq!(session.runtime.document(), DocumentState::Invalidated);
     }
 
@@ -3046,7 +3210,10 @@ mod tests {
             panic!("injected dispatch panic");
         }));
 
-        assert!(result.is_err());
+        assert!(
+            result.is_err(),
+            "the injected dispatch panic must reach the unwind handler"
+        );
         assert_eq!(session.runtime.document(), DocumentState::Invalidated);
     }
 
@@ -3061,10 +3228,13 @@ mod tests {
         session.runtime.invalidate();
 
         assert_eq!(session.runtime.process.state(), SessionState::Invalidated);
-        assert!(matches!(
-            session.runtime.ensure_entry(),
-            Err(BlError::DependencyError(message)) if message.contains("fresh process")
-        ));
+        assert!(
+            matches!(
+                session.runtime.ensure_entry(),
+                Err(BlError::DependencyError(message)) if message.contains("fresh process")
+            ),
+            "safe entry after terminal invalidation must require a fresh process",
+        );
     }
 
     #[test]
@@ -3160,7 +3330,10 @@ mod tests {
             let first = BlenderSession::from_attached(py)?;
             let _project = BlendProject::empty(&first)?;
             let second = BlenderSession::from_attached(py)?;
-            assert!(Arc::ptr_eq(&first.runtime.process, &second.runtime.process));
+            assert!(
+                Arc::ptr_eq(&first.runtime.process, &second.runtime.process),
+                "independent attachments must reuse the same process runtime",
+            );
             assert_eq!(second.runtime.current_document_epoch()?, 2);
 
             let handlers = py.import("bpy")?.getattr("app")?.getattr("handlers")?;
@@ -3169,10 +3342,13 @@ mod tests {
             assert_eq!(handlers.getattr("load_post_fail")?.len()?, 1);
 
             first.runtime.invalidate();
-            assert!(matches!(
-                second.runtime.ensure_entry(),
-                Err(BlError::DependencyError(message)) if message.contains("invalidated")
-            ));
+            assert!(
+                matches!(
+                    second.runtime.ensure_entry(),
+                    Err(BlError::DependencyError(message)) if message.contains("invalidated")
+                ),
+                "invalidating the first attachment must block entry through the second",
+            );
             Ok::<(), BlError>(())
         })
         .expect("shared process-runtime child must complete");
@@ -3200,11 +3376,14 @@ sys.modules['_blr_runtime_handlers'] = types.ModuleType('_blr_runtime_handlers')
                 None,
             )?;
             let result = BlenderSession::from_attached(py);
-            assert!(matches!(
-                result,
-                Err(BlError::DependencyError(message))
-                    if message.contains("already occupied")
-            ));
+            assert!(
+                matches!(
+                    result,
+                    Err(BlError::DependencyError(message))
+                        if message.contains("already occupied")
+                ),
+                "attachment must report a registry name collision before installing callbacks",
+            );
             let handlers = py.import("bpy")?.getattr("app")?.getattr("handlers")?;
             assert_eq!(handlers.getattr("load_pre")?.len()?, 0);
             assert_eq!(handlers.getattr("load_post")?.len()?, 0);
@@ -3243,12 +3422,18 @@ del registry._blr_load_pre_callback._bpy_persistent\n",
                 entered.set(true);
                 Ok(())
             });
-            assert!(matches!(
-                result,
-                Err(BlError::DependencyError(message))
-                    if message.contains("persistent marker was removed")
-            ));
-            assert!(!entered.get());
+            assert!(
+                matches!(
+                    result,
+                    Err(BlError::DependencyError(message))
+                        if message.contains("persistent marker was removed")
+                ),
+                "safe entry must report that the load handler lost its persistent marker",
+            );
+            assert!(
+                !entered.get(),
+                "a missing handler marker must block the Python closure"
+            );
             assert_eq!(session.runtime.process.state(), SessionState::Invalidated);
             Ok::<(), BlError>(())
         })
@@ -3284,12 +3469,18 @@ registry._blr_load_pre_callback._bpy_persistent = True\n",
                 entered.set(true);
                 Ok(())
             });
-            assert!(matches!(
-                result,
-                Err(BlError::DependencyError(message))
-                    if message.contains("persistent marker was changed")
-            ));
-            assert!(!entered.get());
+            assert!(
+                matches!(
+                    result,
+                    Err(BlError::DependencyError(message))
+                        if message.contains("persistent marker was changed")
+                ),
+                "safe entry must diagnose a replaced persistent marker",
+            );
+            assert!(
+                !entered.get(),
+                "a replaced handler marker must block the Python closure"
+            );
             assert_eq!(session.runtime.process.state(), SessionState::Invalidated);
             Ok::<(), BlError>(())
         })
@@ -3343,13 +3534,16 @@ registry._blr_load_pre_callback._bpy_persistent = True\n",
                     ownership: ReadyOwnership::Project,
                 }
             );
-            assert!(matches!(
-                BlendProject::attach_current(&session),
-                Err(BlError::StaleDocument {
-                    actual_epoch: Some(3),
-                    ..
-                })
-            ));
+            assert!(
+                matches!(
+                    BlendProject::attach_current(&session),
+                    Err(BlError::StaleDocument {
+                        actual_epoch: Some(3),
+                        ..
+                    })
+                ),
+                "reattachment must report epoch 3 as stale once a project owns it",
+            );
             drop(attached);
             Ok::<(), BlError>(())
         })
@@ -3391,7 +3585,10 @@ bpy.ops.wm.read_factory_settings = ambiguous_read
             )?;
 
             let result = BlendProject::empty(&session);
-            assert!(matches!(result, Err(BlError::StaleDocument { .. })));
+            assert!(
+                matches!(result, Err(BlError::StaleDocument { .. })),
+                "ambiguous callbacks must block project creation as stale, got {result:?}",
+            );
             assert_eq!(session.runtime.document(), DocumentState::Invalidated);
 
             let attached = BlendProject::attach_current(&session)
@@ -3456,13 +3653,16 @@ bpy.ops.wm.read_factory_settings = ambiguous_read
                     ownership: ReadyOwnership::Session,
                 }
             );
-            assert!(matches!(
-                BlendProject::attach_current(&session),
-                Err(BlError::StaleDocument {
-                    actual_epoch: Some(1),
-                    ..
-                })
-            ));
+            assert!(
+                matches!(
+                    BlendProject::attach_current(&session),
+                    Err(BlError::StaleDocument {
+                        actual_epoch: Some(1),
+                        ..
+                    })
+                ),
+                "a late load_post must leave startup epoch 1 ineligible for project attachment",
+            );
 
             let project = BlendProject::empty(&session)
                 .expect("subsequent API-owned load must establish a project epoch");
@@ -3518,7 +3718,13 @@ bpy.ops.wm.read_factory_settings = op\n",
                 None,
             )?;
             let poll_failure = BlendProject::empty(&session);
-            assert!(matches!(poll_failure, Err(BlError::ValueError(message)) if message.contains("poll failed")));
+            assert!(
+                matches!(
+                    poll_failure,
+                    Err(BlError::ValueError(message)) if message.contains("poll failed")
+                ),
+                "resetting to factory settings must surface the operator poll rejection",
+            );
             assert_eq!(
                 session.runtime.document(),
                 DocumentState::Ready {
@@ -3534,7 +3740,10 @@ del bpy.ops.wm.read_factory_settings\n",
                 None,
             )?;
             let lookup_failure = BlendProject::empty(&session);
-            assert!(matches!(lookup_failure, Err(BlError::PyError(_))));
+            assert!(
+                matches!(lookup_failure, Err(BlError::PyError(_))),
+                "missing factory settings operator must raise in Python, got {lookup_failure:?}",
+            );
             assert_eq!(
                 session.runtime.document(),
                 DocumentState::Ready {
@@ -3561,18 +3770,24 @@ bpy.ops.wm.read_factory_settings = op\n",
                     ownership: ReadyOwnership::Project,
                 }
             );
-            assert!(matches!(
-                first.save("stale-after-empty.blend"),
-                Err(BlError::StaleDocument { .. })
-            ));
-            assert!(matches!(
-                first.import_default("unsupported.invalid"),
-                Err(BlError::StaleDocument { .. })
-            ));
-            assert!(matches!(
-                first.export_default("unsupported.invalid"),
-                Err(BlError::StaleDocument { .. })
-            ));
+            assert!(
+                matches!(first.save("stale-after-empty.blend"), Err(BlError::StaleDocument { .. })),
+                "resetting to factory settings must block save through the first project",
+            );
+            assert!(
+                matches!(
+                    first.import_default("unsupported.invalid"),
+                    Err(BlError::StaleDocument { .. })
+                ),
+                "import through the pre-reset project must report staleness before format lookup",
+            );
+            assert!(
+                matches!(
+                    first.export_default("unsupported.invalid"),
+                    Err(BlError::StaleDocument { .. })
+                ),
+                "export through the pre-reset project must report staleness before format lookup",
+            );
 
             let open_path = env::temp_dir().join(format!(
                 "blr-runtime-open-{}-{}.blend",
@@ -3590,28 +3805,40 @@ bpy.ops.wm.read_factory_settings = op\n",
                     ownership: ReadyOwnership::Project,
                 }
             );
-            assert!(matches!(
-                BlendProject::attach_current(&session),
-                Err(BlError::StaleDocument {
-                    actual_epoch: Some(4),
-                    ..
-                })
-            ));
-            assert!(matches!(
-                second.save("stale-after-open.blend"),
-                Err(BlError::StaleDocument { .. })
-            ));
-            assert!(matches!(
-                second.import_default("unsupported.invalid"),
-                Err(BlError::StaleDocument { .. })
-            ));
-            assert!(matches!(
-                second.export_default("unsupported.invalid"),
-                Err(BlError::StaleDocument { .. })
-            ));
+            assert!(
+                matches!(
+                    BlendProject::attach_current(&session),
+                    Err(BlError::StaleDocument {
+                        actual_epoch: Some(4),
+                        ..
+                    })
+                ),
+                "opening the blend file must reserve epoch 4 for its project handle",
+            );
+            assert!(
+                matches!(second.save("stale-after-open.blend"), Err(BlError::StaleDocument { .. })),
+                "opening a blend file must block save through the superseded project",
+            );
+            assert!(
+                matches!(
+                    second.import_default("unsupported.invalid"),
+                    Err(BlError::StaleDocument { .. })
+                ),
+                "opening a blend file must retire the prior project's import access",
+            );
+            assert!(
+                matches!(
+                    second.export_default("unsupported.invalid"),
+                    Err(BlError::StaleDocument { .. })
+                ),
+                "opening a blend file must retire the prior project's export access",
+            );
 
             let preflight = BlendProject::open(&session, "missing.blend");
-            assert!(matches!(preflight, Err(BlError::ValueError(_))));
+            assert!(
+                matches!(preflight, Err(BlError::ValueError(_))),
+                "open preflight must return a value error for a missing file, got {preflight:?}",
+            );
             assert_eq!(
                 session.runtime.document(),
                 DocumentState::Ready {
@@ -3630,7 +3857,10 @@ bpy.ops.wm.read_factory_settings = op\n",
                 let invalid_utf8 = env::temp_dir().join(OsString::from_vec(invalid_name));
                 fs::write(&invalid_utf8, b"")?;
                 let preflight = BlendProject::open(&session, &invalid_utf8);
-                assert!(matches!(preflight, Err(BlError::ValueError(_))));
+                assert!(
+                    matches!(preflight, Err(BlError::ValueError(_))),
+                    "open must reject a non-utf-8 path with a value error, got {preflight:?}",
+                );
                 assert_eq!(
                     session.runtime.document(),
                     DocumentState::Ready {
@@ -3665,26 +3895,35 @@ bpy.ops.wm.read_factory_settings = op\n",
                     ownership: ReadyOwnership::Project,
                 }
             );
-            assert!(matches!(
-                first.save("stale.blend"),
-                Err(BlError::StaleDocument { .. })
-            ));
-            assert!(matches!(
-                first.import_default("unsupported.invalid"),
-                Err(BlError::StaleDocument { .. })
-            ));
-            assert!(matches!(
-                first.export_default("unsupported.invalid"),
-                Err(BlError::StaleDocument { .. })
-            ));
+            assert!(
+                matches!(first.save("stale.blend"), Err(BlError::StaleDocument { .. })),
+                "reattaching after external load failure must leave the old project unable to save",
+            );
+            assert!(
+                matches!(
+                    first.import_default("unsupported.invalid"),
+                    Err(BlError::StaleDocument { .. })
+                ),
+                "recovery by explicit attachment must leave the old project's imports stale",
+            );
+            assert!(
+                matches!(
+                    first.export_default("unsupported.invalid"),
+                    Err(BlError::StaleDocument { .. })
+                ),
+                "recovery by explicit attachment must leave the old project's exports stale",
+            );
             handlers.getattr("load_pre")?.call_method0("clear")?;
             let entered = Cell::new(false);
             let integrity = session.with_python(|_| {
                 entered.set(true);
                 Ok(())
             });
-            assert!(matches!(integrity, Err(BlError::DependencyError(_))));
-            assert!(!entered.get());
+            assert!(
+                matches!(integrity, Err(BlError::DependencyError(_))),
+                "clearing load_pre handlers must break safe entry, got {integrity:?}",
+            );
+            assert!(!entered.get(), "the removed load_pre callback must block the Python body");
             assert_eq!(session.runtime.process.state(), SessionState::Invalidated);
             drop(attached);
             Ok::<(), BlError>(())
@@ -3731,10 +3970,13 @@ bpy.ops.wm.read_factory_settings = op\n",
             } else {
                 "code object changed"
             };
-            assert!(matches!(
-                result,
-                Err(BlError::DependencyError(message)) if message.contains(expected)
-            ));
+            assert!(
+                matches!(
+                    result,
+                    Err(BlError::DependencyError(message)) if message.contains(expected)
+                ),
+                "project creation must detect load handler tampering: {expected}",
+            );
             assert_eq!(session.runtime.process.state(), SessionState::Invalidated);
             Ok::<(), BlError>(())
         })
@@ -3802,7 +4044,12 @@ bpy.ops.wm.read_factory_settings = op\n",
                         );
                         executor
                             .execute(&request)
-                            .map(|outcome| assert!(outcome.is_finished()))
+                            .map(|outcome| {
+                                assert!(
+                                    outcome.is_finished(),
+                                    "the traced operator must report finished, got {outcome:?}",
+                                );
+                            })
                             .map_err(|error| BlError::ValueError(error.to_string()))
                     })
                     .expect("scripted operator must finish");
@@ -3885,7 +4132,10 @@ bpy.ops.wm.read_factory_settings = op\n",
                 install_fake_bpy(py, (5, 2, 0));
                 let error =
                     BlenderSession::from_attached(py).expect_err("fake bpy 5.2.0 must be rejected");
-                assert!(matches!(error, BlError::DependencyError(_)));
+                assert!(
+                    matches!(error, BlError::DependencyError(_)),
+                    "version mismatch must surface a dependency error, got {error:?}",
+                );
                 let message = error.to_string();
                 assert!(message.contains(r#"exactly "5.2.2""#), "{message}");
                 assert!(

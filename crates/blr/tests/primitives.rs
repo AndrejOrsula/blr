@@ -424,7 +424,10 @@ mod tests {
 
             for (index, case) in named_primitive_cases().into_iter().enumerate() {
                 let object = Object::new_mesh_primitive(access, case.primitive, case.placement)?;
-                assert!(object_vertex_count(py, &object)? > 0);
+                assert!(
+                    object_vertex_count(py, &object)? > 0,
+                    "each named primitive creates geometry"
+                );
                 assert_operator_call(&calls, index, case.operator, &case.fields)?;
             }
             let case_count = calls.len();
@@ -446,7 +449,10 @@ mod tests {
             }
             assert_eq!(calls.len(), append_start + case_count);
             bpy.setattr(pyo3::intern!(py, "ops"), &original_ops)?;
-            assert!(object_vertex_count(py, &base)? > 0);
+            assert!(
+                object_vertex_count(py, &base)? > 0,
+                "the base cube creates geometry"
+            );
             Ok(())
         })
     }
@@ -486,7 +492,10 @@ mod tests {
                 },
             )
             .expect_err("torus scale must be rejected before object creation");
-            assert!(matches!(error, BlError::ValueError(_)));
+            assert!(
+                matches!(error, BlError::ValueError(_)),
+                "torus constructor rejects non-default scale"
+            );
             assert_eq!(objects.len()?, object_count);
             assert_eq!(meshes.len()?, mesh_count);
 
@@ -506,7 +515,10 @@ mod tests {
                     },
                 )
                 .expect_err("torus scale must be rejected before entering Edit mode");
-            assert!(matches!(error, BlError::ValueError(_)));
+            assert!(
+                matches!(error, BlError::ValueError(_)),
+                "torus append rejects invalid scale"
+            );
             assert_eq!(mesh_vertex_count(py, &mesh)?, vertices);
             assert_eq!(context_oracle(py)?, context_before);
             let mode_after: String = object
@@ -525,7 +537,10 @@ mod tests {
                     PrimitivePlacement::default(),
                 )
                 .expect_err("invalid primitive values must be rejected before mode changes");
-            assert!(matches!(error, BlError::ValueError(_)));
+            assert!(
+                matches!(error, BlError::ValueError(_)),
+                "cube append rejects non-finite size"
+            );
             assert_eq!(mesh_vertex_count(py, &mesh)?, vertices);
             assert_eq!(context_oracle(py)?, context_before);
             let mode_after: String = object
@@ -830,7 +845,10 @@ mod tests {
                     [1.0; 3],
                 )
                 .expect_err("fewer than three circle vertices must be rejected");
-            assert!(matches!(error, BlError::ValueError(_)));
+            assert!(
+                matches!(error, BlError::ValueError(_)),
+                "circle rejects fewer than three vertices"
+            );
             assert_unchanged("invalid circle vertex count");
 
             let error = mesh
@@ -847,13 +865,19 @@ mod tests {
                     [1.0; 3],
                 )
                 .expect_err("non-finite cone radius must be rejected");
-            assert!(matches!(error, BlError::ValueError(_)));
+            assert!(
+                matches!(error, BlError::ValueError(_)),
+                "cone rejects non-finite radius"
+            );
             assert_unchanged("non-finite cone radius");
 
             let error = mesh
                 .add_primitive_cube(access, f64::NAN, false, [0.0; 3], [0.0; 3], [1.0; 3])
                 .expect_err("non-finite cube size must be rejected");
-            assert!(matches!(error, BlError::ValueError(_)));
+            assert!(
+                matches!(error, BlError::ValueError(_)),
+                "cube rejects non-finite size"
+            );
             assert_unchanged("non-finite cube size");
 
             let error = mesh
@@ -869,25 +893,37 @@ mod tests {
                     [1.0; 3],
                 )
                 .expect_err("fewer than three cylinder vertices must be rejected");
-            assert!(matches!(error, BlError::ValueError(_)));
+            assert!(
+                matches!(error, BlError::ValueError(_)),
+                "cylinder rejects fewer than three vertices"
+            );
             assert_unchanged("invalid cylinder vertex count");
 
             let error = mesh
                 .add_primitive_grid(access, 0, 4, 2.0, false, [0.0; 3], [0.0; 3], [1.0; 3])
                 .expect_err("zero grid subdivisions must be rejected");
-            assert!(matches!(error, BlError::ValueError(_)));
+            assert!(
+                matches!(error, BlError::ValueError(_)),
+                "grid rejects zero subdivisions"
+            );
             assert_unchanged("invalid grid subdivision count");
 
             let error = mesh
                 .add_primitive_ico_sphere(access, 11, 1.0, false, [0.0; 3], [0.0; 3], [1.0; 3])
                 .expect_err("icosphere subdivisions above Blender's bound must be rejected");
-            assert!(matches!(error, BlError::ValueError(_)));
+            assert!(
+                matches!(error, BlError::ValueError(_)),
+                "icosphere rejects excessive subdivisions"
+            );
             assert_unchanged("invalid icosphere subdivision count");
 
             let error = mesh
                 .add_primitive_monkey(access, -1.0, false, [0.0; 3], [0.0; 3], [1.0; 3])
                 .expect_err("negative monkey size must be rejected");
-            assert!(matches!(error, BlError::ValueError(_)));
+            assert!(
+                matches!(error, BlError::ValueError(_)),
+                "monkey rejects negative size"
+            );
             assert_unchanged("negative monkey size");
 
             let error = mesh
@@ -900,7 +936,10 @@ mod tests {
                     [1.0; 3],
                 )
                 .expect_err("non-finite plane location must be rejected");
-            assert!(matches!(error, BlError::ValueError(_)));
+            assert!(
+                matches!(error, BlError::ValueError(_)),
+                "plane rejects non-finite location"
+            );
             assert_unchanged("non-finite plane location");
 
             let error = mesh
@@ -917,13 +956,19 @@ mod tests {
                     false,
                 )
                 .expect_err("non-finite torus radius must be rejected");
-            assert!(matches!(error, BlError::ValueError(_)));
+            assert!(
+                matches!(error, BlError::ValueError(_)),
+                "torus rejects non-finite radius"
+            );
             assert_unchanged("non-finite torus radius");
 
             let error = mesh
                 .add_primitive_uv_sphere(access, 2, 8, 1.0, false, [0.0; 3], [0.0; 3], [1.0; 3])
                 .expect_err("fewer than three UV-sphere segments must be rejected");
-            assert!(matches!(error, BlError::ValueError(_)));
+            assert!(
+                matches!(error, BlError::ValueError(_)),
+                "uv sphere rejects fewer than three segments"
+            );
             assert_unchanged("invalid UV-sphere segment count");
 
             let data = py
@@ -958,7 +1003,10 @@ mod tests {
                 [1.0; 3],
             )
             .expect_err("constructor must reject invalid circle vertices");
-            assert!(matches!(error, BlError::ValueError(_)));
+            assert!(
+                matches!(error, BlError::ValueError(_)),
+                "circle constructor rejects fewer than three vertices"
+            );
             assert_eq!(
                 data.getattr("objects")
                     .expect("objects")
@@ -987,7 +1035,10 @@ mod tests {
                 false,
             )
             .expect_err("constructor must reject non-finite torus radius");
-            assert!(matches!(error, BlError::ValueError(_)));
+            assert!(
+                matches!(error, BlError::ValueError(_)),
+                "torus constructor rejects non-finite radius"
+            );
             assert_eq!(
                 data.getattr("objects")
                     .expect("objects")
@@ -1190,14 +1241,17 @@ mod tests {
                 )
                 .expect_err("post-mutation operator failure must fail");
 
-            assert!(matches!(
-                circle_error,
-                BlError::PartialMutation {
-                    operation: "add mesh primitive in Edit mode",
-                    completed_steps: 1,
-                    ..
-                }
-            ));
+            assert!(
+                matches!(
+                    circle_error,
+                    BlError::PartialMutation {
+                        operation: "add mesh primitive in Edit mode",
+                        completed_steps: 1,
+                        ..
+                    }
+                ),
+                "circle operator failure reports partial mutation"
+            );
             let mode: String = object
                 .bind(py)
                 .getattr(pyo3::intern!(py, "mode"))
@@ -1229,14 +1283,17 @@ mod tests {
             bpy.setattr(pyo3::intern!(py, "ops"), &original_ops)
                 .expect("restore bpy.ops");
 
-            assert!(matches!(
-                torus_error,
-                BlError::PartialMutation {
-                    operation: "add mesh primitive in Edit mode",
-                    completed_steps: 1,
-                    ..
-                }
-            ));
+            assert!(
+                matches!(
+                    torus_error,
+                    BlError::PartialMutation {
+                        operation: "add mesh primitive in Edit mode",
+                        completed_steps: 1,
+                        ..
+                    }
+                ),
+                "torus operator failure reports partial mutation"
+            );
             let mode: String = object
                 .bind(py)
                 .getattr(pyo3::intern!(py, "mode"))
@@ -1328,14 +1385,17 @@ mod tests {
             bpy.setattr(pyo3::intern!(py, "ops"), &original_ops)
                 .expect("restore bpy.ops");
 
-            assert!(matches!(
-                error,
-                BlError::PartialMutation {
-                    operation: "add mesh primitive in Edit mode",
-                    completed_steps: 0,
-                    ..
-                }
-            ));
+            assert!(
+                matches!(
+                    error,
+                    BlError::PartialMutation {
+                        operation: "add mesh primitive in Edit mode",
+                        completed_steps: 0,
+                        ..
+                    }
+                ),
+                "Edit-mode entry failure reports no completed operator step"
+            );
             let mode: String = object
                 .bind(py)
                 .getattr(pyo3::intern!(py, "mode"))
@@ -1440,14 +1500,17 @@ mod tests {
             bpy.setattr(pyo3::intern!(py, "ops"), &original_ops)
                 .expect("restore bpy.ops");
 
-            assert!(matches!(
-                error,
-                BlError::PartialMutation {
-                    operation: "add mesh primitive in Edit mode",
-                    completed_steps: 1,
-                    ..
-                }
-            ));
+            assert!(
+                matches!(
+                    error,
+                    BlError::PartialMutation {
+                        operation: "add mesh primitive in Edit mode",
+                        completed_steps: 1,
+                        ..
+                    }
+                ),
+                "mode-exit failure reports partial mutation"
+            );
 
             // The injected exit failure leaves the receiver in Edit mode; with the proxy removed,
             // the normal mode setter must still complete cleanup and restore the caller context.

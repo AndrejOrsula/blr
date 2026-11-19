@@ -91,7 +91,10 @@ mod tests {
             // The replacement owns the current document and can perform the same load.
             let appended = replacement.append_objects(&src, &["Chair"])?;
             assert_eq!(appended.len(), 1);
-            assert!(object_named(py, "Chair")?);
+            assert!(
+                object_named(py, "Chair")?,
+                "the replacement project appended the object"
+            );
             Ok(())
         })
     }

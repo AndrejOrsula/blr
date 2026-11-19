@@ -40,12 +40,17 @@ mod tests {
                 .expect("add bones");
 
             // Lookup + list.
-            assert_eq!(armature.pose_bones(access).expect("pose bones").len(), 1);
+            assert_eq!(
+                armature.pose_bones(access).expect("pose bones").len(),
+                1,
+                "pose bone count"
+            );
             assert!(
                 armature
                     .pose_bone(access, "Nope")
                     .expect("missing")
-                    .is_none()
+                    .is_none(),
+                "missing pose bone lookup should return none"
             );
             let root = armature
                 .pose_bone(access, "root")
@@ -153,20 +158,26 @@ mod tests {
             bound
                 .setattr("rotation_axis_angle", [0.5f64, 0.0, 0.0, 0.0])
                 .expect("set degenerate axis-angle");
-            assert!(matches!(
-                root.rotation(access),
-                Err(BlError::ValueError(message)) if message.contains("nonzero")
-            ));
+            assert!(
+                matches!(
+                    root.rotation(access),
+                    Err(BlError::ValueError(message)) if message.contains("nonzero")
+                ),
+                "degenerate axis-angle rotation must be rejected"
+            );
             bound
                 .setattr("rotation_mode", "QUATERNION")
                 .expect("set quaternion mode");
             bound
                 .setattr("rotation_quaternion", [0.0f64; 4])
                 .expect("set degenerate quaternion");
-            assert!(matches!(
-                root.rotation(access),
-                Err(BlError::ValueError(message)) if message.contains("all zero")
-            ));
+            assert!(
+                matches!(
+                    root.rotation(access),
+                    Err(BlError::ValueError(message)) if message.contains("all zero")
+                ),
+                "zero quaternion rotation must be rejected"
+            );
         });
     }
 }

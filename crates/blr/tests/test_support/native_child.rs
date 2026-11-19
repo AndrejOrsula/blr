@@ -144,7 +144,8 @@ mod tests {
     fn requires_the_expected_test_and_one_success() {
         let output = "Blender startup chatter\ntest tests::wanted ...\nBlender nocapture noise\nok\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 4 filtered out; finished in 0.00s\n";
         assert!(
-            super::validate(true, "exit status: 0", output, "", "tests::wanted", "phase").is_ok()
+            super::validate(true, "exit status: 0", output, "", "tests::wanted", "phase").is_ok(),
+            "valid child summary is accepted"
         );
         assert!(super::validate(
             true,
@@ -154,7 +155,7 @@ mod tests {
             "tests::wanted",
             "phase",
         )
-        .is_err());
+        .is_err(), "zero-match child is rejected");
     }
 
     #[test]

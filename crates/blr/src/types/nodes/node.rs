@@ -321,14 +321,17 @@ socket = FakeSocket()
                 result.expect("convert input before dispatch"),
                 Ok(()),
             );
-            assert!(matches!(
-                &result,
-                Err(BlError::PartialMutation {
-                    operation: "set node input default",
-                    completed_steps: 0,
-                    source,
-                }) if matches!(source.as_ref(), BlError::PyError(_))
-            ));
+            assert!(
+                matches!(
+                    &result,
+                    Err(BlError::PartialMutation {
+                        operation: "set node input default",
+                        completed_steps: 0,
+                        source,
+                    }) if matches!(source.as_ref(), BlError::PyError(_))
+                ),
+                "setter failure is classified as partial mutation"
+            );
             let raw = socket.bind(py);
             assert_eq!(
                 raw.getattr("value")
@@ -344,10 +347,13 @@ socket = FakeSocket()
                     .expect("count setter events"),
                 1
             );
-            assert!(matches!(
-                EvaluatedMeshReservation::reserve(u64::MAX - 2, i64::MAX, usize::MAX - 2),
-                Err(BlError::ValueError(message)) if message.contains("invalidated by a dependency-graph change")
-            ));
+            assert!(
+                matches!(
+                    EvaluatedMeshReservation::reserve(u64::MAX - 2, i64::MAX, usize::MAX - 2),
+                    Err(BlError::ValueError(message)) if message.contains("invalidated by a dependency-graph change")
+                ),
+                "dispatched setter failure invalidates the reservation"
+            );
             drop(reservation);
         });
     }
@@ -374,7 +380,10 @@ socket = FakeSocket()
             );
             let reservation = reserve_slot(usize::MAX - 1);
             let result = dispatch_socket_default_value(py, &socket, FailingPyConversion);
-            assert!(matches!(result, Err(BlError::PyError(_))));
+            assert!(
+                matches!(result, Err(BlError::PyError(_))),
+                "conversion failure is returned"
+            );
             assert_eq!(
                 socket
                     .bind(py)
@@ -384,10 +393,13 @@ socket = FakeSocket()
                     .expect("count setter events"),
                 0
             );
-            assert!(matches!(
-                EvaluatedMeshReservation::reserve(u64::MAX - 2, i64::MAX, usize::MAX - 1),
-                Err(BlError::ValueError(message)) if message.contains("outstanding")
-            ));
+            assert!(
+                matches!(
+                    EvaluatedMeshReservation::reserve(u64::MAX - 2, i64::MAX, usize::MAX - 1),
+                    Err(BlError::ValueError(message)) if message.contains("outstanding")
+                ),
+                "conversion failure preserves the reservation"
+            );
             drop(reservation);
         });
     }
@@ -417,14 +429,17 @@ socket = FakeSocket()
                 dispatch.expect("convert input before dispatch"),
                 Err(BlError::DependencyError("runtime invalidated".to_owned())),
             );
-            assert!(matches!(
-                result,
-                Err(BlError::PartialMutation {
-                    operation: "set node input default",
-                    completed_steps: 1,
-                    source,
-                }) if matches!(source.as_ref(), BlError::DependencyError(message) if message == "runtime invalidated")
-            ));
+            assert!(
+                matches!(
+                    result,
+                    Err(BlError::PartialMutation {
+                        operation: "set node input default",
+                        completed_steps: 1,
+                        source,
+                    }) if matches!(source.as_ref(), BlError::DependencyError(message) if message == "runtime invalidated")
+                ),
+                "dead access after dispatch is classified as partial mutation"
+            );
             assert_eq!(
                 socket
                     .bind(py)
@@ -443,10 +458,13 @@ socket = FakeSocket()
             DispatchOutcome::Blocked(BlError::DependencyError("leading fence failed".to_owned())),
             Ok(()),
         );
-        assert!(matches!(
-            result,
-            Err(BlError::DependencyError(message)) if message == "leading fence failed"
-        ));
+        assert!(
+            matches!(
+                result,
+                Err(BlError::DependencyError(message)) if message == "leading fence failed"
+            ),
+            "blocked leading fence preserves its dependency error"
+        );
     }
 
     #[test]
@@ -459,12 +477,15 @@ socket = FakeSocket()
             })),
             Err(BlError::DependencyError("runtime invalidated".to_owned())),
         );
-        assert!(matches!(
-            result,
-            Err(BlError::PrimaryAndCleanup { primary, cleanup })
-                if matches!(primary.as_ref(), BlError::PartialMutation { source, .. }
-                    if matches!(source.as_ref(), BlError::ValueError(message) if message == "dispatch failed"))
-                && matches!(cleanup.as_ref(), BlError::DependencyError(message) if message == "runtime invalidated")
-        ));
+        assert!(
+            matches!(
+                result,
+                Err(BlError::PrimaryAndCleanup { primary, cleanup })
+                    if matches!(primary.as_ref(), BlError::PartialMutation { source, .. }
+                        if matches!(source.as_ref(), BlError::ValueError(message) if message == "dispatch failed"))
+                    && matches!(cleanup.as_ref(), BlError::DependencyError(message) if message == "runtime invalidated")
+            ),
+            "dispatch and liveness failures preserve both errors"
+        );
     }
 }

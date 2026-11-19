@@ -815,8 +815,14 @@ mod tests {
     assert_eq!(names.runner_constructions, 2);
     let violations = fencing_violations("types/sample.rs", &names);
     assert_eq!(violations.len(), 2, "{violations:?}");
-    assert!(violations[0].contains("`invalidate_after_dispatch` 1 time(s)"));
-    assert!(violations[1].contains("directly 2 time(s)"));
+    assert!(
+        violations[0].contains("`invalidate_after_dispatch` 1 time(s)"),
+        "the invalidation violation should name the unfenced entry point"
+    );
+    assert!(
+        violations[1].contains("directly 2 time(s)"),
+        "the depsgraph violation should count both direct dispatches"
+    );
     for owner in FENCE_OWNERS {
         let violations = fencing_violations(
             owner,
@@ -965,10 +971,10 @@ macro_rules! impl_node_tree_new {
     }) };
 }
 "#;
-    assert!(macro_wraps_named_node_tree_mutation(
-        valid,
-        "impl_node_tree_new"
-    ));
+    assert!(
+        macro_wraps_named_node_tree_mutation(valid, "impl_node_tree_new"),
+        "the named mutation should be wrapped by the evaluated-mesh fence"
+    );
 
     let unrelated_reference = r#"
 macro_rules! impl_node_tree_new {
@@ -978,10 +984,10 @@ macro_rules! impl_node_tree_new {
     }};
 }
 "#;
-    assert!(!macro_wraps_named_node_tree_mutation(
-        unrelated_reference,
-        "impl_node_tree_new"
-    ));
+    assert!(
+        !macro_wraps_named_node_tree_mutation(unrelated_reference, "impl_node_tree_new"),
+        "a fence reference outside the mutation call should not satisfy the oracle"
+    );
 }
 
 #[test]
@@ -1023,10 +1029,22 @@ fn external_cfg_test_modules_are_excluded_from_production_sources() {
 
     let sources = production_sources_from(&root);
     let paths: Vec<_> = sources.iter().map(|(path, _)| path.as_str()).collect();
-    assert!(paths.contains(&"production.rs"));
-    assert!(!paths.contains(&"tests.rs"));
-    assert!(!paths.contains(&"inline/nested_tests.rs"));
-    assert!(!paths.contains(&"test_parent/support.rs"));
+    assert!(
+        paths.contains(&"production.rs"),
+        "the production module should remain in the source scan"
+    );
+    assert!(
+        !paths.contains(&"tests.rs"),
+        "the external cfg(test) module should be excluded from the source scan"
+    );
+    assert!(
+        !paths.contains(&"inline/nested_tests.rs"),
+        "the nested external cfg(test) module should be excluded from the source scan"
+    );
+    assert!(
+        !paths.contains(&"test_parent/support.rs"),
+        "the inherited external cfg(test) module should be excluded from the source scan"
+    );
     let production = sources
         .iter()
         .find(|(path, _)| path == "production.rs")

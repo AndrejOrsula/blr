@@ -318,14 +318,20 @@ pub(crate) fn document_cache_probe_for_test() -> impl FnOnce() -> Result<()> {
     };
     let old = collection_generation(&identity).expect("generation cache available");
     old.bump().expect("seed generation");
-    assert!(Arc::ptr_eq(
-        &old,
-        &collection_generation(&identity).expect("generation cache available")
-    ));
+    assert!(
+        Arc::ptr_eq(
+            &old,
+            &collection_generation(&identity).expect("generation cache available")
+        ),
+        "generation cache reuses the live entry"
+    );
     move || {
         let fresh = collection_generation(&identity).expect("generation cache available");
-        assert!(!Arc::ptr_eq(&old, &fresh));
-        assert_eq!(fresh.current(), 0);
+        assert!(
+            !Arc::ptr_eq(&old, &fresh),
+            "cleared cache returns a fresh entry"
+        );
+        assert_eq!(fresh.current(), 0, "fresh generation starts at zero");
         assert_eq!(old.current(), 1, "clearing does not mutate a retained Arc");
         Ok(())
     }
@@ -881,7 +887,10 @@ mod tests {
         validate_item_creation(&before, &after, &created).expect("one returned item was added");
         // A factory returning an existing item while adding a different one cannot claim the
         // added item as owned.
-        assert!(validate_item_creation(&before, &after, &before[0]).is_err());
+        assert!(
+            validate_item_creation(&before, &after, &before[0]).is_err(),
+            "factory cannot claim a pre-existing item"
+        );
         // Collateral additions and removals invalidate ownership before cleanup registration.
         let collateral = ItemIdentity {
             name: "four".into(),
@@ -889,11 +898,18 @@ mod tests {
         };
         let mut with_collateral = after.clone();
         with_collateral.push(collateral);
-        assert!(validate_item_creation(&before, &with_collateral, &created).is_err());
+        assert!(
+            validate_item_creation(&before, &with_collateral, &created).is_err(),
+            "factory rejects collateral additions"
+        );
         assert!(
             validate_item_creation(&before, &[before[0].clone(), created.clone()], &created)
-                .is_err()
+                .is_err(),
+            "factory rejects removal of a pre-existing item"
         );
-        assert!(validate_item_creation(&before, &before, &created).is_err());
+        assert!(
+            validate_item_creation(&before, &before, &created).is_err(),
+            "factory rejects a missing addition"
+        );
     }
 }
