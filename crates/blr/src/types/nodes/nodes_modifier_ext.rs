@@ -1054,8 +1054,7 @@ fn restore_input_with_tag(
 fn run_input_mutation<'a, Integrity, Prepare, Mutate, Tag, Restore>(
     operation: &'static str,
     integrity: Integrity,
-    has_prepare: bool,
-    prepare: Prepare,
+    prepare: Option<Prepare>,
     mutate: Mutate,
     tag: Tag,
     restore: Restore,
@@ -1068,7 +1067,7 @@ where
     Restore: FnOnce() -> Result<()> + 'a,
 {
     transaction::run(operation, |runner| {
-        if has_prepare {
+        if let Some(prepare) = prepare {
             runner.non_restorable_dispatch_with_rollback(
                 || {
                     mesh_geometry::fenced_outcome(prepare).map_attempted(|result| {
@@ -1450,11 +1449,10 @@ impl NodesModifierExt for NodesModifier {
         run_input_mutation(
             "set geometry-nodes modifier input value",
             || access.ensure_live(),
-            has_type,
-            || {
+            has_type.then_some(|| {
                 item.setattr(intern!(py, "type"), "VALUE")
                     .map_err(Into::into)
-            },
+            }),
             || {
                 item.setattr(intern!(py, "value"), value)
                     .map_err(Into::into)
@@ -1498,11 +1496,10 @@ impl NodesModifierExt for NodesModifier {
         run_input_mutation(
             "set geometry-nodes modifier input attribute",
             || access.ensure_live(),
-            true,
-            || {
+            Some(|| {
                 item.setattr(intern!(py, "type"), "ATTRIBUTE")
                     .map_err(Into::into)
-            },
+            }),
             || {
                 item.setattr(intern!(py, "attribute_name"), attribute_name)
                     .map_err(Into::into)
@@ -1746,12 +1743,11 @@ class Modifier:
             let error = run_input_mutation(
                 "record input tag",
                 || Ok(()),
-                true,
-                move || {
+                Some(move || {
                     prepare_item
                         .setattr(intern!(py, "type"), "VALUE")
                         .map_err(Into::into)
-                },
+                }),
                 move || {
                     mutate_item
                         .setattr(intern!(py, "value"), 99)
@@ -1898,8 +1894,7 @@ class Modifier:
             let error = run_input_mutation(
                 "record input restore",
                 || Ok(()),
-                false,
-                || Ok(()),
+                None::<fn() -> Result<()>>,
                 move || {
                     mutate_item
                         .setattr(intern!(py, "value"), 99)
@@ -2001,12 +1996,11 @@ class Modifier:
                 let result = run_input_mutation(
                     "record value input",
                     || Ok(()),
-                    has_type,
-                    move || {
+                    has_type.then_some(move || {
                         attempted_step(&prepare_control, || {
                             prepare_state.borrow_mut().input_type = Some("VALUE");
                         })
-                    },
+                    }),
                     move || {
                         attempted_step(&value_control, || {
                             value_state.borrow_mut().value = 99;
@@ -2053,12 +2047,11 @@ class Modifier:
             let result = run_input_mutation(
                 "record attribute input",
                 || Ok(()),
-                true,
-                move || {
+                Some(move || {
                     attempted_step(&prepare_control, || {
                         prepare_state.borrow_mut().input_type = Some("ATTRIBUTE");
                     })
-                },
+                }),
                 move || {
                     attempted_step(&attribute_control, || {
                         attribute_state.borrow_mut().attribute_name = Some("new");
@@ -2084,8 +2077,7 @@ class Modifier:
         let error = run_input_mutation(
             "record input",
             || Ok(()),
-            true,
-            || Ok(()),
+            Some(|| Ok(())),
             || Err(BlError::ValueError("value failed".to_owned())),
             || Ok(()),
             || {

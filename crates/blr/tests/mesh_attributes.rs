@@ -9,7 +9,7 @@ mod tests {
     use blr::prelude::PyObjectBase;
     use blr::{
         Attribute_data_type, Attribute_domain, BlError, BlResult, BlendProject, BlenderSession,
-        Mesh, Object,
+        Mesh, Object, PrimitiveUvs,
     };
     use pyo3::intern;
     use pyo3::prelude::{Bound, PyAny, PyAnyMethods, Python};
@@ -88,9 +88,15 @@ mod tests {
             let session = BlenderSession::from_attached(py).expect("session");
             let _blend = BlendProject::empty(&session).expect("factory reset");
             let access = session.access(py).expect("access");
-            let _cube =
-                Object::new_mesh_primitive_cube(access, 2.0, false, [0.0; 3], [0.0; 3], [1.0; 3])
-                    .expect("cube");
+            let _cube = Object::new_mesh_primitive_cube(
+                access,
+                2.0,
+                PrimitiveUvs::Skip,
+                [0.0; 3],
+                [0.0; 3],
+                [1.0; 3],
+            )
+            .expect("cube");
             let mesh = Mesh::from_active(access).expect("active mesh");
             let attributes = mesh
                 .bind(py)
@@ -756,9 +762,15 @@ mod tests {
             let session = BlenderSession::from_attached(py).expect("session");
             let _blend = BlendProject::empty(&session).expect("factory reset");
             let access = session.access(py).expect("access");
-            let _cube =
-                Object::new_mesh_primitive_cube(access, 2.0, false, [0.0; 3], [0.0; 3], [1.0; 3])
-                    .expect("cube");
+            let _cube = Object::new_mesh_primitive_cube(
+                access,
+                2.0,
+                PrimitiveUvs::Skip,
+                [0.0; 3],
+                [0.0; 3],
+                [1.0; 3],
+            )
+            .expect("cube");
             let mesh = Mesh::from_active(access).expect("active mesh");
             let vertex_count: usize = mesh
                 .bind(py)
@@ -905,9 +917,15 @@ mod tests {
             let session = BlenderSession::from_attached(py).expect("session");
             let _blend = BlendProject::empty(&session).expect("factory reset");
             let access = session.access(py).expect("access");
-            let _cube =
-                Object::new_mesh_primitive_cube(access, 2.0, true, [0.0; 3], [0.0; 3], [1.0; 3])
-                    .expect("cube");
+            let _cube = Object::new_mesh_primitive_cube(
+                access,
+                2.0,
+                PrimitiveUvs::Generate,
+                [0.0; 3],
+                [0.0; 3],
+                [1.0; 3],
+            )
+            .expect("cube");
             let mesh = Mesh::from_active(access).expect("active mesh");
 
             mesh.add_attribute(

@@ -4,7 +4,8 @@
 #[cfg(test)]
 mod tests {
     use blr::prelude::{
-        BlError, BlResult, BlendProject, BlenderSession, Object, ObjectExt, PyObjectBase,
+        BlError, BlResult, BlendProject, BlenderSession, Object, ObjectExt, PrimitiveUvs,
+        PyObjectBase, ShapeKeySource,
     };
     use blr::{ObjectPrimitivesExt, ShapeKeyExt};
     use pyo3::{Python, intern};
@@ -20,16 +21,21 @@ mod tests {
             let _blend = BlendProject::empty(&session).expect("factory reset");
             let access = session.access(py).expect("access");
             let cube = Object::new_mesh_primitive_cube(
-                access, 2.0, /* calc_uvs = */ true, [0.0; 3], [0.0; 3], [1.0; 3],
+                access,
+                2.0,
+                PrimitiveUvs::Generate,
+                [0.0; 3],
+                [0.0; 3],
+                [1.0; 3],
             )
             .expect("cube");
 
             // Basis (reference) then a morph target; both copy the base mesh.
             let _basis = cube
-                .add_shape_key(access, "Basis", /* from_mix = */ false)
+                .add_shape_key(access, "Basis", ShapeKeySource::BaseMesh)
                 .expect("basis");
             let morph = cube
-                .add_shape_key(access, "Morph", /* from_mix = */ false)
+                .add_shape_key(access, "Morph", ShapeKeySource::BaseMesh)
                 .expect("morph");
             assert_eq!(cube.shape_keys(access).expect("keys").len(), 2);
 
@@ -99,9 +105,9 @@ mod tests {
                     .is_none(),
                 "shape-key lookup must miss the removed morph"
             );
-            cube.add_shape_key(access, "A", /* from_mix = */ false)
+            cube.add_shape_key(access, "A", ShapeKeySource::BaseMesh)
                 .expect("add A");
-            cube.add_shape_key(access, "B", /* from_mix = */ false)
+            cube.add_shape_key(access, "B", ShapeKeySource::BaseMesh)
                 .expect("add B");
             cube.clear_shape_keys(access).expect("clear");
             assert!(
@@ -132,7 +138,7 @@ mod tests {
             let owner = Object::new_mesh_primitive_cube(
                 access,
                 1.0,
-                /* calc_uvs = */ true,
+                PrimitiveUvs::Generate,
                 [0.0; 3],
                 [0.0; 3],
                 [1.0; 3],
@@ -141,23 +147,23 @@ mod tests {
             let foreign_owner = Object::new_mesh_primitive_cube(
                 access,
                 1.0,
-                /* calc_uvs = */ true,
+                PrimitiveUvs::Generate,
                 [3.0, 0.0, 0.0],
                 [0.0; 3],
                 [1.0; 3],
             )
             .expect("foreign owner");
             let owner_basis = owner
-                .add_shape_key(access, "Basis", /* from_mix = */ false)
+                .add_shape_key(access, "Basis", ShapeKeySource::BaseMesh)
                 .expect("owner basis");
             let local = owner
-                .add_shape_key(access, "Shared", /* from_mix = */ false)
+                .add_shape_key(access, "Shared", ShapeKeySource::BaseMesh)
                 .expect("local key");
             let _foreign_basis = foreign_owner
-                .add_shape_key(access, "Basis", /* from_mix = */ false)
+                .add_shape_key(access, "Basis", ShapeKeySource::BaseMesh)
                 .expect("foreign basis");
             let foreign = foreign_owner
-                .add_shape_key(access, "Shared", /* from_mix = */ false)
+                .add_shape_key(access, "Shared", ShapeKeySource::BaseMesh)
                 .expect("foreign key");
             assert_eq!(
                 owner_basis

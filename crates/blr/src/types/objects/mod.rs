@@ -69,7 +69,8 @@ pub use modifier::{
     WeldModifier, WireframeModifier,
 };
 pub use object::{
-    KeyframeTransformOutcome, MeshSnapshotSource, ModeAwareKeyframeTransformOutcome, ObjectExt,
+    DataLayers, KeyframeTransformOutcome, MeshSnapshotSource, ModeAwareKeyframeTransformOutcome,
+    ObjectExt, ParentTransform, ShapeKeySource,
 };
 pub use physics::{
     ClothSpec, CollisionSpec, FluidDomainSpec, FluidEffectorSpec, FluidFlowSpec, ForceFieldSpec,
@@ -78,7 +79,7 @@ pub use physics::{
 pub use pose_bone::PoseBoneExt;
 pub use primitives::{
     MeshPrimitive, MeshPrimitivesExt, ObjectPrimitivesExt, PrimitiveFill, PrimitivePlacement,
-    TorusRadii,
+    PrimitiveUvs, TorusRadii,
 };
 pub use shape_key::ShapeKeyExt;
 pub use vertex_group::{VertexGroupAssign, VertexGroupExt};

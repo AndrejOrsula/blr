@@ -13,8 +13,8 @@ mod tests {
     use blr::result::BlResult;
     use blr::runtime::BlenderSession;
     use blr::types::{
-        GeometryNodeRepeatOutput, GeometryNodeTree, NodeGroupInput, NodeGroupOutput, Object,
-        SocketItemType,
+        DataLayers, GeometryNodeRepeatOutput, GeometryNodeTree, NodeGroupInput, NodeGroupOutput,
+        Object, PrimitiveUvs, SocketItemType,
     };
     use pyo3::Python;
 
@@ -201,7 +201,7 @@ mod tests {
             let cube = Object::new_mesh_primitive_cube(
                 access,
                 2.0,
-                true,
+                PrimitiveUvs::Generate,
                 [0.0, 0.0, 0.0],
                 [0.0, 0.0, 0.0],
                 [1.0, 1.0, 1.0],
@@ -209,14 +209,18 @@ mod tests {
 
             // Baseline: the cube's own max-Z before any geometry-nodes modifier is attached.
             let baseline_depsgraph = bpy::evaluated_depsgraph_get(py)?;
-            let baseline_max_z =
-                cube.with_evaluated_mesh(access, &baseline_depsgraph, false, |access, mesh| {
+            let baseline_max_z = cube.with_evaluated_mesh(
+                access,
+                &baseline_depsgraph,
+                DataLayers::Minimal,
+                |access, mesh| {
                     Ok(mesh
                         .positions(access)?
                         .iter()
                         .map(|p| p[2])
                         .fold(f32::NEG_INFINITY, f32::max))
-                })?;
+                },
+            )?;
 
             let tree = GeometryNodeTree::new(access, "RepeatZoneE2E")?;
             let interface = tree.interface(py)?.expect("node tree interface");
@@ -242,13 +246,18 @@ mod tests {
             // Single evaluated readback: four iterations of +0.5 Z should reach the mesh, so the
             // evaluated max-Z equals baseline + 4 * 0.5 exactly.
             let depsgraph = bpy::evaluated_depsgraph_get(py)?;
-            let max_z = cube.with_evaluated_mesh(access, &depsgraph, false, |access, mesh| {
-                Ok(mesh
-                    .positions(access)?
-                    .iter()
-                    .map(|p| p[2])
-                    .fold(f32::NEG_INFINITY, f32::max))
-            })?;
+            let max_z = cube.with_evaluated_mesh(
+                access,
+                &depsgraph,
+                DataLayers::Minimal,
+                |access, mesh| {
+                    Ok(mesh
+                        .positions(access)?
+                        .iter()
+                        .map(|p| p[2])
+                        .fold(f32::NEG_INFINITY, f32::max))
+                },
+            )?;
 
             let iterations = 4.0_f32;
             let step_offset = 0.5_f32;

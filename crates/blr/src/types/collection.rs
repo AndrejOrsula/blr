@@ -25,7 +25,7 @@
 //!             let cube = Object::new_mesh_primitive_cube(
 //!                 access,
 //!                 1.0,
-//!                 true,
+//!                 PrimitiveUvs::Generate,
 //!                 [0.0; 3],
 //!                 [0.0; 3],
 //!                 [1.0; 3],

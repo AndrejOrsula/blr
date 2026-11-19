@@ -15,7 +15,7 @@ mod tests {
     use blr::prelude::{
         BlError, BlResult, BlendProject, BlenderSession, Constraint_type, ConstraintExt,
         Modifier_type, ModifierExt, Object, Object_mode, ObjectExt, ObjectPrimitivesExt,
-        OriginCenter, OriginType, PyObjectBase, PyTypeMarker, bpy,
+        OriginCenter, OriginType, PrimitiveUvs, PyObjectBase, PyTypeMarker, bpy,
     };
     use blr::raw::blr_sys::bpy::types::{
         ActionConstraintMethods, BooleanModifierMethods, CameraSolverConstraintMethods,
@@ -217,7 +217,7 @@ mod tests {
             let cube = Object::new_mesh_primitive_cube(
                 access,
                 1.0,
-                true,
+                PrimitiveUvs::Generate,
                 [0.0, 0.0, 0.0],
                 [0.0, 0.0, 0.0],
                 [1.0, 1.0, 1.0],
@@ -225,7 +225,7 @@ mod tests {
             let target = Object::new_mesh_primitive_cube(
                 access,
                 1.0,
-                true,
+                PrimitiveUvs::Generate,
                 [3.0, 0.0, 0.0],
                 [0.0, 0.0, 0.0],
                 [1.0, 1.0, 1.0],
@@ -586,7 +586,7 @@ mod tests {
             let cube = Object::new_mesh_primitive_cube(
                 access,
                 1.0,
-                true,
+                PrimitiveUvs::Generate,
                 [0.0, 0.0, 0.0],
                 [0.0, 0.0, 0.0],
                 [1.0, 1.0, 1.0],
@@ -649,7 +649,7 @@ mod tests {
             let obj = Object::new_mesh_primitive_cube(
                 access,
                 1.0,
-                true,
+                PrimitiveUvs::Generate,
                 [0.0, 0.0, 0.0],
                 [0.0, 0.0, 0.0],
                 [1.0, 1.0, 1.0],
@@ -708,7 +708,7 @@ mod tests {
             let obj = Object::new_mesh_primitive_cube(
                 access,
                 1.0,
-                true,
+                PrimitiveUvs::Generate,
                 [0.0, 0.0, 0.0],
                 [0.0, 0.0, 0.0],
                 [1.0, 1.0, 1.0],
@@ -756,7 +756,7 @@ mod tests {
             let obj = Object::new_mesh_primitive_cube(
                 access,
                 1.0,
-                true,
+                PrimitiveUvs::Generate,
                 [0.0, 0.0, 0.0],
                 [0.0, 0.0, 0.0],
                 [1.0, 1.0, 1.0],
@@ -862,7 +862,7 @@ mod tests {
             let cube = Object::new_mesh_primitive_cube(
                 access,
                 1.0,
-                true,
+                PrimitiveUvs::Generate,
                 [0.0, 0.0, 0.0],
                 [0.0, 0.0, 0.0],
                 [1.0, 1.0, 1.0],
@@ -923,7 +923,7 @@ mod tests {
             let obj = Object::new_mesh_primitive_cube(
                 access,
                 1.0,
-                true,
+                PrimitiveUvs::Generate,
                 [0.0, 0.0, 0.0],
                 [0.0, 0.0, 0.0],
                 [1.0, 1.0, 1.0],
@@ -990,12 +990,18 @@ mod tests {
             let session = BlenderSession::from_attached(py)?;
             let _blend = BlendProject::empty(&session)?;
             let access = session.access(py)?;
-            let receiver =
-                Object::new_mesh_primitive_cube(access, 1.0, true, [0.0; 3], [0.0; 3], [1.0; 3])?;
+            let receiver = Object::new_mesh_primitive_cube(
+                access,
+                1.0,
+                PrimitiveUvs::Generate,
+                [0.0; 3],
+                [0.0; 3],
+                [1.0; 3],
+            )?;
             let foreign = Object::new_mesh_primitive_cube(
                 access,
                 1.0,
-                true,
+                PrimitiveUvs::Generate,
                 [3.0, 0.0, 0.0],
                 [0.0; 3],
                 [1.0; 3],
@@ -1044,12 +1050,18 @@ mod tests {
             let session = BlenderSession::from_attached(py)?;
             let _blend = BlendProject::empty(&session)?;
             let access = session.access(py)?;
-            let receiver =
-                Object::new_mesh_primitive_cube(access, 1.0, true, [0.0; 3], [0.0; 3], [1.0; 3])?;
+            let receiver = Object::new_mesh_primitive_cube(
+                access,
+                1.0,
+                PrimitiveUvs::Generate,
+                [0.0; 3],
+                [0.0; 3],
+                [1.0; 3],
+            )?;
             let other = Object::new_mesh_primitive_cube(
                 access,
                 1.0,
-                true,
+                PrimitiveUvs::Generate,
                 [3.0, 0.0, 0.0],
                 [0.0; 3],
                 [1.0; 3],

@@ -1,5 +1,6 @@
 //! Object-owned constraints, groups, shape keys, and material slots.
 
+use super::ShapeKeySource;
 use blr_sys::PyObjectBase;
 use blr_sys::bpy::types::{
     Constraint, Constraint_type, Material, Object, ObjectMethods, ShapeKey, VertexGroup,
@@ -150,12 +151,12 @@ pub(super) fn add_shape_key(
     object: &Object,
     access: SessionAccess<'_, '_>,
     name: &str,
-    from_mix: bool,
+    source: ShapeKeySource,
 ) -> Result<ShapeKey> {
     let py = access.checked_python()?;
     let kwargs = PyDict::new(py);
     kwargs.set_item(intern!(py, "name"), name)?;
-    kwargs.set_item(intern!(py, "from_mix"), from_mix)?;
+    kwargs.set_item(intern!(py, "from_mix"), source == ShapeKeySource::Mix)?;
     let result = mesh_geometry::fenced(|| {
         object
             .bind(py)

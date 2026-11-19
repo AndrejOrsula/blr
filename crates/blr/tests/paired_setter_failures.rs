@@ -9,7 +9,9 @@
 mod tests {
     use blr::blr_sys::PyObjectBase;
     use blr::nalgebra::UnitQuaternion;
-    use blr::prelude::{BlError, BlendProject, BlenderSession, BoneSpec, Object, ObjectExt, bpy};
+    use blr::prelude::{
+        BlError, BlendProject, BlenderSession, BoneSpec, Object, ObjectExt, ParentTransform, bpy,
+    };
     use pyo3::prelude::{Bound, PyResult, Python};
     use pyo3::types::{PyAny, PyAnyMethods, PyModule, PyType};
 
@@ -291,7 +293,7 @@ def injected(self, name, value):
             let (object_type, original, module) =
                 inject_setattr_failure(py, first_child.bind(py).as_any(), "parent")
                     .expect("install parent failure");
-            let first_result = first_child.parent_to(access, &parent, true);
+            let first_result = first_child.parent_to(access, &parent, ParentTransform::KeepWorld);
             restore_setattr(&object_type, &original).expect("restore parent setter");
             assert!(
                 matches!(
@@ -329,7 +331,7 @@ def injected(self, name, value):
             let (object_type, original, module) =
                 inject_setattr_failure(py, second_child.bind(py).as_any(), "matrix_world")
                     .expect("install matrix failure");
-            let second_result = second_child.parent_to(access, &parent, true);
+            let second_result = second_child.parent_to(access, &parent, ParentTransform::KeepWorld);
             restore_setattr(&object_type, &original).expect("restore matrix setter");
             assert_partial_error(
                 second_result.expect_err("matrix restore must fail"),
@@ -368,7 +370,7 @@ def injected(self, name, value):
                 inject_setattr_failure(py, no_restore_child.bind(py).as_any(), "matrix_world")
                     .expect("install unused matrix failure");
             no_restore_child
-                .parent_to(access, &parent, false)
+                .parent_to(access, &parent, ParentTransform::Inherit)
                 .expect("parent without transform restoration");
             restore_setattr(&object_type, &original).expect("restore unused matrix setter");
             assert!(

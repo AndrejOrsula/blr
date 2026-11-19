@@ -647,7 +647,7 @@ fn invalid_calibration_requests_preserve_evaluated_mesh_reservations() -> BlResu
     use blr::runtime::BlenderSession;
     use blr::types::{
         CameraCalibration, MeshCoordinateSpace, MeshSnapshotOptions, MeshSnapshotSource, Object,
-        ObjectExt, ObjectPrimitivesExt, SceneExt,
+        ObjectExt, ObjectPrimitivesExt, PrimitiveUvs, SceneExt,
     };
     use pyo3::intern;
     use pyo3::prelude::{PyAnyMethods, Python};
@@ -660,8 +660,14 @@ fn invalid_calibration_requests_preserve_evaluated_mesh_reservations() -> BlResu
         let scene = bpy::context::scene(py)?
             .ok_or_else(|| BlError::ValueError("background context has no scene".to_owned()))?;
         scene.set_render_resolution(access, 80, 48)?;
-        let mesh =
-            Object::new_mesh_primitive_cube(access, 2.0, true, [0.0; 3], [0.0; 3], [1.0; 3])?;
+        let mesh = Object::new_mesh_primitive_cube(
+            access,
+            2.0,
+            PrimitiveUvs::Generate,
+            [0.0; 3],
+            [0.0; 3],
+            [1.0; 3],
+        )?;
         let camera = Object::new_camera(access, [0.0, 0.0, 4.0], [0.0; 3])?;
         let depsgraph = bpy::evaluated_depsgraph_get(py)?;
         let mut held = mesh.evaluated_mesh(access, &depsgraph)?;

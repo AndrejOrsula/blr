@@ -2,7 +2,8 @@ use super::common;
 
 use blr::prelude::{
     BlError, BlResult, BlendProject, BlenderSession, Object, ObjectExt, ObjectMethods,
-    ObjectPhysicsExt, ObjectPrimitivesExt, ParticleSpec, ParticleSystemMethods, PyObjectBase,
+    ObjectPhysicsExt, ObjectPrimitivesExt, ParticleSpec, ParticleSystemMethods, PrimitiveUvs,
+    PyObjectBase,
 };
 use pyo3::intern;
 use pyo3::prelude::{Bound, PyAny, Python};
@@ -69,8 +70,15 @@ fn particles_round_trip() {
         let access = session
             .access(py)
             .expect("Blender session access should be available");
-        let cube = Object::new_mesh_primitive_cube(access, 2.0, true, [0.0; 3], [0.0; 3], [1.0; 3])
-            .expect("cube primitive should be created");
+        let cube = Object::new_mesh_primitive_cube(
+            access,
+            2.0,
+            PrimitiveUvs::Generate,
+            [0.0; 3],
+            [0.0; 3],
+            [1.0; 3],
+        )
+        .expect("cube primitive should be created");
         let system_count = cube
             .particle_systems(py)
             .expect("particle systems should be accessible before adding")
@@ -183,12 +191,24 @@ fn particle_removal_rejects_foreign_same_name_system() {
             .access(py)
             .expect("Blender session access should be available");
         let _blend = BlendProject::empty(&session).expect("empty blend project should be created");
-        let receiver =
-            Object::new_mesh_primitive_cube(access, 2.0, true, [0.0; 3], [0.0; 3], [1.0; 3])
-                .expect("receiver cube should be created");
-        let foreign =
-            Object::new_mesh_primitive_cube(access, 2.0, true, [3.0, 0.0, 0.0], [0.0; 3], [1.0; 3])
-                .expect("foreign cube should be created");
+        let receiver = Object::new_mesh_primitive_cube(
+            access,
+            2.0,
+            PrimitiveUvs::Generate,
+            [0.0; 3],
+            [0.0; 3],
+            [1.0; 3],
+        )
+        .expect("receiver cube should be created");
+        let foreign = Object::new_mesh_primitive_cube(
+            access,
+            2.0,
+            PrimitiveUvs::Generate,
+            [3.0, 0.0, 0.0],
+            [0.0; 3],
+            [1.0; 3],
+        )
+        .expect("foreign cube should be created");
         let local_system = receiver
             .add_particle_system(access, "SharedParticles", &ParticleSpec::default())
             .expect("receiver particle system should be added");
@@ -261,12 +281,18 @@ fn failed_particle_add_cleans_only_the_exact_new_identity() -> BlResult<()> {
         let session = BlenderSession::from_attached(py)?;
         let _blend = BlendProject::empty(&session)?;
         let access = session.access(py)?;
-        let receiver =
-            Object::new_mesh_primitive_cube(access, 2.0, true, [0.0; 3], [0.0; 3], [1.0; 3])?;
+        let receiver = Object::new_mesh_primitive_cube(
+            access,
+            2.0,
+            PrimitiveUvs::Generate,
+            [0.0; 3],
+            [0.0; 3],
+            [1.0; 3],
+        )?;
         let foreign = Object::new_mesh_primitive_cube(
             access,
             2.0,
-            true,
+            PrimitiveUvs::Generate,
             [3.0, 0.0, 0.0],
             [0.0; 3],
             [1.0; 3],
@@ -322,8 +348,14 @@ fn failed_particle_remove_restores_active_index() -> BlResult<()> {
         let session = BlenderSession::from_attached(py)?;
         let _blend = BlendProject::empty(&session)?;
         let access = session.access(py)?;
-        let object =
-            Object::new_mesh_primitive_cube(access, 2.0, true, [0.0; 3], [0.0; 3], [1.0; 3])?;
+        let object = Object::new_mesh_primitive_cube(
+            access,
+            2.0,
+            PrimitiveUvs::Generate,
+            [0.0; 3],
+            [0.0; 3],
+            [1.0; 3],
+        )?;
         let first = object.add_particle_system(access, "First", &ParticleSpec::default())?;
         let _second = object.add_particle_system(access, "Second", &ParticleSpec::default())?;
         let systems = object.particle_systems(py)?;

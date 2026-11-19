@@ -11,7 +11,8 @@ mod tests {
     use crate::common;
     use blr::prelude::{
         BlError, BlResult, BlendProject, BlenderSession, ImageFormatSettings_file_format, Object,
-        ObjectExt, PyObjectBase, PyTypeMarker, SceneExt, ViewLayerExt, ViewLayerMethods, bpy,
+        ObjectExt, PyObjectBase, PyTypeMarker, SceneExt, ViewLayerExt, ViewLayerMethods,
+        ViewLayerPasses, bpy,
     };
     use blr::raw::blr_sys::bpy::types::{ObjectMethods, RenderSettingsMethods, SceneMethods};
     use blr::{Object_type, ViewLayer};
@@ -322,7 +323,14 @@ mod tests {
                 "EMPTY context handoff must retain the returned RNA layer"
             );
 
-            empty.set_observation_passes(access, true, true, true)?;
+            empty.set_observation_passes(
+                access,
+                ViewLayerPasses {
+                    depth: true,
+                    normal: true,
+                    object_index: true,
+                },
+            )?;
             assert_eq!(
                 [
                     empty.use_pass_z(py)?,
@@ -332,7 +340,7 @@ mod tests {
                 [true, true, true],
                 "observation pass setters must retain all requested flags"
             );
-            empty.set_observation_passes(access, false, false, false)?;
+            empty.set_observation_passes(access, ViewLayerPasses::default())?;
             assert_eq!(
                 [
                     empty.use_pass_z(py)?,

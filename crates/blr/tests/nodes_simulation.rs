@@ -13,8 +13,9 @@ mod tests {
     use blr::result::BlResult;
     use blr::runtime::{BlenderSession, SessionAccess};
     use blr::types::{
-        Depsgraph, GeometryNodeSimulationOutput, GeometryNodeTree, NodeGroupInput, NodeGroupOutput,
-        Object, SimulationStateItem_attribute_domain, SocketItemType,
+        DataLayers, Depsgraph, GeometryNodeSimulationOutput, GeometryNodeTree, NodeGroupInput,
+        NodeGroupOutput, Object, PrimitiveUvs, SimulationStateItem_attribute_domain,
+        SocketItemType,
     };
     use pyo3::Python;
 
@@ -25,18 +26,13 @@ mod tests {
     ) -> BlResult<f32> {
         use blr::types::{MeshGeometryExt, ObjectExt};
 
-        object.with_evaluated_mesh(
-            access,
-            depsgraph,
-            /* preserve_all_data_layers */ false,
-            |access, mesh| {
-                Ok(mesh
-                    .positions(access)?
-                    .iter()
-                    .map(|position| position[2])
-                    .fold(f32::NEG_INFINITY, f32::max))
-            },
-        )
+        object.with_evaluated_mesh(access, depsgraph, DataLayers::Minimal, |access, mesh| {
+            Ok(mesh
+                .positions(access)?
+                .iter()
+                .map(|position| position[2])
+                .fold(f32::NEG_INFINITY, f32::max))
+        })
     }
 
     #[test]
@@ -224,7 +220,7 @@ mod tests {
             let cube = Object::new_mesh_primitive_cube(
                 access,
                 2.0,
-                true,
+                PrimitiveUvs::Generate,
                 [0.0, 0.0, 0.0],
                 [0.0, 0.0, 0.0],
                 [1.0, 1.0, 1.0],

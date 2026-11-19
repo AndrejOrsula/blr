@@ -5,7 +5,7 @@
 
 use blr::prelude::{
     BlenderSession, MeshPrimitive, Object, ObjectExt, ObjectPrimitivesExt, PrimitiveFill,
-    PrimitivePlacement, PyTypeMarker, SessionAccess, TorusRadii,
+    PrimitivePlacement, PrimitiveUvs, PyTypeMarker, SessionAccess, TorusRadii,
 };
 use blr::raw::blr_sys::PyObjectBase;
 use blr::raw::pyo3::exceptions::PyRuntimeError;
@@ -265,7 +265,14 @@ fn observe_identified_cube(
 
 fn create_cube(access: SessionAccess<'_, '_>, size: f64) -> BlResult<Object> {
     match panic::catch_unwind(AssertUnwindSafe(|| {
-        Object::new_mesh_primitive_cube(access, size, true, [0.0; 3], [0.0; 3], [1.0; 3])
+        Object::new_mesh_primitive_cube(
+            access,
+            size,
+            PrimitiveUvs::Generate,
+            [0.0; 3],
+            [0.0; 3],
+            [1.0; 3],
+        )
     })) {
         Ok(Ok(cube)) => Ok(cube),
         Ok(Err(error)) => {
@@ -3535,7 +3542,11 @@ fn create_primitive(
             major_segments,
             minor_segments,
             radii,
-            generate_uvs,
+            if generate_uvs {
+                PrimitiveUvs::Generate
+            } else {
+                PrimitiveUvs::Skip
+            },
         ),
         primitive => Object::new_mesh_primitive(
             access,

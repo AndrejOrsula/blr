@@ -40,6 +40,15 @@ pub struct BezierPoint {
     pub handle_right: [f64; 3],
 }
 
+/// Whether a spline closes the loop through Blender's `use_cyclic_u` property.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum SplineCycle {
+    /// Leave the endpoints unjoined (`use_cyclic_u=False`).
+    Open,
+    /// Join the last control point to the first (`use_cyclic_u=True`).
+    Cyclic,
+}
+
 /// The explicit settings used when adding a NURBS spline.
 ///
 /// Blender clamps `order` to the valid range for the supplied control points. `endpoint` enables
@@ -172,7 +181,7 @@ fn validate_blender_floats(values: impl IntoIterator<Item = f64>) -> Result<()> 
     }
 }
 
-fn poly_plan(points: &[[f64; 3]], cyclic: bool) -> Result<SplinePlan> {
+fn poly_plan(points: &[[f64; 3]], cycle: SplineCycle) -> Result<SplinePlan> {
     if points.is_empty() {
         return Err(BlError::ValueError(
             "cannot add a spline with no points".to_owned(),
@@ -192,7 +201,7 @@ fn poly_plan(points: &[[f64; 3]], cyclic: bool) -> Result<SplinePlan> {
     );
     steps.push(SplineStep::SplineBool {
         field: "use_cyclic_u",
-        value: cyclic,
+        value: cycle == SplineCycle::Cyclic,
     });
     Ok(SplinePlan {
         kind: "POLY",
@@ -201,7 +210,7 @@ fn poly_plan(points: &[[f64; 3]], cyclic: bool) -> Result<SplinePlan> {
     })
 }
 
-fn bezier_plan(points: &[[f64; 3]], cyclic: bool) -> Result<SplinePlan> {
+fn bezier_plan(points: &[[f64; 3]], cycle: SplineCycle) -> Result<SplinePlan> {
     if points.is_empty() {
         return Err(BlError::ValueError(
             "cannot add a spline with no points".to_owned(),
@@ -228,7 +237,7 @@ fn bezier_plan(points: &[[f64; 3]], cyclic: bool) -> Result<SplinePlan> {
     }
     steps.push(SplineStep::SplineBool {
         field: "use_cyclic_u",
-        value: cyclic,
+        value: cycle == SplineCycle::Cyclic,
     });
     Ok(SplinePlan {
         kind: "BEZIER",
@@ -237,7 +246,7 @@ fn bezier_plan(points: &[[f64; 3]], cyclic: bool) -> Result<SplinePlan> {
     })
 }
 
-fn bezier_handles_plan(points: &[BezierPoint], cyclic: bool) -> Result<SplinePlan> {
+fn bezier_handles_plan(points: &[BezierPoint], cycle: SplineCycle) -> Result<SplinePlan> {
     if points.is_empty() {
         return Err(BlError::ValueError(
             "cannot add a spline with no points".to_owned(),
@@ -273,7 +282,7 @@ fn bezier_handles_plan(points: &[BezierPoint], cyclic: bool) -> Result<SplinePla
     }
     steps.push(SplineStep::SplineBool {
         field: "use_cyclic_u",
-        value: cyclic,
+        value: cycle == SplineCycle::Cyclic,
     });
     Ok(SplinePlan {
         kind: "BEZIER",
@@ -481,7 +490,7 @@ pub trait CurveExt: Sized {
         &self,
         access: SessionAccess<'_, '_>,
         points: &[[f64; 3]],
-        cyclic: bool,
+        cycle: SplineCycle,
     ) -> Result<()>;
     /// Adds a BEZIER spline through `points` with automatically-computed smooth handles (`AUTO`).
     ///
@@ -496,7 +505,7 @@ pub trait CurveExt: Sized {
         &self,
         access: SessionAccess<'_, '_>,
         points: &[[f64; 3]],
-        cyclic: bool,
+        cycle: SplineCycle,
     ) -> Result<()>;
     /// Adds a BEZIER spline with explicit `FREE` handles for every control point.
     ///
@@ -511,7 +520,7 @@ pub trait CurveExt: Sized {
         &self,
         access: SessionAccess<'_, '_>,
         points: &[BezierPoint],
-        cyclic: bool,
+        cycle: SplineCycle,
     ) -> Result<()>;
     /// Adds a NURBS spline through `points` (each 3D; stored as 4D `co` with weight 1.0).
     ///
@@ -581,27 +590,27 @@ impl CurveExt for Curve {
         &self,
         access: SessionAccess<'_, '_>,
         points: &[[f64; 3]],
-        cyclic: bool,
+        cycle: SplineCycle,
     ) -> Result<()> {
-        add_spline(self, access, &poly_plan(points, cyclic)?)
+        add_spline(self, access, &poly_plan(points, cycle)?)
     }
 
     fn add_bezier_spline(
         &self,
         access: SessionAccess<'_, '_>,
         points: &[[f64; 3]],
-        cyclic: bool,
+        cycle: SplineCycle,
     ) -> Result<()> {
-        add_spline(self, access, &bezier_plan(points, cyclic)?)
+        add_spline(self, access, &bezier_plan(points, cycle)?)
     }
 
     fn add_bezier_spline_with_handles(
         &self,
         access: SessionAccess<'_, '_>,
         points: &[BezierPoint],
-        cyclic: bool,
+        cycle: SplineCycle,
     ) -> Result<()> {
-        add_spline(self, access, &bezier_handles_plan(points, cyclic)?)
+        add_spline(self, access, &bezier_handles_plan(points, cycle)?)
     }
 
     fn add_nurbs_spline(
@@ -775,15 +784,16 @@ mod transaction_tests {
 
     fn plans() -> Vec<SplinePlan> {
         vec![
-            poly_plan(&[[1.0, 2.0, 3.0]], false).expect("valid poly spline points"),
-            bezier_plan(&[[1.0, 2.0, 3.0]], true).expect("valid Bezier spline points"),
+            poly_plan(&[[1.0, 2.0, 3.0]], SplineCycle::Open).expect("valid poly spline points"),
+            bezier_plan(&[[1.0, 2.0, 3.0]], SplineCycle::Cyclic)
+                .expect("valid Bezier spline points"),
             bezier_handles_plan(
                 &[BezierPoint {
                     co: [1.0, 2.0, 3.0],
                     handle_left: [0.0, 2.0, 3.0],
                     handle_right: [2.0, 2.0, 3.0],
                 }],
-                false,
+                SplineCycle::Open,
             )
             .expect("valid Bezier points and handles"),
             nurbs_plan(
@@ -893,7 +903,8 @@ mod transaction_tests {
 
     #[test]
     fn blocked_spline_dispatch_is_plain_when_no_mutation_remains() {
-        let plan = bezier_plan(&[[1.0, 2.0, 3.0]], false).expect("valid Bezier spline points");
+        let plan =
+            bezier_plan(&[[1.0, 2.0, 3.0]], SplineCycle::Open).expect("valid Bezier spline points");
         let backend = RecordingBackend {
             state: RefCell::new(RecordingState {
                 block_at: Some(0),
@@ -917,7 +928,8 @@ mod transaction_tests {
 
     #[test]
     fn blocked_spline_step_restores_the_spline_and_preserves_plain_primary() {
-        let plan = bezier_plan(&[[1.0, 2.0, 3.0]], false).expect("valid Bezier spline points");
+        let plan =
+            bezier_plan(&[[1.0, 2.0, 3.0]], SplineCycle::Open).expect("valid Bezier spline points");
         let backend = RecordingBackend {
             state: RefCell::new(RecordingState {
                 block_at: Some(1),
@@ -939,7 +951,8 @@ mod transaction_tests {
 
     #[test]
     fn blocked_spline_step_with_failed_restore_is_partial() {
-        let plan = bezier_plan(&[[1.0, 2.0, 3.0]], false).expect("valid Bezier spline points");
+        let plan =
+            bezier_plan(&[[1.0, 2.0, 3.0]], SplineCycle::Open).expect("valid Bezier spline points");
         let backend = RecordingBackend {
             state: RefCell::new(RecordingState {
                 block_at: Some(1),
@@ -957,7 +970,8 @@ mod transaction_tests {
 
     #[test]
     fn spline_plan_preserves_primary_and_remove_failure() {
-        let plan = bezier_plan(&[[1.0, 2.0, 3.0]], false).expect("valid Bezier spline points");
+        let plan =
+            bezier_plan(&[[1.0, 2.0, 3.0]], SplineCycle::Open).expect("valid Bezier spline points");
         let backend = RecordingBackend {
             state: RefCell::new(RecordingState {
                 fail_at: Some(plan.steps.len()),
@@ -984,7 +998,10 @@ mod transaction_tests {
     #[test]
     fn spline_plans_prevalidate_empty_and_unrepresentable_points() {
         assert!(
-            matches!(poly_plan(&[], false), Err(BlError::ValueError(_))),
+            matches!(
+                poly_plan(&[], SplineCycle::Open),
+                Err(BlError::ValueError(_))
+            ),
             "empty poly spline is rejected"
         );
         assert!(
@@ -1003,14 +1020,14 @@ mod transaction_tests {
         );
         assert!(
             matches!(
-                bezier_plan(&[[f64::NAN, 0.0, 0.0]], false),
+                bezier_plan(&[[f64::NAN, 0.0, 0.0]], SplineCycle::Open),
                 Err(BlError::ValueError(_))
             ),
             "non-finite Bezier coordinates are rejected"
         );
         assert!(
             matches!(
-                bezier_plan(&[[f64::from(f32::MAX) * 2.0, 0.0, 0.0]], false),
+                bezier_plan(&[[f64::from(f32::MAX) * 2.0, 0.0, 0.0]], SplineCycle::Open),
                 Err(BlError::ValueError(_))
             ),
             "unrepresentable Bezier coordinates are rejected"

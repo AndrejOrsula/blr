@@ -9,8 +9,9 @@
 #[cfg(test)]
 mod tests {
     use blr::prelude::{
-        BlResult, BlendProject, BlenderSession, ImageFormatSettings_file_format, Light_type,
-        Object, Object_rotation_mode, ObjectExt, PyObjectBase, SceneExt, TempOverride,
+        BlResult, BlendProject, BlenderSession, DataLayers, ImageFormatSettings_file_format,
+        Light_type, Object, Object_rotation_mode, ObjectExt, PrimitiveUvs, PyObjectBase, SceneExt,
+        TempOverride,
     };
     use blr::{BlError, Material, Scene, bpy};
     use pyo3::prelude::*;
@@ -59,7 +60,10 @@ mod tests {
     fn render_pipeline() -> BlResult<()> {
         use blr::prelude::{CameraMethods, LightMethods, SceneMethods};
         use blr::raw::blr_sys::bpy::types::WorldMethods;
-        use blr::{CameraExt, LightExt, MaterialExt, ObjectPrimitivesExt, ViewLayerExt, WorldExt};
+        use blr::{
+            CameraExt, LightExt, MaterialExt, ObjectPrimitivesExt, ViewLayerExt, ViewLayerPasses,
+            WorldExt,
+        };
         use pyo3::types::PyDict;
 
         // pyo3 is built without `auto-initialize` (Blender ships a static-only libpython), so the
@@ -86,7 +90,7 @@ mod tests {
             let cube = Object::new_mesh_primitive_cube(
                 access,
                 1.0,
-                true,
+                PrimitiveUvs::Generate,
                 [0.0, 0.0, 0.0],
                 [0.0, 0.0, 0.0],
                 [1.0, 1.0, 1.0],
@@ -158,7 +162,14 @@ mod tests {
             // 6. Render passes (slice: passes) — enable depth/normal/object-index observation channels.
             bpy::context::view_layer(py)?
                 .expect("context view layer")
-                .set_observation_passes(access, true, true, true)?;
+                .set_observation_passes(
+                    access,
+                    ViewLayerPasses {
+                        depth: true,
+                        normal: true,
+                        object_index: true,
+                    },
+                )?;
 
             // 7. Animation (slice: anim) — keyframe the cube moving up over a frame range.
             scene.set_frame_range(access, 1, 24)?;
@@ -347,8 +358,14 @@ mod tests {
             );
 
             // A successful camera clear dispatch invalidates any held evaluated-mesh lease.
-            let dispatch_cube =
-                Object::new_mesh_primitive_cube(access, 1.0, true, [0.0; 3], [0.0; 3], [1.0; 3])?;
+            let dispatch_cube = Object::new_mesh_primitive_cube(
+                access,
+                1.0,
+                PrimitiveUvs::Generate,
+                [0.0; 3],
+                [0.0; 3],
+                [1.0; 3],
+            )?;
             let depsgraph = bpy::evaluated_depsgraph_get(py)?;
             let mut held = dispatch_cube.evaluated_mesh(access, &depsgraph)?;
             scene.set_active_camera(access, None)?;
@@ -392,10 +409,16 @@ mod tests {
                     .extract::<usize>()?
             );
 
-            let cube =
-                Object::new_mesh_primitive_cube(access, 1.0, true, [0.0; 3], [0.0; 3], [1.0; 3])?;
+            let cube = Object::new_mesh_primitive_cube(
+                access,
+                1.0,
+                PrimitiveUvs::Generate,
+                [0.0; 3],
+                [0.0; 3],
+                [1.0; 3],
+            )?;
             let depsgraph = bpy::evaluated_depsgraph_get(py)?;
-            cube.with_evaluated_mesh(access, &depsgraph, false, |access, mesh| {
+            cube.with_evaluated_mesh(access, &depsgraph, DataLayers::Minimal, |access, mesh| {
                 let before = mesh.positions(access)?;
                 let error = scene
                     .set_active_camera(access, Some(&cube))

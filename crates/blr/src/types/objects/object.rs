@@ -24,7 +24,8 @@ mod transform;
 use context::ObjectToken;
 
 pub use object_ext::{
-    KeyframeTransformOutcome, MeshSnapshotSource, ModeAwareKeyframeTransformOutcome, ObjectExt,
+    DataLayers, KeyframeTransformOutcome, MeshSnapshotSource, ModeAwareKeyframeTransformOutcome,
+    ObjectExt, ParentTransform, ShapeKeySource,
 };
 
 use crate::result;

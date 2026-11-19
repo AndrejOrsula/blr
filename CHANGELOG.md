@@ -54,6 +54,14 @@ change increments the minor version.
   `ScriptReload` (`Keep`, `Reload`) and `ScriptRefresh` (`All`, `NewOnly`), instead of `bool`
   keyword flags; each `Default` is Blender's `False`.
 
+- **Breaking:** `ObjectExt::parent_to`, `add_shape_key`, and `with_evaluated_mesh` take
+  `ParentTransform` (`KeepWorld`, `Inherit`), `ShapeKeySource` (`BaseMesh`, `Mix`), and
+  `DataLayers` (`Minimal`, `PreserveAll`), respectively. The poly and Bézier spline adders take
+  `SplineCycle` (`Open`, `Cyclic`). Direct object and mesh primitive methods take
+  `PrimitiveUvs` (`Generate`, `Skip`), including the torus methods. The two-state enums are
+  exhaustive. `ViewLayerExt::set_observation_passes` takes `ViewLayerPasses { depth, normal, object_index }`, whose default disables all three flags. The new enums and the view-layer
+  options are re-exported at the crate root and in the prelude.
+
 - **Breaking:** public functions that returned anonymous tuples now return named structs, following
   the Google Rust Style Guide. `math::axis_angle_from` returns `math::AxisAngle { angle, axis }` and
   `math::axis_angle_to` takes `&AxisAngle`. `BmGeom::counts` returns

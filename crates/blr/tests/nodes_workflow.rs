@@ -10,7 +10,7 @@
 mod recipe;
 mod workflow_support;
 
-use blr::{BlError, BlResult, BlendProject, BlenderSession, Object, bpy};
+use blr::{BlError, BlResult, BlendProject, BlenderSession, DataLayers, Object, bpy};
 use std::path::Path;
 use std::{env, fs};
 
@@ -57,14 +57,15 @@ fn verify(output: &Path, format: OutputFormat, height: f64) -> BlResult<()> {
         let object = Object::from_name(access, "ProceduralAsset")?;
         let graph = bpy::evaluated_depsgraph_get(access.raw_python())?;
         // A failing reader must release its temporary, allowing immediate reacquisition.
-        let failure: BlResult<()> = object.with_evaluated_mesh(access, &graph, false, |_, _| {
-            Err(BlError::ValueError("reader failed".into()))
-        });
+        let failure: BlResult<()> =
+            object.with_evaluated_mesh(access, &graph, DataLayers::Minimal, |_, _| {
+                Err(BlError::ValueError("reader failed".into()))
+            });
         assert!(
             matches!(&failure, Err(BlError::ValueError(message)) if message == "reader failed"),
             "the reader's own error must be returned unchanged after cleanup: {failure:?}"
         );
-        object.with_evaluated_mesh(access, &graph, false, |access, mesh| {
+        object.with_evaluated_mesh(access, &graph, DataLayers::Minimal, |access, mesh| {
             let points = mesh.positions(access)?;
             if format == OutputFormat::Blend {
                 assert_eq!(

@@ -1,5 +1,6 @@
 //! Modifier-stack mutation and evaluated-mesh ownership.
 
+use super::DataLayers;
 use std::panic::AssertUnwindSafe;
 
 use blr_sys::bpy::types::{
@@ -407,7 +408,7 @@ fn make_evaluated_mesh(
     object: &Object,
     access: SessionAccess<'_, '_>,
     depsgraph: &Depsgraph,
-    preserve_all_data_layers: bool,
+    data_layers: DataLayers,
 ) -> Result<EvaluatedMesh> {
     let py = access.checked_python()?;
     let document_epoch = runtime::current_document_epoch()?;
@@ -418,7 +419,7 @@ fn make_evaluated_mesh(
     let kwargs = PyDict::new(py);
     kwargs.set_item(
         intern!(py, "preserve_all_data_layers"),
-        preserve_all_data_layers,
+        data_layers == DataLayers::PreserveAll,
     )?;
     kwargs.set_item(intern!(py, "depsgraph"), depsgraph.bind(py))?;
     let evaluated_pointer = python_helpers::rna_pointer(evaluated.bind(py).as_any())?;
@@ -469,17 +470,17 @@ pub(super) fn evaluated_mesh(
     access: SessionAccess<'_, '_>,
     depsgraph: &Depsgraph,
 ) -> Result<EvaluatedMesh> {
-    make_evaluated_mesh(object, access, depsgraph, false)
+    make_evaluated_mesh(object, access, depsgraph, DataLayers::Minimal)
 }
 
 pub(super) fn with_evaluated_mesh<R>(
     object: &Object,
     access: SessionAccess<'_, '_>,
     depsgraph: &Depsgraph,
-    preserve_all_data_layers: bool,
+    data_layers: DataLayers,
     f: impl FnOnce(SessionAccess<'_, '_>, &EvaluatedMesh) -> Result<R>,
 ) -> Result<R> {
-    let mut evaluated = make_evaluated_mesh(object, access, depsgraph, preserve_all_data_layers)?;
+    let mut evaluated = make_evaluated_mesh(object, access, depsgraph, data_layers)?;
     let callback = panic::catch_unwind(AssertUnwindSafe(|| f(access, &evaluated)));
     // A retained user callback may replace the document or invalidate safe access. Recheck
     // before close so no Blender call follows a failed integrity check; drop abandons the
@@ -1506,10 +1507,12 @@ mod tests {
                 let (object, depsgraph) = fake_handles(py)?;
                 stats.set_item("to_mesh_clear_error", true)?;
 
-                let result: Result<()> =
-                    object.with_evaluated_mesh(access, &depsgraph, false, |_access, _evaluated| {
-                        Err(BlError::ValueError("callback failure".to_owned()))
-                    });
+                let result: Result<()> = object.with_evaluated_mesh(
+                    access,
+                    &depsgraph,
+                    DataLayers::Minimal,
+                    |_access, _evaluated| Err(BlError::ValueError("callback failure".to_owned())),
+                );
                 match result {
                     Err(BlError::PrimaryAndCleanup { primary, cleanup }) => {
                         assert!(

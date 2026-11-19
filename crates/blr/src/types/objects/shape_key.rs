@@ -23,13 +23,13 @@
 //!             let cube = Object::new_mesh_primitive_cube(
 //!                 access,
 //!                 1.0,
-//!                 true,
+//!                 PrimitiveUvs::Generate,
 //!                 [0.0; 3],
 //!                 [0.0; 3],
 //!                 [1.0; 3],
 //!             )?;
-//!             let _basis = cube.add_shape_key(access, "Basis", false)?;
-//!             let morph = cube.add_shape_key(access, "Morph", false)?;
+//!             let _basis = cube.add_shape_key(access, "Basis", ShapeKeySource::BaseMesh)?;
+//!             let morph = cube.add_shape_key(access, "Morph", ShapeKeySource::BaseMesh)?;
 //!             let positions = morph.positions(access)?;
 //!             // Lift every vertex by one unit along Z.
 //!             let lifted: Vec<[f32; 3]> = positions

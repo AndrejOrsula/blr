@@ -6,7 +6,7 @@ use pyo3::intern;
 use pyo3::prelude::{Bound, PyAny};
 use pyo3::types::PyAnyMethods;
 
-use super::MeshSnapshotSource;
+use super::{DataLayers, MeshSnapshotSource};
 
 use crate::error::BlError;
 use crate::result::Result;
@@ -132,6 +132,14 @@ fn updated_evaluated_world_matrix(
     mesh_geometry::validate_world_transform(matrix)?;
     Ok(matrix)
 }
+/// Maps the snapshot option's named flag to the evaluated-mesh data-layer choice.
+fn requested_layers(options: &MeshSnapshotOptions) -> DataLayers {
+    if options.preserve_all_data_layers {
+        DataLayers::PreserveAll
+    } else {
+        DataLayers::Minimal
+    }
+}
 
 pub(super) fn mesh_snapshot(
     object: &Object,
@@ -199,7 +207,7 @@ pub(super) fn mesh_snapshot(
             object.with_evaluated_mesh(
                 access,
                 depsgraph,
-                options.preserve_all_data_layers,
+                requested_layers(options),
                 |_access, evaluated| {
                     // The world matrix was read from this source graph after update and checked
                     // before reading any bulk geometry buffers.

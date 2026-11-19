@@ -30,9 +30,15 @@ mod tests {
                 .expect("armatures");
             let object_count = objects.len().expect("object count");
             let armature_count = armatures.len().expect("armature count");
-            let cube =
-                Object::new_mesh_primitive_cube(access, 1.0, true, [0.0; 3], [0.0; 3], [1.0; 3])
-                    .expect("cube");
+            let cube = Object::new_mesh_primitive_cube(
+                access,
+                1.0,
+                PrimitiveUvs::Generate,
+                [0.0; 3],
+                [0.0; 3],
+                [1.0; 3],
+            )
+            .expect("cube");
             let depsgraph = bpy::evaluated_depsgraph_get(py).expect("depsgraph");
             let mut evaluated_mesh = cube
                 .evaluated_mesh(access, &depsgraph)

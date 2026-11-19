@@ -16,6 +16,34 @@ use blr_sys::bpy::types::{
 };
 use nalgebra::UnitQuaternion;
 
+/// How [`ObjectExt::parent_to`] handles Blender's `matrix_world` when writing `parent`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ParentTransform {
+    /// Restore `matrix_world` after assigning `parent` to keep the child's world placement.
+    KeepWorld,
+    /// Assign `parent` and let Blender evaluate `matrix_world` from the new relationship.
+    Inherit,
+}
+
+/// What Blender's `shape_key_add` copies through its `from_mix` option.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ShapeKeySource {
+    /// Copy the base mesh (`from_mix=False`).
+    BaseMesh,
+    /// Copy the current shape-key mix (`from_mix=True`).
+    Mix,
+}
+
+/// Which mesh data layers Blender keeps through `Object.to_mesh(preserve_all_data_layers=…)`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum DataLayers {
+    /// Compute only the layers Blender needs for display and rendering
+    /// (`preserve_all_data_layers=False`).
+    Minimal,
+    /// Preserve all mesh data layers (`preserve_all_data_layers=True`).
+    PreserveAll,
+}
+
 /// Per-channel result of [`ObjectExt::keyframe_transform`]'s location, Euler-rotation, and scale
 /// writes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -438,14 +466,14 @@ pub trait ObjectExt: Sized {
     /// [`crate::BlError::PrimaryAndCleanup`].
     ///
     /// ```compile_fail
-    /// use blr::{BlResult, Depsgraph, EvaluatedMesh, Object, ObjectExt, SessionAccess};
+    /// use blr::{BlResult, DataLayers, Depsgraph, EvaluatedMesh, Object, ObjectExt, SessionAccess};
     ///
     /// fn escape<'a>(
     ///     object: &'a Object,
     ///     access: SessionAccess<'_, '_>,
     ///     depsgraph: &'a Depsgraph,
     /// ) -> BlResult<&'a EvaluatedMesh> {
-    ///     object.with_evaluated_mesh(access, depsgraph, false, |_access, evaluated| {
+    ///     object.with_evaluated_mesh(access, depsgraph, DataLayers::Minimal, |_access, evaluated| {
     ///         Ok(evaluated)
     ///     })
     /// }
@@ -454,7 +482,7 @@ pub trait ObjectExt: Sized {
         &self,
         access: SessionAccess<'_, '_>,
         depsgraph: &Depsgraph,
-        preserve_all_data_layers: bool,
+        data_layers: DataLayers,
         f: impl FnOnce(SessionAccess<'_, '_>, &EvaluatedMesh) -> Result<R>,
     ) -> Result<R>;
 
@@ -487,16 +515,16 @@ pub trait ObjectExt: Sized {
         options: &MeshSnapshotOptions,
     ) -> Result<MeshSnapshot>;
 
-    /// Parents this object to `parent`. With `keep_transform`, the view layer is evaluated so the
-    /// child's world matrix includes pending transform edits, that matrix is copied, and after the
-    /// parent change the view layer is evaluated again and the matrix restored, so the child keeps
-    /// its world placement even when either object was moved without an evaluation.
+    /// Parents this object to `parent`. With [`ParentTransform::KeepWorld`], the view layer is
+    /// evaluated so the child's world matrix includes pending transform edits. The matrix is copied
+    /// before the parent change and restored after a second evaluation, so the child keeps its world
+    /// placement even when either object was moved without an evaluation.
     ///
     /// # Errors
     ///
     /// Returns [`crate::BlError::ValueError`] before mutation if `parent` is this object or one of
     /// its descendants (Blender would silently clear such a parent). Propagates the Python error if
-    /// `keep_transform` is set and the evaluation or the `matrix_world` copy fails, and
+    /// [`ParentTransform::KeepWorld`] is selected and the evaluation or the `matrix_world` copy fails, and
     /// [`crate::BlError::StaleDocument`] if an evaluation replaced the document, before mutation.
     /// A failed `parent` write, a parent that Blender did not keep, or a failed evaluation or
     /// `matrix_world` restore after it, is [`crate::BlError::PartialMutation`] with the count of
@@ -505,7 +533,7 @@ pub trait ObjectExt: Sized {
         &self,
         access: SessionAccess<'_, '_>,
         parent: &Object,
-        keep_transform: bool,
+        parent_transform: ParentTransform,
     ) -> Result<()>;
     /// Clears this object's parent (sets `parent` to `None`).
     ///
@@ -582,8 +610,8 @@ pub trait ObjectExt: Sized {
     /// Propagates the Python error if `vertex_groups.clear` fails.
     fn clear_vertex_groups(&self, access: SessionAccess<'_, '_>) -> Result<()>;
 
-    /// Adds a shape key named `name` (`obj.shape_key_add`). With `from_mix = false` the key copies
-    /// the base mesh; the first key added is the reference ("Basis"). Returns the new key.
+    /// Adds a shape key named `name` (`obj.shape_key_add`) and returns it. The first key added
+    /// is the reference ("Basis"). `source` selects the base mesh or the current shape-key mix.
     ///
     /// # Errors
     ///
@@ -592,7 +620,7 @@ pub trait ObjectExt: Sized {
         &self,
         access: SessionAccess<'_, '_>,
         name: &str,
-        from_mix: bool,
+        source: ShapeKeySource,
     ) -> Result<ShapeKey>;
 
     /// Returns this object's shape key named `name`, or `None` if the mesh has no shape keys or
@@ -982,10 +1010,10 @@ impl ObjectExt for Object {
         &self,
         access: SessionAccess<'_, '_>,
         depsgraph: &Depsgraph,
-        preserve_all_data_layers: bool,
+        data_layers: DataLayers,
         f: impl FnOnce(SessionAccess<'_, '_>, &EvaluatedMesh) -> Result<R>,
     ) -> Result<R> {
-        modifiers::with_evaluated_mesh(self, access, depsgraph, preserve_all_data_layers, f)
+        modifiers::with_evaluated_mesh(self, access, depsgraph, data_layers, f)
     }
 
     fn mesh_snapshot(
@@ -1002,9 +1030,9 @@ impl ObjectExt for Object {
         &self,
         access: SessionAccess<'_, '_>,
         parent: &Object,
-        keep_transform: bool,
+        parent_transform: ParentTransform,
     ) -> Result<()> {
-        transform::parent_to(self, access, parent, keep_transform)
+        transform::parent_to(self, access, parent, parent_transform)
     }
 
     fn clear_parent(&self, access: SessionAccess<'_, '_>) -> Result<()> {
@@ -1059,9 +1087,9 @@ impl ObjectExt for Object {
         &self,
         access: SessionAccess<'_, '_>,
         name: &str,
-        from_mix: bool,
+        source: ShapeKeySource,
     ) -> Result<ShapeKey> {
-        data::add_shape_key(self, access, name, from_mix)
+        data::add_shape_key(self, access, name, source)
     }
 
     fn shape_key(&self, access: SessionAccess<'_, '_>, name: &str) -> Result<Option<ShapeKey>> {

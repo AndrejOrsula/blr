@@ -10,7 +10,7 @@ mod tests {
     use blr::prelude::{
         BlError, BlResult, BlendProject, BlenderSession, MeshPrimitive, MeshPrimitivesExt, Object,
         Object_mode, ObjectExt, ObjectPrimitivesExt, PrimitiveFill, PrimitivePlacement,
-        PyObjectBase, TorusRadii, bpy,
+        PrimitiveUvs, PyObjectBase, TorusRadii, bpy,
     };
     use blr::types::Mesh;
     use pyo3::prelude::{Bound, Python};
@@ -435,8 +435,14 @@ mod tests {
             assert_eq!(objects.len()?, object_count + 11);
             assert_eq!(meshes.len()?, mesh_count + 11);
 
-            let base =
-                Object::new_mesh_primitive_cube(access, 2.0, true, [0.0; 3], [0.0; 3], [1.0; 3])?;
+            let base = Object::new_mesh_primitive_cube(
+                access,
+                2.0,
+                PrimitiveUvs::Generate,
+                [0.0; 3],
+                [0.0; 3],
+                [1.0; 3],
+            )?;
             let append_start = calls.len();
             let mesh = Mesh::from_active(access)?;
             let mut vertices = mesh_vertex_count(py, &mesh)?;
@@ -465,8 +471,14 @@ mod tests {
             let session = BlenderSession::from_attached(py)?;
             let _blend = BlendProject::empty(&session)?;
             let access = session.access(py)?;
-            let object =
-                Object::new_mesh_primitive_cube(access, 2.0, true, [0.0; 3], [0.0; 3], [1.0; 3])?;
+            let object = Object::new_mesh_primitive_cube(
+                access,
+                2.0,
+                PrimitiveUvs::Generate,
+                [0.0; 3],
+                [0.0; 3],
+                [1.0; 3],
+            )?;
             let mesh = Mesh::from_active(access)?;
             let data = py.import("bpy")?.getattr("data")?;
             let objects = data.getattr("objects")?;
@@ -568,13 +580,14 @@ mod tests {
             let object_count = objects.len()?;
             let mesh_count = meshes.len()?;
 
+            let uvs = PrimitiveUvs::Generate;
             // Every constructor must produce a mesh object with vertices.
             let circle = Object::new_mesh_primitive_circle(
                 access,
                 16,
                 1.0,
                 PrimitiveFill::Ngon,
-                true,
+                uvs,
                 z,
                 z,
                 one,
@@ -588,7 +601,7 @@ mod tests {
                 0.0,
                 2.0,
                 PrimitiveFill::Ngon,
-                true,
+                uvs,
                 z,
                 z,
                 one,
@@ -601,7 +614,7 @@ mod tests {
                 1.0,
                 2.0,
                 PrimitiveFill::Ngon,
-                true,
+                uvs,
                 z,
                 z,
                 one,
@@ -611,19 +624,19 @@ mod tests {
                 "cylinder has vertices"
             );
 
-            let grid = Object::new_mesh_primitive_grid(access, 4, 4, 2.0, true, z, z, one)?;
+            let grid = Object::new_mesh_primitive_grid(access, 4, 4, 2.0, uvs, z, z, one)?;
             assert!(object_vertex_count(py, &grid)? > 0, "grid has vertices");
 
-            let ico = Object::new_mesh_primitive_ico_sphere(access, 2, 1.0, true, z, z, one)?;
+            let ico = Object::new_mesh_primitive_ico_sphere(access, 2, 1.0, uvs, z, z, one)?;
             assert!(
                 object_vertex_count(py, &ico)? > 0,
                 "ico_sphere has vertices"
             );
 
-            let monkey = Object::new_mesh_primitive_monkey(access, 2.0, true, z, z, one)?;
+            let monkey = Object::new_mesh_primitive_monkey(access, 2.0, uvs, z, z, one)?;
             assert!(object_vertex_count(py, &monkey)? > 0, "monkey has vertices");
 
-            let plane = Object::new_mesh_primitive_plane(access, 2.0, true, z, z, one)?;
+            let plane = Object::new_mesh_primitive_plane(access, 2.0, uvs, z, z, one)?;
             assert!(object_vertex_count(py, &plane)? > 0, "plane has vertices");
 
             let torus = Object::new_mesh_primitive_torus(
@@ -636,11 +649,11 @@ mod tests {
                     major_radius: 1.0,
                     minor_radius: 0.25,
                 },
-                true,
+                uvs,
             )?;
             assert!(object_vertex_count(py, &torus)? > 0, "torus has vertices");
 
-            let uv = Object::new_mesh_primitive_uv_sphere(access, 16, 8, 1.0, true, z, z, one)?;
+            let uv = Object::new_mesh_primitive_uv_sphere(access, 16, 8, 1.0, uvs, z, z, one)?;
             assert!(object_vertex_count(py, &uv)? > 0, "uv_sphere has vertices");
             assert_eq!(objects.len()?, object_count + 9);
             assert_eq!(meshes.len()?, mesh_count + 9);
@@ -665,7 +678,8 @@ mod tests {
 
             // Start from a cube object and append primitives to ITS mesh; each adder must strictly
             // grow the vertex count (the new geometry is committed on the edit-mode exit).
-            let cube = Object::new_mesh_primitive_cube(access, 2.0, true, z, z, one)?;
+            let cube =
+                Object::new_mesh_primitive_cube(access, 2.0, PrimitiveUvs::Generate, z, z, one)?;
             let mesh = Mesh::from_active(access)?;
             let anchor = Object::new_empty(access, [3.0, 0.0, 0.0], z)?;
             select_object(py, &cube, true)?;
@@ -674,7 +688,16 @@ mod tests {
             let context_before = context_oracle(py)?;
             let mut count = mesh_vertex_count(py, &mesh)?;
 
-            mesh.add_primitive_circle(access, 16, 1.0, PrimitiveFill::Nothing, true, z, z, one)?;
+            mesh.add_primitive_circle(
+                access,
+                16,
+                1.0,
+                PrimitiveFill::Nothing,
+                PrimitiveUvs::Generate,
+                z,
+                z,
+                one,
+            )?;
             assert_eq!(
                 context_oracle(py)?,
                 context_before,
@@ -691,7 +714,7 @@ mod tests {
                 0.0,
                 2.0,
                 PrimitiveFill::Ngon,
-                true,
+                PrimitiveUvs::Generate,
                 z,
                 z,
                 one,
@@ -711,7 +734,7 @@ mod tests {
                 1.0,
                 2.0,
                 PrimitiveFill::Ngon,
-                true,
+                PrimitiveUvs::Generate,
                 z,
                 z,
                 one,
@@ -725,7 +748,7 @@ mod tests {
             assert!(next > count, "cylinder grows geometry");
             count = next;
 
-            mesh.add_primitive_grid(access, 4, 4, 2.0, true, z, z, one)?;
+            mesh.add_primitive_grid(access, 4, 4, 2.0, PrimitiveUvs::Generate, z, z, one)?;
             assert_eq!(
                 context_oracle(py)?,
                 context_before,
@@ -735,7 +758,7 @@ mod tests {
             assert!(next > count, "grid grows geometry");
             count = next;
 
-            mesh.add_primitive_ico_sphere(access, 2, 1.0, true, z, z, one)?;
+            mesh.add_primitive_ico_sphere(access, 2, 1.0, PrimitiveUvs::Generate, z, z, one)?;
             assert_eq!(
                 context_oracle(py)?,
                 context_before,
@@ -745,7 +768,7 @@ mod tests {
             assert!(next > count, "ico_sphere grows geometry");
             count = next;
 
-            mesh.add_primitive_monkey(access, 1.0, true, z, z, one)?;
+            mesh.add_primitive_monkey(access, 1.0, PrimitiveUvs::Generate, z, z, one)?;
             assert_eq!(
                 context_oracle(py)?,
                 context_before,
@@ -755,7 +778,7 @@ mod tests {
             assert!(next > count, "monkey grows geometry");
             count = next;
 
-            mesh.add_primitive_plane(access, 2.0, true, z, z, one)?;
+            mesh.add_primitive_plane(access, 2.0, PrimitiveUvs::Generate, z, z, one)?;
             assert_eq!(
                 context_oracle(py)?,
                 context_before,
@@ -765,7 +788,7 @@ mod tests {
             assert!(next > count, "plane grows geometry");
             count = next;
 
-            mesh.add_primitive_uv_sphere(access, 16, 8, 1.0, true, z, z, one)?;
+            mesh.add_primitive_uv_sphere(access, 16, 8, 1.0, PrimitiveUvs::Generate, z, z, one)?;
             assert_eq!(
                 context_oracle(py)?,
                 context_before,
@@ -785,7 +808,7 @@ mod tests {
                     major_radius: 1.0,
                     minor_radius: 0.25,
                 },
-                true,
+                PrimitiveUvs::Generate,
             )?;
             assert_eq!(
                 context_oracle(py)?,
@@ -839,7 +862,7 @@ mod tests {
                     2,
                     1.0,
                     PrimitiveFill::Nothing,
-                    false,
+                    PrimitiveUvs::Skip,
                     [0.0; 3],
                     [0.0; 3],
                     [1.0; 3],
@@ -859,7 +882,7 @@ mod tests {
                     0.0,
                     2.0,
                     PrimitiveFill::Ngon,
-                    false,
+                    PrimitiveUvs::Skip,
                     [0.0; 3],
                     [0.0; 3],
                     [1.0; 3],
@@ -872,7 +895,14 @@ mod tests {
             assert_unchanged("non-finite cone radius");
 
             let error = mesh
-                .add_primitive_cube(access, f64::NAN, false, [0.0; 3], [0.0; 3], [1.0; 3])
+                .add_primitive_cube(
+                    access,
+                    f64::NAN,
+                    PrimitiveUvs::Skip,
+                    [0.0; 3],
+                    [0.0; 3],
+                    [1.0; 3],
+                )
                 .expect_err("non-finite cube size must be rejected");
             assert!(
                 matches!(error, BlError::ValueError(_)),
@@ -887,7 +917,7 @@ mod tests {
                     1.0,
                     2.0,
                     PrimitiveFill::Ngon,
-                    false,
+                    PrimitiveUvs::Skip,
                     [0.0; 3],
                     [0.0; 3],
                     [1.0; 3],
@@ -900,7 +930,16 @@ mod tests {
             assert_unchanged("invalid cylinder vertex count");
 
             let error = mesh
-                .add_primitive_grid(access, 0, 4, 2.0, false, [0.0; 3], [0.0; 3], [1.0; 3])
+                .add_primitive_grid(
+                    access,
+                    0,
+                    4,
+                    2.0,
+                    PrimitiveUvs::Skip,
+                    [0.0; 3],
+                    [0.0; 3],
+                    [1.0; 3],
+                )
                 .expect_err("zero grid subdivisions must be rejected");
             assert!(
                 matches!(error, BlError::ValueError(_)),
@@ -909,7 +948,15 @@ mod tests {
             assert_unchanged("invalid grid subdivision count");
 
             let error = mesh
-                .add_primitive_ico_sphere(access, 11, 1.0, false, [0.0; 3], [0.0; 3], [1.0; 3])
+                .add_primitive_ico_sphere(
+                    access,
+                    11,
+                    1.0,
+                    PrimitiveUvs::Skip,
+                    [0.0; 3],
+                    [0.0; 3],
+                    [1.0; 3],
+                )
                 .expect_err("icosphere subdivisions above Blender's bound must be rejected");
             assert!(
                 matches!(error, BlError::ValueError(_)),
@@ -918,7 +965,14 @@ mod tests {
             assert_unchanged("invalid icosphere subdivision count");
 
             let error = mesh
-                .add_primitive_monkey(access, -1.0, false, [0.0; 3], [0.0; 3], [1.0; 3])
+                .add_primitive_monkey(
+                    access,
+                    -1.0,
+                    PrimitiveUvs::Skip,
+                    [0.0; 3],
+                    [0.0; 3],
+                    [1.0; 3],
+                )
                 .expect_err("negative monkey size must be rejected");
             assert!(
                 matches!(error, BlError::ValueError(_)),
@@ -930,7 +984,7 @@ mod tests {
                 .add_primitive_plane(
                     access,
                     1.0,
-                    false,
+                    PrimitiveUvs::Skip,
                     [f64::INFINITY, 0.0, 0.0],
                     [0.0; 3],
                     [1.0; 3],
@@ -953,7 +1007,7 @@ mod tests {
                         major_radius: f64::NAN,
                         minor_radius: 0.25,
                     },
-                    false,
+                    PrimitiveUvs::Skip,
                 )
                 .expect_err("non-finite torus radius must be rejected");
             assert!(
@@ -963,7 +1017,16 @@ mod tests {
             assert_unchanged("non-finite torus radius");
 
             let error = mesh
-                .add_primitive_uv_sphere(access, 2, 8, 1.0, false, [0.0; 3], [0.0; 3], [1.0; 3])
+                .add_primitive_uv_sphere(
+                    access,
+                    2,
+                    8,
+                    1.0,
+                    PrimitiveUvs::Skip,
+                    [0.0; 3],
+                    [0.0; 3],
+                    [1.0; 3],
+                )
                 .expect_err("fewer than three UV-sphere segments must be rejected");
             assert!(
                 matches!(error, BlError::ValueError(_)),
@@ -997,7 +1060,7 @@ mod tests {
                 2,
                 1.0,
                 PrimitiveFill::Nothing,
-                false,
+                PrimitiveUvs::Skip,
                 [0.0; 3],
                 [0.0; 3],
                 [1.0; 3],
@@ -1032,7 +1095,7 @@ mod tests {
                     major_radius: f64::NAN,
                     minor_radius: 0.25,
                 },
-                false,
+                PrimitiveUvs::Skip,
             )
             .expect_err("constructor must reject non-finite torus radius");
             assert!(
@@ -1085,7 +1148,7 @@ mod tests {
                     0.5,
                     2.0,
                     PrimitiveFill::Ngon,
-                    false,
+                    PrimitiveUvs::Skip,
                     [0.0; 3],
                     [0.0; 3],
                     [1.0; 3]
@@ -1096,7 +1159,7 @@ mod tests {
                 Object::new_mesh_primitive_cube(
                     access,
                     f64::NAN,
-                    false,
+                    PrimitiveUvs::Skip,
                     [0.0; 3],
                     [0.0; 3],
                     [1.0; 3]
@@ -1110,7 +1173,7 @@ mod tests {
                     1.0,
                     f64::INFINITY,
                     PrimitiveFill::Ngon,
-                    false,
+                    PrimitiveUvs::Skip,
                     [0.0; 3],
                     [0.0; 3],
                     [1.0; 3]
@@ -1119,13 +1182,26 @@ mod tests {
             reject_constructor!(
                 "grid",
                 Object::new_mesh_primitive_grid(
-                    access, 0, 4, 2.0, false, [0.0; 3], [0.0; 3], [1.0; 3]
+                    access,
+                    0,
+                    4,
+                    2.0,
+                    PrimitiveUvs::Skip,
+                    [0.0; 3],
+                    [0.0; 3],
+                    [1.0; 3]
                 )
             );
             reject_constructor!(
                 "icosphere",
                 Object::new_mesh_primitive_ico_sphere(
-                    access, 0, 1.0, false, [0.0; 3], [0.0; 3], [1.0; 3]
+                    access,
+                    0,
+                    1.0,
+                    PrimitiveUvs::Skip,
+                    [0.0; 3],
+                    [0.0; 3],
+                    [1.0; 3]
                 )
             );
             reject_constructor!(
@@ -1133,7 +1209,7 @@ mod tests {
                 Object::new_mesh_primitive_monkey(
                     access,
                     -f64::EPSILON,
-                    false,
+                    PrimitiveUvs::Skip,
                     [0.0; 3],
                     [0.0; 3],
                     [1.0; 3]
@@ -1144,7 +1220,7 @@ mod tests {
                 Object::new_mesh_primitive_plane(
                     access,
                     1.0,
-                    false,
+                    PrimitiveUvs::Skip,
                     [f64::INFINITY, 0.0, 0.0],
                     [0.0; 3],
                     [1.0; 3]
@@ -1153,7 +1229,14 @@ mod tests {
             reject_constructor!(
                 "uv sphere",
                 Object::new_mesh_primitive_uv_sphere(
-                    access, 2, 8, 1.0, false, [0.0; 3], [0.0; 3], [1.0; 3]
+                    access,
+                    2,
+                    8,
+                    1.0,
+                    PrimitiveUvs::Skip,
+                    [0.0; 3],
+                    [0.0; 3],
+                    [1.0; 3]
                 )
             );
             let mode: String = object
@@ -1234,7 +1317,7 @@ mod tests {
                     8,
                     1.0,
                     PrimitiveFill::Nothing,
-                    false,
+                    PrimitiveUvs::Skip,
                     [0.0; 3],
                     [0.0; 3],
                     [1.0; 3],
@@ -1277,7 +1360,7 @@ mod tests {
                         major_radius: 1.0,
                         minor_radius: 0.25,
                     },
-                    false,
+                    PrimitiveUvs::Skip,
                 )
                 .expect_err("post-mutation torus operator failure must fail");
             bpy.setattr(pyo3::intern!(py, "ops"), &original_ops)
@@ -1376,7 +1459,7 @@ mod tests {
                     8,
                     1.0,
                     PrimitiveFill::Nothing,
-                    false,
+                    PrimitiveUvs::Skip,
                     [0.0; 3],
                     [0.0; 3],
                     [1.0; 3],
@@ -1491,7 +1574,7 @@ mod tests {
                     8,
                     1.0,
                     PrimitiveFill::Nothing,
-                    false,
+                    PrimitiveUvs::Skip,
                     [0.0; 3],
                     [0.0; 3],
                     [1.0; 3],

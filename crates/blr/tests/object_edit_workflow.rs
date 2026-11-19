@@ -1,7 +1,9 @@
 //! Isolated live-Blender coverage for project-owned object inventory and checked local edits.
 
 use blr::bpy;
-use blr::prelude::{BlError, BlResult, BlenderSession, Object, Object_rotation_mode, TempOverride};
+use blr::prelude::{
+    BlError, BlResult, BlenderSession, Object, Object_rotation_mode, PrimitiveUvs, TempOverride,
+};
 use blr::project::{
     BlendProject, ObjectEditState, ObjectInventoryScope, ObjectNameSelection, ObjectRotation,
     ObjectTransform, ObjectTransformEdit,
@@ -427,8 +429,14 @@ fn preflight_and_noop_preserve_held_evaluated_mesh_before_setter_invalidation() 
     Python::attach(|py| -> BlResult<()> {
         let (session, project) = start_project(py)?;
         let access = session.access(py)?;
-        let object =
-            Object::new_mesh_primitive_cube(access, 1.0, true, [0.0; 3], [0.0; 3], [1.0; 3])?;
+        let object = Object::new_mesh_primitive_cube(
+            access,
+            1.0,
+            PrimitiveUvs::Generate,
+            [0.0; 3],
+            [0.0; 3],
+            [1.0; 3],
+        )?;
         object
             .bind(py)
             .setattr(intern!(py, "name"), "Edit Held Mesh")?;
@@ -506,7 +514,7 @@ fn failed_setter_attempt_is_partial_and_invalidates_held_evaluated_mesh() -> BlR
         let object = Object::new_mesh_primitive_cube(
             session.access(py)?,
             1.0,
-            true,
+            PrimitiveUvs::Generate,
             [0.0; 3],
             [0.0; 3],
             [1.0; 3],

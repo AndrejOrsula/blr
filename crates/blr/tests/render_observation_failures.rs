@@ -5,12 +5,14 @@
 //! behavior rather than Blender handler logging.
 
 use blr::observation::{ObservationPasses, RenderObservationOptions};
-use blr::prelude::{BlError, BlendProject, BlenderSession, Object, PyObjectBase, bpy};
+use blr::prelude::{
+    BlError, BlendProject, BlenderSession, Object, PrimitiveUvs, PyObjectBase, bpy,
+};
 use blr::pyo3::intern;
 use blr::pyo3::prelude::{Bound, PyAny, PyAnyMethods, PyModule, PyResult, Python};
 use blr::raw::blr_sys::bpy::types::{SceneMethods, ViewLayerMethods};
 use blr::types::{Scene, ViewLayer};
-use blr::{SceneExt, ViewLayerExt};
+use blr::{SceneExt, ViewLayerExt, ViewLayerPasses};
 use std::collections::HashSet;
 use std::f64::consts::FRAC_PI_2;
 use std::io::ErrorKind;
@@ -75,7 +77,14 @@ fn fixture(py: Python<'_>) -> PyResult<Fixture<'_>> {
     let group = pointer(&group)?;
     let layer = bpy::context::view_layer(py)?.expect("current view layer");
     layer
-        .set_observation_passes(access, true, false, true)
+        .set_observation_passes(
+            access,
+            ViewLayerPasses {
+                depth: true,
+                normal: false,
+                object_index: true,
+            },
+        )
         .expect("sentinel passes");
     let passes = [
         layer.use_pass_z(py).expect("depth flag"),
@@ -406,8 +415,15 @@ fn pixel_budget_preflight_preserves_held_evaluated_mesh() {
         f.render
             .setattr(intern!(py, "resolution_y"), 32)
             .expect("set height");
-        let cube = Object::new_mesh_primitive_cube(access, 1.0, true, [0.0; 3], [0.0; 3], [1.0; 3])
-            .expect("cube");
+        let cube = Object::new_mesh_primitive_cube(
+            access,
+            1.0,
+            PrimitiveUvs::Generate,
+            [0.0; 3],
+            [0.0; 3],
+            [1.0; 3],
+        )
+        .expect("cube");
         let depsgraph = bpy::evaluated_depsgraph_get(py).expect("depsgraph");
         let held = cube
             .evaluated_mesh(access, &depsgraph)

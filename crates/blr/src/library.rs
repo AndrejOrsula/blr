@@ -847,6 +847,15 @@ where
     result
 }
 
+/// Whether Blender's `bpy.data.libraries.load` links or appends the requested datablocks.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+enum LibraryLoad {
+    /// Copy datablocks locally (`link=False`).
+    Append,
+    /// Keep references to the external library (`link=True`).
+    Link,
+}
+
 impl BlendProject {
     /// Shared entry for every append/link method. The caller's path (converted by the public
     /// method) and names are converted before the document check, so no caller code runs after
@@ -856,13 +865,14 @@ impl BlendProject {
         filepath: &Path,
         attr: &str,
         names: &[N],
-        link: bool,
+        load: LibraryLoad,
     ) -> Result<Vec<T>>
     where
         T: for<'a, 'py> FromPyObject<'a, 'py>,
         N: AsRef<str>,
     {
         let names = requested_names(names);
+        let link = load == LibraryLoad::Link;
         self.session().with_python(|access| {
             let py = access.checked_python()?;
             load_ids(py, filepath, attr, &names, link, || access.ensure_live())
@@ -901,7 +911,7 @@ impl BlendProject {
         filepath: impl AsRef<Path>,
         names: &[impl AsRef<str>],
     ) -> Result<Vec<Object>> {
-        self.load_library_ids(filepath.as_ref(), "objects", names, false)
+        self.load_library_ids(filepath.as_ref(), "objects", names, LibraryLoad::Append)
     }
 
     /// Links (references) the named objects from the `.blend` at `filepath`. Returns the
@@ -921,7 +931,7 @@ impl BlendProject {
         filepath: impl AsRef<Path>,
         names: &[impl AsRef<str>],
     ) -> Result<Vec<Object>> {
-        self.load_library_ids(filepath.as_ref(), "objects", names, true)
+        self.load_library_ids(filepath.as_ref(), "objects", names, LibraryLoad::Link)
     }
 
     /// Appends the named collections from the `.blend` at `filepath`.
@@ -940,7 +950,7 @@ impl BlendProject {
         filepath: impl AsRef<Path>,
         names: &[impl AsRef<str>],
     ) -> Result<Vec<Collection>> {
-        self.load_library_ids(filepath.as_ref(), "collections", names, false)
+        self.load_library_ids(filepath.as_ref(), "collections", names, LibraryLoad::Append)
     }
 
     /// Links the named collections from the `.blend` at `filepath`.
@@ -959,7 +969,7 @@ impl BlendProject {
         filepath: impl AsRef<Path>,
         names: &[impl AsRef<str>],
     ) -> Result<Vec<Collection>> {
-        self.load_library_ids(filepath.as_ref(), "collections", names, true)
+        self.load_library_ids(filepath.as_ref(), "collections", names, LibraryLoad::Link)
     }
 
     /// Appends the named materials from the `.blend` at `filepath`.
@@ -978,7 +988,7 @@ impl BlendProject {
         filepath: impl AsRef<Path>,
         names: &[impl AsRef<str>],
     ) -> Result<Vec<Material>> {
-        self.load_library_ids(filepath.as_ref(), "materials", names, false)
+        self.load_library_ids(filepath.as_ref(), "materials", names, LibraryLoad::Append)
     }
 
     /// Links the named materials from the `.blend` at `filepath`.
@@ -997,7 +1007,7 @@ impl BlendProject {
         filepath: impl AsRef<Path>,
         names: &[impl AsRef<str>],
     ) -> Result<Vec<Material>> {
-        self.load_library_ids(filepath.as_ref(), "materials", names, true)
+        self.load_library_ids(filepath.as_ref(), "materials", names, LibraryLoad::Link)
     }
 
     /// Appends the named node groups from the `.blend` at `filepath`. They come back as the
@@ -1017,7 +1027,7 @@ impl BlendProject {
         filepath: impl AsRef<Path>,
         names: &[impl AsRef<str>],
     ) -> Result<Vec<NodeTree>> {
-        self.load_library_ids(filepath.as_ref(), "node_groups", names, false)
+        self.load_library_ids(filepath.as_ref(), "node_groups", names, LibraryLoad::Append)
     }
 
     /// Links the named node groups from the `.blend` at `filepath` (as base [`NodeTree`]).
@@ -1036,7 +1046,7 @@ impl BlendProject {
         filepath: impl AsRef<Path>,
         names: &[impl AsRef<str>],
     ) -> Result<Vec<NodeTree>> {
-        self.load_library_ids(filepath.as_ref(), "node_groups", names, true)
+        self.load_library_ids(filepath.as_ref(), "node_groups", names, LibraryLoad::Link)
     }
 }
 

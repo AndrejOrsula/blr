@@ -2,7 +2,7 @@
 
 use blr::gltf::{GlbConversionError, GlbExportReport, GlbPreset};
 use blr::prelude::{
-    BlError, BlResult, BlendProject, BlenderSession, Image, ImageExt,
+    BlError, BlResult, BlendProject, BlenderSession, DataLayers, Image, ImageExt,
     ImageFormatSettings_file_format, Light_type, MaterialExt, Object, ObjectExt, PyObjectBase,
     SceneExt, SessionAccess, bpy,
 };
@@ -410,7 +410,7 @@ pub(crate) fn manifest_record<'py>(
     let asset = Object::from_name(access, "ProceduralAsset")?;
     let depsgraph = bpy::evaluated_depsgraph_get(py)?;
     let (vertices, triangles) =
-        asset.with_evaluated_mesh(access, &depsgraph, false, |access, mesh| {
+        asset.with_evaluated_mesh(access, &depsgraph, DataLayers::Minimal, |access, mesh| {
             Ok((mesh.positions(access)?.len(), mesh.triangles(access)?.len()))
         })?;
     let statistics = PyDict::new(py);

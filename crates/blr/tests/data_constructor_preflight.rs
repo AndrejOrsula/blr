@@ -7,7 +7,7 @@ mod tests {
     use blr::raw::pyo3::{Python, intern};
     use blr::result::BlResult;
     use blr::runtime::BlenderSession;
-    use blr::types::{Collection, Object};
+    use blr::types::{Collection, Object, PrimitiveUvs};
     use blr::{BlError, CollectionExt, bpy};
     use pyo3::types::PyAnyMethods;
     use std::collections::HashSet;
@@ -49,8 +49,12 @@ mod tests {
             let _blend = BlendProject::empty(&session)?;
             let access = session.access(py)?;
             let cube = Object::new_mesh_primitive_cube(
-                access, 1.0, true, // calc_uvs
-                [0.0; 3], [0.0; 3], [1.0; 3],
+                access,
+                1.0,
+                PrimitiveUvs::Generate, // calc_uvs
+                [0.0; 3],
+                [0.0; 3],
+                [1.0; 3],
             )?;
             cube.set_active(access)?;
             let depsgraph = bpy::evaluated_depsgraph_get(py)?;

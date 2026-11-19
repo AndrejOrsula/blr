@@ -5,7 +5,7 @@
 #[cfg(test)]
 mod tests {
     use blr::prelude::{
-        BlendProject, BlenderSession, Modifier_type, Object, ObjectExt, PyObjectBase,
+        BlendProject, BlenderSession, Modifier_type, Object, ObjectExt, PrimitiveUvs, PyObjectBase,
         SessionAccess, bpy,
     };
     use blr::{
@@ -19,8 +19,15 @@ mod tests {
     fn cube(access: SessionAccess<'_, '_>) -> Object {
         use blr::prelude::ObjectPrimitivesExt;
 
-        Object::new_mesh_primitive_cube(access, 2.0, true, [0.0; 3], [0.0; 3], [1.0; 3])
-            .expect("cube")
+        Object::new_mesh_primitive_cube(
+            access,
+            2.0,
+            PrimitiveUvs::Generate,
+            [0.0; 3],
+            [0.0; 3],
+            [1.0; 3],
+        )
+        .expect("cube")
     }
 
     #[test]

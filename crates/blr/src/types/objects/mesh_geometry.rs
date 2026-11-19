@@ -26,7 +26,7 @@
 //!             let cube = Object::new_mesh_primitive_cube(
 //!                 access,
 //!                 1.0,
-//!                 true,
+//!                 PrimitiveUvs::Generate,
 //!                 [0.0; 3],
 //!                 [0.0; 3],
 //!                 [1.0; 3],
@@ -281,6 +281,15 @@ pub(crate) struct EvaluatedMeshReservation {
     completed: bool,
 }
 
+/// How to close the reservation for Blender's evaluated-mesh temporary.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+enum ReservationEnd {
+    /// Release the slot after successful cleanup.
+    Release,
+    /// Block reuse of the slot when cleanup is uncertain.
+    Poison,
+}
+
 impl EvaluatedMeshReservation {
     pub(crate) fn reserve(
         document_epoch: u64,
@@ -336,7 +345,7 @@ impl EvaluatedMeshReservation {
         ))
     }
 
-    fn finish(&mut self, poison: bool) -> Result<()> {
+    fn finish(&mut self, end: ReservationEnd) -> Result<()> {
         if self.completed {
             return Ok(());
         }
@@ -352,7 +361,7 @@ impl EvaluatedMeshReservation {
             Some(EvaluatedMeshSlotState::Reserved(token)) if *token == self.token
         );
         if owned {
-            if poison {
+            if end == ReservationEnd::Poison {
                 slots.insert(
                     self.key,
                     EvaluatedMeshSlotState::PoisonedAfterCleanupFailure,
@@ -366,11 +375,11 @@ impl EvaluatedMeshReservation {
     }
 
     fn release(mut self) -> Result<()> {
-        self.finish(false)
+        self.finish(ReservationEnd::Release)
     }
 
     fn poison(mut self) -> Result<()> {
-        self.finish(true)
+        self.finish(ReservationEnd::Poison)
     }
 }
 
@@ -378,7 +387,7 @@ impl Drop for EvaluatedMeshReservation {
     fn drop(&mut self) {
         // An interrupted clear is unsafe to retry: Blender may have released the temporary before
         // reporting its error. Keep the key unavailable until document lifecycle invalidation.
-        let _ = self.finish(true);
+        let _ = self.finish(ReservationEnd::Poison);
     }
 }
 
