@@ -502,6 +502,18 @@ the supplied point count. Point slices remain borrowed, and weighted points
 retain their fourth coordinate. Curve points, Bezier handles, NURBS weights and bone head/tail/roll
 values must be finite and within `[-f32::MAX, f32::MAX]` before spline allocation or Edit Mode.
 
+Pass `SplineCycle::Open` or `SplineCycle::Cyclic` when adding a poly or Bézier spline.
+Direct mesh primitive constructors and mesh adders take `PrimitiveUvs::Generate` or
+`PrimitiveUvs::Skip`. Recipes still specify their UV choice in the named fields of `MeshPrimitive`.
+
+`ObjectExt::parent_to` takes `ParentTransform::KeepWorld` to preserve world placement or
+`ParentTransform::Inherit` to let the new parent affect placement. `ObjectExt::add_shape_key`
+takes `ShapeKeySource::BaseMesh` or `ShapeKeySource::Mix` to select the geometry copied into the key.
+
+`ViewLayerExt::set_observation_passes` takes `blr::ViewLayerPasses { depth, normal, object_index }`.
+Its default disables all three flags. `RenderObservationOptions::passes` uses
+`blr::observation::ObservationPasses`, which also selects whether to copy color pixels.
+
 `Scene::current(access)` returns the optional `bpy.context.scene` through `SceneExt`.
 `scene.active_camera(access)` returns its assigned render camera, and
 `scene.set_active_camera(access, Some(&camera))` borrows a camera object; `None` clears the
@@ -641,6 +653,8 @@ polygon loop ranges. Normals are optional and explicitly vertex, corner, both or
 named attributes are opt-in and retain request order; duplicate or missing names are errors.
 `preserve_all_data_layers` is an explicit evaluated-mesh option, false by default. Counts,
 allocation arithmetic, source lengths and topology relationships are checked before returning.
+`ObjectExt::with_evaluated_mesh` takes `DataLayers::Minimal` or `DataLayers::PreserveAll`
+for this choice.
 
 `MeshSnapshot::polygon_indices()` returns a checked iterator over borrowed `&[u32]` slices from
 the snapshot's loop-vertex buffer, avoiding per-polygon vector allocation. It preserves polygon

@@ -12,6 +12,17 @@ use pyo3::{Python, intern};
 // Re-exported so callers get the generated RNA accessors (objects, name, ...) in scope.
 pub use blr_sys::bpy::types::ViewLayerMethods;
 
+/// Blender view-layer pass flags set together by [`ViewLayerExt::set_observation_passes`].
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ViewLayerPasses {
+    /// Enable the depth pass (`use_pass_z`).
+    pub depth: bool,
+    /// Enable the surface normal pass (`use_pass_normal`).
+    pub normal: bool,
+    /// Enable the object index pass (`use_pass_object_index`).
+    pub object_index: bool,
+}
+
 fn combine_cleanup_errors(errors: Vec<BlError>) -> Option<BlError> {
     errors
         .into_iter()
@@ -252,9 +263,7 @@ pub trait ViewLayerExt: Sized {
     fn set_observation_passes(
         &self,
         access: SessionAccess<'_, '_>,
-        depth: bool,
-        normal: bool,
-        object_index: bool,
+        passes: ViewLayerPasses,
     ) -> Result<()>;
 }
 
@@ -364,9 +373,7 @@ impl ViewLayerExt for ViewLayer {
     fn set_observation_passes(
         &self,
         access: SessionAccess<'_, '_>,
-        depth: bool,
-        normal: bool,
-        object_index: bool,
+        passes: ViewLayerPasses,
     ) -> Result<()> {
         let py = access.checked_python()?;
         let previous = [
@@ -376,7 +383,7 @@ impl ViewLayerExt for ViewLayer {
         ];
         run_observation_passes(
             previous,
-            [depth, normal, object_index],
+            [passes.depth, passes.normal, passes.object_index],
             move |index, value| match index {
                 0 => Ok(self.set_use_pass_z(py, value)?),
                 1 => Ok(self.set_use_pass_normal(py, value)?),

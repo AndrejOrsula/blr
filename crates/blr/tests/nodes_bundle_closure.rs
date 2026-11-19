@@ -10,10 +10,10 @@ mod tests {
     use blr::GeometryNodeTree;
     use blr::blr_sys::bpy::types::GeometryNodeSetPosition;
     use blr::prelude::{
-        BlResult, BlendProject, BlenderSession, GeometryNodeClosureToListExt, NodeClosureOutputExt,
-        NodeCombineBundleExt, NodeEvaluateClosureExt, NodeExt, NodeSeparateBundleExt,
-        NodeTreeClosureExt, NodeTreeExt, NodeTreeNewExt, Object, SocketItemType, StructureType,
-        bpy,
+        BlResult, BlendProject, BlenderSession, DataLayers, GeometryNodeClosureToListExt,
+        NodeClosureOutputExt, NodeCombineBundleExt, NodeEvaluateClosureExt, NodeExt,
+        NodeSeparateBundleExt, NodeTreeClosureExt, NodeTreeExt, NodeTreeNewExt, Object,
+        PrimitiveUvs, SocketItemType, StructureType, bpy,
     };
     use blr::raw::blr_sys::bpy::types::NodeMethods;
     use blr::types::{
@@ -374,7 +374,7 @@ mod tests {
             let cube = Object::new_mesh_primitive_cube(
                 access,
                 2.0,
-                true,
+                PrimitiveUvs::Generate,
                 [0.0, 0.0, 0.0],
                 [0.0, 0.0, 0.0],
                 [1.0, 1.0, 1.0],
@@ -382,14 +382,18 @@ mod tests {
 
             // Baseline: the cube's own max-Z before any geometry-nodes modifier is attached.
             let baseline_depsgraph = bpy::evaluated_depsgraph_get(py)?;
-            let baseline_max_z =
-                cube.with_evaluated_mesh(access, &baseline_depsgraph, false, |access, mesh| {
+            let baseline_max_z = cube.with_evaluated_mesh(
+                access,
+                &baseline_depsgraph,
+                DataLayers::Minimal,
+                |access, mesh| {
                     Ok(mesh
                         .positions(access)?
                         .iter()
                         .map(|p| p[2])
                         .fold(f32::NEG_INFINITY, f32::max))
-                })?;
+                },
+            )?;
 
             let tree = GeometryNodeTree::new(access, "BundleClosureE2E")?;
             let interface = tree.interface(py)?.expect("node tree interface");
@@ -427,13 +431,18 @@ mod tests {
             // Derived-value assertion: the closure's Z offset reaches the evaluated mesh. A fresh
             // depsgraph is fetched after the modifier is attached (the baseline one predates it).
             let depsgraph = bpy::evaluated_depsgraph_get(py)?;
-            let max_z = cube.with_evaluated_mesh(access, &depsgraph, false, |access, mesh| {
-                Ok(mesh
-                    .positions(access)?
-                    .iter()
-                    .map(|p| p[2])
-                    .fold(f32::NEG_INFINITY, f32::max))
-            })?;
+            let max_z = cube.with_evaluated_mesh(
+                access,
+                &depsgraph,
+                DataLayers::Minimal,
+                |access, mesh| {
+                    Ok(mesh
+                        .positions(access)?
+                        .iter()
+                        .map(|p| p[2])
+                        .fold(f32::NEG_INFINITY, f32::max))
+                },
+            )?;
             assert!(
                 (max_z - (baseline_max_z + 1.0)).abs() < 1e-5,
                 "closure Z offset must reach evaluated geometry \

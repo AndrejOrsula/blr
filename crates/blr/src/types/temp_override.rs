@@ -772,7 +772,8 @@ impl TempOverride {
                         cleanup_finished = true;
                         let cleanup = call_exit(py, &manager);
                         let cleanup = cleanup.and_then(|()| ensure_access_epoch(access, epoch));
-                        let finish = finish_exit(token, &status, cleanup.is_ok(), &poisoner);
+                        let success = cleanup.is_ok();
+                        let finish = finish_exit(token, &status, success, &poisoner);
                         match (cleanup, finish) {
                             (Ok(()), Err(error)) => Err(error),
                             (cleanup, _) => cleanup,
@@ -854,7 +855,8 @@ impl TempOverride {
             .checked_python()
             .and_then(|py| call_exit(py, &manager))
             .and_then(|()| ensure_access_epoch(access, self.epoch));
-        let finish = finish_exit(token, &self.status, result.is_ok(), &self.poisoner);
+        let success = result.is_ok();
+        let finish = finish_exit(token, &self.status, success, &self.poisoner);
         let result = match (result, finish) {
             (Ok(()), Err(error)) => Err(error),
             (result, _) => result,

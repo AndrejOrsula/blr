@@ -238,11 +238,16 @@ pub(crate) fn run() -> Result<(), ObjectEditError> {
     let project = BlendProject::empty(&session)?;
     session.with_python(|access| {
         use blr::blr_sys::bpy::types::IDMethods;
-        use blr::types::ObjectPrimitivesExt;
+        use blr::types::{ObjectPrimitivesExt, PrimitiveUvs};
 
         let py = access.raw_python();
         let cube = Object::new_mesh_primitive_cube(
-            access, 1.0, /* calc_uvs */ true, [0.0; 3], [0.0; 3], [1.0; 3],
+            access,
+            1.0,
+            PrimitiveUvs::Generate,
+            [0.0; 3],
+            [0.0; 3],
+            [1.0; 3],
         )?;
         // Select by this explicit name after creation; never depend on Blender's default name.
         cube.set_name(py, OBJECT_NAME)?;

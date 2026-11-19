@@ -12,7 +12,7 @@ mod tests {
     use blr::prelude::PyObjectBase;
     use blr::{
         BlError, BlResult, BlendProject, BlenderSession, Collection, Mesh, MeshExt,
-        MeshGeometryExt, Object, Object_mode, ObjectExt, SessionAccess, bpy,
+        MeshGeometryExt, Object, Object_mode, ObjectExt, SessionAccess, ShapeKeySource, bpy,
     };
     use pyo3::intern;
     use pyo3::prelude::{Bound, PyAny, PyModule, Python};
@@ -751,8 +751,8 @@ def load_linked_mesh(path, name):
                 vec![vec![0, 1, 2]],
             )?;
             let parent: Object = link_mesh_object(py, &mesh, "MeshReceiverShapeKeys")?.extract()?;
-            let _basis = parent.add_shape_key(access, "Basis", false)?;
-            let key = parent.add_shape_key(access, "Key", false)?;
+            let _basis = parent.add_shape_key(access, "Basis", ShapeKeySource::BaseMesh)?;
+            let key = parent.add_shape_key(access, "Key", ShapeKeySource::BaseMesh)?;
             let key_data = key.bind(py).getattr(intern!(py, "data"))?;
             key_data
                 .get_item(0)?

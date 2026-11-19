@@ -4,8 +4,8 @@ mod common;
 use blr::bpy;
 use blr::prelude::{
     BlError, BlResult, BlendProject, BlenderSession, Object, ObjectExt, ObjectPhysicsExt,
-    ObjectPrimitivesExt, PyObjectBase, RigidBodyConstraint_type, RigidBodyConstraintSpec,
-    RigidBodyObject_type, RigidBodySpec,
+    ObjectPrimitivesExt, PrimitiveUvs, PyObjectBase, RigidBodyConstraint_type,
+    RigidBodyConstraintSpec, RigidBodyObject_type, RigidBodySpec,
 };
 use pyo3::intern;
 use pyo3::prelude::*;
@@ -145,8 +145,15 @@ fn rigid_body_round_trip() {
     Python::attach(|py| {
         let session = BlenderSession::from_attached(py).expect("attach Blender test session");
         let access = session.access(py).expect("get round-trip session access");
-        let cube = Object::new_mesh_primitive_cube(access, 2.0, true, [0.0; 3], [0.0; 3], [1.0; 3])
-            .expect("create round-trip cube");
+        let cube = Object::new_mesh_primitive_cube(
+            access,
+            2.0,
+            PrimitiveUvs::Generate,
+            [0.0; 3],
+            [0.0; 3],
+            [1.0; 3],
+        )
+        .expect("create round-trip cube");
 
         let rigid_body = cube
             .enable_rigid_body(
@@ -215,9 +222,15 @@ fn rigid_body_round_trip() {
             0.25
         );
 
-        let other =
-            Object::new_mesh_primitive_cube(access, 2.0, true, [3.0, 0.0, 0.0], [0.0; 3], [1.0; 3])
-                .expect("create second round-trip cube");
+        let other = Object::new_mesh_primitive_cube(
+            access,
+            2.0,
+            PrimitiveUvs::Generate,
+            [3.0, 0.0, 0.0],
+            [0.0; 3],
+            [1.0; 3],
+        )
+        .expect("create second round-trip cube");
         other
             .enable_rigid_body(access, &RigidBodySpec::default())
             .expect("create second cube body");
@@ -366,12 +379,18 @@ fn rigid_body_operators_preserve_selection_and_active_on_success_and_failure() {
         let session = BlenderSession::from_attached(py)?;
         let _project = BlendProject::empty(&session)?;
         let access = session.access(py)?;
-        let first =
-            Object::new_mesh_primitive_cube(access, 2.0, true, [0.0; 3], [0.0; 3], [1.0; 3])?;
+        let first = Object::new_mesh_primitive_cube(
+            access,
+            2.0,
+            PrimitiveUvs::Generate,
+            [0.0; 3],
+            [0.0; 3],
+            [1.0; 3],
+        )?;
         let second = Object::new_mesh_primitive_cube(
             access,
             2.0,
-            true,
+            PrimitiveUvs::Generate,
             [3.0, 0.0, 0.0],
             [0.0; 3],
             [1.0; 3],
@@ -441,11 +460,11 @@ fn injected_rigid_body_operator_failures_preserve_selection_and_active() {
         let _project = BlendProject::empty(&session)?;
         let access = session.access(py)?;
         let first =
-            Object::new_mesh_primitive_cube(access, 2.0, true, [0.0; 3], [0.0; 3], [1.0; 3])?;
+            Object::new_mesh_primitive_cube(access, 2.0, PrimitiveUvs::Generate, [0.0; 3], [0.0; 3], [1.0; 3])?;
         let second = Object::new_mesh_primitive_cube(
             access,
             2.0,
-            true,
+            PrimitiveUvs::Generate,
             [3.0, 0.0, 0.0],
             [0.0; 3],
             [1.0; 3],

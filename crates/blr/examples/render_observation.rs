@@ -2,7 +2,9 @@
 
 use blr::Scene;
 use blr::observation::{ObservationPasses, RenderObservation, RenderObservationOptions};
-use blr::prelude::{BlError, BlResult, BlendProject, BlenderSession, Light_type, Object};
+use blr::prelude::{
+    BlError, BlResult, BlendProject, BlenderSession, Light_type, Object, PrimitiveUvs,
+};
 use blr::pyo3::prelude::Python;
 use blr::pyo3::types::{PyDict, PyList};
 use blr::types::CameraProjection;
@@ -224,8 +226,14 @@ fn run(path: &Path) -> BlResult<()> {
             cycles.setattr(pyo3::intern!(py, "seed"), 7)?;
             cycles.setattr(pyo3::intern!(py, "use_denoising"), false)?;
 
-            let cube =
-                Object::new_mesh_primitive_cube(access, 1.0, true, [0.0; 3], [0.0; 3], [1.0; 3])?;
+            let cube = Object::new_mesh_primitive_cube(
+                access,
+                1.0,
+                PrimitiveUvs::Generate,
+                [0.0; 3],
+                [0.0; 3],
+                [1.0; 3],
+            )?;
             cube.bind(py).setattr(pyo3::intern!(py, "pass_index"), 7)?;
             let camera = Object::new_camera(access, [0.0, -6.0, 0.0], [FRAC_PI_2, 0.0, 0.0])?;
             scene.set_active_camera(access, Some(&camera))?;

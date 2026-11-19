@@ -93,12 +93,30 @@ struct LifecycleState {
     project_callback_phase: Option<ProjectCallbackPhase>,
 }
 
+/// Which Blender document state a session entry requires.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+enum SessionEntry {
+    /// Reject any transition in progress.
+    Stable,
+    /// Require an already-started project transition awaiting Blender's load-pre callback.
+    ProjectTransition,
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum PythonEntry {
     /// A Python body which must leave the runtime and document generation unchanged.
     Stable(DocumentState),
     /// The body dispatches one already-started project document transition.
     ProjectTransition,
+}
+
+/// Where the runtime checks Blender's document state around a Python callback.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+enum PythonBoundary {
+    /// Validate state before calling into Python.
+    Entry,
+    /// Validate state after the Python call returns.
+    Exit,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -837,14 +855,14 @@ impl SessionRuntime {
         }
     }
 
-    fn entry_state(&self, project_transition: bool) -> BlResult<LifecycleState> {
+    fn entry_state(&self, entry: SessionEntry) -> BlResult<LifecycleState> {
         thread_safety::ensure_current_thread(self.process.owner_thread)?;
         self.process.ensure_not_terminal()?;
         let lifecycle = self.process.lifecycle();
         if lifecycle.state != SessionState::Active {
             return Err(invalidated_runtime());
         }
-        if project_transition {
+        if entry == SessionEntry::ProjectTransition {
             if !matches!(
                 lifecycle.document,
                 DocumentState::Transitioning(TransitionOrigin::Project)
@@ -863,25 +881,25 @@ impl SessionRuntime {
 
     #[cfg(test)]
     fn ensure_entry(&self) -> BlResult<()> {
-        self.entry_state(false).map(|_| ())
+        self.entry_state(SessionEntry::Stable).map(|_| ())
     }
 
-    fn validate_python_state(&self, entry: PythonEntry, exit: bool) -> BlResult<()> {
+    fn validate_python_state(&self, entry: PythonEntry, boundary: PythonBoundary) -> BlResult<()> {
         self.process.ensure_not_terminal()?;
         let lifecycle = self.process.lifecycle();
         if lifecycle.state != SessionState::Active {
             return Err(invalidated_runtime());
         }
 
-        let valid = match (entry, exit) {
+        let valid = match (entry, boundary) {
             (PythonEntry::Stable(expected), _) => lifecycle.document == expected,
-            (PythonEntry::ProjectTransition, false) => {
+            (PythonEntry::ProjectTransition, PythonBoundary::Entry) => {
                 matches!(
                     lifecycle.document,
                     DocumentState::Transitioning(TransitionOrigin::Project)
                 ) && lifecycle.project_callback_phase == Some(ProjectCallbackPhase::AwaitingPre)
             }
-            (PythonEntry::ProjectTransition, true) => {
+            (PythonEntry::ProjectTransition, PythonBoundary::Exit) => {
                 matches!(
                     lifecycle.document,
                     DocumentState::Transitioning(TransitionOrigin::Project)
@@ -906,8 +924,8 @@ impl SessionRuntime {
         session: &'session BlenderSession,
         py: Python<'py>,
     ) -> BlResult<SessionAccess<'session, 'py>> {
-        let entry = PythonEntry::Stable(self.entry_state(false)?.document);
-        self.validate_python_state(entry, false)?;
+        let entry = PythonEntry::Stable(self.entry_state(SessionEntry::Stable)?.document);
+        self.validate_python_state(entry, PythonBoundary::Entry)?;
         if let Err(error) = self
             .process
             .handler_identities()
@@ -916,7 +934,7 @@ impl SessionRuntime {
             self.invalidate();
             return Err(error);
         }
-        self.validate_python_state(entry, true)?;
+        self.validate_python_state(entry, PythonBoundary::Exit)?;
         Ok(Self::access_unchecked(session, py))
     }
 
@@ -936,7 +954,7 @@ impl SessionRuntime {
         session: &'session BlenderSession,
         f: impl for<'py> FnOnce(SessionAccess<'session, 'py>) -> BlResult<R>,
     ) -> BlResult<R> {
-        let entry = PythonEntry::Stable(self.entry_state(false)?.document);
+        let entry = PythonEntry::Stable(self.entry_state(SessionEntry::Stable)?.document);
         self.with_python_entry(session, f, entry)
     }
 
@@ -945,7 +963,7 @@ impl SessionRuntime {
         session: &'session BlenderSession,
         f: impl for<'py> FnOnce(SessionAccess<'session, 'py>) -> BlResult<R>,
     ) -> BlResult<R> {
-        self.entry_state(true)?;
+        self.entry_state(SessionEntry::ProjectTransition)?;
         self.with_python_entry(session, f, PythonEntry::ProjectTransition)
     }
 
@@ -959,7 +977,7 @@ impl SessionRuntime {
         // Python even when an interpreter happens to remain attachable. The same check is
         // repeated after attachment because a raw foreign callback may race this boundary.
         Python::try_attach(|py| {
-            self.validate_python_state(entry, false)?;
+            self.validate_python_state(entry, PythonBoundary::Entry)?;
             if let Err(error) = self
                 .process
                 .handler_identities()
@@ -971,7 +989,7 @@ impl SessionRuntime {
             // Handler inspection itself can execute user-provided Python descriptors. Recheck the
             // lifecycle before entering the caller body so a callback racing that inspection
             // cannot turn a stale entry into a safe one.
-            self.validate_python_state(entry, false)?;
+            self.validate_python_state(entry, PythonBoundary::Entry)?;
             // An unwind out of `f` skips the post-body check and invalidates nothing here by
             // design. Mutation plans contain their own unwinds and invalidate when one leaves
             // Blender uncertain; override guards, evaluated-mesh reservations and document
@@ -984,7 +1002,7 @@ impl SessionRuntime {
             let integrity = self
                 .process
                 .ensure_live()
-                .and_then(|()| self.validate_python_state(entry, true))
+                .and_then(|()| self.validate_python_state(entry, PythonBoundary::Exit))
                 .and_then(|()| {
                     match self
                         .process
@@ -998,7 +1016,7 @@ impl SessionRuntime {
                             self.invalidate();
                             Err(error)
                         }
-                        Ok(()) => self.validate_python_state(entry, true),
+                        Ok(()) => self.validate_python_state(entry, PythonBoundary::Exit),
                     }
                 });
             python_helpers::finish_with_cleanup(body, integrity)
@@ -1031,7 +1049,7 @@ impl SessionRuntime {
     }
 
     fn ensure_document(&self, expected_epoch: u64) -> BlResult<()> {
-        let lifecycle = self.entry_state(false)?;
+        let lifecycle = self.entry_state(SessionEntry::Stable)?;
         match lifecycle.document {
             DocumentState::Ready {
                 epoch: actual_epoch,
@@ -1068,7 +1086,7 @@ impl SessionRuntime {
     }
 
     fn current_document_epoch(&self) -> BlResult<u64> {
-        let lifecycle = self.entry_state(false)?;
+        let lifecycle = self.entry_state(SessionEntry::Stable)?;
         match lifecycle.document {
             DocumentState::Ready { epoch, .. } => Ok(epoch),
             DocumentState::Transitioning(_) | DocumentState::Invalidated => {
@@ -1081,7 +1099,7 @@ impl SessionRuntime {
     }
 
     fn attach_current_document(&self, session: &BlenderSession) -> BlResult<u64> {
-        let entry = self.entry_state(false)?;
+        let entry = self.entry_state(SessionEntry::Stable)?;
         match entry.document {
             DocumentState::Invalidated
             | DocumentState::Ready {
@@ -1168,17 +1186,26 @@ fn handlers(py: Python<'_>) -> BlResult<Bound<'_, PyAny>> {
 
 const HANDLER_REGISTRY_MODULE: &str = "_blr_runtime_handlers";
 
+/// Whether to create or look up the module retaining Blender's load handlers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+enum HandlerRegistryMode {
+    /// Register a fresh module and reject an occupied name.
+    Create,
+    /// Require the previously registered module.
+    Existing,
+}
+
 /// Returns the ordinary Python module that owns our persistent callback wrappers. Blender's
 /// handler container is a restricted RNA object and does not accept arbitrary marker attributes,
 /// so callback retention and integrity markers live in this dedicated `sys.modules` entry instead.
-fn handler_registry(py: Python<'_>, create: bool) -> BlResult<Bound<'_, PyModule>> {
+fn handler_registry(py: Python<'_>, mode: HandlerRegistryMode) -> BlResult<Bound<'_, PyModule>> {
     let sys = PyModule::import(py, "sys")?;
     let modules_object = sys.getattr("modules")?;
     let modules = modules_object
         .cast::<PyDict>()
         .map_err(|_| BlError::TypeError("sys.modules was not a dict".to_owned()))?;
     match modules.get_item(HANDLER_REGISTRY_MODULE)? {
-        Some(_) if create => Err(BlError::DependencyError(format!(
+        Some(_) if mode == HandlerRegistryMode::Create => Err(BlError::DependencyError(format!(
             "sys.modules[{HANDLER_REGISTRY_MODULE:?}] is already occupied; refusing to trust foreign Blender handler callbacks"
         ))),
         Some(module) => module
@@ -1189,7 +1216,7 @@ fn handler_registry(py: Python<'_>, create: bool) -> BlResult<Bound<'_, PyModule
                 ))
             })
             .cloned(),
-        None if create => {
+        None if mode == HandlerRegistryMode::Create => {
             let module = PyModule::new(py, HANDLER_REGISTRY_MODULE)?;
             modules.set_item(HANDLER_REGISTRY_MODULE, &module)?;
             Ok(module)
@@ -1278,7 +1305,7 @@ fn rollback_handlers(
 
 fn install_handlers(py: Python<'_>) -> BlResult<HandlerIdentities> {
     let container = handlers(py)?;
-    let registry = handler_registry(py, true)?;
+    let registry = handler_registry(py, HandlerRegistryMode::Create)?;
     let persistent = container.getattr("persistent")?;
     let mut added = Vec::new();
 
@@ -1466,7 +1493,7 @@ fn handler_integrity_error(list_name: &str, reason: &str) -> BlError {
 
 fn verify_handlers(py: Python<'_>, expected: Option<HandlerIdentities>) -> BlResult<()> {
     let container = handlers(py)?;
-    let registry = handler_registry(py, false)?;
+    let registry = handler_registry(py, HandlerRegistryMode::Existing)?;
     verify_handler(
         &container,
         &registry,
@@ -2062,7 +2089,7 @@ mod tests {
 
         let runtime = SessionRuntime::active_for_test(owner_thread);
         runtime.process.mark_terminal();
-        let error = thread::spawn(move || runtime.entry_state(false))
+        let error = thread::spawn(move || runtime.entry_state(SessionEntry::Stable))
             .join()
             .expect("session entry check must not panic")
             .expect_err("off-owner session entry must be rejected");

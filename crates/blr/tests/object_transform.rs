@@ -9,7 +9,8 @@
 mod tests {
     use blr::nalgebra::{Quaternion, UnitQuaternion};
     use blr::prelude::{
-        BlendProject, BlenderSession, Light_type, Object, Object_mode, ObjectExt, PyObjectBase, bpy,
+        BlendProject, BlenderSession, Light_type, Object, Object_mode, ObjectExt, ParentTransform,
+        PyObjectBase, bpy,
     };
     use blr::raw::blr_sys::bpy::types::ObjectMethods;
     use blr::{BlError, BlResult};
@@ -574,9 +575,9 @@ mod tests {
             let child = Object::new_empty(access, [1.0, 2.0, 3.0], [0.3, -0.2, 0.5])?;
             child.set_scale(py, &[1.5, 0.75, 2.0])?;
 
-            child.parent_to(access, &first_parent, true)?;
+            child.parent_to(access, &first_parent, ParentTransform::KeepWorld)?;
             let before = world_matrix(py, &child)?;
-            child.parent_to(access, &second_parent, true)?;
+            child.parent_to(access, &second_parent, ParentTransform::KeepWorld)?;
             let after = world_matrix(py, &child)?;
 
             assert_eq!(before.len(), 16);
@@ -621,7 +622,7 @@ mod tests {
 
             // Deliberately do not update the view layer between moving the parent and parenting.
             parent.translate(access, [4.0, -3.0, 2.0])?;
-            child.parent_to(access, &parent, true)?;
+            child.parent_to(access, &parent, ParentTransform::KeepWorld)?;
             py.import("bpy")?
                 .getattr("context")?
                 .getattr("view_layer")?
@@ -649,12 +650,13 @@ mod tests {
             let access = session.access(py)?;
             let a = Object::new_empty(access, [0.0; 3], [0.0; 3])?;
             let a_child = Object::new_empty(access, [1.0; 3], [0.0; 3])?;
-            a_child.parent_to(access, &a, true)?;
+            a_child.parent_to(access, &a, ParentTransform::KeepWorld)?;
             let a_parent_before = a.parent(py)?;
             let child_parent_before = a_child.parent(py)?;
 
             assert!(
-                a.parent_to(access, &a_child, true).is_err(),
+                a.parent_to(access, &a_child, ParentTransform::KeepWorld)
+                    .is_err(),
                 "parenting to a descendant must be rejected"
             );
 

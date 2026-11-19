@@ -12,7 +12,7 @@ mod tests {
     use blr::blr_sys::bpy::types::{IDMethods, LayerCollectionMethods, ViewLayerMethods};
     use blr::prelude::{
         BlError, BlResult, BlendProject, BlenderSession, CollectionExt, MeshGeometryExt, Object,
-        Object_mode, ObjectExt, ObjectPrimitivesExt, bpy,
+        Object_mode, ObjectExt, ObjectPrimitivesExt, PrimitiveUvs, bpy,
     };
     use pyo3::intern;
     use pyo3::prelude::Python;
@@ -40,8 +40,14 @@ mod tests {
             );
 
             // Link an object; assert it appears in the collection's objects.
-            let cube =
-                Object::new_mesh_primitive_cube(access, 1.0, true, [0.0; 3], [0.0; 3], [1.0; 3])?;
+            let cube = Object::new_mesh_primitive_cube(
+                access,
+                1.0,
+                PrimitiveUvs::Generate,
+                [0.0; 3],
+                [0.0; 3],
+                [1.0; 3],
+            )?;
             props.link_object(access, &cube)?;
             let n_objects = props.bind(py).getattr(intern!(py, "objects"))?.len()?;
             assert_eq!(n_objects, 1, "expected cube linked into Props");
@@ -139,8 +145,14 @@ mod tests {
             let collection = Collection::new(access, "ImmediateInstance")?;
             collection.link_to_scene(access)?;
 
-            let cube =
-                Object::new_mesh_primitive_cube(access, 1.0, true, [0.0; 3], [0.0; 3], [1.0; 3])?;
+            let cube = Object::new_mesh_primitive_cube(
+                access,
+                1.0,
+                PrimitiveUvs::Generate,
+                [0.0; 3],
+                [0.0; 3],
+                [1.0; 3],
+            )?;
             let depsgraph = bpy::evaluated_depsgraph_get(py)?;
             let mut held = cube.evaluated_mesh(access, &depsgraph)?;
 
@@ -175,12 +187,18 @@ mod tests {
             let _blend = BlendProject::empty(&session)?;
             let props = Collection::new(access, "ModeUnlinkProps")?;
             props.link_to_scene(access)?;
-            let receiver =
-                Object::new_mesh_primitive_cube(access, 1.0, true, [0.0; 3], [0.0; 3], [1.0; 3])?;
+            let receiver = Object::new_mesh_primitive_cube(
+                access,
+                1.0,
+                PrimitiveUvs::Generate,
+                [0.0; 3],
+                [0.0; 3],
+                [1.0; 3],
+            )?;
             let other = Object::new_mesh_primitive_cube(
                 access,
                 1.0,
-                true,
+                PrimitiveUvs::Generate,
                 [3.0, 0.0, 0.0],
                 [0.0; 3],
                 [1.0; 3],
@@ -234,8 +252,14 @@ mod tests {
             );
 
             other.delete(access)?;
-            let replacement =
-                Object::new_mesh_primitive_cube(access, 6.0, true, [0.0; 3], [0.0; 3], [1.0; 3])?;
+            let replacement = Object::new_mesh_primitive_cube(
+                access,
+                6.0,
+                PrimitiveUvs::Generate,
+                [0.0; 3],
+                [0.0; 3],
+                [1.0; 3],
+            )?;
             assert_ne!(
                 replacement.session_uid(py)?,
                 other_uid,
@@ -257,8 +281,14 @@ mod tests {
             let wrong = Collection::new(access, "UnlinkWrong")?;
             owner.link_to_scene(access)?;
             wrong.link_to_scene(access)?;
-            let object =
-                Object::new_mesh_primitive_cube(access, 1.0, true, [0.0; 3], [0.0; 3], [1.0; 3])?;
+            let object = Object::new_mesh_primitive_cube(
+                access,
+                1.0,
+                PrimitiveUvs::Generate,
+                [0.0; 3],
+                [0.0; 3],
+                [1.0; 3],
+            )?;
             owner.link_object(access, &object)?;
 
             assert!(
@@ -312,12 +342,18 @@ mod tests {
             let session = BlenderSession::from_attached(py)?;
             let _blend = BlendProject::empty(&session)?;
             let access = session.access(py)?;
-            let receiver =
-                Object::new_mesh_primitive_cube(access, 1.0, true, [0.0; 3], [0.0; 3], [1.0; 3])?;
+            let receiver = Object::new_mesh_primitive_cube(
+                access,
+                1.0,
+                PrimitiveUvs::Generate,
+                [0.0; 3],
+                [0.0; 3],
+                [1.0; 3],
+            )?;
             let removed = Object::new_mesh_primitive_cube(
                 access,
                 1.0,
-                true,
+                PrimitiveUvs::Generate,
                 [3.0, 0.0, 0.0],
                 [0.0; 3],
                 [1.0; 3],
@@ -400,8 +436,14 @@ mod tests {
             let session = BlenderSession::from_attached(py)?;
             let first = BlendProject::empty(&session)?;
             let access = session.access(py)?;
-            let receiver =
-                Object::new_mesh_primitive_cube(access, 1.0, true, [0.0; 3], [0.0; 3], [1.0; 3])?;
+            let receiver = Object::new_mesh_primitive_cube(
+                access,
+                1.0,
+                PrimitiveUvs::Generate,
+                [0.0; 3],
+                [0.0; 3],
+                [1.0; 3],
+            )?;
             let directory = tempfile::tempdir()?;
             let source = directory.path().join("deferred-context-source.blend");
             first.save(&source)?;
@@ -501,12 +543,17 @@ mod tests {
                 let _blend = BlendProject::empty(&session)?;
                 let access = session.access(py)?;
                 let receiver = Object::new_mesh_primitive_cube(
-                    access, 1.0, true, [0.0; 3], [0.0; 3], [1.0; 3],
+                    access,
+                    1.0,
+                    PrimitiveUvs::Generate,
+                    [0.0; 3],
+                    [0.0; 3],
+                    [1.0; 3],
                 )?;
                 let other = Object::new_mesh_primitive_cube(
                     access,
                     1.0,
-                    true,
+                    PrimitiveUvs::Generate,
                     [3.0, 0.0, 0.0],
                     [0.0; 3],
                     [1.0; 3],

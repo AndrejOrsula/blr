@@ -2,7 +2,7 @@
 use blr::prelude::{
     BlError, BlResult, BlenderSession, ClothSettingsMethods, ClothSpec, CollisionSettingsMethods,
     CollisionSpec, Modifier_type, Object, ObjectExt, ObjectPhysicsExt, ObjectPrimitivesExt,
-    SoftBodySettingsMethods, SoftBodySpec,
+    PrimitiveUvs, SoftBodySettingsMethods, SoftBodySpec,
 };
 use blr::raw::blr_sys::bpy::types::ObjectMethods;
 use blr::runtime::SessionAccess;
@@ -21,9 +21,9 @@ fn sim_modifiers_round_trip() {
         let access = session
             .access(py)
             .expect("attached Python session must provide access");
-        let cloth =
-            Object::new_mesh_primitive_cube(access, 2.0, true, [0.0; 3], [0.0; 3], [1.0; 3])
-                .expect("cloth test object must be created");
+        let uvs = PrimitiveUvs::Generate;
+        let cloth = Object::new_mesh_primitive_cube(access, 2.0, uvs, [0.0; 3], [0.0; 3], [1.0; 3])
+            .expect("cloth test object must be created");
         let cloth_modifier_count = cloth
             .modifiers(py)
             .expect("cloth modifiers must be readable")
@@ -42,7 +42,7 @@ fn sim_modifiers_round_trip() {
         assert_cloth_round_trip(py, access, &cloth, cloth_modifier_count, &cloth_settings);
 
         let collision_object =
-            Object::new_mesh_primitive_cube(access, 2.0, true, [3.0, 0.0, 0.0], [0.0; 3], [1.0; 3])
+            Object::new_mesh_primitive_cube(access, 2.0, uvs, [3.0, 0.0, 0.0], [0.0; 3], [1.0; 3])
                 .expect("collision test object must be created");
         let collision_modifier_count = collision_object
             .modifiers(py)
@@ -66,7 +66,7 @@ fn sim_modifiers_round_trip() {
         );
 
         let soft =
-            Object::new_mesh_primitive_cube(access, 2.0, true, [6.0, 0.0, 0.0], [0.0; 3], [1.0; 3])
+            Object::new_mesh_primitive_cube(access, 2.0, uvs, [6.0, 0.0, 0.0], [0.0; 3], [1.0; 3])
                 .expect("soft-body test object must be created");
         let soft_body_modifier_count = soft
             .modifiers(py)
@@ -85,7 +85,7 @@ fn sim_modifiers_round_trip() {
         );
 
         let plain =
-            Object::new_mesh_primitive_cube(access, 2.0, true, [9.0, 0.0, 0.0], [0.0; 3], [1.0; 3])
+            Object::new_mesh_primitive_cube(access, 2.0, uvs, [9.0, 0.0, 0.0], [0.0; 3], [1.0; 3])
                 .expect("plain test object must be created");
         assert!(
             plain
@@ -220,8 +220,14 @@ fn failed_soft_body_second_setter_cleans_native_settings() -> BlResult<()> {
     Python::attach(|py| -> BlResult<()> {
         let session = BlenderSession::from_attached(py)?;
         let access = session.access(py)?;
-        let object =
-            Object::new_mesh_primitive_cube(access, 1.0, true, [0.0; 3], [0.0; 3], [1.0; 3])?;
+        let object = Object::new_mesh_primitive_cube(
+            access,
+            1.0,
+            PrimitiveUvs::Generate,
+            [0.0; 3],
+            [0.0; 3],
+            [1.0; 3],
+        )?;
         let modifiers_before = object.modifiers(py)?.len(py)?;
         assert!(
             object.soft_body(py)?.is_none(),
@@ -288,8 +294,14 @@ fn invalid_sim_numbers_fail_before_modifier_or_shared_settings_mutation() {
     Python::attach(|py| -> BlResult<()> {
         let session = BlenderSession::from_attached(py)?;
         let access = session.access(py)?;
-        let object =
-            Object::new_mesh_primitive_cube(access, 1.0, true, [0.0; 3], [0.0; 3], [1.0; 3])?;
+        let object = Object::new_mesh_primitive_cube(
+            access,
+            1.0,
+            PrimitiveUvs::Generate,
+            [0.0; 3],
+            [0.0; 3],
+            [1.0; 3],
+        )?;
         let modifiers_before = object.modifiers(py)?.len(py)?;
 
         let error = object
@@ -344,9 +356,15 @@ fn collision_getter_hides_retained_settings_after_modifier_removal() {
         let access = session
             .access(py)
             .expect("attached Python session must provide access");
-        let object =
-            Object::new_mesh_primitive_cube(access, 2.0, true, [0.0; 3], [0.0; 3], [1.0; 3])
-                .expect("collision test object must be created");
+        let object = Object::new_mesh_primitive_cube(
+            access,
+            2.0,
+            PrimitiveUvs::Generate,
+            [0.0; 3],
+            [0.0; 3],
+            [1.0; 3],
+        )
+        .expect("collision test object must be created");
         object
             .enable_collision(access, &CollisionSpec::default())
             .expect("collision modifier must be enabled");

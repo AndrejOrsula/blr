@@ -19,7 +19,7 @@ use blr::import::{
 };
 use blr::prelude::{
     BlError, BlResult, BlendProject, BlenderSession, Light_type, Object, Object_mode,
-    OperatorArguments, OperatorId, OperatorValue, PyObjectBase, bpy,
+    OperatorArguments, OperatorId, OperatorValue, PrimitiveUvs, PyObjectBase, bpy,
 };
 use blr::pyo3::types::{PyAnyMethods, PyDictMethods};
 use blr::runtime::OperatorExecutionError;
@@ -114,7 +114,14 @@ fn smoke_object(py: Python<'_>) -> BlResult<()> {
     let session = BlenderSession::from_attached(py)?;
     let access = session.access(py)?;
     let mesh_obj = Object::new_mesh(access, [0.0, 0.0, 0.0], [0.0, 0.0, 0.0])?;
-    let cube = Object::new_mesh_primitive_cube(access, 1.0, true, [0.0; 3], [0.0; 3], [1.0; 3])?;
+    let cube = Object::new_mesh_primitive_cube(
+        access,
+        1.0,
+        PrimitiveUvs::Generate,
+        [0.0; 3],
+        [0.0; 3],
+        [1.0; 3],
+    )?;
     let light = Object::new_light(access, Light_type::Point, [0.0; 3], [0.0; 3])?;
 
     // Transform via the math layer.

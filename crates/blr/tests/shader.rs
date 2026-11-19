@@ -17,7 +17,7 @@ mod tests {
     use blr::raw::blr_sys::bpy::types::NodeSocketMethods;
     use blr::result::BlResult;
     use blr::runtime::{BlenderSession, SessionAccess};
-    use blr::types::{MaterialExt, NodeExt, NodeTreeExt, Object};
+    use blr::types::{MaterialExt, NodeExt, NodeTreeExt, Object, PrimitiveUvs};
     use blr::{NodeSocketFloat, bpy};
     use blr_sys::bpy::types::ShaderNodeTree;
     use pyo3::exceptions::PyRuntimeError;
@@ -180,7 +180,12 @@ mod tests {
             let material = Material::new(access, "Reservation Invalidation")?;
 
             let successful_cube = Object::new_mesh_primitive_cube(
-                access, 2.0, /* calc_uvs */ true, [0.0; 3], [0.0; 3], [1.0; 3],
+                access,
+                2.0,
+                PrimitiveUvs::Generate,
+                [0.0; 3],
+                [0.0; 3],
+                [1.0; 3],
             )?;
             let depsgraph = bpy::evaluated_depsgraph_get(py)?;
             let mut success_reservation = successful_cube.evaluated_mesh(access, &depsgraph)?;
@@ -197,7 +202,7 @@ mod tests {
             let failed_cube = Object::new_mesh_primitive_cube(
                 access,
                 2.0,
-                /* calc_uvs */ true,
+                PrimitiveUvs::Generate,
                 [3.0, 0.0, 0.0],
                 [0.0; 3],
                 [1.0; 3],

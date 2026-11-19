@@ -3,7 +3,7 @@
 use blr::blr_sys::PyObjectBase;
 use blr::observation::{ObservationPasses, RenderObservationOptions};
 use blr::types::scene::Scene;
-use blr::{BlResult, BlendProject, BlenderSession, Object, bpy};
+use blr::{BlResult, BlendProject, BlenderSession, Object, PrimitiveUvs, bpy};
 use pyo3::intern;
 use pyo3::prelude::Python;
 use pyo3::types::PyAnyMethods;
@@ -46,7 +46,14 @@ fn add_projection_target(
     use blr::types::{ObjectExt, ObjectPrimitivesExt};
 
     let access = session.access(py)?;
-    let cube = Object::new_mesh_primitive_cube(access, 2.0, true, [0.0; 3], [0.0; 3], [1.0; 3])?;
+    let cube = Object::new_mesh_primitive_cube(
+        access,
+        2.0,
+        PrimitiveUvs::Generate,
+        [0.0; 3],
+        [0.0; 3],
+        [1.0; 3],
+    )?;
     cube.bind(py).setattr(intern!(py, "pass_index"), 23)?;
 
     let camera = Object::new_camera(access, [0.0, -6.0, 0.0], [FRAC_PI_2, 0.0, 0.0])?;

@@ -11,8 +11,9 @@ mod tests {
         ShaderNodeBsdfPrincipled,
     };
     use blr::prelude::{
-        Attribute_domain, BMesh, BlError, BlResult, BlendProject, BlenderSession, Modifier_type,
-        Object, PrimitiveFill, PyObjectBase, SessionAccess, TorusRadii, bpy,
+        Attribute_domain, BMesh, BlError, BlResult, BlendProject, BlenderSession, DataLayers,
+        Modifier_type, Object, PrimitiveFill, PrimitiveUvs, PyObjectBase, SessionAccess,
+        TorusRadii, bpy,
     };
     use blr::raw::blr_sys::bpy::types::NodeSocketColorMethods;
     use blr::{
@@ -30,6 +31,17 @@ mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::{panic, thread};
 
+    fn new_fixture_cube(access: SessionAccess<'_, '_>) -> BlResult<Object> {
+        Object::new_mesh_primitive_cube(
+            access,
+            2.0,
+            PrimitiveUvs::Generate,
+            [0.0; 3],
+            [0.0; 3],
+            [1.0; 3],
+        )
+    }
+
     #[test]
     #[ignore = "requires a live bpy interpreter; run in the bpy container"]
     fn document_transition_abandons_old_mesh_without_clearing_fresh_mesh() {
@@ -38,16 +50,14 @@ mod tests {
             let session = BlenderSession::from_attached(py)?;
             let _first = BlendProject::empty(&session)?;
             let access = session.access(py)?;
-            let cube =
-                Object::new_mesh_primitive_cube(access, 2.0, true, [0.0; 3], [0.0; 3], [1.0; 3])?;
+            let cube = new_fixture_cube(access)?;
             let graph = bpy::evaluated_depsgraph_get(py)?;
             let mut old = cube.evaluated_mesh(access, &graph)?;
             assert_eq!(old.positions(access)?.len(), 8);
 
             let _second = BlendProject::empty(&session)?;
             let access = session.access(py)?;
-            let cube =
-                Object::new_mesh_primitive_cube(access, 2.0, true, [0.0; 3], [0.0; 3], [1.0; 3])?;
+            let cube = new_fixture_cube(access)?;
             let graph = bpy::evaluated_depsgraph_get(py)?;
             let mut fresh = cube.evaluated_mesh(access, &graph)?;
             assert!(
@@ -88,7 +98,7 @@ mod tests {
             let cube = Object::new_mesh_primitive_cube(
                 access,
                 2.0,
-                true,
+                PrimitiveUvs::Generate,
                 [3.0, 0.0, 0.0],
                 [0.0; 3],
                 [1.0; 3],
@@ -108,9 +118,15 @@ mod tests {
         x: f64,
         mutate: impl FnOnce() -> BlResult<T>,
     ) -> (BlResult<T>, bool) {
-        let cube =
-            Object::new_mesh_primitive_cube(access, 2.0, true, [x, 0.0, 0.0], [0.0; 3], [1.0; 3])
-                .expect("probe cube");
+        let cube = Object::new_mesh_primitive_cube(
+            access,
+            2.0,
+            PrimitiveUvs::Generate,
+            [x, 0.0, 0.0],
+            [0.0; 3],
+            [1.0; 3],
+        )
+        .expect("probe cube");
         let depsgraph = bpy::evaluated_depsgraph_get(py).expect("depsgraph");
         let mut held = cube
             .evaluated_mesh(access, &depsgraph)
@@ -182,9 +198,15 @@ mod tests {
             let session = BlenderSession::from_attached(py).expect("session");
             let _blend = BlendProject::empty(&session).expect("factory reset");
             let access = session.access(py).expect("access");
-            let cube =
-                Object::new_mesh_primitive_cube(access, 2.0, true, [0.0; 3], [0.0; 3], [1.0; 3])
-                    .expect("cube");
+            let cube = Object::new_mesh_primitive_cube(
+                access,
+                2.0,
+                PrimitiveUvs::Generate,
+                [0.0; 3],
+                [0.0; 3],
+                [1.0; 3],
+            )
+            .expect("cube");
 
             // Base mesh readers: cube is 8 verts, 12 triangles, 6 quad faces.
             let base = Mesh::from_active(access).expect("active mesh");
@@ -253,7 +275,7 @@ mod tests {
 
             // Owned snapshot path: same vertex count, auto-cleared, closure Result propagates.
             let owned_count = cube
-                .with_evaluated_mesh(access, &depsgraph, false, |access, mesh| {
+                .with_evaluated_mesh(access, &depsgraph, DataLayers::Minimal, |access, mesh| {
                     Ok(mesh.positions(access)?.len())
                 })
                 .expect("with_evaluated_mesh");
@@ -292,9 +314,7 @@ mod tests {
             );
             evaluated.close(access).expect("close empty evaluated mesh");
 
-            let cube =
-                Object::new_mesh_primitive_cube(access, 2.0, true, [0.0; 3], [0.0; 3], [1.0; 3])
-                    .expect("cube");
+            let cube = new_fixture_cube(access).expect("cube");
             let mesh = Mesh::from_active(access).expect("cube mesh");
             let attributes = mesh.bind(py).getattr("attributes").expect("attributes");
             let edge_count: usize = attributes
@@ -390,9 +410,15 @@ mod tests {
             );
 
             // A failed unsupported acquisition must not poison unrelated valid mesh evaluation.
-            let cube =
-                Object::new_mesh_primitive_cube(access, 2.0, true, [0.0; 3], [0.0; 3], [1.0; 3])
-                    .expect("cube");
+            let cube = Object::new_mesh_primitive_cube(
+                access,
+                2.0,
+                PrimitiveUvs::Generate,
+                [0.0; 3],
+                [0.0; 3],
+                [1.0; 3],
+            )
+            .expect("cube");
             let mut evaluated = cube
                 .evaluated_mesh(access, &depsgraph)
                 .expect("mesh evaluation after unsupported failure");
@@ -409,16 +435,22 @@ mod tests {
             let session = BlenderSession::from_attached(py).expect("session");
             let _blend = BlendProject::empty(&session).expect("factory reset");
             let access = session.access(py).expect("access");
-            let cube =
-                Object::new_mesh_primitive_cube(access, 2.0, true, [0.0; 3], [0.0; 3], [1.0; 3])
-                    .expect("cube");
+            let cube = Object::new_mesh_primitive_cube(
+                access,
+                2.0,
+                PrimitiveUvs::Generate,
+                [0.0; 3],
+                [0.0; 3],
+                [1.0; 3],
+            )
+            .expect("cube");
             let depsgraph = bpy::evaluated_depsgraph_get(py).expect("depsgraph");
 
             let panic_result = panic::catch_unwind(AssertUnwindSafe(|| {
                 cube.with_evaluated_mesh(
                     access,
                     &depsgraph,
-                    false,
+                    DataLayers::Minimal,
                     |_access, _mesh| -> BlResult<()> { panic!("callback panic") },
                 )
                 .expect("callback should panic");
@@ -426,7 +458,7 @@ mod tests {
             assert!(panic_result.is_err(), "callback panic must be resumed");
 
             let count = cube
-                .with_evaluated_mesh(access, &depsgraph, false, |access, mesh| {
+                .with_evaluated_mesh(access, &depsgraph, DataLayers::Minimal, |access, mesh| {
                     Ok(mesh.positions(access)?.len())
                 })
                 .expect("a second owned evaluation should work after panic cleanup");
@@ -451,13 +483,19 @@ mod tests {
 
             // Create two cubes; Blender auto-names them "Cube" and "Cube.001" — the second name
             // starts with the first, which was the trigger for the old name-substring bug.
-            let cube1 =
-                Object::new_mesh_primitive_cube(access, 1.0, true, [0.0; 3], [0.0; 3], [1.0; 3])
-                    .expect("cube1");
+            let cube1 = Object::new_mesh_primitive_cube(
+                access,
+                1.0,
+                PrimitiveUvs::Generate,
+                [0.0; 3],
+                [0.0; 3],
+                [1.0; 3],
+            )
+            .expect("cube1");
             let cube2 = Object::new_mesh_primitive_cube(
                 access,
                 1.0,
-                true,
+                PrimitiveUvs::Generate,
                 [3.0, 0.0, 0.0],
                 [0.0; 3],
                 [1.0; 3],
@@ -561,7 +599,7 @@ mod tests {
                 32,
                 1.0,
                 PrimitiveFill::Nothing,
-                false,
+                PrimitiveUvs::Skip,
                 [0.0; 3],
                 [0.0; 3],
                 [1.0; 3],
@@ -620,7 +658,7 @@ mod tests {
                     major_radius: 1.0,
                     minor_radius: 0.25,
                 },
-                false,
+                PrimitiveUvs::Skip,
             )
             .expect("add torus in Edit mode");
 
@@ -656,9 +694,15 @@ mod tests {
             let session = BlenderSession::from_attached(py).expect("session");
             let _blend = BlendProject::empty(&session).expect("factory reset");
             let access = session.access(py).expect("access");
-            let cube =
-                Object::new_mesh_primitive_cube(access, 2.0, true, [0.0; 3], [0.0; 3], [1.0; 3])
-                    .expect("cube");
+            let cube = Object::new_mesh_primitive_cube(
+                access,
+                2.0,
+                PrimitiveUvs::Generate,
+                [0.0; 3],
+                [0.0; 3],
+                [1.0; 3],
+            )
+            .expect("cube");
             let depsgraph = bpy::evaluated_depsgraph_get(py).expect("depsgraph");
 
             let mut outer = cube.evaluated_mesh(access, &depsgraph).expect("outer mesh");
@@ -700,9 +744,15 @@ mod tests {
             let session = BlenderSession::from_attached(py).expect("session");
             let _blend = BlendProject::empty(&session).expect("factory reset");
             let access = session.access(py).expect("access");
-            let bmesh_cube =
-                Object::new_mesh_primitive_cube(access, 2.0, true, [0.0; 3], [0.0; 3], [1.0; 3])
-                    .expect("BMesh route cube");
+            let bmesh_cube = Object::new_mesh_primitive_cube(
+                access,
+                2.0,
+                PrimitiveUvs::Generate,
+                [0.0; 3],
+                [0.0; 3],
+                [1.0; 3],
+            )
+            .expect("BMesh route cube");
             let bmesh_mesh: Mesh = bmesh_cube
                 .bind(py)
                 .getattr("data")
@@ -712,7 +762,7 @@ mod tests {
             let frame_cube = Object::new_mesh_primitive_cube(
                 access,
                 2.0,
-                true,
+                PrimitiveUvs::Generate,
                 [3.0, 0.0, 0.0],
                 [0.0; 3],
                 [1.0; 3],
@@ -721,7 +771,7 @@ mod tests {
             let attribute_cube = Object::new_mesh_primitive_cube(
                 access,
                 2.0,
-                true,
+                PrimitiveUvs::Generate,
                 [6.0, 0.0, 0.0],
                 [0.0; 3],
                 [1.0; 3],
@@ -736,7 +786,7 @@ mod tests {
             let transform_cube = Object::new_mesh_primitive_cube(
                 access,
                 2.0,
-                true,
+                PrimitiveUvs::Generate,
                 [9.0, 0.0, 0.0],
                 [0.0; 3],
                 [1.0; 3],
@@ -1069,8 +1119,14 @@ mod tests {
             let session = Rc::new(BlenderSession::from_attached(py)?);
             let _blend = BlendProject::empty(&session)?;
             let access = session.access(py)?;
-            let cube =
-                Object::new_mesh_primitive_cube(access, 2.0, true, [0.0; 3], [0.0; 3], [1.0; 3])?;
+            let cube = Object::new_mesh_primitive_cube(
+                access,
+                2.0,
+                PrimitiveUvs::Generate,
+                [0.0; 3],
+                [0.0; 3],
+                [1.0; 3],
+            )?;
             let graph = bpy::evaluated_depsgraph_get(py)?;
             let held = Rc::new(RefCell::new(cube.evaluated_mesh(access, &graph)?));
             assert_eq!(held.borrow().positions(access)?.len(), 8);

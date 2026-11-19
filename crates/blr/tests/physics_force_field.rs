@@ -8,12 +8,24 @@ use blr::bpy;
 use blr::prelude::{
     BlError, BlResult, BlenderSession, CollisionSpec, FieldSettings, FieldSettings_shape,
     FieldSettings_type, FieldSettingsMethods, ForceFieldSpec, Modifier_type, ModifierMethods,
-    Object, ObjectExt, ObjectPhysicsExt, ObjectPrimitivesExt, PyObjectBase,
+    Object, ObjectExt, ObjectPhysicsExt, ObjectPrimitivesExt, PrimitiveUvs, PyObjectBase,
+    SessionAccess,
 };
 use pyo3::intern;
 use pyo3::prelude::{Bound, PyAny, Python};
 use pyo3::types::{PyAnyMethods, PyDict, PyDictMethods};
 use std::ffi::CString;
+
+fn new_fixture_cube(access: SessionAccess<'_, '_>) -> BlResult<Object> {
+    Object::new_mesh_primitive_cube(
+        access,
+        2.0,
+        PrimitiveUvs::Generate,
+        [0.0; 3],
+        [0.0; 3],
+        [1.0; 3],
+    )
+}
 
 fn install_failing_force_field_ops(py: Python<'_>) -> BlResult<Bound<'_, PyAny>> {
     let bpy = py.import(intern!(py, "bpy"))?;
@@ -284,9 +296,7 @@ fn force_field_surface_modifier_round_trip_owns_exact_modifier() {
     Python::attach(|py| {
         let session = BlenderSession::from_attached(py).expect("Surface transition failed");
         let access = session.access(py).expect("Surface transition failed");
-        let object =
-            Object::new_mesh_primitive_cube(access, 2.0, true, [0.0; 3], [0.0; 3], [1.0; 3])
-                .expect("Surface transition failed");
+        let object = new_fixture_cube(access).expect("Surface transition failed");
 
         object
             .set_force_field(
@@ -383,8 +393,7 @@ fn force_field_invalid_seed_is_rejected_before_mutation() {
     Python::attach(|py| -> BlResult<()> {
         let session = BlenderSession::from_attached(py)?;
         let access = session.access(py)?;
-        let object =
-            Object::new_mesh_primitive_cube(access, 2.0, true, [0.0; 3], [0.0; 3], [1.0; 3])?;
+        let object = new_fixture_cube(access)?;
         object.set_force_field(
             access,
             &ForceFieldSpec::default().kind(FieldSettings_type::Texture),
@@ -559,8 +568,7 @@ fn force_field_surface_rollback_without_replacement_reports_cleanup_error() {
     Python::attach(|py| -> BlResult<()> {
         let session = BlenderSession::from_attached(py)?;
         let access = session.access(py)?;
-        let object =
-            Object::new_mesh_primitive_cube(access, 2.0, true, [0.0; 3], [0.0; 3], [1.0; 3])?;
+        let object = new_fixture_cube(access)?;
         let field = object.set_force_field(
             access,
             &ForceFieldSpec::default()
@@ -673,9 +681,7 @@ fn force_field_and_collision_roles_survive_shared_pd_transitions() {
     Python::attach(|py| {
         let session = BlenderSession::from_attached(py).expect("collision operation failed");
         let access = session.access(py).expect("collision operation failed");
-        let object =
-            Object::new_mesh_primitive_cube(access, 2.0, true, [0.0; 3], [0.0; 3], [1.0; 3])
-                .expect("collision operation failed");
+        let object = new_fixture_cube(access).expect("collision operation failed");
 
         object
             .enable_collision(
@@ -872,9 +878,7 @@ fn force_field_rejects_surface_removal_and_preserves_pointer() {
         let access = session
             .access(py)
             .expect("Surface rejection fixture failed");
-        let object =
-            Object::new_mesh_primitive_cube(access, 2.0, true, [0.0; 3], [0.0; 3], [1.0; 3])
-                .expect("Surface rejection fixture failed");
+        let object = new_fixture_cube(access).expect("Surface rejection fixture failed");
         // Blender's `object.modifier_add` operator does not accept the generated Surface type;
         // create the pre-existing RNA modifier through the collection API instead.
         let surface: Modifier = object
@@ -1120,8 +1124,7 @@ fn reused_surface_modifier_probe(label: &str, user_name: impl Fn(usize) -> Strin
     Python::attach(|py| -> BlResult<()> {
         let session = BlenderSession::from_attached(py)?;
         let access = session.access(py)?;
-        let object =
-            Object::new_mesh_primitive_cube(access, 2.0, true, [0.0; 3], [0.0; 3], [1.0; 3])?;
+        let object = new_fixture_cube(access)?;
         let modifiers = object.modifiers(py)?;
         let attempts = 32;
         for attempt in 0..attempts {

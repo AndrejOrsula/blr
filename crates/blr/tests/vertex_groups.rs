@@ -7,7 +7,7 @@ mod tests {
     use blr::project::BlendProject;
     use blr::runtime::BlenderSession;
     use blr::types::{
-        Object, ObjectExt, ObjectPrimitivesExt, VertexGroupAssign, VertexGroupExt,
+        Object, ObjectExt, ObjectPrimitivesExt, PrimitiveUvs, VertexGroupAssign, VertexGroupExt,
         VertexGroupMethods,
     };
     use pyo3::exceptions::PyReferenceError;
@@ -21,9 +21,15 @@ mod tests {
             let session = BlenderSession::from_attached(py).expect("session");
             let _blend = BlendProject::empty(&session).expect("factory reset");
             let access = session.access(py).expect("access");
-            let cube =
-                Object::new_mesh_primitive_cube(access, 2.0, true, [0.0; 3], [0.0; 3], [1.0; 3])
-                    .expect("cube");
+            let cube = Object::new_mesh_primitive_cube(
+                access,
+                2.0,
+                PrimitiveUvs::Generate,
+                [0.0; 3],
+                [0.0; 3],
+                [1.0; 3],
+            )
+            .expect("cube");
 
             // Create a group and assign three vertices at weight 0.5.
             let group = cube.add_vertex_group(access, "Group").expect("add group");
@@ -100,9 +106,15 @@ mod tests {
             let session = BlenderSession::from_attached(py).expect("session");
             let _blend = BlendProject::empty(&session).expect("factory reset");
             let access = session.access(py).expect("access");
-            let cube =
-                Object::new_mesh_primitive_cube(access, 2.0, true, [0.0; 3], [0.0; 3], [1.0; 3])
-                    .expect("cube");
+            let cube = Object::new_mesh_primitive_cube(
+                access,
+                2.0,
+                PrimitiveUvs::Generate,
+                [0.0; 3],
+                [0.0; 3],
+                [1.0; 3],
+            )
+            .expect("cube");
             let group = cube.add_vertex_group(access, "Weights").expect("group");
 
             let nan = group.assign(access, &[0], f64::NAN, VertexGroupAssign::Replace);
@@ -255,9 +267,15 @@ mod tests {
             let session = BlenderSession::from_attached(py).expect("session");
             let _blend = BlendProject::empty(&session).expect("factory reset");
             let access = session.access(py).expect("access");
-            let cube =
-                Object::new_mesh_primitive_cube(access, 2.0, true, [0.0; 3], [0.0; 3], [1.0; 3])
-                    .expect("cube");
+            let cube = Object::new_mesh_primitive_cube(
+                access,
+                2.0,
+                PrimitiveUvs::Generate,
+                [0.0; 3],
+                [0.0; 3],
+                [1.0; 3],
+            )
+            .expect("cube");
             let group = cube.add_vertex_group(access, "Group").expect("add group");
             cube.remove_vertex_group(access, &group)
                 .expect("remove group");

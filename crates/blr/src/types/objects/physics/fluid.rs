@@ -455,14 +455,23 @@ fn restore_fluid(
     }
 }
 
+/// Whether configuration writes the Blender modifier's `fluid_type` first.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+enum FluidTypeSelection {
+    /// Use the modifier's already selected `fluid_type`.
+    Keep,
+    /// Write the `fluid_type` for the settings being configured.
+    Set,
+}
+
 fn configure_domain(
     runner: &mut RollbackRunner<'_>,
     fluid: &FluidModifier,
     access: SessionAccess<'_, '_>,
     spec: &FluidDomainSpec,
-    select_type: bool,
+    type_selection: FluidTypeSelection,
 ) -> Result<FluidDomainSettings> {
-    if select_type {
+    if type_selection == FluidTypeSelection::Set {
         runner.non_restorable_step(|| {
             fluid
                 .set_fluid_type(access.checked_python()?, &FluidModifier_fluid_type::Domain)
@@ -516,9 +525,9 @@ fn configure_flow(
     fluid: &FluidModifier,
     access: SessionAccess<'_, '_>,
     spec: &FluidFlowSpec,
-    select_type: bool,
+    type_selection: FluidTypeSelection,
 ) -> Result<FluidFlowSettings> {
-    if select_type {
+    if type_selection == FluidTypeSelection::Set {
         runner.non_restorable_step(|| {
             fluid
                 .set_fluid_type(access.checked_python()?, &FluidModifier_fluid_type::Flow)
@@ -567,9 +576,9 @@ fn configure_effector(
     fluid: &FluidModifier,
     access: SessionAccess<'_, '_>,
     spec: &FluidEffectorSpec,
-    select_type: bool,
+    type_selection: FluidTypeSelection,
 ) -> Result<FluidEffectorSettings> {
-    if select_type {
+    if type_selection == FluidTypeSelection::Set {
         runner.non_restorable_step(|| {
             fluid
                 .set_fluid_type(
@@ -626,7 +635,7 @@ pub(crate) fn enable_fluid_domain(
             return transactional::configure_existing(
                 "configure existing fluid domain",
                 move || restore_fluid(&rollback, access, &snapshot),
-                |runner| configure_domain(runner, &fluid, access, spec, false),
+                |runner| configure_domain(runner, &fluid, access, spec, FluidTypeSelection::Keep),
             );
         }
         return transaction::run("transition fluid modifier to domain", |runner| {
@@ -637,7 +646,7 @@ pub(crate) fn enable_fluid_domain(
                     .set_fluid_type(py, &FluidModifier_fluid_type::Domain)
                     .map_err(Into::into)
             })?;
-            configure_domain(runner, &fluid, access, spec, false)
+            configure_domain(runner, &fluid, access, spec, FluidTypeSelection::Keep)
         });
     }
     let (_, settings) = transactional::configure_created(
@@ -647,7 +656,7 @@ pub(crate) fn enable_fluid_domain(
         |modifier| object.remove_modifier(access, &modifier),
         |runner, modifier| {
             let fluid = runner.non_restorable_step(|| modifier.as_fluid(access))?;
-            configure_domain(runner, &fluid, access, spec, true)
+            configure_domain(runner, &fluid, access, spec, FluidTypeSelection::Set)
         },
     )?;
     Ok(settings)
@@ -667,7 +676,7 @@ pub(crate) fn enable_fluid_flow(
             return transactional::configure_existing(
                 "configure existing fluid flow",
                 move || restore_fluid(&rollback, access, &snapshot),
-                |runner| configure_flow(runner, &fluid, access, spec, false),
+                |runner| configure_flow(runner, &fluid, access, spec, FluidTypeSelection::Keep),
             );
         }
         return transaction::run("transition fluid modifier to flow", |runner| {
@@ -676,7 +685,7 @@ pub(crate) fn enable_fluid_flow(
                     .set_fluid_type(py, &FluidModifier_fluid_type::Flow)
                     .map_err(Into::into)
             })?;
-            configure_flow(runner, &fluid, access, spec, false)
+            configure_flow(runner, &fluid, access, spec, FluidTypeSelection::Keep)
         });
     }
     let (_, settings) = transactional::configure_created(
@@ -686,7 +695,7 @@ pub(crate) fn enable_fluid_flow(
         |modifier| object.remove_modifier(access, &modifier),
         |runner, modifier| {
             let fluid = runner.non_restorable_step(|| modifier.as_fluid(access))?;
-            configure_flow(runner, &fluid, access, spec, true)
+            configure_flow(runner, &fluid, access, spec, FluidTypeSelection::Set)
         },
     )?;
     Ok(settings)
@@ -706,7 +715,7 @@ pub(crate) fn enable_fluid_effector(
             return transactional::configure_existing(
                 "configure existing fluid effector",
                 move || restore_fluid(&rollback, access, &snapshot),
-                |runner| configure_effector(runner, &fluid, access, spec, false),
+                |runner| configure_effector(runner, &fluid, access, spec, FluidTypeSelection::Keep),
             );
         }
         return transaction::run("transition fluid modifier to effector", |runner| {
@@ -715,7 +724,7 @@ pub(crate) fn enable_fluid_effector(
                     .set_fluid_type(py, &FluidModifier_fluid_type::Effector)
                     .map_err(Into::into)
             })?;
-            configure_effector(runner, &fluid, access, spec, false)
+            configure_effector(runner, &fluid, access, spec, FluidTypeSelection::Keep)
         });
     }
     let (_, settings) = transactional::configure_created(
@@ -725,7 +734,7 @@ pub(crate) fn enable_fluid_effector(
         |modifier| object.remove_modifier(access, &modifier),
         |runner, modifier| {
             let fluid = runner.non_restorable_step(|| modifier.as_fluid(access))?;
-            configure_effector(runner, &fluid, access, spec, true)
+            configure_effector(runner, &fluid, access, spec, FluidTypeSelection::Set)
         },
     )?;
     Ok(settings)

@@ -4,8 +4,9 @@
 mod tests {
     use blr::Mesh;
     use blr::prelude::{
-        Attribute_domain, BlendProject, BlenderSession, MeshAttributeExt, MeshGeometryExt,
-        Modifier_type, ModifierExt, Object, ObjectExt, PyObjectBase, SubsurfModifierMethods, bpy,
+        Attribute_domain, BlendProject, BlenderSession, DataLayers, MeshAttributeExt,
+        MeshGeometryExt, Modifier_type, ModifierExt, Object, ObjectExt, PyObjectBase,
+        SubsurfModifierMethods, bpy,
     };
     use blr::types::objects::MeshSnapshotSource;
     use blr::types::objects::mesh_attributes::{MeshAttributeData, MeshAttributeSnapshot};
@@ -231,7 +232,7 @@ mod tests {
                 .with_evaluated_mesh(
                     access,
                     &depsgraph,
-                    false, /* preserve_all_data_layers */
+                    DataLayers::Minimal, /* preserve_all_data_layers */
                     |access, evaluated| evaluated.snapshot(access, &MeshSnapshotOptions::default()),
                 )
                 .expect("owned evaluated snapshot");

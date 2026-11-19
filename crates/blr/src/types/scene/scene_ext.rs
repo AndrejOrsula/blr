@@ -1046,7 +1046,10 @@ impl SceneExt for Scene {
                 world.set_use_nodes(py, true)?;
                 Ok(())
             })?;
-            runner.non_restorable_step(|| validate_world_use_nodes(world.use_nodes(py)?))?;
+            runner.non_restorable_step(|| {
+                let use_nodes = world.use_nodes(py)?;
+                validate_world_use_nodes(use_nodes)
+            })?;
 
             // The scene was known to have no world before creation.  Restore that exact state
             // before removing the newly-created datablock on every later failure.

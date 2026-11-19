@@ -13,6 +13,26 @@ use pyo3::types::PyDict;
 use pyo3::{Bound, intern};
 use std::fmt::Display;
 
+/// Whether a mesh primitive operator generates UV coordinates (`calc_uvs`, or
+/// `generate_uvs` for the torus).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum PrimitiveUvs {
+    /// Generate UV coordinates (`calc_uvs=True` or `generate_uvs=True`).
+    Generate,
+    /// Skip UV generation (`calc_uvs=False` or `generate_uvs=False`).
+    Skip,
+}
+
+impl PrimitiveUvs {
+    fn from_generate_flag(generate_uvs: bool) -> Self {
+        if generate_uvs {
+            Self::Generate
+        } else {
+            Self::Skip
+        }
+    }
+}
+
 /// Builds a keyword dict from string-literal keys.
 macro_rules! kw {
     ($py:ident { $($key:literal : $value:expr_2021),* $(,)? }) => {{
@@ -549,7 +569,14 @@ fn dispatch_new_primitive(
             fill_type,
             calc_uvs,
         } => Object::new_mesh_primitive_circle(
-            access, vertices, radius, fill_type, calc_uvs, location, rotation, scale,
+            access,
+            vertices,
+            radius,
+            fill_type,
+            PrimitiveUvs::from_generate_flag(calc_uvs),
+            location,
+            rotation,
+            scale,
         ),
         MeshPrimitive::Cone {
             vertices,
@@ -565,14 +592,19 @@ fn dispatch_new_primitive(
             radius2,
             depth,
             end_fill_type,
-            calc_uvs,
+            PrimitiveUvs::from_generate_flag(calc_uvs),
             location,
             rotation,
             scale,
         ),
-        MeshPrimitive::Cube { size, calc_uvs } => {
-            Object::new_mesh_primitive_cube(access, size, calc_uvs, location, rotation, scale)
-        }
+        MeshPrimitive::Cube { size, calc_uvs } => Object::new_mesh_primitive_cube(
+            access,
+            size,
+            PrimitiveUvs::from_generate_flag(calc_uvs),
+            location,
+            rotation,
+            scale,
+        ),
         MeshPrimitive::Cylinder {
             vertices,
             radius,
@@ -585,7 +617,7 @@ fn dispatch_new_primitive(
             radius,
             depth,
             end_fill_type,
-            calc_uvs,
+            PrimitiveUvs::from_generate_flag(calc_uvs),
             location,
             rotation,
             scale,
@@ -600,7 +632,7 @@ fn dispatch_new_primitive(
             x_subdivisions,
             y_subdivisions,
             size,
-            calc_uvs,
+            PrimitiveUvs::from_generate_flag(calc_uvs),
             location,
             rotation,
             scale,
@@ -613,17 +645,27 @@ fn dispatch_new_primitive(
             access,
             subdivisions,
             radius,
-            calc_uvs,
+            PrimitiveUvs::from_generate_flag(calc_uvs),
             location,
             rotation,
             scale,
         ),
-        MeshPrimitive::Monkey { size, calc_uvs } => {
-            Object::new_mesh_primitive_monkey(access, size, calc_uvs, location, rotation, scale)
-        }
-        MeshPrimitive::Plane { size, calc_uvs } => {
-            Object::new_mesh_primitive_plane(access, size, calc_uvs, location, rotation, scale)
-        }
+        MeshPrimitive::Monkey { size, calc_uvs } => Object::new_mesh_primitive_monkey(
+            access,
+            size,
+            PrimitiveUvs::from_generate_flag(calc_uvs),
+            location,
+            rotation,
+            scale,
+        ),
+        MeshPrimitive::Plane { size, calc_uvs } => Object::new_mesh_primitive_plane(
+            access,
+            size,
+            PrimitiveUvs::from_generate_flag(calc_uvs),
+            location,
+            rotation,
+            scale,
+        ),
         MeshPrimitive::Torus {
             major_segments,
             minor_segments,
@@ -636,7 +678,7 @@ fn dispatch_new_primitive(
             major_segments,
             minor_segments,
             radii,
-            generate_uvs,
+            PrimitiveUvs::from_generate_flag(generate_uvs),
         ),
         MeshPrimitive::UvSphere {
             segments,
@@ -644,7 +686,14 @@ fn dispatch_new_primitive(
             radius,
             calc_uvs,
         } => Object::new_mesh_primitive_uv_sphere(
-            access, segments, ring_count, radius, calc_uvs, location, rotation, scale,
+            access,
+            segments,
+            ring_count,
+            radius,
+            PrimitiveUvs::from_generate_flag(calc_uvs),
+            location,
+            rotation,
+            scale,
         ),
     }
 }
@@ -691,7 +740,7 @@ pub trait ObjectPrimitivesExt: Sized {
         vertices: u32,
         radius: f64,
         fill_type: PrimitiveFill,
-        calc_uvs: bool,
+        uvs: PrimitiveUvs,
         location: [f64; 3],
         rotation: [f64; 3],
         scale: [f64; 3],
@@ -713,7 +762,7 @@ pub trait ObjectPrimitivesExt: Sized {
         radius2: f64,
         depth: f64,
         end_fill_type: PrimitiveFill,
-        calc_uvs: bool,
+        uvs: PrimitiveUvs,
         location: [f64; 3],
         rotation: [f64; 3],
         scale: [f64; 3],
@@ -731,7 +780,7 @@ pub trait ObjectPrimitivesExt: Sized {
     fn new_mesh_primitive_cube(
         access: SessionAccess<'_, '_>,
         size: f64,
-        calc_uvs: bool,
+        uvs: PrimitiveUvs,
         location: [f64; 3],
         rotation: [f64; 3],
         scale: [f64; 3],
@@ -752,7 +801,7 @@ pub trait ObjectPrimitivesExt: Sized {
         radius: f64,
         depth: f64,
         end_fill_type: PrimitiveFill,
-        calc_uvs: bool,
+        uvs: PrimitiveUvs,
         location: [f64; 3],
         rotation: [f64; 3],
         scale: [f64; 3],
@@ -777,7 +826,7 @@ pub trait ObjectPrimitivesExt: Sized {
         x_subdivisions: u32,
         y_subdivisions: u32,
         size: f64,
-        calc_uvs: bool,
+        uvs: PrimitiveUvs,
         location: [f64; 3],
         rotation: [f64; 3],
         scale: [f64; 3],
@@ -796,7 +845,7 @@ pub trait ObjectPrimitivesExt: Sized {
         access: SessionAccess<'_, '_>,
         subdivisions: u32,
         radius: f64,
-        calc_uvs: bool,
+        uvs: PrimitiveUvs,
         location: [f64; 3],
         rotation: [f64; 3],
         scale: [f64; 3],
@@ -814,7 +863,7 @@ pub trait ObjectPrimitivesExt: Sized {
     fn new_mesh_primitive_monkey(
         access: SessionAccess<'_, '_>,
         size: f64,
-        calc_uvs: bool,
+        uvs: PrimitiveUvs,
         location: [f64; 3],
         rotation: [f64; 3],
         scale: [f64; 3],
@@ -832,7 +881,7 @@ pub trait ObjectPrimitivesExt: Sized {
     fn new_mesh_primitive_plane(
         access: SessionAccess<'_, '_>,
         size: f64,
-        calc_uvs: bool,
+        uvs: PrimitiveUvs,
         location: [f64; 3],
         rotation: [f64; 3],
         scale: [f64; 3],
@@ -855,7 +904,7 @@ pub trait ObjectPrimitivesExt: Sized {
         major_segments: u32,
         minor_segments: u32,
         radii: TorusRadii,
-        generate_uvs: bool,
+        uvs: PrimitiveUvs,
     ) -> Result<Object>;
     /// Creates a new UV sphere mesh object (`mesh.primitive_uv_sphere_add`).
     ///
@@ -872,7 +921,7 @@ pub trait ObjectPrimitivesExt: Sized {
         segments: u32,
         ring_count: u32,
         radius: f64,
-        calc_uvs: bool,
+        uvs: PrimitiveUvs,
         location: [f64; 3],
         rotation: [f64; 3],
         scale: [f64; 3],
@@ -885,7 +934,7 @@ impl ObjectPrimitivesExt for Object {
         vertices: u32,
         radius: f64,
         fill_type: PrimitiveFill,
-        calc_uvs: bool,
+        uvs: PrimitiveUvs,
         location: [f64; 3],
         rotation: [f64; 3],
         scale: [f64; 3],
@@ -895,7 +944,7 @@ impl ObjectPrimitivesExt for Object {
         let py = access.checked_python()?;
         let kwargs = kw!(py {
             "vertices": vertices, "radius": radius, "fill_type": fill_type.as_rna_value(),
-            "calc_uvs": calc_uvs, "enter_editmode": false, "align": Alignment::World,
+            "calc_uvs": uvs == PrimitiveUvs::Generate, "enter_editmode": false, "align": Alignment::World,
             "location": location, "rotation": rotation, "scale": scale,
         });
         creation::operator_created_object(access, "mesh", "primitive_circle_add", &kwargs)
@@ -908,7 +957,7 @@ impl ObjectPrimitivesExt for Object {
         radius2: f64,
         depth: f64,
         end_fill_type: PrimitiveFill,
-        calc_uvs: bool,
+        uvs: PrimitiveUvs,
         location: [f64; 3],
         rotation: [f64; 3],
         scale: [f64; 3],
@@ -927,7 +976,7 @@ impl ObjectPrimitivesExt for Object {
         let py = access.checked_python()?;
         let kwargs = kw!(py {
             "vertices": vertices, "radius1": radius1, "radius2": radius2, "depth": depth,
-            "end_fill_type": end_fill_type.as_rna_value(), "calc_uvs": calc_uvs, "enter_editmode": false,
+            "end_fill_type": end_fill_type.as_rna_value(), "calc_uvs": uvs == PrimitiveUvs::Generate, "enter_editmode": false,
             "align": Alignment::World, "location": location, "rotation": rotation, "scale": scale,
         });
         creation::operator_created_object(access, "mesh", "primitive_cone_add", &kwargs)
@@ -936,7 +985,7 @@ impl ObjectPrimitivesExt for Object {
     fn new_mesh_primitive_cube(
         access: SessionAccess<'_, '_>,
         size: f64,
-        calc_uvs: bool,
+        uvs: PrimitiveUvs,
         location: [f64; 3],
         rotation: [f64; 3],
         scale: [f64; 3],
@@ -945,7 +994,7 @@ impl ObjectPrimitivesExt for Object {
         Self::force_object_mode(access)?;
         let py = access.checked_python()?;
         let kwargs = kw!(py {
-            "size": size, "calc_uvs": calc_uvs, "enter_editmode": false,
+            "size": size, "calc_uvs": uvs == PrimitiveUvs::Generate, "enter_editmode": false,
             "align": Alignment::World, "location": location, "rotation": rotation, "scale": scale,
         });
         creation::operator_created_object(access, "mesh", "primitive_cube_add", &kwargs)
@@ -957,7 +1006,7 @@ impl ObjectPrimitivesExt for Object {
         radius: f64,
         depth: f64,
         end_fill_type: PrimitiveFill,
-        calc_uvs: bool,
+        uvs: PrimitiveUvs,
         location: [f64; 3],
         rotation: [f64; 3],
         scale: [f64; 3],
@@ -975,7 +1024,7 @@ impl ObjectPrimitivesExt for Object {
         let py = access.checked_python()?;
         let kwargs = kw!(py {
             "vertices": vertices, "radius": radius, "depth": depth, "end_fill_type": end_fill_type.as_rna_value(),
-            "calc_uvs": calc_uvs, "enter_editmode": false, "align": Alignment::World,
+            "calc_uvs": uvs == PrimitiveUvs::Generate, "enter_editmode": false, "align": Alignment::World,
             "location": location, "rotation": rotation, "scale": scale,
         });
         creation::operator_created_object(access, "mesh", "primitive_cylinder_add", &kwargs)
@@ -986,7 +1035,7 @@ impl ObjectPrimitivesExt for Object {
         x_subdivisions: u32,
         y_subdivisions: u32,
         size: f64,
-        calc_uvs: bool,
+        uvs: PrimitiveUvs,
         location: [f64; 3],
         rotation: [f64; 3],
         scale: [f64; 3],
@@ -1003,7 +1052,7 @@ impl ObjectPrimitivesExt for Object {
         let py = access.checked_python()?;
         let kwargs = kw!(py {
             "x_subdivisions": x_subdivisions, "y_subdivisions": y_subdivisions, "size": size,
-            "calc_uvs": calc_uvs, "enter_editmode": false, "align": Alignment::World,
+            "calc_uvs": uvs == PrimitiveUvs::Generate, "enter_editmode": false, "align": Alignment::World,
             "location": location, "rotation": rotation, "scale": scale,
         });
         creation::operator_created_object(access, "mesh", "primitive_grid_add", &kwargs)
@@ -1013,7 +1062,7 @@ impl ObjectPrimitivesExt for Object {
         access: SessionAccess<'_, '_>,
         subdivisions: u32,
         radius: f64,
-        calc_uvs: bool,
+        uvs: PrimitiveUvs,
         location: [f64; 3],
         rotation: [f64; 3],
         scale: [f64; 3],
@@ -1022,7 +1071,7 @@ impl ObjectPrimitivesExt for Object {
         Self::force_object_mode(access)?;
         let py = access.checked_python()?;
         let kwargs = kw!(py {
-            "subdivisions": subdivisions, "radius": radius, "calc_uvs": calc_uvs,
+            "subdivisions": subdivisions, "radius": radius, "calc_uvs": uvs == PrimitiveUvs::Generate,
             "enter_editmode": false, "align": Alignment::World,
             "location": location, "rotation": rotation, "scale": scale,
         });
@@ -1032,7 +1081,7 @@ impl ObjectPrimitivesExt for Object {
     fn new_mesh_primitive_monkey(
         access: SessionAccess<'_, '_>,
         size: f64,
-        calc_uvs: bool,
+        uvs: PrimitiveUvs,
         location: [f64; 3],
         rotation: [f64; 3],
         scale: [f64; 3],
@@ -1041,7 +1090,7 @@ impl ObjectPrimitivesExt for Object {
         Self::force_object_mode(access)?;
         let py = access.checked_python()?;
         let kwargs = kw!(py {
-            "size": size, "calc_uvs": calc_uvs, "enter_editmode": false,
+            "size": size, "calc_uvs": uvs == PrimitiveUvs::Generate, "enter_editmode": false,
             "align": Alignment::World, "location": location, "rotation": rotation, "scale": scale,
         });
         creation::operator_created_object(access, "mesh", "primitive_monkey_add", &kwargs)
@@ -1050,7 +1099,7 @@ impl ObjectPrimitivesExt for Object {
     fn new_mesh_primitive_plane(
         access: SessionAccess<'_, '_>,
         size: f64,
-        calc_uvs: bool,
+        uvs: PrimitiveUvs,
         location: [f64; 3],
         rotation: [f64; 3],
         scale: [f64; 3],
@@ -1059,7 +1108,7 @@ impl ObjectPrimitivesExt for Object {
         Self::force_object_mode(access)?;
         let py = access.checked_python()?;
         let kwargs = kw!(py {
-            "size": size, "calc_uvs": calc_uvs, "enter_editmode": false,
+            "size": size, "calc_uvs": uvs == PrimitiveUvs::Generate, "enter_editmode": false,
             "align": Alignment::World, "location": location, "rotation": rotation, "scale": scale,
         });
         creation::operator_created_object(access, "mesh", "primitive_plane_add", &kwargs)
@@ -1072,7 +1121,7 @@ impl ObjectPrimitivesExt for Object {
         major_segments: u32,
         minor_segments: u32,
         radii: TorusRadii,
-        generate_uvs: bool,
+        uvs: PrimitiveUvs,
     ) -> Result<Object> {
         validate_torus(major_segments, minor_segments, radii, location, rotation)?;
         let (mode, major_radius, minor_radius, abso_major_rad, abso_minor_rad) =
@@ -1084,7 +1133,7 @@ impl ObjectPrimitivesExt for Object {
             "major_segments": major_segments, "minor_segments": minor_segments, "mode": mode,
             "major_radius": major_radius, "minor_radius": minor_radius,
             "abso_major_rad": abso_major_rad, "abso_minor_rad": abso_minor_rad,
-            "generate_uvs": generate_uvs,
+            "generate_uvs": uvs == PrimitiveUvs::Generate,
         });
         creation::operator_created_object(access, "mesh", "primitive_torus_add", &kwargs)
     }
@@ -1094,7 +1143,7 @@ impl ObjectPrimitivesExt for Object {
         segments: u32,
         ring_count: u32,
         radius: f64,
-        calc_uvs: bool,
+        uvs: PrimitiveUvs,
         location: [f64; 3],
         rotation: [f64; 3],
         scale: [f64; 3],
@@ -1103,7 +1152,7 @@ impl ObjectPrimitivesExt for Object {
         Self::force_object_mode(access)?;
         let py = access.checked_python()?;
         let kwargs = kw!(py {
-            "segments": segments, "ring_count": ring_count, "radius": radius, "calc_uvs": calc_uvs,
+            "segments": segments, "ring_count": ring_count, "radius": radius, "calc_uvs": uvs == PrimitiveUvs::Generate,
             "enter_editmode": false, "align": Alignment::World,
             "location": location, "rotation": rotation, "scale": scale,
         });
@@ -1216,7 +1265,14 @@ pub trait MeshPrimitivesExt: Sized {
                 fill_type,
                 calc_uvs,
             } => self.add_primitive_circle(
-                access, vertices, radius, fill_type, calc_uvs, location, rotation, scale,
+                access,
+                vertices,
+                radius,
+                fill_type,
+                PrimitiveUvs::from_generate_flag(calc_uvs),
+                location,
+                rotation,
+                scale,
             ),
             MeshPrimitive::Cone {
                 vertices,
@@ -1232,14 +1288,19 @@ pub trait MeshPrimitivesExt: Sized {
                 radius2,
                 depth,
                 end_fill_type,
-                calc_uvs,
+                PrimitiveUvs::from_generate_flag(calc_uvs),
                 location,
                 rotation,
                 scale,
             ),
-            MeshPrimitive::Cube { size, calc_uvs } => {
-                self.add_primitive_cube(access, size, calc_uvs, location, rotation, scale)
-            }
+            MeshPrimitive::Cube { size, calc_uvs } => self.add_primitive_cube(
+                access,
+                size,
+                PrimitiveUvs::from_generate_flag(calc_uvs),
+                location,
+                rotation,
+                scale,
+            ),
             MeshPrimitive::Cylinder {
                 vertices,
                 radius,
@@ -1252,7 +1313,7 @@ pub trait MeshPrimitivesExt: Sized {
                 radius,
                 depth,
                 end_fill_type,
-                calc_uvs,
+                PrimitiveUvs::from_generate_flag(calc_uvs),
                 location,
                 rotation,
                 scale,
@@ -1267,7 +1328,7 @@ pub trait MeshPrimitivesExt: Sized {
                 x_subdivisions,
                 y_subdivisions,
                 size,
-                calc_uvs,
+                PrimitiveUvs::from_generate_flag(calc_uvs),
                 location,
                 rotation,
                 scale,
@@ -1280,17 +1341,27 @@ pub trait MeshPrimitivesExt: Sized {
                 access,
                 subdivisions,
                 radius,
-                calc_uvs,
+                PrimitiveUvs::from_generate_flag(calc_uvs),
                 location,
                 rotation,
                 scale,
             ),
-            MeshPrimitive::Monkey { size, calc_uvs } => {
-                self.add_primitive_monkey(access, size, calc_uvs, location, rotation, scale)
-            }
-            MeshPrimitive::Plane { size, calc_uvs } => {
-                self.add_primitive_plane(access, size, calc_uvs, location, rotation, scale)
-            }
+            MeshPrimitive::Monkey { size, calc_uvs } => self.add_primitive_monkey(
+                access,
+                size,
+                PrimitiveUvs::from_generate_flag(calc_uvs),
+                location,
+                rotation,
+                scale,
+            ),
+            MeshPrimitive::Plane { size, calc_uvs } => self.add_primitive_plane(
+                access,
+                size,
+                PrimitiveUvs::from_generate_flag(calc_uvs),
+                location,
+                rotation,
+                scale,
+            ),
             MeshPrimitive::Torus {
                 major_segments,
                 minor_segments,
@@ -1303,7 +1374,7 @@ pub trait MeshPrimitivesExt: Sized {
                 major_segments,
                 minor_segments,
                 radii,
-                generate_uvs,
+                PrimitiveUvs::from_generate_flag(generate_uvs),
             ),
             MeshPrimitive::UvSphere {
                 segments,
@@ -1311,7 +1382,14 @@ pub trait MeshPrimitivesExt: Sized {
                 radius,
                 calc_uvs,
             } => self.add_primitive_uv_sphere(
-                access, segments, ring_count, radius, calc_uvs, location, rotation, scale,
+                access,
+                segments,
+                ring_count,
+                radius,
+                PrimitiveUvs::from_generate_flag(calc_uvs),
+                location,
+                rotation,
+                scale,
             ),
         }
     }
@@ -1334,7 +1412,7 @@ pub trait MeshPrimitivesExt: Sized {
         vertices: u32,
         radius: f64,
         fill_type: PrimitiveFill,
-        calc_uvs: bool,
+        uvs: PrimitiveUvs,
         location: [f64; 3],
         rotation: [f64; 3],
         scale: [f64; 3],
@@ -1360,7 +1438,7 @@ pub trait MeshPrimitivesExt: Sized {
         radius2: f64,
         depth: f64,
         end_fill_type: PrimitiveFill,
-        calc_uvs: bool,
+        uvs: PrimitiveUvs,
         location: [f64; 3],
         rotation: [f64; 3],
         scale: [f64; 3],
@@ -1381,7 +1459,7 @@ pub trait MeshPrimitivesExt: Sized {
         &self,
         access: SessionAccess<'_, '_>,
         size: f64,
-        calc_uvs: bool,
+        uvs: PrimitiveUvs,
         location: [f64; 3],
         rotation: [f64; 3],
         scale: [f64; 3],
@@ -1405,7 +1483,7 @@ pub trait MeshPrimitivesExt: Sized {
         radius: f64,
         depth: f64,
         end_fill_type: PrimitiveFill,
-        calc_uvs: bool,
+        uvs: PrimitiveUvs,
         location: [f64; 3],
         rotation: [f64; 3],
         scale: [f64; 3],
@@ -1433,7 +1511,7 @@ pub trait MeshPrimitivesExt: Sized {
         x_subdivisions: u32,
         y_subdivisions: u32,
         size: f64,
-        calc_uvs: bool,
+        uvs: PrimitiveUvs,
         location: [f64; 3],
         rotation: [f64; 3],
         scale: [f64; 3],
@@ -1455,7 +1533,7 @@ pub trait MeshPrimitivesExt: Sized {
         access: SessionAccess<'_, '_>,
         subdivisions: u32,
         radius: f64,
-        calc_uvs: bool,
+        uvs: PrimitiveUvs,
         location: [f64; 3],
         rotation: [f64; 3],
         scale: [f64; 3],
@@ -1476,7 +1554,7 @@ pub trait MeshPrimitivesExt: Sized {
         &self,
         access: SessionAccess<'_, '_>,
         size: f64,
-        calc_uvs: bool,
+        uvs: PrimitiveUvs,
         location: [f64; 3],
         rotation: [f64; 3],
         scale: [f64; 3],
@@ -1497,7 +1575,7 @@ pub trait MeshPrimitivesExt: Sized {
         &self,
         access: SessionAccess<'_, '_>,
         size: f64,
-        calc_uvs: bool,
+        uvs: PrimitiveUvs,
         location: [f64; 3],
         rotation: [f64; 3],
         scale: [f64; 3],
@@ -1523,7 +1601,7 @@ pub trait MeshPrimitivesExt: Sized {
         major_segments: u32,
         minor_segments: u32,
         radii: TorusRadii,
-        generate_uvs: bool,
+        uvs: PrimitiveUvs,
     ) -> Result<()>;
     /// Adds a UV sphere primitive to this mesh, entering the parent object's edit mode first.
     ///
@@ -1543,7 +1621,7 @@ pub trait MeshPrimitivesExt: Sized {
         segments: u32,
         ring_count: u32,
         radius: f64,
-        calc_uvs: bool,
+        uvs: PrimitiveUvs,
         location: [f64; 3],
         rotation: [f64; 3],
         scale: [f64; 3],
@@ -1557,7 +1635,7 @@ impl MeshPrimitivesExt for Mesh {
         vertices: u32,
         radius: f64,
         fill_type: PrimitiveFill,
-        calc_uvs: bool,
+        uvs: PrimitiveUvs,
         location: [f64; 3],
         rotation: [f64; 3],
         scale: [f64; 3],
@@ -1566,7 +1644,7 @@ impl MeshPrimitivesExt for Mesh {
         let py = access.checked_python()?;
         let kwargs = kw!(py {
             "vertices": vertices, "radius": radius, "fill_type": fill_type.as_rna_value(),
-            "calc_uvs": calc_uvs, "enter_editmode": false, "align": Alignment::World,
+            "calc_uvs": uvs == PrimitiveUvs::Generate, "enter_editmode": false, "align": Alignment::World,
             "location": location, "rotation": rotation, "scale": scale,
         });
         add_primitive_in_edit_mode(self, access, "primitive_circle_add", &kwargs)
@@ -1580,7 +1658,7 @@ impl MeshPrimitivesExt for Mesh {
         radius2: f64,
         depth: f64,
         end_fill_type: PrimitiveFill,
-        calc_uvs: bool,
+        uvs: PrimitiveUvs,
         location: [f64; 3],
         rotation: [f64; 3],
         scale: [f64; 3],
@@ -1598,7 +1676,7 @@ impl MeshPrimitivesExt for Mesh {
         let py = access.checked_python()?;
         let kwargs = kw!(py {
             "vertices": vertices, "radius1": radius1, "radius2": radius2, "depth": depth,
-            "end_fill_type": end_fill_type.as_rna_value(), "calc_uvs": calc_uvs, "enter_editmode": false,
+            "end_fill_type": end_fill_type.as_rna_value(), "calc_uvs": uvs == PrimitiveUvs::Generate, "enter_editmode": false,
             "align": Alignment::World, "location": location, "rotation": rotation, "scale": scale,
         });
         add_primitive_in_edit_mode(self, access, "primitive_cone_add", &kwargs)
@@ -1608,7 +1686,7 @@ impl MeshPrimitivesExt for Mesh {
         &self,
         access: SessionAccess<'_, '_>,
         size: f64,
-        calc_uvs: bool,
+        uvs: PrimitiveUvs,
         location: [f64; 3],
         rotation: [f64; 3],
         scale: [f64; 3],
@@ -1616,7 +1694,7 @@ impl MeshPrimitivesExt for Mesh {
         validate_size("primitive_cube_add", size, location, rotation, scale)?;
         let py = access.checked_python()?;
         let kwargs = kw!(py {
-            "size": size, "calc_uvs": calc_uvs, "enter_editmode": false,
+            "size": size, "calc_uvs": uvs == PrimitiveUvs::Generate, "enter_editmode": false,
             "align": Alignment::World, "location": location, "rotation": rotation, "scale": scale,
         });
         add_primitive_in_edit_mode(self, access, "primitive_cube_add", &kwargs)
@@ -1629,7 +1707,7 @@ impl MeshPrimitivesExt for Mesh {
         radius: f64,
         depth: f64,
         end_fill_type: PrimitiveFill,
-        calc_uvs: bool,
+        uvs: PrimitiveUvs,
         location: [f64; 3],
         rotation: [f64; 3],
         scale: [f64; 3],
@@ -1646,7 +1724,7 @@ impl MeshPrimitivesExt for Mesh {
         let py = access.checked_python()?;
         let kwargs = kw!(py {
             "vertices": vertices, "radius": radius, "depth": depth, "end_fill_type": end_fill_type.as_rna_value(),
-            "calc_uvs": calc_uvs, "enter_editmode": false, "align": Alignment::World,
+            "calc_uvs": uvs == PrimitiveUvs::Generate, "enter_editmode": false, "align": Alignment::World,
             "location": location, "rotation": rotation, "scale": scale,
         });
         add_primitive_in_edit_mode(self, access, "primitive_cylinder_add", &kwargs)
@@ -1658,7 +1736,7 @@ impl MeshPrimitivesExt for Mesh {
         x_subdivisions: u32,
         y_subdivisions: u32,
         size: f64,
-        calc_uvs: bool,
+        uvs: PrimitiveUvs,
         location: [f64; 3],
         rotation: [f64; 3],
         scale: [f64; 3],
@@ -1674,7 +1752,7 @@ impl MeshPrimitivesExt for Mesh {
         let py = access.checked_python()?;
         let kwargs = kw!(py {
             "x_subdivisions": x_subdivisions, "y_subdivisions": y_subdivisions, "size": size,
-            "calc_uvs": calc_uvs, "enter_editmode": false, "align": Alignment::World,
+            "calc_uvs": uvs == PrimitiveUvs::Generate, "enter_editmode": false, "align": Alignment::World,
             "location": location, "rotation": rotation, "scale": scale,
         });
         add_primitive_in_edit_mode(self, access, "primitive_grid_add", &kwargs)
@@ -1685,7 +1763,7 @@ impl MeshPrimitivesExt for Mesh {
         access: SessionAccess<'_, '_>,
         subdivisions: u32,
         radius: f64,
-        calc_uvs: bool,
+        uvs: PrimitiveUvs,
         location: [f64; 3],
         rotation: [f64; 3],
         scale: [f64; 3],
@@ -1693,7 +1771,7 @@ impl MeshPrimitivesExt for Mesh {
         validate_ico_sphere(subdivisions, radius, location, rotation, scale)?;
         let py = access.checked_python()?;
         let kwargs = kw!(py {
-            "subdivisions": subdivisions, "radius": radius, "calc_uvs": calc_uvs,
+            "subdivisions": subdivisions, "radius": radius, "calc_uvs": uvs == PrimitiveUvs::Generate,
             "enter_editmode": false, "align": Alignment::World,
             "location": location, "rotation": rotation, "scale": scale,
         });
@@ -1704,7 +1782,7 @@ impl MeshPrimitivesExt for Mesh {
         &self,
         access: SessionAccess<'_, '_>,
         size: f64,
-        calc_uvs: bool,
+        uvs: PrimitiveUvs,
         location: [f64; 3],
         rotation: [f64; 3],
         scale: [f64; 3],
@@ -1712,7 +1790,7 @@ impl MeshPrimitivesExt for Mesh {
         validate_size("primitive_monkey_add", size, location, rotation, scale)?;
         let py = access.checked_python()?;
         let kwargs = kw!(py {
-            "size": size, "calc_uvs": calc_uvs, "enter_editmode": false,
+            "size": size, "calc_uvs": uvs == PrimitiveUvs::Generate, "enter_editmode": false,
             "align": Alignment::World, "location": location, "rotation": rotation, "scale": scale,
         });
         add_primitive_in_edit_mode(self, access, "primitive_monkey_add", &kwargs)
@@ -1722,7 +1800,7 @@ impl MeshPrimitivesExt for Mesh {
         &self,
         access: SessionAccess<'_, '_>,
         size: f64,
-        calc_uvs: bool,
+        uvs: PrimitiveUvs,
         location: [f64; 3],
         rotation: [f64; 3],
         scale: [f64; 3],
@@ -1730,7 +1808,7 @@ impl MeshPrimitivesExt for Mesh {
         validate_size("primitive_plane_add", size, location, rotation, scale)?;
         let py = access.checked_python()?;
         let kwargs = kw!(py {
-            "size": size, "calc_uvs": calc_uvs, "enter_editmode": false,
+            "size": size, "calc_uvs": uvs == PrimitiveUvs::Generate, "enter_editmode": false,
             "align": Alignment::World, "location": location, "rotation": rotation, "scale": scale,
         });
         add_primitive_in_edit_mode(self, access, "primitive_plane_add", &kwargs)
@@ -1744,7 +1822,7 @@ impl MeshPrimitivesExt for Mesh {
         major_segments: u32,
         minor_segments: u32,
         radii: TorusRadii,
-        generate_uvs: bool,
+        uvs: PrimitiveUvs,
     ) -> Result<()> {
         validate_torus(major_segments, minor_segments, radii, location, rotation)?;
         let (mode, major_radius, minor_radius, abso_major_rad, abso_minor_rad) =
@@ -1755,7 +1833,7 @@ impl MeshPrimitivesExt for Mesh {
             "major_segments": major_segments, "minor_segments": minor_segments, "mode": mode,
             "major_radius": major_radius, "minor_radius": minor_radius,
             "abso_major_rad": abso_major_rad, "abso_minor_rad": abso_minor_rad,
-            "generate_uvs": generate_uvs,
+            "generate_uvs": uvs == PrimitiveUvs::Generate,
         });
         add_primitive_in_edit_mode(self, access, "primitive_torus_add", &kwargs)
     }
@@ -1766,7 +1844,7 @@ impl MeshPrimitivesExt for Mesh {
         segments: u32,
         ring_count: u32,
         radius: f64,
-        calc_uvs: bool,
+        uvs: PrimitiveUvs,
         location: [f64; 3],
         rotation: [f64; 3],
         scale: [f64; 3],
@@ -1774,7 +1852,7 @@ impl MeshPrimitivesExt for Mesh {
         validate_uv_sphere(segments, ring_count, radius, location, rotation, scale)?;
         let py = access.checked_python()?;
         let kwargs = kw!(py {
-            "segments": segments, "ring_count": ring_count, "radius": radius, "calc_uvs": calc_uvs,
+            "segments": segments, "ring_count": ring_count, "radius": radius, "calc_uvs": uvs == PrimitiveUvs::Generate,
             "enter_editmode": false, "align": Alignment::World,
             "location": location, "rotation": rotation, "scale": scale,
         });

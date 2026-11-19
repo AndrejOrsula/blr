@@ -5,7 +5,7 @@ use blr::prelude::PyObjectBase;
 use blr::raw::blr_sys::bpy::types::{SceneMethods, ViewLayerMethods};
 use blr::{
     BlError, BlResult, BlendProject, BlenderSession, Object, ObjectExt, ObjectPrimitivesExt,
-    SceneExt, ViewLayerExt, bpy,
+    PrimitiveUvs, SceneExt, ViewLayerExt, ViewLayerPasses, bpy,
 };
 use pyo3::intern;
 use pyo3::prelude::Python;
@@ -37,7 +37,14 @@ fn selective_observation_decodes_four_passes_and_restores_scene_state() -> BlRes
             .call_method0(intern!(py, "as_pointer"))?
             .extract::<usize>()?;
         let view_layer = bpy::context::view_layer(py)?.expect("current view layer");
-        view_layer.set_observation_passes(access, true, false, true)?;
+        view_layer.set_observation_passes(
+            access,
+            ViewLayerPasses {
+                depth: true,
+                normal: false,
+                object_index: true,
+            },
+        )?;
         let original_passes = [
             view_layer.use_pass_z(py)?,
             view_layer.use_pass_normal(py)?,
@@ -80,13 +87,19 @@ fn selective_observation_decodes_four_passes_and_restores_scene_state() -> BlRes
         cycles.setattr(intern!(py, "samples"), 4)?;
         cycles.setattr(intern!(py, "seed"), 7)?;
         cycles.setattr(intern!(py, "use_denoising"), false)?;
-        let cube =
-            Object::new_mesh_primitive_cube(access, 1.0, true, [0.0; 3], [0.0; 3], [1.0; 3])?;
+        let cube = Object::new_mesh_primitive_cube(
+            access,
+            1.0,
+            PrimitiveUvs::Generate,
+            [0.0; 3],
+            [0.0; 3],
+            [1.0; 3],
+        )?;
         cube.bind(py).setattr(intern!(py, "pass_index"), 7)?;
         let off_axis = Object::new_mesh_primitive_cube(
             access,
             0.8,
-            true,
+            PrimitiveUvs::Generate,
             [1.5, 0.0, 0.0],
             [0.0; 3],
             [1.0; 3],

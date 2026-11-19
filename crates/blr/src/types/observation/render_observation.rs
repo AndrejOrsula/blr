@@ -5,7 +5,7 @@ use crate::error::BlError;
 use crate::result::Result;
 use crate::runtime;
 use crate::runtime::SessionAccess;
-use crate::types::{CameraCalibration, Object, Scene, SceneExt};
+use crate::types::{CameraCalibration, Object, Scene, SceneExt, ViewLayerPasses};
 use crate::utils::python_helpers;
 use blr_sys::PyObjectBase;
 use blr_sys::bpy::types::{NodeTree, SceneMethods, ViewLayer, ViewLayerMethods};
@@ -160,9 +160,6 @@ struct ObjectIndexSnapshot {
     mapping: ObjectIndexMappingEntry,
 }
 
-#[derive(Clone, Copy)]
-struct PassState([bool; 3]);
-
 #[derive(Clone, Debug, PartialEq)]
 struct ValidatedRenderSettings {
     dimensions: [u32; 2],
@@ -242,11 +239,11 @@ pub(crate) fn capture_scene(
         .getattr(intern!(py, "context"))?
         .getattr(intern!(py, "view_layer"))?;
     let layer = view_layer.extract::<ViewLayer>()?;
-    let original_passes = PassState([
-        layer.use_pass_z(py)?,
-        layer.use_pass_normal(py)?,
-        layer.use_pass_object_index(py)?,
-    ]);
+    let original_passes = ViewLayerPasses {
+        depth: layer.use_pass_z(py)?,
+        normal: layer.use_pass_normal(py)?,
+        object_index: layer.use_pass_object_index(py)?,
+    };
     let original_group = scene.compositing_node_group(py)?;
     let original_group_pointer = original_group
         .as_ref()
@@ -260,9 +257,11 @@ pub(crate) fn capture_scene(
     let primary = (|| {
         layer.set_observation_passes(
             access,
-            options.passes.depth,
-            options.passes.normal,
-            options.passes.object_index,
+            ViewLayerPasses {
+                depth: options.passes.depth,
+                normal: options.passes.normal,
+                object_index: options.passes.object_index,
+            },
         )?;
         render.setattr(intern!(py, "use_compositing"), true)?;
         if !render
@@ -741,7 +740,7 @@ struct CaptureCleanup<'capture, 'session, 'py> {
     scene: &'capture Scene,
     layer: &'capture ViewLayer,
     access: SessionAccess<'session, 'py>,
-    passes: PassState,
+    passes: ViewLayerPasses,
     original_group: Option<&'capture NodeTree>,
     original_group_pointer: Option<usize>,
     owned_group: Option<&'capture Bound<'py, PyAny>>,
@@ -790,12 +789,10 @@ fn cleanup_capture(
     if let Err(error) = restore_group {
         errors.push(error);
     }
-    if let Err(error) = state.layer.set_observation_passes(
-        state.access,
-        state.passes.0[0],
-        state.passes.0[1],
-        state.passes.0[2],
-    ) {
+    if let Err(error) = state
+        .layer
+        .set_observation_passes(state.access, state.passes)
+    {
         errors.push(error);
     }
     let restore_compositing: Result<()> = state

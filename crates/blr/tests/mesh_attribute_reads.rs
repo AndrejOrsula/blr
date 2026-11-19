@@ -4,6 +4,7 @@
 use blr::types::objects::mesh_attributes::MeshAttributeData;
 use blr::{
     Attribute_data_type, Attribute_domain, BlendProject, BlenderSession, Mesh, Object, Object_mode,
+    PrimitiveUvs,
 };
 use pyo3::Python;
 
@@ -56,9 +57,15 @@ fn owned_mesh_attribute_reads_cover_supported_storage_and_uv_membership() {
         assert_eq!(empty.info.len, 0);
         assert_eq!(empty.data, MeshAttributeData::Float(Vec::new()));
 
-        let cube =
-            Object::new_mesh_primitive_cube(access, 1.0, false, [0.0; 3], [0.0; 3], [1.0; 3])
-                .expect("cube");
+        let cube = Object::new_mesh_primitive_cube(
+            access,
+            1.0,
+            PrimitiveUvs::Skip,
+            [0.0; 3],
+            [0.0; 3],
+            [1.0; 3],
+        )
+        .expect("cube");
         let mesh = Mesh::from_active(access).expect("active mesh");
         cube.set_mode(access, Object_mode::Edit)
             .expect("enter edit mode");

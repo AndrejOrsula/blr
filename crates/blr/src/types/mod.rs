@@ -20,8 +20,8 @@ pub use armature::{Armature, Bone, BoneMethods, BoneSpec, EditBone};
 pub use blr_sys::bpy::types::Collection;
 pub use collection::CollectionExt;
 pub use curve::{
-    BezierPoint, Curve, Curve_dimensions, CurveExt, NurbsOptions, TextCurve, TextCurve_align_x,
-    TextCurveExt,
+    BezierPoint, Curve, Curve_dimensions, CurveExt, NurbsOptions, SplineCycle, TextCurve,
+    TextCurve_align_x, TextCurveExt,
 };
 pub use id::IdExt;
 pub use image::{Image, ImageExt};
@@ -55,9 +55,9 @@ pub use objects::{
     ClothModifier, ClothModifierMethods, ClothSettings, ClothSettingsMethods, ClothSpec,
     CollisionSettings, CollisionSettingsMethods, CollisionSpec, Constraint, Constraint_type,
     ConstraintExt, CopyLocationConstraint, CopyRotationConstraint, CopyScaleConstraint,
-    CopyTransformsConstraint, DampedTrackConstraint, DecimateModifier, Depsgraph, DisplaceModifier,
-    EvaluatedMesh, FieldSettings, FieldSettings_shape, FieldSettings_type, FieldSettingsMethods,
-    FloorConstraint, FluidDomainSettings, FluidDomainSettings_cache_type,
+    CopyTransformsConstraint, DampedTrackConstraint, DataLayers, DecimateModifier, Depsgraph,
+    DisplaceModifier, EvaluatedMesh, FieldSettings, FieldSettings_shape, FieldSettings_type,
+    FieldSettingsMethods, FloorConstraint, FluidDomainSettings, FluidDomainSettings_cache_type,
     FluidDomainSettings_domain_type, FluidDomainSettingsMethods, FluidDomainSpec,
     FluidEffectorSettings, FluidEffectorSettings_effector_type, FluidEffectorSettingsMethods,
     FluidEffectorSpec, FluidFlowSettings, FluidFlowSettings_flow_behavior,
@@ -71,24 +71,24 @@ pub use objects::{
     MeshPrimitive, MeshPrimitivesExt, MeshSnapshot, MeshSnapshotNormals, MeshSnapshotOptions,
     MeshSnapshotSource, MirrorModifier, ModeAwareKeyframeTransformOutcome, Modifier, Modifier_type,
     ModifierExt, Object, Object_mode, Object_rotation_mode, Object_type, ObjectExt,
-    ObjectPhysicsExt, ObjectPrimitivesExt, ObjectSolverConstraint, ParticleSettings,
-    ParticleSettings_emit_from, ParticleSettings_physics_type, ParticleSettings_render_type,
-    ParticleSettings_type, ParticleSettingsMethods, ParticleSpec, ParticleSystem,
-    ParticleSystemMethods, PivotConstraint, PointLight, Pose, PoseBone, PoseBoneExt,
-    PoseBoneMethods, PoseMethods, PrimitiveFill, PrimitivePlacement, RemeshModifier,
-    RigidBodyConstraint, RigidBodyConstraint_type, RigidBodyConstraintMethods,
+    ObjectPhysicsExt, ObjectPrimitivesExt, ObjectSolverConstraint, ParentTransform,
+    ParticleSettings, ParticleSettings_emit_from, ParticleSettings_physics_type,
+    ParticleSettings_render_type, ParticleSettings_type, ParticleSettingsMethods, ParticleSpec,
+    ParticleSystem, ParticleSystemMethods, PivotConstraint, PointLight, Pose, PoseBone,
+    PoseBoneExt, PoseBoneMethods, PoseMethods, PrimitiveFill, PrimitivePlacement, PrimitiveUvs,
+    RemeshModifier, RigidBodyConstraint, RigidBodyConstraint_type, RigidBodyConstraintMethods,
     RigidBodyConstraintSpec, RigidBodyObject, RigidBodyObject_collision_shape,
     RigidBodyObject_mesh_source, RigidBodyObject_type, RigidBodyObjectMethods, RigidBodySpec,
-    ShapeKey, ShapeKeyExt, ShapeKeyMethods, ShrinkwrapConstraint, ShrinkwrapModifier,
-    SimpleDeformModifier, SoftBodySettings, SoftBodySettingsMethods, SoftBodySpec,
-    SolidifyModifier, SplineIKConstraint, SpotLight, StretchToConstraint, SubsurfModifier,
-    SunLight, TorusRadii, TrackToConstraint, TrackToConstraint_track_axis,
+    ShapeKey, ShapeKeyExt, ShapeKeyMethods, ShapeKeySource, ShrinkwrapConstraint,
+    ShrinkwrapModifier, SimpleDeformModifier, SoftBodySettings, SoftBodySettingsMethods,
+    SoftBodySpec, SolidifyModifier, SplineIKConstraint, SpotLight, StretchToConstraint,
+    SubsurfModifier, SunLight, TorusRadii, TrackToConstraint, TrackToConstraint_track_axis,
     TrackToConstraint_up_axis, TransformCacheConstraint, TransformConstraint, VertexGroup,
     VertexGroupAssign, VertexGroupExt, VertexGroupMethods, VertexGroups, WaveModifier,
     WeldModifier, WireframeModifier,
 };
 pub use scene::{
     ImageFormatSettings_file_format, RigidBodyWorld, RigidBodyWorldMethods, Scene, SceneExt,
-    Screen, SpaceView3D, ViewLayer, ViewLayerExt, Window, World, WorldExt,
+    Screen, SpaceView3D, ViewLayer, ViewLayerExt, ViewLayerPasses, Window, World, WorldExt,
 };
 pub use temp_override::TempOverride;

@@ -26,7 +26,7 @@ mod tests {
         NodeTreeInterfaceSocket_attribute_domain, NodeTreeInterfaceSocket_default_input,
         NodeTreeInterfaceSocketExt, NodeTreeNewExt, NodeTreeRepeatExt, NodeTreeSimulationExt,
         NodesModifier_bake_target, NodesModifierExt, Object, ObjectExt, ObjectPrimitivesExt,
-        SceneExt, SessionAccess, SocketItemType, bpy,
+        PrimitiveUvs, SceneExt, SessionAccess, SocketItemType, bpy,
     };
     use blr::raw::blr_sys::bpy::types::IDMethods;
     use blr::{
@@ -226,7 +226,7 @@ mod tests {
             let cube = Object::new_mesh_primitive_cube(
                 access,
                 1.0,
-                true,
+                PrimitiveUvs::Generate,
                 [0.0, 0.0, 0.0],
                 [0.0, 0.0, 0.0],
                 [1.0, 1.0, 1.0],
@@ -361,8 +361,14 @@ mod tests {
             );
             // Lookup and Rust-to-Python conversion failures are preflight; a dispatched Python
             // assignment invalidates held evaluated-mesh reservations even when Blender rejects it.
-            let cube =
-                Object::new_mesh_primitive_cube(access, 2.0, true, [0.0; 3], [0.0; 3], [1.0; 3])?;
+            let cube = Object::new_mesh_primitive_cube(
+                access,
+                2.0,
+                PrimitiveUvs::Generate,
+                [0.0; 3],
+                [0.0; 3],
+                [1.0; 3],
+            )?;
             let depsgraph = bpy::evaluated_depsgraph_get(py)?;
             let mut held = cube.evaluated_mesh(access, &depsgraph)?;
             assert!(
@@ -420,7 +426,7 @@ mod tests {
             let success_cube = Object::new_mesh_primitive_cube(
                 access,
                 2.0,
-                true,
+                PrimitiveUvs::Generate,
                 [3.0, 0.0, 0.0],
                 [0.0; 3],
                 [1.0; 3],
@@ -515,7 +521,7 @@ mod tests {
             let cube = Object::new_mesh_primitive_cube(
                 access,
                 1.0,
-                true,
+                PrimitiveUvs::Generate,
                 [0.0, 0.0, 0.0],
                 [0.0, 0.0, 0.0],
                 [1.0, 1.0, 1.0],
@@ -556,7 +562,7 @@ mod tests {
             let cube = Object::new_mesh_primitive_cube(
                 access,
                 1.0,
-                true,
+                PrimitiveUvs::Generate,
                 [0.0, 0.0, 0.0],
                 [0.0, 0.0, 0.0],
                 [1.0, 1.0, 1.0],
@@ -633,7 +639,7 @@ mod tests {
             let cube = Object::new_mesh_primitive_cube(
                 access,
                 1.0,
-                true,
+                PrimitiveUvs::Generate,
                 [0.0, 0.0, 0.0],
                 [0.0, 0.0, 0.0],
                 [1.0, 1.0, 1.0],
@@ -719,7 +725,7 @@ mod tests {
             let cube = Object::new_mesh_primitive_cube(
                 access,
                 1.0,
-                true,
+                PrimitiveUvs::Generate,
                 [0.0, 0.0, 0.0],
                 [0.0, 0.0, 0.0],
                 [1.0, 1.0, 1.0],
@@ -817,7 +823,7 @@ mod tests {
             let cube = Object::new_mesh_primitive_cube(
                 access,
                 1.0,
-                true,
+                PrimitiveUvs::Generate,
                 [0.0, 0.0, 0.0],
                 [0.0, 0.0, 0.0],
                 [1.0, 1.0, 1.0],
@@ -923,7 +929,7 @@ mod tests {
             let cube = Object::new_mesh_primitive_cube(
                 access,
                 1.0,
-                true,
+                PrimitiveUvs::Generate,
                 [0.0, 0.0, 0.0],
                 [0.0, 0.0, 0.0],
                 [1.0, 1.0, 1.0],

@@ -1,5 +1,6 @@
 //! Transform and parent-relationship operations.
 
+use super::ParentTransform;
 use blr_sys::PyObjectBase;
 use blr_sys::bpy::types::{Object, Object_rotation_mode, ObjectMethods};
 use nalgebra::UnitQuaternion;
@@ -186,7 +187,7 @@ pub(super) fn parent_to(
     object: &Object,
     access: SessionAccess<'_, '_>,
     parent: &Object,
-    keep_transform: bool,
+    parent_transform: ParentTransform,
 ) -> Result<()> {
     let py = access.checked_python()?;
     let child = object.bind(py);
@@ -197,7 +198,7 @@ pub(super) fn parent_to(
     // evaluated, and assigning it derives the local transform from the parent's *stored* world
     // matrix. Evaluate before copying, so the copy includes pending transform edits, and again
     // before the restore, so the new parent's world matrix is current.
-    let world_before = if keep_transform {
+    let world_before = if parent_transform == ParentTransform::KeepWorld {
         update_view_layer(py)?;
         access.ensure_document_epoch(epoch)?;
         Some(

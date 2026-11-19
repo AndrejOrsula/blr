@@ -3,7 +3,7 @@ use blr::prelude::{
     BlenderSession, FluidDomainSettingsMethods, FluidDomainSpec,
     FluidEffectorSettings_effector_type, FluidEffectorSettingsMethods, FluidEffectorSpec,
     FluidFlowSettings_flow_type, FluidFlowSettingsMethods, FluidFlowSpec, Object, ObjectPhysicsExt,
-    ObjectPrimitivesExt,
+    ObjectPrimitivesExt, PrimitiveUvs,
 };
 use pyo3::Python;
 
@@ -16,8 +16,9 @@ fn fluid_round_trip() {
         let access = session
             .access(py)
             .expect("session owns attached Python thread");
+        let uvs = PrimitiveUvs::Generate;
         let domain =
-            Object::new_mesh_primitive_cube(access, 2.0, true, [0.0; 3], [0.0; 3], [1.0; 3])
+            Object::new_mesh_primitive_cube(access, 2.0, uvs, [0.0; 3], [0.0; 3], [1.0; 3])
                 .expect("create fluid domain mesh");
         assert!(
             domain
@@ -50,7 +51,7 @@ fn fluid_round_trip() {
         );
 
         let flow =
-            Object::new_mesh_primitive_cube(access, 2.0, true, [3.0, 0.0, 0.0], [0.0; 3], [1.0; 3])
+            Object::new_mesh_primitive_cube(access, 2.0, uvs, [3.0, 0.0, 0.0], [0.0; 3], [1.0; 3])
                 .expect("create fluid flow mesh");
         let flow_settings = flow
             .enable_fluid_flow(
@@ -73,7 +74,7 @@ fn fluid_round_trip() {
         );
 
         let effector =
-            Object::new_mesh_primitive_cube(access, 2.0, true, [6.0, 0.0, 0.0], [0.0; 3], [1.0; 3])
+            Object::new_mesh_primitive_cube(access, 2.0, uvs, [6.0, 0.0, 0.0], [0.0; 3], [1.0; 3])
                 .expect("create fluid effector mesh");
         assert!(
             effector

@@ -9,7 +9,7 @@
 mod tests {
     use blr::prelude::{
         BezierPoint, BlError, BlResult, BlendProject, BlenderSession, CurveExt, NurbsOptions,
-        Object_mode, ObjectExt, PyObjectBase,
+        Object_mode, ObjectExt, PyObjectBase, SplineCycle,
     };
     use blr::{Curve, TextCurve};
     use pyo3::intern;
@@ -48,12 +48,12 @@ mod tests {
             curve.add_poly_spline(
                 access,
                 &[[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [2.0, 1.0, 0.0]],
-                false,
+                SplineCycle::Open,
             )?;
             curve.add_bezier_spline(
                 access,
                 &[[0.0, 0.0, 0.0], [1.0, 2.0, 0.0], [3.0, 0.0, 0.0]],
-                false,
+                SplineCycle::Open,
             )?;
             curve.add_bezier_spline_with_handles(
                 access,
@@ -69,7 +69,7 @@ mod tests {
                         handle_right: [3.0, 0.0, 0.0],
                     },
                 ],
-                false,
+                SplineCycle::Open,
             )?;
             curve.add_nurbs_spline(
                 access,
@@ -169,7 +169,7 @@ mod tests {
             let too_large = f64::from(f32::MAX) * 2.0;
             assert!(
                 matches!(
-                    curve.add_poly_spline(access, &[[too_large, 0.0, 0.0]], false),
+                    curve.add_poly_spline(access, &[[too_large, 0.0, 0.0]], SplineCycle::Open),
                     Err(BlError::ValueError(_))
                 ),
                 "poly spline rejects coordinates outside blender f32 range"
@@ -198,7 +198,7 @@ mod tests {
                             handle_left: [too_large, 0.0, 0.0],
                             handle_right: [0.0; 3],
                         }],
-                        false,
+                        SplineCycle::Open,
                     ),
                     Err(BlError::ValueError(_))
                 ),
@@ -230,21 +230,21 @@ mod tests {
             // fires before any Python call.
             assert!(
                 matches!(
-                    curve.add_poly_spline(access, &[], false),
+                    curve.add_poly_spline(access, &[], SplineCycle::Open),
                     Err(BlError::ValueError(_))
                 ),
                 "empty poly points must yield BlError::ValueError"
             );
             assert!(
                 matches!(
-                    curve.add_bezier_spline(access, &[], false),
+                    curve.add_bezier_spline(access, &[], SplineCycle::Open),
                     Err(BlError::ValueError(_))
                 ),
                 "empty bezier points must yield BlError::ValueError"
             );
             assert!(
                 matches!(
-                    curve.add_bezier_spline_with_handles(access, &[], false),
+                    curve.add_bezier_spline_with_handles(access, &[], SplineCycle::Open),
                     Err(BlError::ValueError(_))
                 ),
                 "empty explicit-handle bezier points must yield BlError::ValueError"

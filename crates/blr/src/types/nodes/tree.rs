@@ -4,7 +4,8 @@
 //! can create dynamic item state. Every dispatched node-tree mutation invalidates outstanding
 //! evaluated-mesh reservations, including an uncertain Blender error; preflight failures do not.
 use blr_sys::bpy::types::{
-    Node, NodeLink, NodeMethods, NodeSocket, NodeSocketMethods, NodeTreeInterface, NodeTreeMethods,
+    Node, NodeLink, NodeMethods, NodeSocket, NodeSocketMethods, NodeTreeInterface,
+    NodeTreeInterfaceSocket_in_out as SocketDirection, NodeTreeMethods,
 };
 use blr_sys::{PyObjectBase, PyTypeMarker};
 use pyo3::intern;
@@ -412,8 +413,8 @@ pub trait NodeTreeExt: NodeTreeMethods {
         let tree = self.__pyo3_obj().bind(py);
         reject_virtual_socket(from.bind(py), "source")?;
         reject_virtual_socket(to.bind(py), "target")?;
-        validate_socket_endpoint(tree, from, true)?;
-        validate_socket_endpoint(tree, to, false)?;
+        validate_socket_endpoint(tree, from, SocketDirection::Output)?;
+        validate_socket_endpoint(tree, to, SocketDirection::Input)?;
 
         let requested = LinkEndpoint {
             from: socket_pointer(from.bind(py))?,
@@ -1399,15 +1400,18 @@ fn remove_new_links(
 fn validate_socket_endpoint(
     tree: &Bound<'_, PyAny>,
     socket: &NodeSocket,
-    expect_output: bool,
+    direction: SocketDirection,
 ) -> Result<()> {
     let py = tree.py();
     let socket = socket.bind(py);
+    let (expect_output, expected, collection_name) = match direction {
+        SocketDirection::Input => (false, "input", "inputs"),
+        SocketDirection::Output => (true, "output", "outputs"),
+    };
     let is_output: bool = socket.getattr(intern!(py, "is_output"))?.extract()?;
     if is_output != expect_output {
         return Err(BlError::ValueError(format!(
-            "link endpoint has wrong direction (expected {})",
-            if expect_output { "output" } else { "input" }
+            "link endpoint has wrong direction (expected {expected})"
         )));
     }
 
@@ -1448,7 +1452,6 @@ fn validate_socket_endpoint(
     }
 
     let endpoint_pointer = socket_pointer(socket)?;
-    let collection_name = if expect_output { "outputs" } else { "inputs" };
     let sockets = node.getattr(collection_name)?;
     for candidate in sockets.try_iter()? {
         if socket_pointer(&candidate?)? == endpoint_pointer {
