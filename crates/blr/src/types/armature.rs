@@ -377,6 +377,10 @@ mod tests {
     }
 
     #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one case matrix reads clearest in sequence; each case carries its own context string"
+    )]
     fn complete_bone_plan_validation_rejects_invalid_graphs() {
         let existing = HashSet::from(["existing".to_owned()]);
 
@@ -385,12 +389,25 @@ mod tests {
                 &[spec("root", None), spec("child", Some("root"))],
                 &existing
             )
-            .is_ok()
+            .is_ok(),
+            "valid parent graph must pass bone plan validation"
         );
-        assert!(validate_bone_plan(&[spec("", None)], &existing).is_err());
-        assert!(validate_bone_plan(&[spec("dup", None), spec("dup", None)], &existing).is_err());
-        assert!(validate_bone_plan(&[spec("existing", None)], &existing).is_err());
-        assert!(validate_bone_plan(&[spec("child", Some("missing"))], &existing).is_err());
+        assert!(
+            validate_bone_plan(&[spec("", None)], &existing).is_err(),
+            "empty bone names must fail validation"
+        );
+        assert!(
+            validate_bone_plan(&[spec("dup", None), spec("dup", None)], &existing).is_err(),
+            "duplicate incoming bone names must fail validation"
+        );
+        assert!(
+            validate_bone_plan(&[spec("existing", None)], &existing).is_err(),
+            "names already in the armature must fail validation"
+        );
+        assert!(
+            validate_bone_plan(&[spec("child", Some("missing"))], &existing).is_err(),
+            "unknown parent names must fail validation"
+        );
         assert_eq!(
             value_error_message(validate_bone_plan(&[spec("self", Some("self"))], &existing)),
             "bone \"self\" cannot parent itself"
@@ -454,29 +471,45 @@ mod tests {
                 ],
                 &existing
             )
-            .is_ok()
+            .is_ok(),
+            "bones sharing an existing ancestor must pass validation"
         );
 
         let mut non_finite = spec("bad", None);
         non_finite.roll = f64::NAN;
-        assert!(validate_bone_plan(&[non_finite], &existing).is_err());
+        assert!(
+            validate_bone_plan(&[non_finite], &existing).is_err(),
+            "non-finite bone values must fail validation"
+        );
 
         let too_large = f64::from(f32::MAX) * 2.0;
         let mut oversized_head = spec("oversized_head", None);
         oversized_head.head[0] = too_large;
-        assert!(validate_bone_plan(&[oversized_head], &existing).is_err());
+        assert!(
+            validate_bone_plan(&[oversized_head], &existing).is_err(),
+            "head values outside Blender float range must fail validation"
+        );
 
         let mut oversized_tail = spec("oversized_tail", None);
         oversized_tail.tail[0] = too_large;
-        assert!(validate_bone_plan(&[oversized_tail], &existing).is_err());
+        assert!(
+            validate_bone_plan(&[oversized_tail], &existing).is_err(),
+            "tail values outside Blender float range must fail validation"
+        );
 
         let mut oversized_roll = spec("oversized_roll", None);
         oversized_roll.roll = too_large;
-        assert!(validate_bone_plan(&[oversized_roll], &existing).is_err());
+        assert!(
+            validate_bone_plan(&[oversized_roll], &existing).is_err(),
+            "roll values outside Blender float range must fail validation"
+        );
 
         let mut zero = spec("zero", None);
         zero.tail = zero.head;
-        assert!(validate_bone_plan(&[zero], &existing).is_err());
+        assert!(
+            validate_bone_plan(&[zero], &existing).is_err(),
+            "coincident bone endpoints must fail validation"
+        );
     }
 
     #[test]
@@ -487,16 +520,28 @@ mod tests {
     fn bone_length_uses_blender_float_storage_precision() {
         let mut tiny = spec("tiny", None);
         tiny.tail = [0.0, 1e-8, 0.0];
-        assert!(!is_zero_length(&tiny));
-        assert!(validate_bone_plan(&[tiny], &HashSet::new()).is_ok());
+        assert!(
+            !is_zero_length(&tiny),
+            "distinct tiny f64 endpoints remain distinct before Blender storage"
+        );
+        assert!(
+            validate_bone_plan(&[tiny], &HashSet::new()).is_ok(),
+            "a tiny bone with distinct f64 endpoints must pass validation"
+        );
 
         let mut rounded_together = spec("rounded_together", None);
         rounded_together.head = [1e8, 0.0, 0.0];
         rounded_together.tail = [1e8 + 1.0, 0.0, 0.0];
         assert_eq!(rounded_together.head[0], 1e8);
         assert_ne!(rounded_together.head, rounded_together.tail);
-        assert!(is_zero_length(&rounded_together));
-        assert!(validate_bone_plan(&[rounded_together], &HashSet::new()).is_err());
+        assert!(
+            is_zero_length(&rounded_together),
+            "endpoints that round together at Blender precision must be zero-length"
+        );
+        assert!(
+            validate_bone_plan(&[rounded_together], &HashSet::new()).is_err(),
+            "endpoints that coincide at Blender precision must fail validation"
+        );
     }
 
     #[test]
@@ -510,7 +555,10 @@ mod tests {
             .map(|(index, name)| spec(name, names.get(index + 1).map(String::as_str)))
             .collect::<Vec<_>>();
 
-        assert!(validate_bone_plan(&bones, &HashSet::new()).is_ok());
+        assert!(
+            validate_bone_plan(&bones, &HashSet::new()).is_ok(),
+            "deep bone parent chains must validate without recursion"
+        );
     }
 
     #[derive(Clone, Debug, Default, PartialEq)]
@@ -687,9 +735,18 @@ mod tests {
         let mut diagnostics = Vec::new();
         diagnostic_messages(&error, &mut diagnostics);
         assert_eq!(diagnostics.len(), 3);
-        assert!(diagnostics[0].contains("step 8 failed"));
-        assert!(diagnostics[1].contains("removing bone \"child\" failed"));
-        assert!(diagnostics[2].contains("removing bone \"root\" failed"));
+        assert!(
+            diagnostics[0].contains("step 8 failed"),
+            "primary parent assignment failure must remain in diagnostics"
+        );
+        assert!(
+            diagnostics[1].contains("removing bone \"child\" failed"),
+            "child rollback failure must remain in diagnostics"
+        );
+        assert!(
+            diagnostics[2].contains("removing bone \"root\" failed"),
+            "root rollback failure must remain in diagnostics"
+        );
     }
 
     #[test]

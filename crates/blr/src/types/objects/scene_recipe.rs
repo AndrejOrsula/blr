@@ -431,7 +431,10 @@ mod tests {
                     Ok(())
                 }
             });
-            assert!(matches!(result, Err(BlError::PartialMutation { .. })));
+            assert!(
+                matches!(result, Err(BlError::PartialMutation { .. })),
+                "scene recipe reports partial mutation after post-creation failure"
+            );
             assert_eq!(ids(py, "objects")?, objects_before);
             assert_eq!(ids(py, "meshes")?, meshes_before);
             Ok(())
@@ -488,21 +491,33 @@ mod tests {
                     ))
                 });
 
-            assert!(matches!(
-                result,
-                Err(BlError::PrimaryAndCleanup { primary, cleanup })
-                    if matches!(primary.as_ref(), BlError::PartialMutation { .. })
-                    && matches!(cleanup.as_ref(), BlError::ValueError(message) if message.contains("preserving the mesh"))
-            ));
+            assert!(
+                matches!(
+                    result,
+                    Err(BlError::PrimaryAndCleanup { primary, cleanup })
+                        if matches!(primary.as_ref(), BlError::PartialMutation { .. })
+                        && matches!(cleanup.as_ref(), BlError::ValueError(message) if message.contains("preserving the mesh"))
+                ),
+                "scene recipe rollback reports retained shared mesh cleanup failure"
+            );
             let retained_mesh_uid = shared_mesh_uid.get().expect("captured mesh UID");
             let retained_object_uid = foreign_object_uid.get().expect("captured object UID");
-            assert!(ids(py, "meshes")?.contains(&retained_mesh_uid));
-            assert!(ids(py, "objects")?.contains(&retained_object_uid));
-            assert!(contains_name(py, "objects", "recipe-foreign-user")?);
-            assert!(matches!(
-                session.access(py),
-                Err(BlError::DependencyError(_))
-            ));
+            assert!(
+                ids(py, "meshes")?.contains(&retained_mesh_uid),
+                "scene recipe rollback preserves mesh used by foreign object"
+            );
+            assert!(
+                ids(py, "objects")?.contains(&retained_object_uid),
+                "scene recipe rollback preserves foreign object"
+            );
+            assert!(
+                contains_name(py, "objects", "recipe-foreign-user")?,
+                "scene recipe rollback keeps foreign object linked"
+            );
+            assert!(
+                matches!(session.access(py), Err(BlError::DependencyError(_))),
+                "scene recipe rollback failure poisons runtime"
+            );
             Ok(())
         })
     }
@@ -543,29 +558,35 @@ mod tests {
 
             // The epoch check after the callback reports the replaced document and invalidates
             // the runtime, so rollback never touches the new document and reports its skip.
-            assert!(matches!(
-                result,
-                Err(BlError::PrimaryAndCleanup { primary, cleanup })
-                    if matches!(
-                        primary.as_ref(),
-                        BlError::PartialMutation { source, .. }
-                            if matches!(
-                                source.as_ref(),
-                                BlError::PrimaryAndCleanup { primary, cleanup }
-                                    if matches!(primary.as_ref(), BlError::ValueError(_))
-                                    && matches!(cleanup.as_ref(), BlError::StaleDocument { .. })
-                            )
-                    )
-                    && matches!(
-                        cleanup.as_ref(),
-                        BlError::DependencyError(message) if message.contains("rollback skipped")
-                    )
-            ));
-            assert!(contains_name(py, "objects", "scene-recipe-epoch-sentinel")?);
-            assert!(matches!(
-                session.access(py),
-                Err(BlError::DependencyError(_))
-            ));
+            assert!(
+                matches!(
+                    result,
+                    Err(BlError::PrimaryAndCleanup { primary, cleanup })
+                        if matches!(
+                            primary.as_ref(),
+                            BlError::PartialMutation { source, .. }
+                                if matches!(
+                                    source.as_ref(),
+                                    BlError::PrimaryAndCleanup { primary, cleanup }
+                                        if matches!(primary.as_ref(), BlError::ValueError(_))
+                                        && matches!(cleanup.as_ref(), BlError::StaleDocument { .. })
+                                )
+                        )
+                        && matches!(
+                            cleanup.as_ref(),
+                            BlError::DependencyError(message) if message.contains("rollback skipped")
+                        )
+                ),
+                "scene recipe reports rollback skipped after document transition"
+            );
+            assert!(
+                contains_name(py, "objects", "scene-recipe-epoch-sentinel")?,
+                "scene recipe rollback preserves object in replacement document"
+            );
+            assert!(
+                matches!(session.access(py), Err(BlError::DependencyError(_))),
+                "scene recipe document transition invalidates runtime"
+            );
             Ok(())
         })
     }

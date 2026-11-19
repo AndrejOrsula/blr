@@ -43,10 +43,13 @@ fn selective_observation_decodes_four_passes_and_restores_scene_state() -> BlRes
             view_layer.use_pass_normal(py)?,
             view_layer.use_pass_object_index(py)?,
         ];
-        assert!(matches!(
-            scene.render_observation(access, &RenderObservationOptions::default()),
-            Err(BlError::ValueError(message)) if message.contains("active scene camera")
-        ));
+        assert!(
+            matches!(
+                scene.render_observation(access, &RenderObservationOptions::default()),
+                Err(BlError::ValueError(message)) if message.contains("active scene camera")
+            ),
+            "rendering without an active camera must return a value error"
+        );
         assert_eq!(
             scene
                 .bind(py)
@@ -143,12 +146,19 @@ fn selective_observation_decodes_four_passes_and_restores_scene_state() -> BlRes
         );
         let center = (observation.camera.height / 2 * observation.camera.width
             + observation.camera.width / 2) as usize;
-        assert!((observation.depth.as_ref().expect("depth")[center] - 5.5).abs() < 0.2);
-        assert!(observation.normals.as_ref().expect("normal")[center][1] < -0.9);
+        assert!(
+            (observation.depth.as_ref().expect("depth")[center] - 5.5).abs() < 0.2,
+            "center depth must match the expected camera distance"
+        );
+        assert!(
+            observation.normals.as_ref().expect("normal")[center][1] < -0.9,
+            "center normal must face toward the camera"
+        );
         let projected = observation.camera.project_world_point([1.5, 0.0, 0.0])?;
         assert!(
             projected.inside_image
-                && projected.pixel[0] > f64::from(observation.camera.width) / 2.0
+                && projected.pixel[0] > f64::from(observation.camera.width) / 2.0,
+            "projected off-axis point must lie right of image center"
         );
         #[expect(
             clippy::cast_possible_truncation,
@@ -176,13 +186,15 @@ fn selective_observation_decodes_four_passes_and_restores_scene_state() -> BlRes
             observation
                 .object_index_mapping
                 .iter()
-                .any(|entry| entry.index == 7 && entry.object_name == "Cube")
+                .any(|entry| entry.index == 7 && entry.object_name == "Cube"),
+            "object index mapping must identify the cube at index seven"
         );
         assert!(
             observation
                 .object_index_mapping
                 .iter()
-                .any(|entry| entry.index == 9)
+                .any(|entry| entry.index == 9),
+            "object index mapping must include the off-axis object at index nine"
         );
 
         let current_group = scene
@@ -211,7 +223,8 @@ fn selective_observation_decodes_four_passes_and_restores_scene_state() -> BlRes
         assert!(
             !render
                 .getattr(intern!(py, "use_compositing"))?
-                .extract::<bool>()?
+                .extract::<bool>()?,
+            "rendering must restore the original compositing setting"
         );
         assert_eq!(
             scene
@@ -220,21 +233,24 @@ fn selective_observation_decodes_four_passes_and_restores_scene_state() -> BlRes
                 .extract::<i32>()?,
             3
         );
-        assert!(matches!(
-            scene.render_observation(
-                access,
-                &RenderObservationOptions {
-                    passes: ObservationPasses {
-                        color: false,
-                        depth: false,
-                        normal: false,
-                        object_index: false
-                    },
-                    max_pixels: 1
-                }
+        assert!(
+            matches!(
+                scene.render_observation(
+                    access,
+                    &RenderObservationOptions {
+                        passes: ObservationPasses {
+                            color: false,
+                            depth: false,
+                            normal: false,
+                            object_index: false
+                        },
+                        max_pixels: 1
+                    }
+                ),
+                Err(BlError::ValueError(_))
             ),
-            Err(BlError::ValueError(_))
-        ));
+            "requesting no observation passes must return a value error"
+        );
         Ok(())
     })
 }

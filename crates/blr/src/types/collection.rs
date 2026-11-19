@@ -281,7 +281,7 @@ impl CollectionExt for Collection {
             .import(intern!(py, "bpy"))?
             .getattr(intern!(py, "data"))?
             .getattr(intern!(py, "collections"))?;
-        python_helpers::get_opt(&collections, py, name)
+        python_helpers::get_optional(&collections, py, name)
     }
 
     fn link_object(&self, access: SessionAccess<'_, '_>, obj: &Object) -> Result<()> {
@@ -700,8 +700,14 @@ bad_tree = FakeLayerCollection('bad-root', target, [
             let members = globals
                 .get_item("members")?
                 .ok_or_else(|| BlError::ValueError("members missing".to_owned()))?;
-            assert!(contains_rna_identity(&members, 22)?);
-            assert!(!contains_rna_identity(&members, 33)?);
+            assert!(
+                contains_rna_identity(&members, 22)?,
+                "collection membership should match RNA identity"
+            );
+            assert!(
+                !contains_rna_identity(&members, 33)?,
+                "collection membership should reject a different RNA identity"
+            );
             Ok(())
         })
     }
@@ -723,8 +729,14 @@ bad_tree = FakeLayerCollection('bad-root', target, [
             let members = globals
                 .get_item("members")?
                 .ok_or_else(|| BlError::ValueError("members missing".to_owned()))?;
-            assert!(contains_rna_identity_and_uid(&members, 11, 101)?);
-            assert!(!contains_rna_identity_and_uid(&members, 11, 202)?);
+            assert!(
+                contains_rna_identity_and_uid(&members, 11, 101)?,
+                "collection membership should match RNA identity and session UID"
+            );
+            assert!(
+                !contains_rna_identity_and_uid(&members, 11, 202)?,
+                "collection membership should reject a different session UID"
+            );
             Ok(())
         })
     }

@@ -14,7 +14,10 @@ fn rejection(filepath: impl AsRef<Path>) -> String {
 
 #[test]
 fn export_path_rejects_an_empty_path() {
-    assert!(rejection("").contains("Filepath cannot be empty"));
+    assert!(
+        rejection("").contains("Filepath cannot be empty"),
+        "empty path rejection"
+    );
 }
 
 #[test]
@@ -29,7 +32,10 @@ fn export_path_rejects_an_existing_directory() {
 
 #[test]
 fn export_path_rejects_a_foreign_extension() {
-    assert!(rejection("scene.fbx").contains("Invalid file extension"));
+    assert!(
+        rejection("scene.fbx").contains("Invalid file extension"),
+        "foreign extension rejection"
+    );
 }
 
 #[test]

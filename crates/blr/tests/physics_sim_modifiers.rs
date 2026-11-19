@@ -33,7 +33,8 @@ fn sim_modifiers_round_trip() {
             cloth
                 .cloth_settings(access)
                 .expect("cloth settings query must succeed")
-                .is_none()
+                .is_none(),
+            "cloth settings must be absent before enabling cloth"
         );
         let cloth_settings = cloth
             .enable_cloth(access, &ClothSpec::default().mass(0.5).quality(7))
@@ -90,7 +91,8 @@ fn sim_modifiers_round_trip() {
             plain
                 .cloth_settings(access)
                 .expect("plain-object cloth settings query must succeed")
-                .is_none()
+                .is_none(),
+            "plain object must not have cloth settings"
         );
     });
 }
@@ -221,7 +223,10 @@ fn failed_soft_body_second_setter_cleans_native_settings() -> BlResult<()> {
         let object =
             Object::new_mesh_primitive_cube(access, 1.0, true, [0.0; 3], [0.0; 3], [1.0; 3])?;
         let modifiers_before = object.modifiers(py)?.len(py)?;
-        assert!(object.soft_body(py)?.is_none());
+        assert!(
+            object.soft_body(py)?.is_none(),
+            "soft-body settings must be absent before injection"
+        );
 
         // Blender's RNA setter can be wrapped for this process. Delegate the real mass write,
         // then fail, matching a setter that mutates before reporting an error.
@@ -263,7 +268,11 @@ _settings_type.__setattr__ = _fail_after_mass_write
             error.to_string().contains("injected after mass mutation"),
             "unexpected injected setter error: {error}"
         );
-        assert_eq!(object.modifiers(py)?.len(py)?, modifiers_before);
+        assert_eq!(
+            object.modifiers(py)?.len(py)?,
+            modifiers_before,
+            "failed soft-body enablement must restore the modifier count"
+        );
         assert!(
             object.soft_body(py)?.is_none(),
             "rollback must remove the native Object.soft_body allocation"
@@ -286,19 +295,38 @@ fn invalid_sim_numbers_fail_before_modifier_or_shared_settings_mutation() {
         let error = object
             .enable_cloth(access, &ClothSpec::default().mass(f64::NAN))
             .expect_err("invalid cloth mass must fail during preflight");
-        assert!(matches!(error, BlError::ValueError(_)));
+        assert!(
+            matches!(error, BlError::ValueError(_)),
+            "invalid cloth mass must return a value error"
+        );
         let error = object
             .enable_collision(access, &CollisionSpec::default().damping(f64::MAX))
             .expect_err("overflowing collision damping must fail during preflight");
-        assert!(matches!(error, BlError::ValueError(_)));
+        assert!(
+            matches!(error, BlError::ValueError(_)),
+            "overflowing collision damping must return a value error"
+        );
         let error = object
             .enable_soft_body(access, &SoftBodySpec::default().speed(f64::NEG_INFINITY))
             .expect_err("non-finite soft-body speed must fail during preflight");
-        assert!(matches!(error, BlError::ValueError(_)));
+        assert!(
+            matches!(error, BlError::ValueError(_)),
+            "non-finite soft-body speed must return a value error"
+        );
 
-        assert_eq!(object.modifiers(py)?.len(py)?, modifiers_before);
-        assert!(object.field(py)?.is_none());
-        assert!(object.soft_body(py)?.is_none());
+        assert_eq!(
+            object.modifiers(py)?.len(py)?,
+            modifiers_before,
+            "invalid simulation values must not add modifiers"
+        );
+        assert!(
+            object.field(py)?.is_none(),
+            "invalid simulation values must not allocate field settings"
+        );
+        assert!(
+            object.soft_body(py)?.is_none(),
+            "invalid simulation values must not allocate soft-body settings"
+        );
         Ok(())
     })
     .expect("simulation numeric preflight proof must complete");

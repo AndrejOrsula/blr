@@ -615,12 +615,15 @@ mod tests {
             |object| Ok(object.session_uid),
         )
         .expect_err("an active UID from another pre-existing object cannot prove creation");
-        assert!(matches!(
-            error,
-            BlError::ValueError(message)
-                if message.contains("session_uid 8")
-                    && message.contains("pre-operation bpy.data.objects")
-        ));
+        assert!(
+            matches!(
+                error,
+                BlError::ValueError(message)
+                    if message.contains("session_uid 8")
+                        && message.contains("pre-operation bpy.data.objects")
+            ),
+            "pre-existing active object uid should be rejected"
+        );
 
         let empty = BTreeSet::new();
         let object = resolve_new_active_object(
@@ -645,10 +648,13 @@ mod tests {
             |_object| unreachable!("missing active object has no UID"),
         )
         .expect_err("creation without an active object cannot resolve a result");
-        assert!(matches!(
-            error,
-            BlError::ValueError(message)
-                if message == "Blender creation operator returned without an active object"
-        ));
+        assert!(
+            matches!(
+                error,
+                BlError::ValueError(message)
+                    if message == "Blender creation operator returned without an active object"
+            ),
+            "missing active object should be rejected"
+        );
     }
 }

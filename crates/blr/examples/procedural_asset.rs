@@ -667,10 +667,14 @@ mod tests {
         let manifest_path = manifest_relative_output_path(directory.path(), &actual)
             .expect("GLB output is inside the recipe directory");
         assert_eq!(manifest_path, "asset.glb");
-        assert!(!Path::new(&manifest_path).is_absolute());
+        assert!(
+            !Path::new(&manifest_path).is_absolute(),
+            "manifest output path must remain relative"
+        );
 
         assert!(
-            manifest_relative_output_path(directory.path(), Path::new("/tmp/asset.glb")).is_err()
+            manifest_relative_output_path(directory.path(), Path::new("/tmp/asset.glb")).is_err(),
+            "absolute GLB output paths must be rejected"
         );
     }
 
@@ -697,13 +701,24 @@ mod tests {
         let diagnostic = observed_glb_error(error).to_string();
         assert!(
             diagnostic
-                .contains("GLB export failed at Operation: Value error: export operator failed")
+                .contains("GLB export failed at Operation: Value error: export operator failed"),
+            "GLB error should retain the primary failure"
         );
-        assert!(diagnostic.contains("output_path=/tmp/asset.glb"));
-        assert!(diagnostic.contains("output_path_exists=Some(true)"));
-        assert!(diagnostic.contains("validated_output=none"));
         assert!(
-            diagnostic.contains("Observation error 1: Value error: selection observation failed")
+            diagnostic.contains("output_path=/tmp/asset.glb"),
+            "GLB error should retain the output path"
+        );
+        assert!(
+            diagnostic.contains("output_path_exists=Some(true)"),
+            "GLB error should retain output existence observation"
+        );
+        assert!(
+            diagnostic.contains("validated_output=none"),
+            "GLB error should report missing validated output"
+        );
+        assert!(
+            diagnostic.contains("Observation error 1: Value error: selection observation failed"),
+            "GLB error should retain observation failures"
         );
     }
 }

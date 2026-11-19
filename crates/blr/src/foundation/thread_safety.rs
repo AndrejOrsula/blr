@@ -134,11 +134,14 @@ mod tests {
             if thread_id == successful_claims[0] {
                 assert_eq!(result.expect("first claim should succeed"), thread_id);
             } else {
-                assert!(matches!(
-                    result,
-                    Err(BlError::ValueError(message))
-                        if message == "Cannot use the Python API of Blender from a thread other than its owner."
-                ));
+                assert!(
+                    matches!(
+                        result,
+                        Err(BlError::ValueError(message))
+                            if message == "Cannot use the Python API of Blender from a thread other than its owner."
+                    ),
+                    "losing concurrent claim should report an owner-thread error"
+                );
             }
         }
     }

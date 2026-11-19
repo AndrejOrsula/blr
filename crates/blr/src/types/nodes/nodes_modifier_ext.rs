@@ -437,7 +437,10 @@ mod lookup_tests {
                 matches!(error, BlError::TypeError(_)),
                 "missing {field} must be a precise type error: {error}"
             );
-            assert!(error.to_string().contains(field));
+            assert!(
+                error.to_string().contains(field),
+                "error must identify missing {field}"
+            );
         }
 
         let parsed = parse_interface_item(
@@ -467,8 +470,14 @@ mod lookup_tests {
             },
         )
         .expect_err("unsupported socket direction must fail");
-        assert!(matches!(error, BlError::ValueError(_)));
-        assert!(error.to_string().contains("in_out"));
+        assert!(
+            matches!(error, BlError::ValueError(_)),
+            "invalid socket direction must be a value error"
+        );
+        assert!(
+            error.to_string().contains("in_out"),
+            "direction error must identify in_out"
+        );
 
         let error = parse_interface_item(
             0,
@@ -479,8 +488,14 @@ mod lookup_tests {
             },
         )
         .expect_err("an output socket still requires a complete shape");
-        assert!(matches!(error, BlError::TypeError(_)));
-        assert!(error.to_string().contains("name"));
+        assert!(
+            matches!(error, BlError::TypeError(_)),
+            "incomplete output socket must be a type error"
+        );
+        assert!(
+            error.to_string().contains("name"),
+            "incomplete socket error must identify name"
+        );
 
         for (field, shape) in [
             (
@@ -526,7 +541,10 @@ mod lookup_tests {
                 matches!(error, BlError::ValueError(_)),
                 "invalid {field} must be a value error: {error}"
             );
-            assert!(error.to_string().contains(field));
+            assert!(
+                error.to_string().contains(field),
+                "error must identify invalid {field}"
+            );
         }
 
         assert!(
@@ -538,7 +556,8 @@ mod lookup_tests {
                 },
             )
             .expect("panels are valid non-input items")
-            .is_none()
+            .is_none(),
+            "panel interface item must not produce a socket identity"
         );
     }
 
@@ -546,8 +565,14 @@ mod lookup_tests {
     fn non_geometry_group_family_is_rejected_before_input_lookup() {
         let error = validate_geometry_node_group_family("ShaderNodeTree")
             .expect_err("a non-geometry group cannot drive a geometry modifier");
-        assert!(matches!(error, BlError::ValueError(_)));
-        assert!(error.to_string().contains("GeometryNodeTree"));
+        assert!(
+            matches!(error, BlError::ValueError(_)),
+            "non-geometry group must be a value error"
+        );
+        assert!(
+            error.to_string().contains("GeometryNodeTree"),
+            "group-family error must identify GeometryNodeTree"
+        );
         validate_geometry_node_group_family("GeometryNodeTree")
             .expect("the geometry group family is accepted");
     }
@@ -608,8 +633,14 @@ mod lookup_tests {
         ] {
             let error = modifier_input_socket_mode(socket_type)
                 .expect_err("fallback-only or unknown socket must be rejected");
-            assert!(matches!(error, BlError::ValueError(_)));
-            assert!(error.to_string().contains("unsupported"));
+            assert!(
+                matches!(error, BlError::ValueError(_)),
+                "unsupported socket {socket_type} must be a value error"
+            );
+            assert!(
+                error.to_string().contains("unsupported"),
+                "unsupported socket {socket_type} error must say unsupported"
+            );
         }
     }
 
@@ -622,13 +653,25 @@ mod lookup_tests {
         for bake_id in [-1_i64, i64::from(i32::MAX) + 1, i64::MAX] {
             let error = validate_bake_id(bake_id, &current)
                 .expect_err("out-of-range ID must fail before any bake operation");
-            assert!(matches!(error, BlError::ValueError(_)));
-            assert!(error.to_string().contains("range"));
+            assert!(
+                matches!(error, BlError::ValueError(_)),
+                "out-of-range bake ID {bake_id} must be a value error"
+            );
+            assert!(
+                error.to_string().contains("range"),
+                "out-of-range bake ID {bake_id} error must identify the range"
+            );
         }
         let error = validate_bake_id(18, &current)
             .expect_err("an absent in-range ID must fail before any bake operation");
-        assert!(matches!(error, BlError::ValueError(_)));
-        assert!(error.to_string().contains("not present"));
+        assert!(
+            matches!(error, BlError::ValueError(_)),
+            "absent bake ID must be a value error"
+        );
+        assert!(
+            error.to_string().contains("not present"),
+            "absent bake ID error must identify absence"
+        );
         assert_eq!(current, [0_i64, 17, i64::from(i32::MAX)]);
     }
 
@@ -659,8 +702,14 @@ mod lookup_tests {
             let missing_value = namespace("Socket_1")?;
             let error = validate_modifier_input_shape(&missing_value, "Density", &identity, py)
                 .expect_err("missing value must be rejected");
-            assert!(matches!(error, BlError::TypeError(_)));
-            assert!(error.to_string().contains("value"));
+            assert!(
+                matches!(error, BlError::TypeError(_)),
+                "missing modifier value must be a type error"
+            );
+            assert!(
+                error.to_string().contains("value"),
+                "missing modifier value error must identify value"
+            );
 
             let mismatched_descriptor = namespace("Socket_1")?;
             mismatched_descriptor
@@ -670,8 +719,14 @@ mod lookup_tests {
             let error =
                 validate_modifier_input_shape(&mismatched_descriptor, "Density", &identity, py)
                     .expect_err("a runtime property with the wrong identity is malformed");
-            assert!(matches!(error, BlError::TypeError(_)));
-            assert!(error.to_string().contains("Socket_1"));
+            assert!(
+                matches!(error, BlError::TypeError(_)),
+                "mismatched modifier descriptor must be a type error"
+            );
+            assert!(
+                error.to_string().contains("Socket_1"),
+                "descriptor error must identify the expected socket"
+            );
 
             let type_without_attribute = namespace("Socket_1")?;
             type_without_attribute.setattr(intern!(py, "value"), 1.0_f64)?;
@@ -679,8 +734,14 @@ mod lookup_tests {
             let error =
                 validate_modifier_input_shape(&type_without_attribute, "Density", &identity, py)
                     .expect_err("ATTRIBUTE without an attribute field is malformed");
-            assert!(matches!(error, BlError::TypeError(_)));
-            assert!(error.to_string().contains("attribute_name"));
+            assert!(
+                matches!(error, BlError::TypeError(_)),
+                "ATTRIBUTE mode without a name must be a type error"
+            );
+            assert!(
+                error.to_string().contains("attribute_name"),
+                "missing attribute error must identify attribute_name"
+            );
 
             let value_only_identity = InterfaceInputIdentity {
                 name: "Label".to_owned(),
@@ -699,8 +760,14 @@ mod lookup_tests {
             let error =
                 validate_modifier_input_shape(&attribute_without_type, "Density", &identity, py)
                     .expect_err("an attribute name without a mode is malformed");
-            assert!(matches!(error, BlError::TypeError(_)));
-            assert!(error.to_string().contains("type"));
+            assert!(
+                matches!(error, BlError::TypeError(_)),
+                "attribute name without a mode must be a type error"
+            );
+            assert!(
+                error.to_string().contains("type"),
+                "missing mode error must identify type"
+            );
 
             let invalid_type = namespace("Socket_1")?;
             invalid_type.setattr(intern!(py, "value"), 1.0_f64)?;
@@ -708,8 +775,14 @@ mod lookup_tests {
             invalid_type.setattr(intern!(py, "attribute_name"), "density")?;
             let error = validate_modifier_input_shape(&invalid_type, "Density", &identity, py)
                 .expect_err("an unknown modifier input mode is malformed");
-            assert!(matches!(error, BlError::ValueError(_)));
-            assert!(error.to_string().contains("VALUE"));
+            assert!(
+                matches!(error, BlError::ValueError(_)),
+                "unknown modifier input mode must be a value error"
+            );
+            assert!(
+                error.to_string().contains("VALUE"),
+                "unknown mode error must identify VALUE"
+            );
 
             let non_string_attribute = namespace("Socket_1")?;
             non_string_attribute.setattr(intern!(py, "value"), 1.0_f64)?;
@@ -718,8 +791,14 @@ mod lookup_tests {
             let error =
                 validate_modifier_input_shape(&non_string_attribute, "Density", &identity, py)
                     .expect_err("a non-string attribute name is malformed");
-            assert!(matches!(error, BlError::TypeError(_)));
-            assert!(error.to_string().contains("attribute_name"));
+            assert!(
+                matches!(error, BlError::TypeError(_)),
+                "non-string attribute name must be a type error"
+            );
+            assert!(
+                error.to_string().contains("attribute_name"),
+                "attribute name error must identify attribute_name"
+            );
 
             let bool_identity = InterfaceInputIdentity {
                 name: "Enabled".to_owned(),
@@ -732,8 +811,14 @@ mod lookup_tests {
             bool_layer.setattr(intern!(py, "attribute_name"), "mask")?;
             let error = validate_modifier_input_shape(&bool_layer, "Enabled", &bool_identity, py)
                 .expect_err("Boolean LAYER mode must be rejected before mutation");
-            assert!(matches!(error, BlError::ValueError(_)));
-            assert!(error.to_string().contains("LAYER"));
+            assert!(
+                matches!(error, BlError::ValueError(_)),
+                "Boolean LAYER mode must be a value error"
+            );
+            assert!(
+                error.to_string().contains("LAYER"),
+                "Boolean mode error must identify LAYER"
+            );
 
             let fallback_identity = InterfaceInputIdentity {
                 name: "Geometry".to_owned(),
@@ -744,8 +829,14 @@ mod lookup_tests {
             let error =
                 validate_modifier_input_shape(&fallback, "Geometry", &fallback_identity, py)
                     .expect_err("fallback-only sockets must be rejected before mutation");
-            assert!(matches!(error, BlError::ValueError(_)));
-            assert!(error.to_string().contains("unsupported"));
+            assert!(
+                matches!(error, BlError::ValueError(_)),
+                "fallback-only socket must be a value error"
+            );
+            assert!(
+                error.to_string().contains("unsupported"),
+                "fallback-only socket error must say unsupported"
+            );
 
             Ok(())
         })
@@ -1671,14 +1762,17 @@ class Modifier:
             )
             .expect_err("tag failure must fail");
 
-            assert!(matches!(
-                error,
-                BlError::PartialMutation {
-                    operation: "record input tag",
-                    completed_steps: 2,
-                    ..
-                }
-            ));
+            assert!(
+                matches!(
+                    error,
+                    BlError::PartialMutation {
+                        operation: "record input tag",
+                        completed_steps: 2,
+                        ..
+                    }
+                ),
+                "tag failure must report two completed mutation steps"
+            );
             assert_eq!(item.getattr(intern!(py, "value"))?.extract::<i32>()?, 7);
             assert_eq!(
                 item.getattr(intern!(py, "type"))?.extract::<String>()?,
@@ -1739,7 +1833,7 @@ class Modifier:
                     error,
                     BlError::ValueError(message)
                         if message == "evaluated mesh reservation was invalidated by a dependency-graph change"
-                ));
+                ), "successful bake sync must invalidate the reservation");
                 drop(successful_reservation);
 
                 view_layer.setattr(intern!(py, "fail"), true)?;
@@ -1747,13 +1841,13 @@ class Modifier:
                 let failed_reservation =
                     EvaluatedMeshReservation::reserve(0xba6e_0002, failure_key.0, failure_key.1)?;
                 let error = sync_bakes(py).expect_err("the fake update must fail");
-                assert!(matches!(error, BlError::PyError(error) if error.to_string().contains("view-layer update failed")));
+                assert!(matches!(error, BlError::PyError(error) if error.to_string().contains("view-layer update failed")), "view-layer update failure must be preserved");
                 let error = reserve_error(0xba6e_0002, failure_key.0, failure_key.1);
                 assert!(matches!(
                     error,
                     BlError::ValueError(message)
                         if message == "evaluated mesh reservation was invalidated by a dependency-graph change"
-                ));
+                ), "failed update dispatch must invalidate the reservation");
                 drop(failed_reservation);
 
                 context.delattr(intern!(py, "view_layer"))?;
@@ -1762,7 +1856,7 @@ class Modifier:
                     EvaluatedMeshReservation::reserve(0xba6e_0003, lookup_key.0, lookup_key.1)?;
                 assert!(sync_bakes(py).is_err(), "view-layer lookup must fail");
                 let error = reserve_error(0xba6e_0003, lookup_key.0, lookup_key.1);
-                assert!(matches!(error, BlError::ValueError(message) if message.contains("outstanding")));
+                assert!(matches!(error, BlError::ValueError(message) if message.contains("outstanding")), "view-layer lookup failure must preserve the reservation");
                 drop(lookup_reservation);
 
                 context.setattr(
@@ -1774,7 +1868,7 @@ class Modifier:
                     EvaluatedMeshReservation::reserve(0xba6e_0004, method_key.0, method_key.1)?;
                 assert!(sync_bakes(py).is_err(), "update method lookup must fail");
                 let error = reserve_error(0xba6e_0004, method_key.0, method_key.1);
-                assert!(matches!(error, BlError::ValueError(message) if message.contains("outstanding")));
+                assert!(matches!(error, BlError::ValueError(message) if message.contains("outstanding")), "update lookup failure must preserve the reservation");
                 drop(method_reservation);
 
                 assert_eq!(view_layer.getattr(intern!(py, "calls"))?.extract::<usize>()?, 2);
@@ -1826,40 +1920,48 @@ class Modifier:
             assert!(
                 diagnostics
                     .iter()
-                    .any(|message| message.contains("primary value failed"))
+                    .any(|message| message.contains("primary value failed")),
+                "primary mutation error must be preserved"
             );
             assert!(
                 diagnostics
                     .iter()
-                    .any(|message| message.contains("restore value failed"))
+                    .any(|message| message.contains("restore value failed")),
+                "value restore error must be preserved"
             );
             assert!(
                 diagnostics
                     .iter()
-                    .any(|message| message.contains("restore attribute_name failed"))
+                    .any(|message| message.contains("restore attribute_name failed")),
+                "attribute-name restore error must be preserved"
             );
             assert!(
                 diagnostics
                     .iter()
-                    .any(|message| message.contains("restore type failed"))
+                    .any(|message| message.contains("restore type failed")),
+                "type restore error must be preserved"
             );
             assert!(
                 diagnostics
                     .iter()
-                    .any(|message| message.contains("retag failed"))
+                    .any(|message| message.contains("retag failed")),
+                "rollback retag error must be preserved"
             );
-            assert!(matches!(
-                error,
-                BlError::PrimaryAndCleanup { primary, .. }
-                    if matches!(
-                        *primary,
-                        BlError::PartialMutation {
-                            operation: "record input restore",
-                            completed_steps: 0,
-                            ..
-                        }
-                    )
-            ));
+            assert!(
+                matches!(
+                    error,
+                    BlError::PrimaryAndCleanup { primary, .. }
+                        if matches!(
+                            *primary,
+                            BlError::PartialMutation {
+                                operation: "record input restore",
+                                completed_steps: 0,
+                                ..
+                            }
+                        )
+                ),
+                "primary mutation and cleanup errors must both be reported"
+            );
             assert_eq!(
                 modifier
                     .getattr(intern!(py, "tag_calls"))?
@@ -1998,9 +2100,18 @@ class Modifier:
         let mut diagnostics = Vec::new();
         messages(&error, &mut diagnostics);
         assert_eq!(diagnostics.len(), 3);
-        assert!(diagnostics[0].contains("value failed"));
-        assert!(diagnostics[1].contains("restore value failed"));
-        assert!(diagnostics[2].contains("restore type failed"));
+        assert!(
+            diagnostics[0].contains("value failed"),
+            "primary value error must be first"
+        );
+        assert!(
+            diagnostics[1].contains("restore value failed"),
+            "value restore error must be second"
+        );
+        assert!(
+            diagnostics[2].contains("restore type failed"),
+            "type restore error must be third"
+        );
     }
 
     #[test]
@@ -2018,14 +2129,17 @@ class Modifier:
             .expect_err("a failed bake entry must report a partial mutation");
 
             assert_eq!(attempted, (0..=fail_at).collect::<Vec<_>>());
-            assert!(matches!(
-                error,
-                BlError::PartialMutation {
-                    operation: "record geometry-node bake",
-                    completed_steps,
-                    ..
-                } if usize::try_from(fail_at) == Ok(completed_steps)
-            ));
+            assert!(
+                matches!(
+                    error,
+                    BlError::PartialMutation {
+                        operation: "record geometry-node bake",
+                        completed_steps,
+                        ..
+                    } if usize::try_from(fail_at) == Ok(completed_steps)
+                ),
+                "failed bake ID {fail_at} must report completed steps"
+            );
         }
     }
 
@@ -2052,14 +2166,17 @@ class Modifier:
         .expect_err("invalidated runtime must stop the remaining bake calls");
 
         assert_eq!(attempted, [0]);
-        assert!(matches!(
-            error,
-            BlError::PartialMutation {
-                operation: "record geometry-node bake",
-                completed_steps: 1,
-                source,
-            } if matches!(&*source, BlError::DependencyError(message) if message == "runtime invalidated")
-        ));
+        assert!(
+            matches!(
+                error,
+                BlError::PartialMutation {
+                    operation: "record geometry-node bake",
+                    completed_steps: 1,
+                    source,
+                } if matches!(&*source, BlError::DependencyError(message) if message == "runtime invalidated")
+            ),
+            "runtime invalidation must report partial bake mutation"
+        );
     }
 
     #[test]
@@ -2071,14 +2188,17 @@ class Modifier:
             Err(BlError::ValueError("override close failed".to_owned())),
         )
         .expect_err("cleanup failure after cache writes must not look reversible");
-        assert!(matches!(
-            error,
-            BlError::PartialMutation {
-                operation: "record geometry-node bake",
-                completed_steps: 3,
-                source,
-            } if matches!(&*source, BlError::ValueError(message) if message == "override close failed")
-        ));
+        assert!(
+            matches!(
+                error,
+                BlError::PartialMutation {
+                    operation: "record geometry-node bake",
+                    completed_steps: 3,
+                    source,
+                } if matches!(&*source, BlError::ValueError(message) if message == "override close failed")
+            ),
+            "cleanup failure after cache writes must report partial mutation"
+        );
 
         let error = finish_uncertain_with_cleanup(
             "record empty bake",
@@ -2087,10 +2207,13 @@ class Modifier:
             Err(BlError::ValueError("override close failed".to_owned())),
         )
         .expect_err("cleanup-only failure with no cache mutation remains ordinary");
-        assert!(matches!(
-            error,
-            BlError::ValueError(message) if message == "override close failed"
-        ));
+        assert!(
+            matches!(
+                error,
+                BlError::ValueError(message) if message == "override close failed"
+            ),
+            "cleanup-only failure must remain an ordinary value error"
+        );
 
         let error = finish_uncertain_with_cleanup::<()>(
             "record geometry-node bake",
@@ -2108,13 +2231,18 @@ class Modifier:
         assert!(
             diagnostics
                 .iter()
-                .any(|message| message.contains("entry failed"))
+                .any(|message| message.contains("entry failed")),
+            "failed bake entry must be preserved"
         );
         assert!(
             diagnostics
                 .iter()
-                .any(|message| message.contains("override close failed"))
+                .any(|message| message.contains("override close failed")),
+            "override cleanup failure must be preserved"
         );
-        assert!(matches!(error, BlError::PrimaryAndCleanup { .. }));
+        assert!(
+            matches!(error, BlError::PrimaryAndCleanup { .. }),
+            "primary and cleanup failures must be combined"
+        );
     }
 }

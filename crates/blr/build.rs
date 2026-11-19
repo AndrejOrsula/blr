@@ -254,7 +254,10 @@ mod tests {
         assert_eq!(parse_embed_nopie(None), Ok(false));
         assert_eq!(parse_embed_nopie(Some("0")), Ok(false));
         assert_eq!(parse_embed_nopie(Some("1")), Ok(true));
-        assert!(parse_embed_nopie(Some("true")).is_err());
+        assert!(
+            parse_embed_nopie(Some("true")).is_err(),
+            "true is not a valid BLR_SYS_EMBED_NOPIE value"
+        );
     }
 
     #[test]

@@ -48,18 +48,30 @@ fn perspective_projection_uses_pixel_centers_and_reports_depth_membership() {
         .expect("valid center point should project");
     assert_eq!(center.pixel, [39.5, 23.5]);
     assert_eq!(center.depth, 2.0);
-    assert!(center.inside_image && center.inside_clip);
+    assert!(
+        center.inside_image && center.inside_clip,
+        "center point should be inside image and clip"
+    );
 
     let left_top = camera
         .project_world_point([-1.0, 1.0, -1.0])
         .expect("valid left-top point should project");
     assert_eq!(left_top.pixel, [-0.5, -0.5]);
-    assert!(left_top.inside_image);
+    assert!(
+        left_top.inside_image,
+        "left-top point should be in image bounds"
+    );
     let beyond_clip = camera
         .project_world_point([0.0, 0.0, -101.0])
         .expect("valid point beyond the clip range should project");
-    assert!(!beyond_clip.inside_clip);
-    assert!(camera.project_world_point([0.0, 0.0, 0.0]).is_err());
+    assert!(
+        !beyond_clip.inside_clip,
+        "far point should be outside clip range"
+    );
+    assert!(
+        camera.project_world_point([0.0, 0.0, 0.0]).is_err(),
+        "perspective projection should reject zero depth"
+    );
 }
 
 #[test]
@@ -84,13 +96,22 @@ fn orthographic_projection_is_depth_independent_and_rejects_nonfinite_inputs() {
     assert_eq!(near.pixel, [49.5, 35.5]);
     assert_eq!(near.depth, 1.0);
     assert_eq!(far.depth, 20.0);
-    assert!(near.inside_clip && far.inside_clip);
-    assert!(camera.project_world_point([f64::NAN, 0.0, -1.0]).is_err());
+    assert!(
+        near.inside_clip && far.inside_clip,
+        "near and far orthographic points should be inside clip range"
+    );
+    assert!(
+        camera.project_world_point([f64::NAN, 0.0, -1.0]).is_err(),
+        "orthographic projection should reject nonfinite coordinates"
+    );
     let behind = camera
         .project_world_point([0.0, 0.0, 1.0])
         .expect("valid point behind the orthographic camera should project");
     assert_eq!(behind.depth, -1.0);
-    assert!(!behind.inside_clip);
+    assert!(
+        !behind.inside_clip,
+        "behind point should be outside clip range"
+    );
 
     let mut invalid = camera;
     invalid.projection = CameraProjection::Orthographic {
@@ -99,7 +120,10 @@ fn orthographic_projection_is_depth_independent_and_rejects_nonfinite_inputs() {
         cx: 0.0,
         cy: 0.0,
     };
-    assert!(invalid.project_world_point([1.0, 0.0, -1.0]).is_err());
+    assert!(
+        invalid.project_world_point([1.0, 0.0, -1.0]).is_err(),
+        "orthographic projection should reject infinite scale"
+    );
 }
 
 #[test]
@@ -375,7 +399,10 @@ fn projection_accepts_affine_rigid_transforms_and_constructor_tolerance() {
         ],
         [0.0, 0.0, 0.0, 1.0],
     ];
-    assert!(camera.project_world_point([0.0, 0.0, -2.0]).is_ok());
+    assert!(
+        camera.project_world_point([0.0, 0.0, -2.0]).is_ok(),
+        "transform within constructor tolerance should project"
+    );
 }
 
 #[test]
@@ -398,12 +425,21 @@ fn projection_accepts_valid_limits_and_keeps_model_depth_behavior() {
         .project_world_point([0.0, 0.0, -perspective.clip_start])
         .expect("point at the near clip plane should project");
     assert_eq!(at_near_clip.pixel, [-0.5, -0.5]);
-    assert!(at_near_clip.inside_image && at_near_clip.inside_clip);
+    assert!(
+        at_near_clip.inside_image && at_near_clip.inside_clip,
+        "near clip point should be inside image and clip"
+    );
     let at_far_clip = perspective
         .project_world_point([0.0, 0.0, -perspective.clip_end])
         .expect("point at the far clip plane should project");
-    assert!(at_far_clip.inside_image && at_far_clip.inside_clip);
-    assert!(perspective.project_world_point([0.0, 0.0, 0.0]).is_err());
+    assert!(
+        at_far_clip.inside_image && at_far_clip.inside_clip,
+        "far clip point should be inside image and clip"
+    );
+    assert!(
+        perspective.project_world_point([0.0, 0.0, 0.0]).is_err(),
+        "perspective projection should reject zero depth at limits"
+    );
 
     let mut orthographic = calibration(CameraProjection::Orthographic {
         scale_x: f64::MIN_POSITIVE,
@@ -420,8 +456,14 @@ fn projection_accepts_valid_limits_and_keeps_model_depth_behavior() {
         .expect("valid point behind the orthographic camera should project");
     assert_eq!(behind.pixel, [-0.5, -0.5]);
     assert_eq!(behind.depth, -1.0);
-    assert!(behind.inside_image);
-    assert!(!behind.inside_clip);
+    assert!(
+        behind.inside_image,
+        "behind point should remain inside image bounds"
+    );
+    assert!(
+        !behind.inside_clip,
+        "behind point should be outside clip range"
+    );
 }
 
 #[test]
@@ -510,34 +552,49 @@ fn calibration_matches_blender_projection_oracle_across_camera_settings() -> BlR
             }
 
             if model == "PERSP" {
-                assert!(matches!(
-                    calibration.projection,
-                    CameraProjection::Perspective { .. }
-                ));
+                assert!(
+                    matches!(calibration.projection, CameraProjection::Perspective { .. }),
+                    "perspective camera should use perspective projection"
+                );
             } else {
-                assert!(matches!(
-                    calibration.projection,
-                    CameraProjection::Orthographic { .. }
-                ));
+                assert!(
+                    matches!(
+                        calibration.projection,
+                        CameraProjection::Orthographic { .. }
+                    ),
+                    "orthographic camera should use orthographic projection"
+                );
             }
         }
 
         camera_data.setattr(intern!(py, "type"), "PANO")?;
-        assert!(CameraCalibration::from_object(access, &camera_object, &scene).is_err());
+        assert!(
+            CameraCalibration::from_object(access, &camera_object, &scene).is_err(),
+            "panoramic camera should be rejected"
+        );
 
         camera_data.setattr(intern!(py, "type"), "PERSP")?;
         let render = scene.bind(py).getattr(intern!(py, "render"))?;
         render.setattr(intern!(py, "resolution_percentage"), 0)?;
-        assert!(CameraCalibration::from_object(access, &camera_object, &scene).is_err());
+        assert!(
+            CameraCalibration::from_object(access, &camera_object, &scene).is_err(),
+            "zero render resolution should be rejected"
+        );
         render.setattr(intern!(py, "resolution_percentage"), 63)?;
         render.setattr(intern!(py, "use_border"), true)?;
-        assert!(CameraCalibration::from_object(access, &camera_object, &scene).is_err());
+        assert!(
+            CameraCalibration::from_object(access, &camera_object, &scene).is_err(),
+            "render border should be rejected"
+        );
         render.setattr(intern!(py, "use_border"), false)?;
 
         camera_object
             .bind(py)
             .setattr(intern!(py, "scale"), [1.0, 0.0, 1.0])?;
-        assert!(CameraCalibration::from_object(access, &camera_object, &scene).is_err());
+        assert!(
+            CameraCalibration::from_object(access, &camera_object, &scene).is_err(),
+            "zero camera scale should be rejected"
+        );
 
         camera_object
             .bind(py)
@@ -552,7 +609,10 @@ fn calibration_matches_blender_projection_oracle_across_camera_settings() -> BlR
         camera_object
             .bind(py)
             .setattr(intern!(py, "rotation_euler"), [0.0, 0.0, 0.4])?;
-        assert!(CameraCalibration::from_object(access, &camera_object, &scene).is_err());
+        assert!(
+            CameraCalibration::from_object(access, &camera_object, &scene).is_err(),
+            "parented camera with nonuniform scale should be rejected"
+        );
 
         let scene_objects = scene
             .bind(py)
@@ -567,7 +627,10 @@ fn calibration_matches_blender_projection_oracle_across_camera_settings() -> BlR
             .getattr(intern!(py, "collection"))?
             .getattr(intern!(py, "objects"))?
             .call_method1(intern!(py, "link"), (camera_object.bind(py),))?;
-        assert!(CameraCalibration::from_object(access, &camera_object, &scene).is_err());
+        assert!(
+            CameraCalibration::from_object(access, &camera_object, &scene).is_err(),
+            "camera outside the scene should be rejected"
+        );
         Ok(())
     })
 }
@@ -610,30 +673,43 @@ fn invalid_calibration_requests_preserve_evaluated_mesh_reservations() -> BlResu
             .getattr(intern!(py, "objects"))?
             .getattr(intern!(py, "active"))?;
 
-        assert!(CameraCalibration::from_object(access, &mesh, &scene).is_err());
+        assert!(
+            CameraCalibration::from_object(access, &mesh, &scene).is_err(),
+            "mesh object should be rejected as a camera"
+        );
         assert_eq!(held.positions(access)?.len(), 8);
         assert!(
             active_before.is(context
                 .getattr(intern!(py, "view_layer"))?
                 .getattr(intern!(py, "objects"))?
-                .getattr(intern!(py, "active"))?)
+                .getattr(intern!(py, "active"))?),
+            "rejected calibration should preserve active object"
         );
 
         let render = scene.bind(py).getattr(intern!(py, "render"))?;
         let original_percentage = render.getattr(intern!(py, "resolution_percentage"))?;
         render.setattr(intern!(py, "resolution_percentage"), 0)?;
-        assert!(CameraCalibration::from_object(access, &camera, &scene).is_err());
+        assert!(
+            CameraCalibration::from_object(access, &camera, &scene).is_err(),
+            "zero render resolution should be rejected"
+        );
         assert_eq!(held.positions(access)?.len(), 8);
         render.setattr(intern!(py, "resolution_percentage"), original_percentage)?;
 
         render.setattr(intern!(py, "use_border"), true)?;
-        assert!(CameraCalibration::from_object(access, &camera, &scene).is_err());
+        assert!(
+            CameraCalibration::from_object(access, &camera, &scene).is_err(),
+            "render border should be rejected"
+        );
         assert_eq!(held.positions(access)?.len(), 8);
         render.setattr(intern!(py, "use_border"), false)?;
         held.close(access)?;
 
         let valid = CameraCalibration::from_object(access, &camera, &scene)?;
-        assert!(valid.width > 0 && valid.height > 0);
+        assert!(
+            valid.width > 0 && valid.height > 0,
+            "valid calibration should have positive dimensions"
+        );
         let snapshot = mesh.mesh_snapshot(
             access,
             MeshSnapshotSource::Original,

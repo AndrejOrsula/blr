@@ -382,7 +382,10 @@ fn typed_blerror_adapter_source_survives_partial_mutation_wrapper() {
     };
     assert_eq!(error.kind(), BlErrorKind::PartialMutation);
     assert_eq!(source.kind(), BlErrorKind::TypeError);
-    assert!(matches!(source, BlError::TypeError(message) if message == "typed adapter error"));
+    assert!(
+        matches!(source, BlError::TypeError(message) if message == "typed adapter error"),
+        "nested typed adapter cause must retain its error variant and message"
+    );
 }
 
 #[test]
@@ -403,13 +406,21 @@ fn paired_and_partial_causes_are_iterable_primary_first_and_source_uses_primary(
     };
 
     let causes = error.causes().collect::<Vec<_>>();
-    assert_eq!(causes.len(), 4);
+    assert_eq!(
+        causes.len(),
+        4,
+        "paired partial errors must expose both branches and their causes"
+    );
     assert_eq!(causes[0].kind(), BlErrorKind::PartialMutation);
     assert_eq!(causes[1].kind(), BlErrorKind::OperatorOutcome);
     assert_eq!(causes[2].kind(), BlErrorKind::PartialMutation);
     assert_eq!(causes[3].kind(), BlErrorKind::ValueError);
     assert_eq!(
-        error.causes().next().unwrap().kind(),
+        error
+            .causes()
+            .next()
+            .expect("the error has at least one cause")
+            .kind(),
         BlErrorKind::PartialMutation
     );
 
@@ -423,7 +434,8 @@ fn paired_and_partial_causes_are_iterable_primary_first_and_source_uses_primary(
     assert!(
         primary_cause
             .to_string()
-            .contains("Value error: Blender operator returned CANCELLED")
+            .contains("Value error: Blender operator returned CANCELLED"),
+        "primary cause must retain the rejected operator outcome"
     );
 }
 
@@ -441,7 +453,11 @@ fn primary_and_validation_preserves_both_branches_with_primary_source() {
         }),
     };
 
-    assert_eq!(error.kind(), BlErrorKind::PrimaryAndValidation);
+    assert_eq!(
+        error.kind(),
+        BlErrorKind::PrimaryAndValidation,
+        "paired validation error must retain its combined error kind"
+    );
     assert_eq!(
         error.to_string(),
         "operation failed: set and read back property failed after 1 completed mutation step(s): Value error: setter failed; state validation failed: stale Blender document handle: expected epoch 4, current epoch Some(5)"
@@ -456,8 +472,14 @@ fn primary_and_validation_preserves_both_branches_with_primary_source() {
         ]
     );
     let primary = Error::source(&error).expect("standard source chain follows primary");
-    assert!(primary.to_string().contains("setter failed"));
-    assert!(!primary.to_string().contains("state validation failed"));
+    assert!(
+        primary.to_string().contains("setter failed"),
+        "standard source chain must retain the primary setter failure"
+    );
+    assert!(
+        !primary.to_string().contains("state validation failed"),
+        "standard source chain must follow the primary branch only"
+    );
 }
 
 #[test]

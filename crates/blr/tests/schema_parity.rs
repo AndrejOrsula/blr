@@ -1227,8 +1227,11 @@ fn typed_import_export_enum_fields_match_pinned_schema() {
     );
 
     let dynamic_format = &projection.args["export_scene.gltf"]["export_format"];
-    assert_eq!(dynamic_format.type_name, "enum");
-    assert!(!dynamic_format.is_flag);
+    assert_eq!(
+        dynamic_format.type_name, "enum",
+        "gltf export_format schema type"
+    );
+    assert!(!dynamic_format.is_flag, "gltf export_format is not a flag");
     assert!(
         dynamic_format.tokens.is_empty(),
         "export_format is a callback enum without pinned items"

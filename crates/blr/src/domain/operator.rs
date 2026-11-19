@@ -624,22 +624,31 @@ mod tests {
     #[test]
     fn arguments_replace_in_place_and_preserve_domain_values() {
         let mut arguments = OperatorArguments::new();
-        assert!(arguments.insert("enabled", true).is_none());
+        assert!(
+            arguments.insert("enabled", true).is_none(),
+            "new argument inserts"
+        );
         assert_eq!(
             arguments.insert("enabled", false),
             Some(OperatorValue::Bool(true))
         );
         let _ = arguments.insert("filepath", PathBuf::from("scene.blend"));
 
-        assert_eq!(arguments.len(), 2);
-        assert_eq!(arguments.get("enabled"), Some(&OperatorValue::Bool(false)));
+        assert_eq!(arguments.len(), 2, "replacement keeps argument count");
+        assert_eq!(
+            arguments.get("enabled"),
+            Some(&OperatorValue::Bool(false)),
+            "replacement updates argument value"
+        );
         assert_eq!(
             arguments.get("filepath"),
-            Some(&OperatorValue::Path(PathBuf::from("scene.blend")))
+            Some(&OperatorValue::Path(PathBuf::from("scene.blend"))),
+            "path argument keeps its domain value"
         );
         assert_eq!(
             arguments.iter().map(|(name, _)| name).collect::<Vec<_>>(),
-            ["enabled", "filepath"]
+            ["enabled", "filepath"],
+            "replacing an argument preserves insertion order"
         );
     }
 
@@ -664,7 +673,8 @@ mod tests {
                 ("quality", &OperatorValue::Signed(100)),
                 ("use_selection", &OperatorValue::Signed(0)),
                 ("filepath", &OperatorValue::String("scene.blend".to_owned())),
-            ]
+            ],
+            "last values replace in place while new names append"
         );
     }
 
@@ -676,32 +686,47 @@ mod tests {
             .with("third", 3_i32);
         let mut iter = (&arguments).into_iter();
 
-        assert_eq!(iter.len(), 3);
+        assert_eq!(iter.len(), 3, "iterator starts with every argument");
         let (name, value) = iter.next().expect("first argument");
         assert_eq!(name, "first");
-        assert!(ptr::eq(
-            value,
-            arguments
-                .get("first")
-                .expect("first argument remains in collection")
-        ));
-        assert_eq!(iter.len(), 2);
-        assert_eq!(iter.next_back(), Some(("third", &OperatorValue::Signed(3))));
-        assert_eq!(iter.len(), 1);
+        assert!(
+            ptr::eq(
+                value,
+                arguments
+                    .get("first")
+                    .expect("first argument remains in collection")
+            ),
+            "iterator yields references into the collection"
+        );
+        assert_eq!(iter.len(), 2, "front iteration removes one item");
         assert_eq!(
             iter.next_back(),
-            Some(("second", &OperatorValue::Signed(2)))
+            Some(("third", &OperatorValue::Signed(3))),
+            "back iteration returns the last argument"
         );
-        assert_eq!(iter.len(), 0);
-        assert_eq!(iter.next(), None);
-        assert_eq!(iter.next_back(), None);
+        assert_eq!(iter.len(), 1, "back iteration removes one item");
+        assert_eq!(
+            iter.next_back(),
+            Some(("second", &OperatorValue::Signed(2))),
+            "remaining argument is returned from the back"
+        );
+        assert_eq!(iter.len(), 0, "iterator is empty after all items are read");
+        assert_eq!(iter.next(), None, "forward iteration stays exhausted");
+        assert_eq!(iter.next_back(), None, "backward iteration stays exhausted");
     }
 
     #[test]
     fn argument_collections_handle_empty_and_move_owned_values() {
         let empty = iter::empty::<(String, i32)>().collect::<OperatorArguments>();
-        assert!(empty.is_empty());
-        assert_eq!(empty.into_iter().next(), None);
+        assert!(
+            empty.is_empty(),
+            "collecting no pairs gives an empty collection"
+        );
+        assert_eq!(
+            empty.into_iter().next(),
+            None,
+            "empty collection yields no pair"
+        );
 
         let key = String::from("payload");
         let payload = String::from("large owned payload");
@@ -710,63 +735,96 @@ mod tests {
         let arguments: OperatorArguments = [(key, payload)].into_iter().collect();
 
         let (key, value) = arguments.into_iter().next().expect("one owned argument");
-        assert!(matches!(&key, Cow::Owned(_)));
-        assert_eq!(key.as_ptr(), key_ptr);
+        assert!(matches!(&key, Cow::Owned(_)), "owned key remains owned");
+        assert_eq!(
+            key.as_ptr(),
+            key_ptr,
+            "owned key buffer is moved without copying"
+        );
         let OperatorValue::String(payload) = value else {
             panic!("string value preserved");
         };
-        assert_eq!(payload.as_ptr(), payload_ptr);
+        assert_eq!(
+            payload.as_ptr(),
+            payload_ptr,
+            "owned payload buffer is moved without copying"
+        );
     }
 
     #[test]
     fn operator_outcome_parser_accepts_finished_and_sorts_set_tokens() {
         let outcome = OperatorOutcome::from_statuses(["FINISHED"]).expect("valid FINISHED status");
 
-        assert!(outcome.is_finished());
-        assert_eq!(outcome.statuses(), &[OperatorStatus::Finished]);
+        assert!(
+            outcome.is_finished(),
+            "singleton FINISHED outcome is successful"
+        );
+        assert_eq!(
+            outcome.statuses(),
+            &[OperatorStatus::Finished],
+            "FINISHED token is parsed"
+        );
     }
 
     #[test]
     fn operator_outcome_parser_rejects_empty_and_malformed_statuses() {
-        assert!(matches!(
-            OperatorOutcome::from_statuses(iter::empty::<&str>()),
-            Err(OperatorOutcomeError::EmptyStatusSet)
-        ));
-        assert!(matches!(
-            OperatorOutcome::from_statuses([""]),
-            Err(OperatorOutcomeError::MalformedStatusSet { .. })
-        ));
+        assert!(
+            matches!(
+                OperatorOutcome::from_statuses(iter::empty::<&str>()),
+                Err(OperatorOutcomeError::EmptyStatusSet)
+            ),
+            "empty status set is rejected"
+        );
+        assert!(
+            matches!(
+                OperatorOutcome::from_statuses([""]),
+                Err(OperatorOutcomeError::MalformedStatusSet { .. })
+            ),
+            "blank status token is rejected"
+        );
     }
 
     #[test]
     fn operator_outcome_policy_reports_cancelled_unknown_mixed_and_unexpected_statuses() {
         let cancelled =
             OperatorOutcome::from_statuses(["CANCELLED"]).expect("valid CANCELLED status");
-        assert!(matches!(
-            cancelled.require_finished(),
-            Err(OperatorOutcomeError::Cancelled { .. })
-        ));
+        assert!(
+            matches!(
+                cancelled.require_finished(),
+                Err(OperatorOutcomeError::Cancelled { .. })
+            ),
+            "CANCELLED outcome is rejected"
+        );
 
         let unknown =
             OperatorOutcome::from_statuses(["FUTURE_STATUS"]).expect("valid unknown status");
-        assert!(matches!(
-            unknown.require_finished(),
-            Err(OperatorOutcomeError::UnknownStatus { .. })
-        ));
+        assert!(
+            matches!(
+                unknown.require_finished(),
+                Err(OperatorOutcomeError::UnknownStatus { .. })
+            ),
+            "unknown status is rejected"
+        );
 
         let mixed = OperatorOutcome::from_statuses(["FINISHED", "INTERFACE"])
             .expect("valid mixed terminal statuses");
-        assert!(matches!(
-            mixed.require_finished(),
-            Err(OperatorOutcomeError::MixedTerminal { .. })
-        ));
+        assert!(
+            matches!(
+                mixed.require_finished(),
+                Err(OperatorOutcomeError::MixedTerminal { .. })
+            ),
+            "multiple terminal statuses are rejected"
+        );
 
         let interface =
             OperatorOutcome::from_statuses(["INTERFACE"]).expect("valid INTERFACE status");
-        assert!(matches!(
-            interface.require_finished(),
-            Err(OperatorOutcomeError::UnexpectedTerminal { .. })
-        ));
+        assert!(
+            matches!(
+                interface.require_finished(),
+                Err(OperatorOutcomeError::UnexpectedTerminal { .. })
+            ),
+            "INTERFACE is not accepted by finished-only policy"
+        );
     }
 
     #[test]
@@ -778,12 +836,24 @@ mod tests {
             ("PASS_THROUGH", OperatorStatus::PassThrough),
             ("INTERFACE", OperatorStatus::Interface),
         ] {
-            assert_eq!(OperatorStatus::from_token(token), status);
-            assert_eq!(status.as_str(), token);
+            assert_eq!(
+                OperatorStatus::from_token(token),
+                status,
+                "status token parses"
+            );
+            assert_eq!(status.as_str(), token, "status token round-trips");
         }
         let lower = OperatorStatus::from_token("finished");
-        assert_eq!(lower, OperatorStatus::Unknown("finished".to_owned()));
-        assert_eq!(lower.as_str(), "finished");
+        assert_eq!(
+            lower,
+            OperatorStatus::Unknown("finished".to_owned()),
+            "unknown token remains unknown"
+        );
+        assert_eq!(
+            lower.as_str(),
+            "finished",
+            "unknown token text is preserved"
+        );
     }
 
     #[test]
@@ -796,18 +866,29 @@ mod tests {
                 OperatorStatus::Cancelled,
                 OperatorStatus::Finished,
                 OperatorStatus::RunningModal
-            ]
+            ],
+            "status tokens sort by their Blender token"
         );
-        assert!(!outcome.is_finished());
+        assert!(
+            !outcome.is_finished(),
+            "multiple statuses are not the FINISHED outcome"
+        );
 
-        assert!(matches!(
-            OperatorOutcome::from_statuses(["FINISHED", " \t"]),
-            Err(OperatorOutcomeError::MalformedStatusSet { .. })
-        ));
+        assert!(
+            matches!(
+                OperatorOutcome::from_statuses(["FINISHED", " \t"]),
+                Err(OperatorOutcomeError::MalformedStatusSet { .. })
+            ),
+            "whitespace-only token is rejected"
+        );
         for repeated in [["FINISHED", "FINISHED"], ["FUTURE", "FUTURE"]] {
             match OperatorOutcome::from_statuses(repeated) {
                 Err(OperatorOutcomeError::MalformedStatusSet { reason }) => {
-                    assert_eq!(reason, format!("duplicate status token {:?}", repeated[0]));
+                    assert_eq!(
+                        reason,
+                        format!("duplicate status token {:?}", repeated[0]),
+                        "duplicate token is reported"
+                    );
                 }
                 other => panic!("{repeated:?} must be rejected as a duplicate, got {other:?}"),
             }
@@ -819,33 +900,53 @@ mod tests {
         let outcome = |tokens: &[&str]| {
             OperatorOutcome::from_statuses(tokens.iter().copied()).expect("distinct statuses")
         };
-        assert!(matches!(
-            outcome(&["CANCELLED", "FUTURE"]).require_finished(),
-            Err(OperatorOutcomeError::UnknownStatus { status, .. }) if status == "FUTURE"
-        ));
-        assert!(matches!(
-            outcome(&["CANCELLED", "FINISHED"]).require_finished(),
-            Err(OperatorOutcomeError::MixedTerminal { .. })
-        ));
-        assert!(matches!(
-            outcome(&["CANCELLED", "RUNNING_MODAL"]).require_finished(),
-            Err(OperatorOutcomeError::Cancelled { .. })
-        ));
-        assert!(matches!(
-            outcome(&["FINISHED", "PASS_THROUGH"]).require_finished(),
-            Err(OperatorOutcomeError::NonTerminal { .. })
-        ));
+        assert!(
+            matches!(
+                outcome(&["CANCELLED", "FUTURE"]).require_finished(),
+                Err(OperatorOutcomeError::UnknownStatus { status, .. }) if status == "FUTURE"
+            ),
+            "unknown status takes precedence over cancellation"
+        );
+        assert!(
+            matches!(
+                outcome(&["CANCELLED", "FINISHED"]).require_finished(),
+                Err(OperatorOutcomeError::MixedTerminal { .. })
+            ),
+            "mixed terminal statuses take precedence over cancellation"
+        );
+        assert!(
+            matches!(
+                outcome(&["CANCELLED", "RUNNING_MODAL"]).require_finished(),
+                Err(OperatorOutcomeError::Cancelled { .. })
+            ),
+            "cancellation takes precedence over nonterminal status"
+        );
+        assert!(
+            matches!(
+                outcome(&["FINISHED", "PASS_THROUGH"]).require_finished(),
+                Err(OperatorOutcomeError::NonTerminal { .. })
+            ),
+            "nonterminal status is rejected by finished-only policy"
+        );
         // The non-terminal allowance never covers a terminal status in the same set.
-        assert!(matches!(
-            outcome(&["FINISHED", "PASS_THROUGH"]).enforce(OperatorOutcomePolicy::AllowNonTerminal),
-            Err(OperatorOutcomeError::NonTerminal { .. })
-        ));
+        assert!(
+            matches!(
+                outcome(&["FINISHED", "PASS_THROUGH"])
+                    .enforce(OperatorOutcomePolicy::AllowNonTerminal),
+                Err(OperatorOutcomeError::NonTerminal { .. })
+            ),
+            "nonterminal allowance rejects mixed terminal status"
+        );
         assert!(
             outcome(&["PASS_THROUGH"])
                 .enforce(OperatorOutcomePolicy::AllowNonTerminal)
-                .is_ok()
+                .is_ok(),
+            "explicit nonterminal policy accepts pure pass-through"
         );
-        assert!(OperatorOutcome::finished().require_finished().is_ok());
+        assert!(
+            OperatorOutcome::finished().require_finished().is_ok(),
+            "finished outcome passes policy"
+        );
     }
 
     #[test]
@@ -853,14 +954,18 @@ mod tests {
         let running =
             OperatorOutcome::from_statuses(["RUNNING_MODAL"]).expect("valid RUNNING_MODAL status");
 
-        assert!(matches!(
-            running.require_finished(),
-            Err(OperatorOutcomeError::NonTerminal { .. })
-        ));
+        assert!(
+            matches!(
+                running.require_finished(),
+                Err(OperatorOutcomeError::NonTerminal { .. })
+            ),
+            "default policy rejects running modal outcome"
+        );
         assert!(
             running
                 .enforce(OperatorOutcomePolicy::AllowNonTerminal)
-                .is_ok()
+                .is_ok(),
+            "explicit nonterminal policy accepts running modal outcome"
         );
     }
 }

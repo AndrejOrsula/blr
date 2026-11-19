@@ -824,13 +824,25 @@ mod tests {
 
     #[test]
     fn inventory_limit_is_bounded_and_rejects_zero() {
-        assert!(validate_limit(1).is_ok());
-        assert!(validate_limit(MAX_INVENTORY_LIMIT).is_ok());
-        assert!(matches!(validate_limit(0), Err(BlError::ValueError(_))));
-        assert!(matches!(
-            validate_limit(MAX_INVENTORY_LIMIT + 1),
-            Err(BlError::ValueError(_))
-        ));
+        assert!(
+            validate_limit(1).is_ok(),
+            "minimum inventory limit is valid"
+        );
+        assert!(
+            validate_limit(MAX_INVENTORY_LIMIT).is_ok(),
+            "maximum inventory limit is valid"
+        );
+        assert!(
+            matches!(validate_limit(0), Err(BlError::ValueError(_))),
+            "zero inventory limit is rejected"
+        );
+        assert!(
+            matches!(
+                validate_limit(MAX_INVENTORY_LIMIT + 1),
+                Err(BlError::ValueError(_))
+            ),
+            "inventory limit above maximum is rejected"
+        );
     }
 
     #[test]
@@ -842,15 +854,26 @@ mod tests {
         let canonical = transform([0.1, 0.0, 0.0])
             .validated()
             .expect("valid transform");
-        assert_eq!(canonical.location[0], f64::from(0.1_f32));
-        assert!(canonical_transform(transform([f64::NAN, 0.0, 0.0])).is_err());
-        assert!(canonical_transform(transform([f64::MAX, 0.0, 0.0])).is_err());
+        assert_eq!(
+            canonical.location[0],
+            f64::from(0.1_f32),
+            "location is rounded to blender precision"
+        );
+        assert!(
+            canonical_transform(transform([f64::NAN, 0.0, 0.0])).is_err(),
+            "nonfinite location is rejected"
+        );
+        assert!(
+            canonical_transform(transform([f64::MAX, 0.0, 0.0])).is_err(),
+            "location beyond blender precision is rejected"
+        );
         assert!(
             canonical_transform(ObjectTransform {
                 rotation: ObjectRotation::EulerXzy([0.0; 3]),
                 ..transform([0.0; 3])
             })
-            .is_err()
+            .is_err(),
+            "rotation variant must match its mode"
         );
     }
 
@@ -917,7 +940,8 @@ mod tests {
             ..transform([0.0; 3])
         };
         assert!(
-            matches!(quaternion.validated(), Err(BlError::ValueError(message)) if message.contains("nonzero"))
+            matches!(quaternion.validated(), Err(BlError::ValueError(message)) if message.contains("nonzero")),
+            "quaternion that rounds to zero is rejected"
         );
         let axis_angle = ObjectTransform {
             rotation_mode: Object_rotation_mode::AxisAngle,
@@ -925,12 +949,13 @@ mod tests {
             ..transform([0.0; 3])
         };
         assert!(
-            matches!(axis_angle.validated(), Err(BlError::ValueError(message)) if message.contains("nonzero axis"))
+            matches!(axis_angle.validated(), Err(BlError::ValueError(message)) if message.contains("nonzero axis")),
+            "axis angle with a zero rounded axis is rejected"
         );
 
         let mut scaled = transform([0.0; 3]);
         scaled.scale = [1.0, f64::NAN, 1.0];
-        assert!(scaled.validated().is_err());
+        assert!(scaled.validated().is_err(), "nonfinite scale is rejected");
         scaled.scale = [0.0; 3];
         assert!(
             scaled.validated().is_ok(),
@@ -938,7 +963,10 @@ mod tests {
         );
         let mut rotated = transform([0.0; 3]);
         rotated.rotation = ObjectRotation::EulerXyz([0.0, f64::INFINITY, 0.0]);
-        assert!(rotated.validated().is_err());
+        assert!(
+            rotated.validated().is_err(),
+            "nonfinite rotation is rejected"
+        );
     }
 
     #[test]
@@ -946,12 +974,21 @@ mod tests {
         let mut identity = transform([0.0; 3]);
         identity.rotation_mode = Object_rotation_mode::AxisAngle;
         identity.rotation = ObjectRotation::AxisAngle([0.0; 4]);
-        assert!(canonical_transform(identity).is_ok());
+        assert!(
+            canonical_transform(identity).is_ok(),
+            "identity axis angle accepts a zero axis"
+        );
         identity.rotation = ObjectRotation::AxisAngle([0.5, 0.0, 0.0, 0.0]);
-        assert!(canonical_transform(identity).is_err());
+        assert!(
+            canonical_transform(identity).is_err(),
+            "nonzero axis angle requires a nonzero axis"
+        );
         identity.rotation_mode = Object_rotation_mode::Quaternion;
         identity.rotation = ObjectRotation::QuaternionWxyz([0.0; 4]);
-        assert!(canonical_transform(identity).is_err());
+        assert!(
+            canonical_transform(identity).is_err(),
+            "zero quaternion is rejected"
+        );
     }
 
     #[test]
@@ -959,12 +996,21 @@ mod tests {
         let current = transform([1.0, 0.0, 0.0]);
         let expected = transform([0.0; 3]);
         let target = transform([1.0, 0.0, 0.0]);
-        assert_eq!(decide_edit(current, expected, target), EditDecision::Noop);
+        assert_eq!(
+            decide_edit(current, expected, target),
+            EditDecision::Noop,
+            "target already present is a no op"
+        );
         assert_eq!(
             decide_edit(transform([2.0, 0.0, 0.0]), expected, target),
-            EditDecision::Conflict
+            EditDecision::Conflict,
+            "unexpected current transform is a conflict"
         );
-        assert_eq!(decide_edit(expected, expected, target), EditDecision::Apply);
+        assert_eq!(
+            decide_edit(expected, expected, target),
+            EditDecision::Apply,
+            "matching expected transform permits the edit"
+        );
     }
 
     #[test]
@@ -972,26 +1018,32 @@ mod tests {
         let setter =
             classify_setter_result(2, Err(BlError::ValueError("setter failed".into())), Ok(()))
                 .expect_err("dispatched setter errors must be partial");
-        assert!(matches!(
-            setter,
-            BlError::PartialMutation {
-                operation: EDIT_OPERATION,
-                completed_steps: 2,
-                ..
-            }
-        ));
+        assert!(
+            matches!(
+                setter,
+                BlError::PartialMutation {
+                    operation: EDIT_OPERATION,
+                    completed_steps: 2,
+                    ..
+                }
+            ),
+            "dispatched setter failure is reported as partial mutation"
+        );
 
         let expected = transform([1.0, 0.0, 0.0]);
         let mismatched = verify_readback(3, Ok(transform([2.0, 0.0, 0.0])), expected, Ok(()))
             .expect_err("mismatched readback must be partial");
-        assert!(matches!(
-            mismatched,
-            BlError::PartialMutation {
-                operation: EDIT_OPERATION,
-                completed_steps: 3,
-                ..
-            }
-        ));
+        assert!(
+            matches!(
+                mismatched,
+                BlError::PartialMutation {
+                    operation: EDIT_OPERATION,
+                    completed_steps: 3,
+                    ..
+                }
+            ),
+            "mismatched readback is reported as partial mutation"
+        );
         let failed_readback = verify_readback(
             3,
             Err(BlError::TypeError("readback failed".into())),
@@ -999,7 +1051,10 @@ mod tests {
             Ok(()),
         )
         .expect_err("failed readback must be partial");
-        assert!(matches!(failed_readback, BlError::PartialMutation { .. }));
+        assert!(
+            matches!(failed_readback, BlError::PartialMutation { .. }),
+            "failed readback is reported as partial mutation"
+        );
 
         let stale = BlError::StaleDocument {
             expected_epoch: 1,
@@ -1011,13 +1066,16 @@ mod tests {
             Err(stale),
         )
         .expect_err("setter error remains partial when the epoch check also fails");
-        assert!(matches!(
-            setter_and_epoch_error,
-            BlError::PartialMutation { source, .. }
-                if matches!(source.as_ref(), BlError::PrimaryAndValidation { primary, validation }
-                    if matches!(primary.as_ref(), BlError::ValueError(message) if message == "setter failed")
-                    && matches!(validation.as_ref(), BlError::StaleDocument { .. }))
-        ));
+        assert!(
+            matches!(
+                setter_and_epoch_error,
+                BlError::PartialMutation { source, .. }
+                    if matches!(source.as_ref(), BlError::PrimaryAndValidation { primary, validation }
+                        if matches!(primary.as_ref(), BlError::ValueError(message) if message == "setter failed")
+                        && matches!(validation.as_ref(), BlError::StaleDocument { .. }))
+            ),
+            "setter and epoch failures are both retained"
+        );
 
         let stale = BlError::StaleDocument {
             expected_epoch: 1,
@@ -1030,13 +1088,16 @@ mod tests {
             Err(stale),
         )
         .expect_err("readback error remains partial when the epoch check also fails");
-        assert!(matches!(
-            readback_and_epoch_error,
-            BlError::PartialMutation { source, .. }
-                if matches!(source.as_ref(), BlError::PrimaryAndValidation { primary, validation }
-                    if matches!(primary.as_ref(), BlError::TypeError(message) if message == "readback failed")
-                    && matches!(validation.as_ref(), BlError::StaleDocument { .. }))
-        ));
+        assert!(
+            matches!(
+                readback_and_epoch_error,
+                BlError::PartialMutation { source, .. }
+                    if matches!(source.as_ref(), BlError::PrimaryAndValidation { primary, validation }
+                        if matches!(primary.as_ref(), BlError::TypeError(message) if message == "readback failed")
+                        && matches!(validation.as_ref(), BlError::StaleDocument { .. }))
+            ),
+            "readback and epoch failures are both retained"
+        );
     }
 
     #[test]
@@ -1050,12 +1111,15 @@ mod tests {
             Err(stale()),
         )
         .expect_err("both failures must be retained");
-        assert!(matches!(
-            paired,
-            BlError::PrimaryAndValidation { primary, validation }
-                if matches!(*primary, BlError::TypeError(ref message) if message == "inspection failed")
-                && matches!(*validation, BlError::StaleDocument { .. })
-        ));
+        assert!(
+            matches!(
+                paired,
+                BlError::PrimaryAndValidation { primary, validation }
+                    if matches!(*primary, BlError::TypeError(ref message) if message == "inspection failed")
+                    && matches!(*validation, BlError::StaleDocument { .. })
+            ),
+            "operation and epoch failures are both retained"
+        );
 
         let paired_partial = finish_operation_result::<()>(
             Err(partial_mutation(
@@ -1065,16 +1129,19 @@ mod tests {
             Err(stale()),
         )
         .expect_err("partial mutation and stale epoch must both be retained");
-        assert!(matches!(
-            paired_partial,
-            BlError::PartialMutation {
-                completed_steps: 2,
-                source,
-                ..
-            } if matches!(source.as_ref(), BlError::PrimaryAndValidation { primary, validation }
-                if matches!(primary.as_ref(), BlError::TypeError(message) if message == "setter failed")
-                && matches!(validation.as_ref(), BlError::StaleDocument { .. }))
-        ));
+        assert!(
+            matches!(
+                paired_partial,
+                BlError::PartialMutation {
+                    completed_steps: 2,
+                    source,
+                    ..
+                } if matches!(source.as_ref(), BlError::PrimaryAndValidation { primary, validation }
+                    if matches!(primary.as_ref(), BlError::TypeError(message) if message == "setter failed")
+                    && matches!(validation.as_ref(), BlError::StaleDocument { .. }))
+            ),
+            "partial mutation and epoch failures are both retained"
+        );
     }
 
     #[test]
@@ -1096,23 +1163,29 @@ mod tests {
         };
         assert_eq!(
             incomplete.select_unique_name("Cube"),
-            ObjectNameSelection::Incomplete
+            ObjectNameSelection::Incomplete,
+            "truncated inventory cannot prove a unique name"
         );
         assert_eq!(
             incomplete.select_unique_name("Missing"),
-            ObjectNameSelection::Incomplete
+            ObjectNameSelection::Incomplete,
+            "truncated inventory cannot prove a missing name"
         );
         let complete = ObjectInventory {
             complete: true,
             ..incomplete.clone()
         };
-        assert!(matches!(
-            complete.select_unique_name("Cube"),
-            ObjectNameSelection::Unique(found) if found.selector == snapshot.selector
-        ));
+        assert!(
+            matches!(
+                complete.select_unique_name("Cube"),
+                ObjectNameSelection::Unique(found) if found.selector == snapshot.selector
+            ),
+            "complete inventory proves a unique name"
+        );
         assert_eq!(
             complete.select_unique_name("Missing"),
-            ObjectNameSelection::NotFound
+            ObjectNameSelection::NotFound,
+            "complete inventory proves a missing name"
         );
         let ambiguous = ObjectInventory {
             objects: vec![snapshot.clone(), snapshot],
@@ -1121,7 +1194,8 @@ mod tests {
         };
         assert_eq!(
             ambiguous.select_unique_name("Cube"),
-            ObjectNameSelection::Ambiguous
+            ObjectNameSelection::Ambiguous,
+            "multiple observed names prove ambiguity"
         );
         let complete_ambiguous = ObjectInventory {
             complete: true,
@@ -1129,7 +1203,8 @@ mod tests {
         };
         assert_eq!(
             complete_ambiguous.select_unique_name("Cube"),
-            ObjectNameSelection::Ambiguous
+            ObjectNameSelection::Ambiguous,
+            "complete inventory preserves ambiguity"
         );
     }
 
@@ -1140,20 +1215,22 @@ mod tests {
             object_session_uid: 21,
             scene_session_uid: Some(34),
         };
-        assert_eq!(selector, selector);
+        assert_eq!(selector, selector, "selector is equal to itself");
         assert_ne!(
             selector,
             ObjectSelector {
                 epoch: 9,
                 ..selector
-            }
+            },
+            "selector equality includes the document epoch"
         );
         assert_ne!(
             selector,
             ObjectSelector {
                 scene_session_uid: None,
                 ..selector
-            }
+            },
+            "selector equality includes the scene identity"
         );
     }
 }

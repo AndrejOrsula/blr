@@ -49,8 +49,14 @@ mod tests {
                 empty.polygon_loop_ranges.as_slice(),
                 &[] as &[MeshPolygonRange]
             );
-            assert!(empty.vertex_normals.is_none());
-            assert!(empty.corner_normals.is_none());
+            assert!(
+                empty.vertex_normals.is_none(),
+                "empty snapshot omits vertex normals"
+            );
+            assert!(
+                empty.corner_normals.is_none(),
+                "empty snapshot omits corner normals"
+            );
 
             let object = Object::new_mesh(access, [0.0; 3], [0.0; 3]).expect("mesh object");
             let mesh: Mesh = object
@@ -91,7 +97,7 @@ mod tests {
                 .snapshot(access, &MeshSnapshotOptions::default())
                 .expect("default snapshot");
             assert_eq!(local.space, MeshCoordinateSpace::Local);
-            assert!(!local.mirrored);
+            assert!(!local.mirrored, "local snapshot is not mirrored");
             assert_eq!(local.positions, vertices);
             assert_eq!(local.edges.len(), 6);
             assert_eq!(local.loop_vertices.len(), 7);
@@ -165,10 +171,13 @@ mod tests {
             assert_ne!(corner_normals[0], corner_normals[3]);
             assert_eq!(detailed.attributes.len(), 1);
             assert_eq!(detailed.attributes[0].info.name, "snapshot_marker");
-            assert!(matches!(
-                &detailed.attributes[0].data,
-                MeshAttributeData::Float(values) if values == &[0.0, 0.25, 0.5, 0.75, 1.0]
-            ));
+            assert!(
+                matches!(
+                    &detailed.attributes[0].data,
+                    MeshAttributeData::Float(values) if values == &[0.0, 0.25, 0.5, 0.75, 1.0]
+                ),
+                "snapshot marker values are preserved"
+            );
 
             let attribute_collection = bound
                 .getattr(intern!(py, "attributes"))
@@ -226,7 +235,10 @@ mod tests {
                     |access, evaluated| evaluated.snapshot(access, &MeshSnapshotOptions::default()),
                 )
                 .expect("owned evaluated snapshot");
-            assert!(evaluated_snapshot.positions.len() > local.positions.len());
+            assert!(
+                evaluated_snapshot.positions.len() > local.positions.len(),
+                "subdivision adds evaluated positions"
+            );
             assert_eq!(evaluated_snapshot.space, MeshCoordinateSpace::Local);
             assert_ne!(evaluated_snapshot.triangles.as_slice(), &[] as &[[u32; 3]]);
             assert_eq!(
@@ -319,7 +331,7 @@ mod tests {
                     .expect("native triangle area")
                     .extract()
                     .expect("area value");
-                assert!(area.is_finite());
+                assert!(area.is_finite(), "native triangle area is finite");
                 assert_eq!(area, 0.0, "the native triangle must remain degenerate");
                 native_vertices.push(
                     triangle
@@ -353,7 +365,8 @@ mod tests {
                     .expect("local vertex normals")
                     .iter()
                     .flatten()
-                    .all(|component| component.is_finite())
+                    .all(|component| component.is_finite()),
+                "local vertex normals are finite"
             );
             assert!(
                 local
@@ -362,21 +375,24 @@ mod tests {
                     .expect("local corner normals")
                     .iter()
                     .flatten()
-                    .all(|component| component.is_finite())
+                    .all(|component| component.is_finite()),
+                "local corner normals are finite"
             );
             assert!(
                 local
                     .vertex_normals
                     .as_ref()
                     .expect("local vertex normals")
-                    .contains(&[0.0; 3])
+                    .contains(&[0.0; 3]),
+                "degenerate face keeps zero vertex normals"
             );
             assert!(
                 local
                     .corner_normals
                     .as_ref()
                     .expect("local corner normals")
-                    .contains(&[0.0; 3])
+                    .contains(&[0.0; 3]),
+                "degenerate face keeps zero corner normals"
             );
 
             let world = object
@@ -387,7 +403,7 @@ mod tests {
                     &options,
                 )
                 .expect("world snapshot");
-            assert!(world.mirrored);
+            assert!(world.mirrored, "reflected world transform is mirrored");
             assert_eq!(world.triangles, local.triangles);
             assert_eq!(world.triangle_loops, local.triangle_loops);
             assert_eq!(world.triangle_polygons, local.triangle_polygons);
@@ -398,7 +414,8 @@ mod tests {
                     .expect("world vertex normals")
                     .iter()
                     .flatten()
-                    .all(|component| component.is_finite())
+                    .all(|component| component.is_finite()),
+                "world vertex normals are finite"
             );
             assert!(
                 world
@@ -407,7 +424,8 @@ mod tests {
                     .expect("world corner normals")
                     .iter()
                     .flatten()
-                    .all(|component| component.is_finite())
+                    .all(|component| component.is_finite()),
+                "world corner normals are finite"
             );
             for (local, world) in local
                 .vertex_normals

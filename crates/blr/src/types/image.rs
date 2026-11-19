@@ -258,7 +258,7 @@ impl ImageExt for Image {
             .import(intern!(py, "bpy"))?
             .getattr(intern!(py, "data"))?
             .getattr(intern!(py, "images"))?;
-        python_helpers::get_opt(&images, py, name)
+        python_helpers::get_optional(&images, py, name)
     }
 
     fn read_pixels(&self, access: SessionAccess<'_, '_>) -> Result<Vec<f32>> {

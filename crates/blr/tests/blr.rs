@@ -87,13 +87,19 @@ mod tests {
         if let Err(e) = blend2 {
             panic!("Failed to instantiate BlendProject: {e}");
         }
-        assert!(is_current_thread_bpy_safe());
+        assert!(
+            is_current_thread_bpy_safe(),
+            "the current Blender thread must remain marked safe"
+        );
 
         drop(blend1);
         drop(blend2);
 
         thread::spawn(|| {
-            assert!(!is_current_thread_bpy_safe());
+            assert!(
+                !is_current_thread_bpy_safe(),
+                "a spawned non-Blender thread must not be marked safe"
+            );
         })
         .join()
         .expect("thread safety probe must join");

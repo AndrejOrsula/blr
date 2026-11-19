@@ -546,11 +546,17 @@ mod tests {
 
     #[test]
     fn material_removal_requires_the_exact_identity_and_collection_state() {
-        assert!(validate_removed_material(22, &[11, 22], &[11]).is_ok());
+        assert!(
+            validate_removed_material(22, &[11, 22], &[11]).is_ok(),
+            "exact material removal should succeed"
+        );
         for after in [vec![11, 22], vec![22], vec![11, 33]] {
             let error = validate_removed_material(22, &[11, 22], &after)
                 .expect_err("a no-op or collateral removal must fail");
-            assert!(error.to_string().contains("material rollback"));
+            assert!(
+                error.to_string().contains("material rollback"),
+                "material rollback error should identify the rollback"
+            );
         }
     }
 
@@ -559,7 +565,10 @@ mod tests {
         for fail_at in 1..=3 {
             let (result, state) = fake_material_plan(Some(fail_at), false, false);
             let error = result.expect_err("injected material failure must fail");
-            assert!(has_partial(&error));
+            assert!(
+                has_partial(&error),
+                "failed material creation should report partial mutation"
+            );
             let state = state.borrow();
             assert_eq!(state.materials, [11]);
             assert_eq!(
@@ -584,7 +593,10 @@ mod tests {
     fn material_noop_setup_is_detected_and_rolled_back() {
         let (result, state) = fake_material_plan(None, false, true);
         let error = result.expect_err("a silent use_nodes setter must fail readback");
-        assert!(has_partial(&error));
+        assert!(
+            has_partial(&error),
+            "no-op material setup should report partial mutation"
+        );
         assert_eq!(state.borrow().materials, [11]);
         assert_eq!(
             state.borrow().events,
@@ -602,8 +614,14 @@ mod tests {
     fn material_cleanup_failure_preserves_primary_and_residual_identity() {
         let (result, state) = fake_material_plan(Some(2), true, false);
         let error = result.expect_err("setup failure must fail");
-        assert!(has_partial(&error));
-        assert!(matches!(error, BlError::PrimaryAndCleanup { .. }));
+        assert!(
+            has_partial(&error),
+            "material cleanup failure should retain partial mutation"
+        );
+        assert!(
+            matches!(error, BlError::PrimaryAndCleanup { .. }),
+            "material cleanup failure should retain both errors"
+        );
         assert_eq!(state.borrow().materials, [11, 22]);
     }
 
@@ -613,7 +631,10 @@ mod tests {
         assert_eq!(result.expect("material plan"), 22);
         let state = state.borrow();
         assert_eq!(state.materials, [11, 22]);
-        assert!(state.use_nodes);
+        assert!(
+            state.use_nodes,
+            "successful material setup should enable nodes"
+        );
         assert_eq!(
             state.events,
             ["create", "extract", "set_use_nodes", "readback_use_nodes"]

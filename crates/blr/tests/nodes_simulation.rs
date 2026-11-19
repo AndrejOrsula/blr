@@ -150,24 +150,36 @@ mod tests {
                 .find_node(access, &simulation_name)?
                 .downcast::<GeometryNodeSimulationOutput>(access.raw_python())?;
             fresh_simulation.add_state_item(access, SocketItemType::Float, "fresh")?;
-            assert!(cross_wrapper.name(access).is_err());
+            assert!(
+                cross_wrapper.name(access).is_err(),
+                "cross-wrapper key must reject access after another wrapper adds an item"
+            );
 
             let stale_after_add =
                 simulation_output.add_state_item(access, SocketItemType::Float, "first")?;
             simulation_output.add_state_item(access, SocketItemType::Float, "second")?;
-            assert!(stale_after_add.name(access).is_err());
+            assert!(
+                stale_after_add.name(access).is_err(),
+                "item key must reject access after another item is added"
+            );
 
             let before_remove = simulation_output
                 .state_items(access)?
                 .get(access, 0)?
                 .expect("item exists before remove");
             simulation_output.remove_state_item_at(access, 0)?;
-            assert!(before_remove.name(access).is_err());
+            assert!(
+                before_remove.name(access).is_err(),
+                "item key must reject access after its item is removed"
+            );
 
             let before_clear =
                 simulation_output.add_state_item(access, SocketItemType::Boolean, "clear")?;
             simulation_output.clear_state_items(access)?;
-            assert!(before_clear.name(access).is_err());
+            assert!(
+                before_clear.name(access).is_err(),
+                "item key must reject access after state items are cleared"
+            );
 
             simulation_output.add_state_item(access, SocketItemType::Float, "left")?;
             simulation_output.add_state_item(access, SocketItemType::Float, "right")?;
@@ -176,7 +188,10 @@ mod tests {
                 .get(access, 0)?
                 .expect("item exists before move");
             simulation_output.move_state_item(access, 0, 1)?;
-            assert!(before_move.name(access).is_err());
+            assert!(
+                before_move.name(access).is_err(),
+                "item key must reject access after state items are moved"
+            );
 
             let (_, independent_out) = tree.add_simulation_zone(access)?;
             let current = simulation_output
@@ -184,7 +199,10 @@ mod tests {
                 .get(access, 0)?
                 .expect("simulation item exists");
             independent_out.add_state_item(access, SocketItemType::Vector, "other")?;
-            assert!(current.name(access).is_ok());
+            assert!(
+                current.name(access).is_ok(),
+                "item key must remain valid when another simulation zone changes"
+            );
             Ok(())
         })
     }

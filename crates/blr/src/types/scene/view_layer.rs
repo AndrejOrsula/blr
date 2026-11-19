@@ -457,13 +457,22 @@ mod tests {
 
     #[test]
     fn view_layer_restore_requires_exact_pointer_order() {
-        assert!(validate_view_layer_order(&[101, 202], &[101, 202]).is_ok());
+        assert!(
+            validate_view_layer_order(&[101, 202], &[101, 202]).is_ok(),
+            "view-layer identity order accepts the unchanged collection"
+        );
         let error = validate_view_layer_order(&[101, 202], &[202, 101])
             .expect_err("a collateral reorder must not look restored");
-        assert!(error.to_string().contains("identity/order"));
+        assert!(
+            error.to_string().contains("identity/order"),
+            "view-layer reorder reports an identity-order mismatch"
+        );
         let error = validate_view_layer_order(&[101, 202], &[101])
             .expect_err("a collateral removal must not look restored");
-        assert!(error.to_string().contains("identity/order"));
+        assert!(
+            error.to_string().contains("identity/order"),
+            "view-layer removal reports an identity-order mismatch"
+        );
     }
 
     fn fake_view_layer_plan(
@@ -598,8 +607,11 @@ mod tests {
     fn removal_failure_is_retained_with_partial_primary() {
         let (result, state) = fake_view_layer_plan(2, true);
         let error = result.expect_err("postcondition failure must fail");
-        assert!(has_partial(&error));
-        assert!(matches!(error, BlError::PrimaryAndCleanup { .. }));
+        assert!(has_partial(&error), "view-layer removal failure is partial");
+        assert!(
+            matches!(error, BlError::PrimaryAndCleanup { .. }),
+            "view-layer removal failure retains cleanup diagnostics"
+        );
         let state = state.borrow();
         assert_eq!(
             state.events,
@@ -834,7 +846,10 @@ sys.modules['bpy.types'] = fake_types
             reset_view_layer_fake(py, "exact", "wrong")?;
             let error = ViewLayer::new_copy(access)
                 .expect_err("a wrong active handoff must fail the postcondition");
-            assert!(matches!(error, BlError::PartialMutation { .. }));
+            assert!(
+                matches!(error, BlError::PartialMutation { .. }),
+                "view-layer activation mismatch is a partial mutation"
+            );
             assert_eq!(
                 py.import(intern!(py, "bpy"))?
                     .getattr(intern!(py, "base"))?
@@ -846,7 +861,10 @@ sys.modules['bpy.types'] = fake_types
             let remove_calls = fake_remove_calls(py)?;
             assert_eq!(remove_calls.len(), 1);
             let created_pointer = remove_calls[0];
-            assert!(![101, 202].contains(&created_pointer));
+            assert!(
+                ![101, 202].contains(&created_pointer),
+                "view-layer inverse targets a newly created identity"
+            );
             assert_eq!(fake_layer_pointers(py)?, [101, 202]);
             assert_eq!(fake_active_pointer(py)?, 202);
 
@@ -854,13 +872,22 @@ sys.modules['bpy.types'] = fake_types
                 reset_view_layer_fake(py, remove_mode, "wrong")?;
                 let error = ViewLayer::new_empty(access)
                     .expect_err("a failed inverse must retain paired diagnostics");
-                assert!(matches!(error, BlError::PrimaryAndCleanup { .. }));
-                assert!(error.to_string().contains("identity/order"));
+                assert!(
+                    matches!(error, BlError::PrimaryAndCleanup { .. }),
+                    "view-layer inverse failure retains cleanup diagnostics"
+                );
+                assert!(
+                    error.to_string().contains("identity/order"),
+                    "view-layer inverse failure reports the changed collection"
+                );
 
                 let remove_calls = fake_remove_calls(py)?;
                 assert_eq!(remove_calls.len(), 1);
                 let created_pointer = remove_calls[0];
-                assert!(![101, 202].contains(&created_pointer));
+                assert!(
+                    ![101, 202].contains(&created_pointer),
+                    "view-layer inverse targets a newly created identity"
+                );
                 let actual_layers = fake_layer_pointers(py)?;
                 match remove_mode {
                     "noop" => assert_eq!(actual_layers, [101, 202, created_pointer]),
@@ -919,7 +946,8 @@ sys.modules['bpy.types'] = fake_types
             assert!(
                 remove_calls
                     .iter()
-                    .all(|pointer| ![101, 202].contains(pointer))
+                    .all(|pointer| ![101, 202].contains(pointer)),
+                "view-layer cleanup removes only newly created identities"
             );
             assert!(
                 remove_calls[0] > remove_calls[1],
@@ -1081,8 +1109,11 @@ sys.modules['bpy.types'] = fake_types
     fn observation_pass_cleanup_failure_preserves_primary_and_cleanup() {
         let (result, state) = fake_observation_passes(Some(1), Some(0), false);
         let error = result.expect_err("injected observation-pass failure must fail");
-        assert!(matches!(error, BlError::PrimaryAndCleanup { .. }));
-        assert!(has_partial(&error));
+        assert!(
+            matches!(error, BlError::PrimaryAndCleanup { .. }),
+            "observation-pass restore failure is paired with the primary error"
+        );
+        assert!(has_partial(&error), "observation-pass failure is partial");
         assert_eq!(state.borrow().passes, [false, false, true]);
     }
 
@@ -1102,7 +1133,10 @@ sys.modules['bpy.types'] = fake_types
     fn observation_pass_readback_failure_restores_all_flags_and_is_partial() {
         let (result, state) = fake_observation_passes(None, None, true);
         let error = result.expect_err("readback failure must fail");
-        assert!(has_partial(&error));
+        assert!(
+            has_partial(&error),
+            "observation-pass readback failure is partial"
+        );
         assert_eq!(state.borrow().passes, [true, false, true]);
         assert_eq!(
             state.borrow().events,
@@ -1123,8 +1157,14 @@ sys.modules['bpy.types'] = fake_types
     fn observation_pass_noop_restore_is_reported_with_primary_and_cleanup() {
         let (result, state) = fake_observation_passes_with_cleanup(None, None, true, None, true);
         let error = result.expect_err("a silent restore setter must fail readback");
-        assert!(matches!(error, BlError::PrimaryAndCleanup { .. }));
-        assert!(has_partial(&error));
+        assert!(
+            matches!(error, BlError::PrimaryAndCleanup { .. }),
+            "observation-pass no-op restore is paired with the readback error"
+        );
+        assert!(
+            has_partial(&error),
+            "observation-pass restore failure is partial"
+        );
         assert_eq!(state.borrow().passes, [false, true, false]);
     }
 
@@ -1133,7 +1173,10 @@ sys.modules['bpy.types'] = fake_types
         let (result, state) =
             fake_observation_passes_with_cleanup(None, None, false, Some(1), false);
         let error = result.expect_err("a silent apply setter must fail readback");
-        assert!(has_partial(&error));
+        assert!(
+            has_partial(&error),
+            "observation-pass no-op apply is partial"
+        );
         assert_eq!(state.borrow().passes, [true, false, true]);
     }
 }

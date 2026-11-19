@@ -1821,15 +1821,24 @@ fn category_fields_reject_raw_values_and_accept_bounded_categories() {
         !is_bounded_category_value(&category_value("category = %error, \"operation failed\"")),
         "raw error payload under a bounded category key must be rejected"
     );
-    assert!(is_bounded_category_value(&category_value(
-        "category = error.tracing_category(), \"operation failed\""
-    )));
-    assert!(is_bounded_category_value(&category_value(
-        "panic_category = panic_payload_category(payload), \"cleanup panicked\""
-    )));
-    assert!(is_bounded_category_value(&category_value(
-        "category = \"outcome\", \"operation failed\""
-    )));
+    assert!(
+        is_bounded_category_value(&category_value(
+            "category = error.tracing_category(), \"operation failed\""
+        )),
+        "tracing category method values must be accepted"
+    );
+    assert!(
+        is_bounded_category_value(&category_value(
+            "panic_category = panic_payload_category(payload), \"cleanup panicked\""
+        )),
+        "panic payload category values must be accepted"
+    );
+    assert!(
+        is_bounded_category_value(&category_value(
+            "category = \"outcome\", \"operation failed\""
+        )),
+        "bounded category string literals must be accepted"
+    );
 }
 
 /// Violations that [`scan_sources`] reports for one fixture file.

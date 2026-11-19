@@ -81,6 +81,10 @@ mod tests {
 
     #[test]
     #[ignore = "requires a live bpy runtime; run with `--ignored` inside the bpy container"]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "linear live-Blender scenario reads clearest as one sequence"
+    )]
     fn typed_collection_iteration_matches_len() -> BlResult<()> {
         // Typed read surface: NodeTree.nodes as PyCollection<Node> — len, indexed get, and
         // iteration must agree, and elements must be usable as real Nodes. Backs
@@ -115,9 +119,18 @@ mod tests {
             let output_name = group_out.name(py)?;
             match tree.find_node(access, "Nope") {
                 Err(BlError::ValueError(message)) => {
-                    assert!(message.contains("available"));
-                    assert!(message.contains(input_name.as_str()));
-                    assert!(message.contains(output_name.as_str()));
+                    assert!(
+                        message.contains("available"),
+                        "missing-name error lists available nodes"
+                    );
+                    assert!(
+                        message.contains(input_name.as_str()),
+                        "missing-name error includes input node"
+                    );
+                    assert!(
+                        message.contains(output_name.as_str()),
+                        "missing-name error includes output node"
+                    );
                 }
                 other => panic!("expected detailed missing-name error, got {other:?}"),
             }
@@ -199,7 +212,7 @@ mod tests {
         let nodes = tree.nodes(py)?;
         let n = nodes.len(py)?;
         assert_eq!(n, 2, "tree has exactly the two added nodes");
-        assert!(!nodes.is_empty(py)?);
+        assert!(!nodes.is_empty(py)?, "node collection is nonempty");
         let mut seen = 0usize;
         for node in nodes.iter(py)? {
             let _name = node.name(py)?; // element is a live typed Node
@@ -231,7 +244,10 @@ mod tests {
             let group = main.add_group::<GeometryNodeGroup>(access, &sub)?;
 
             let inputs = group.inputs(py)?;
-            assert!(!inputs.is_empty(py)?);
+            assert!(
+                !inputs.is_empty(py)?,
+                "group input socket collection is nonempty"
+            );
             let first = inputs.get(py, 0)?.expect("first input socket");
             assert!(
                 group.input_at(access, 0)?.bind(py).eq(first.bind(py))?,

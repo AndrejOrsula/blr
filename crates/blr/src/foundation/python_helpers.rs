@@ -181,7 +181,7 @@ fn try_result_vec<T>(len: usize, what: &str) -> Result<Vec<T>> {
 /// `collection.get(key)` → `Some(extract::<T>())`, or `None` when the key is absent
 /// (the value is Python `None`). Works for both bpy prop-collections and id-property
 /// mappings.
-pub(crate) fn get_opt<'py, T>(
+pub(crate) fn get_optional<'py, T>(
     collection: &Bound<'py, PyAny>,
     py: Python<'py>,
     key: &str,
@@ -309,10 +309,13 @@ mod tests {
         })
         .expect("native array staging checks must succeed");
 
-        assert!(matches!(
-            try_result_vec::<u8>(usize::MAX, "pixel staging"),
-            Err(BlError::ValueError(message)) if message == "unable to allocate pixel staging result"
-        ));
+        assert!(
+            matches!(
+                try_result_vec::<u8>(usize::MAX, "pixel staging"),
+                Err(BlError::ValueError(message)) if message == "unable to allocate pixel staging result"
+            ),
+            "oversized pixel staging allocation must fail"
+        );
     }
 
     fn fake_collection<'py>(py: Python<'py>, body: &str) -> Bound<'py, PyAny> {
@@ -344,17 +347,17 @@ mod tests {
             assert!(matches!(
                 foreach_get_f32(&extra_float, py, Some("co"), 2),
                 Err(BlError::ValueError(message)) if message.contains("has 12 byte(s); expected exactly 8")
-            ));
+            ), "extra foreach values must be rejected");
             let short_float = fake_collection(py, "out.append(1.0)");
             assert!(matches!(
                 foreach_get_f32(&short_float, py, Some("co"), 2),
                 Err(BlError::ValueError(message)) if message.contains("has 4 byte(s); expected exactly 8")
-            ));
+            ), "short foreach values must be rejected");
 
             assert!(matches!(
                 new_zeroed_array(py, "b", 1, 4),
                 Err(BlError::ValueError(message)) if message.contains("itemsize is 1 byte(s); expected 4")
-            ));
+            ), "array itemsize mismatch must be rejected");
             Ok(())
         })
         .expect("mutated buffer checks must succeed");
@@ -378,14 +381,20 @@ mod tests {
                 .get_item("Malformed")?
                 .expect("class defined")
                 .call0()?;
-            assert!(matches!(
-                array_to_i32_vec(&value),
-                Err(BlError::ValueError(message)) if message.contains("not a multiple")
-            ));
-            assert!(matches!(
-                new_zeroed_i32_array(py, usize::MAX),
-                Err(BlError::ValueError(message)) if message.contains("overflows")
-            ));
+            assert!(
+                matches!(
+                    array_to_i32_vec(&value),
+                    Err(BlError::ValueError(message)) if message.contains("not a multiple")
+                ),
+                "trailing i32 readback bytes must be rejected"
+            );
+            assert!(
+                matches!(
+                    new_zeroed_i32_array(py, usize::MAX),
+                    Err(BlError::ValueError(message)) if message.contains("overflows")
+                ),
+                "overflowing i32 array length must be rejected"
+            );
             Ok(())
         })
         .expect("i32 readback checks must succeed");
@@ -407,18 +416,27 @@ mod tests {
         let result = finish_with_cleanup::<()>(Err(primary), Err(cleanup));
         match result {
             Err(BlError::PrimaryAndCleanup { primary, cleanup }) => {
-                assert!(matches!(*primary, BlError::ValueError(message) if message == "primary"));
-                assert!(matches!(*cleanup, BlError::ValueError(message) if message == "cleanup"));
+                assert!(
+                    matches!(*primary, BlError::ValueError(message) if message == "primary"),
+                    "combined error must retain the primary failure"
+                );
+                assert!(
+                    matches!(*cleanup, BlError::ValueError(message) if message == "cleanup"),
+                    "combined error must retain the cleanup failure"
+                );
             }
             other => panic!("expected both cleanup errors to be retained, got {other:?}"),
         }
 
         let cleanup = BlError::ValueError("cleanup".to_owned());
         let result = finish_with_cleanup(Ok(42), Err(cleanup));
-        assert!(matches!(
-            result,
-            Err(BlError::ValueError(message)) if message == "cleanup"
-        ));
+        assert!(
+            matches!(
+                result,
+                Err(BlError::ValueError(message)) if message == "cleanup"
+            ),
+            "cleanup-only failure must be returned"
+        );
         assert_eq!(
             finish_with_cleanup(Ok(42), Ok(()))
                 .expect("successful cleanup must preserve the value"),
@@ -448,12 +466,14 @@ mod tests {
         assert!(
             primary
                 .to_string()
-                .contains("/private/users/alice/primary.blend")
+                .contains("/private/users/alice/primary.blend"),
+            "primary failure details must be preserved"
         );
         assert!(
             cleanup
                 .to_string()
-                .contains("/private/users/alice/cleanup.blend")
+                .contains("/private/users/alice/cleanup.blend"),
+            "cleanup failure details must be preserved"
         );
         assert_eq!(
             log.event_messages(),
@@ -464,7 +484,10 @@ mod tests {
         assert_eq!(event.field_keys(), ["primary_category", "cleanup_category"]);
         assert_eq!(event.field("primary_category"), Some("value"));
         assert_eq!(event.field("cleanup_category"), Some("value"));
-        assert!(!format!("{event:?}").contains("/private/users/alice/"));
+        assert!(
+            !format!("{event:?}").contains("/private/users/alice/"),
+            "cleanup warning must not expose file paths"
+        );
 
         // Cleanup-only failure: the bounded category remains present.
         let (result, log) = with_capture(|| {

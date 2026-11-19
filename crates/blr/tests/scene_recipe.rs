@@ -44,21 +44,36 @@ mod iteration_tests {
         let recipes = scene.meshes();
         let mut iter = scene.iter();
         assert_standard_iterator(&iter);
-        assert!(ptr::eq(
-            iter.next().expect("first and middle recipes remain"),
-            ptr::from_ref(&recipes[0])
-        ));
-        assert!(ptr::eq(
-            iter.next_back().expect("last recipe remains"),
-            ptr::from_ref(&recipes[2])
-        ));
-        assert!(ptr::eq(
-            iter.next().expect("middle recipe remains"),
-            ptr::from_ref(&recipes[1])
-        ));
+        assert!(
+            ptr::eq(
+                iter.next().expect("first and middle recipes remain"),
+                ptr::from_ref(&recipes[0])
+            ),
+            "front iteration returns the first recipe by reference"
+        );
+        assert!(
+            ptr::eq(
+                iter.next_back().expect("last recipe remains"),
+                ptr::from_ref(&recipes[2])
+            ),
+            "back iteration returns the last recipe by reference"
+        );
+        assert!(
+            ptr::eq(
+                iter.next().expect("middle recipe remains"),
+                ptr::from_ref(&recipes[1])
+            ),
+            "front iteration returns the middle recipe by reference"
+        );
         assert_eq!(iter.len(), 0);
-        assert!(iter.next().is_none());
-        assert!(iter.next_back().is_none());
+        assert!(
+            iter.next().is_none(),
+            "exhausted borrowed iterator has no front item"
+        );
+        assert!(
+            iter.next_back().is_none(),
+            "exhausted borrowed iterator has no back item"
+        );
     }
 
     #[test]
@@ -83,7 +98,10 @@ mod iteration_tests {
             "owned-last"
         );
         assert_eq!(iter.len(), 0);
-        assert!(iter.next().is_none());
+        assert!(
+            iter.next().is_none(),
+            "exhausted owned iterator has no next item"
+        );
     }
 }
 
@@ -183,10 +201,13 @@ mod authoring_tests {
         assert_eq!(scene, before);
 
         let invalid_color = [cube("d"), cube("e").with_color([0.0, 2.0, 0.0, 1.0])];
-        assert!(matches!(
-            scene.try_extend(invalid_color),
-            Err(RecipeError::InvalidColor { index: 1, .. })
-        ));
+        assert!(
+            matches!(
+                scene.try_extend(invalid_color),
+                Err(RecipeError::InvalidColor { index: 1, .. })
+            ),
+            "invalid color in the second recipe is rejected"
+        );
         assert_eq!(scene, before);
 
         // A rejected batch leaves its names free for a later valid insertion.
@@ -208,7 +229,7 @@ mod authoring_tests {
         );
         assert_eq!(result, Err(RecipeError::EmptyName));
         assert_eq!(pulled, 2);
-        assert!(scene.is_empty());
+        assert!(scene.is_empty(), "failed extension leaves the scene empty");
     }
 
     #[test]
@@ -247,7 +268,10 @@ mod authoring_tests {
         for (mesh, expected) in cases {
             let error = scene.add(mesh).expect_err("invalid recipe is rejected");
             assert_eq!(error.to_string(), expected);
-            assert!(error::Error::source(&error).is_none());
+            assert!(
+                error::Error::source(&error).is_none(),
+                "recipe validation errors have no source error"
+            );
         }
         assert_eq!(scene.len(), 1);
     }
@@ -512,10 +536,10 @@ mod tests {
                 ))
                 .expect("primitive inputs receive native preflight during instantiate");
 
-            assert!(matches!(
-                recipe.instantiate(access),
-                Err(BlError::ValueError(_))
-            ));
+            assert!(
+                matches!(recipe.instantiate(access), Err(BlError::ValueError(_))),
+                "invalid later primitive fails preflight"
+            );
             assert_eq!(collection_counts(py)?, before);
             Ok(())
         })

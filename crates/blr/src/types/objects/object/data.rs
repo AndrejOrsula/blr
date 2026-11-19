@@ -100,7 +100,7 @@ pub(super) fn vertex_group(
     name: &str,
 ) -> Result<Option<VertexGroup>> {
     let py = access.checked_python()?;
-    python_helpers::get_opt(
+    python_helpers::get_optional(
         &object.bind(py).getattr(intern!(py, "vertex_groups"))?,
         py,
         name,
@@ -179,7 +179,7 @@ pub(super) fn shape_key(
     if shape_keys.is_none() {
         return Ok(None);
     }
-    python_helpers::get_opt(&shape_keys.getattr(intern!(py, "key_blocks"))?, py, name)
+    python_helpers::get_optional(&shape_keys.getattr(intern!(py, "key_blocks"))?, py, name)
 }
 
 pub(super) fn remove_shape_key(
@@ -280,12 +280,18 @@ mod tests {
                 .get_item("foreign")?
                 .ok_or_else(|| BlError::ValueError("foreign missing".to_owned()))?;
 
-            assert!(ensure_collection_member(&members, &local, "vertex group").is_ok());
-            assert!(matches!(
-                ensure_collection_member(&members, &foreign, "vertex group"),
-                Err(BlError::ValueError(message))
-                    if message == "vertex group does not belong to this object"
-            ));
+            assert!(
+                ensure_collection_member(&members, &local, "vertex group").is_ok(),
+                "collection membership accepts matching RNA identity"
+            );
+            assert!(
+                matches!(
+                    ensure_collection_member(&members, &foreign, "vertex group"),
+                    Err(BlError::ValueError(message))
+                        if message == "vertex group does not belong to this object"
+                ),
+                "collection membership rejects different RNA identity"
+            );
             Ok(())
         })
         .expect("initialized test interpreter should be attachable");

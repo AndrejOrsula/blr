@@ -166,13 +166,19 @@ mod tests {
                     vec![],
                 )
                 .expect_err("out-of-range edge must be rejected before Blender mutation");
-            assert!(matches!(error, BlError::ValueError(message) if message.contains("edge 0")));
+            assert!(
+                matches!(error, BlError::ValueError(message) if message.contains("edge 0")),
+                "invalid edge must be rejected during preflight"
+            );
             assert_eq!(
                 mesh_counts(&mesh, py)?,
                 before,
                 "invalid edge preflight must preserve receiver geometry"
             );
-            assert!(mesh_is_present(&mesh, py)?);
+            assert!(
+                mesh_is_present(&mesh, py)?,
+                "invalid edge input must preserve the receiver"
+            );
             assert_eq!(
                 common::rna_pointer(mesh.bind(py).as_any())?,
                 receiver_pointer_before
@@ -187,13 +193,19 @@ mod tests {
                     vec![vec![0, 0]],
                 )
                 .expect_err("too-short face must be rejected before Blender mutation");
-            assert!(matches!(error, BlError::ValueError(message) if message.contains("face 0")));
+            assert!(
+                matches!(error, BlError::ValueError(message) if message.contains("face 0")),
+                "invalid face must be rejected during preflight"
+            );
             assert_eq!(
                 mesh_counts(&mesh, py)?,
                 before,
                 "invalid face preflight must preserve receiver geometry"
             );
-            assert!(mesh_is_present(&mesh, py)?);
+            assert!(
+                mesh_is_present(&mesh, py)?,
+                "invalid face input must preserve the receiver"
+            );
             assert_eq!(
                 common::rna_pointer(mesh.bind(py).as_any())?,
                 receiver_pointer_before
@@ -238,7 +250,7 @@ mod tests {
                 preflight_error,
                 BlError::ValueError(message)
                     if message == "face 0 repeats vertex index 0 at corner 2; face corners must form a simple cycle"
-            ));
+            ), "repeated face index must be rejected during preflight");
             assert_eq!(
                 evaluated.positions(access)?.len(),
                 3,
@@ -301,11 +313,11 @@ mod tests {
             assert!(matches!(
                 failed_evaluated.positions(access),
                 Err(BlError::ValueError(message)) if message.contains("owner was invalidated")
-            ));
+            ), "successful mesh replacement must invalidate held evaluation");
             assert!(matches!(
                 failed_evaluated.close(access),
                 Err(BlError::ValueError(message)) if message.contains("owner was invalidated")
-            ));
+            ), "closing invalidated evaluation must report its owner");
             Ok(())
         })
     }
@@ -335,16 +347,22 @@ mod tests {
                     vec![vec![0, 1, 2], vec![0, 1, 2]],
                 )
                 .expect_err("Blender repair must not be reported as success");
-            assert!(matches!(
-                error,
-                BlError::PartialMutation {
-                    operation: "populate mesh from data",
-                    completed_steps: 3,
-                    source,
-                } if matches!(*source, BlError::ValueError(_))
-            ));
+            assert!(
+                matches!(
+                    error,
+                    BlError::PartialMutation {
+                        operation: "populate mesh from data",
+                        completed_steps: 3,
+                        source,
+                    } if matches!(*source, BlError::ValueError(_))
+                ),
+                "repaired geometry must report partial mutation"
+            );
             assert_eq!(meshes.len()?, mesh_count_before);
-            assert!(mesh_is_present(&mesh, py)?);
+            assert!(
+                mesh_is_present(&mesh, py)?,
+                "repaired receiver must remain present"
+            );
             assert_eq!(
                 common::rna_pointer(mesh.bind(py).as_any())?,
                 receiver_pointer_before,
@@ -397,7 +415,10 @@ mod tests {
             let receiver_pointer_before = common::rna_pointer(mesh.bind(py).as_any())?;
 
             let oversized = 1e308_f64;
-            assert!(oversized.is_finite());
+            assert!(
+                oversized.is_finite(),
+                "oversized test coordinate must be finite"
+            );
             let error = mesh
                 .from_data(
                     access,
@@ -407,7 +428,10 @@ mod tests {
                     vec![],
                 )
                 .expect_err("finite coordinates that overflow Blender f32 must be rejected");
-            assert!(matches!(error, BlError::ValueError(message) if message.contains("f32")));
+            assert!(
+                matches!(error, BlError::ValueError(message) if message.contains("f32")),
+                "overflowing coordinate must be rejected during preflight"
+            );
             assert_eq!(mesh_counts(&mesh, py)?, state_before);
             assert_eq!(mesh_positions(&mesh, py)?, positions_before);
             assert_eq!(
@@ -446,7 +470,10 @@ mod tests {
                     vec![],
                 )
                 .expect_err("knowable invalid input must be rejected before mutation");
-            assert!(matches!(error, BlError::ValueError(message) if message.contains("edge 0")));
+            assert!(
+                matches!(error, BlError::ValueError(message) if message.contains("edge 0")),
+                "invalid existing geometry must be rejected during preflight"
+            );
             assert_eq!(mesh_counts(&mesh, py)?, state_before);
             assert_eq!(
                 common::rna_pointer(mesh.bind(py).as_any())?,
@@ -463,7 +490,10 @@ mod tests {
                     .len()?,
                 mesh_count_before
             );
-            assert!(mesh_is_present(&mesh, py)?);
+            assert!(
+                mesh_is_present(&mesh, py)?,
+                "invalid existing geometry must preserve the receiver"
+            );
 
             let replacement_positions = vec![[10.0, 0.0, 0.0], [20.0, 0.0, 0.0], [10.0, 10.0, 0.0]];
             let returned = mesh.from_data(
@@ -485,7 +515,10 @@ mod tests {
             );
             assert_eq!(mesh_counts(&mesh, py)?, (3, 3, 1));
             assert_eq!(mesh_positions(&mesh, py)?, replacement_positions);
-            assert!(mesh_is_present(&mesh, py)?);
+            assert!(
+                mesh_is_present(&mesh, py)?,
+                "successful replacement must retain the receiver"
+            );
             assert_eq!(
                 mesh.bind(py)
                     .getattr(intern!(py, "users"))?
@@ -607,9 +640,9 @@ def load_linked_mesh(path, name):
                 error,
                 BlError::ValueError(message)
                     if message == "Mesh 'linked-receiver' is linked and not editable (ID.is_editable is false)"
-            ));
-            assert!(mesh_is_present(&linked, py)?);
-            assert!(!linked.bind(py).getattr(intern!(py, "library"))?.is_none());
+            ), "linked receiver mutation must be rejected");
+            assert!(mesh_is_present(&linked, py)?, "linked receiver must remain present");
+            assert!(!linked.bind(py).getattr(intern!(py, "library"))?.is_none(), "linked receiver must retain its library");
             assert_eq!(
                 common::rna_pointer(linked.bind(py).as_any())?,
                 receiver_pointer_before,
@@ -673,7 +706,7 @@ def load_linked_mesh(path, name):
             assert!(matches!(
                 error,
                 BlError::ValueError(message) if message.contains("library override")
-            ));
+            ), "library override mutation must be rejected");
             assert_eq!(mesh_counts(&overridden, py)?, override_state_before);
             assert_eq!(
                 mesh_positions(&overridden, py)?,
@@ -685,7 +718,7 @@ def load_linked_mesh(path, name):
                 override_pointer_before,
                 "library override rejection must retain its receiver"
             );
-            assert!(mesh_is_present(&overridden, py)?);
+            assert!(mesh_is_present(&overridden, py)?, "override receiver must remain present");
             assert_eq!(
                 overridden
                     .bind(py)
@@ -728,7 +761,10 @@ def load_linked_mesh(path, name):
             let state_before = mesh_counts(&mesh, py)?;
             let positions_before = mesh_positions(&mesh, py)?;
             let shape_keys = mesh.bind(py).getattr(intern!(py, "shape_keys"))?;
-            assert!(!shape_keys.is_none());
+            assert!(
+                !shape_keys.is_none(),
+                "shape-key receiver must expose shape keys"
+            );
             let shape_keys_pointer_before = common::rna_pointer(&shape_keys)?;
             let shape_key_names_before: Vec<String> = shape_keys
                 .getattr(intern!(py, "key_blocks"))?
@@ -756,10 +792,13 @@ def load_linked_mesh(path, name):
                     vec![vec![0, 1, 2]],
                 )
                 .expect_err("shape-key receiver must be rejected before mutation");
-            assert!(matches!(
-                error,
-                BlError::ValueError(message) if message.contains("shape-key")
-            ));
+            assert!(
+                matches!(
+                    error,
+                    BlError::ValueError(message) if message.contains("shape-key")
+                ),
+                "shape-key receiver mutation must be rejected"
+            );
             assert_eq!(mesh_counts(&mesh, py)?, state_before);
             assert_eq!(mesh_positions(&mesh, py)?, positions_before);
             let shape_keys_after = mesh.bind(py).getattr(intern!(py, "shape_keys"))?;
@@ -779,7 +818,10 @@ def load_linked_mesh(path, name):
                     .extract::<i32>()?,
                 users_before
             );
-            assert!(mesh_is_present(&mesh, py)?);
+            assert!(
+                mesh_is_present(&mesh, py)?,
+                "shape-key rejection must preserve the receiver"
+            );
             assert_eq!(
                 py.import(intern!(py, "bpy"))?
                     .getattr(intern!(py, "data"))?
@@ -833,10 +875,13 @@ def load_linked_mesh(path, name):
                     vec![vec![0, 1, 2]],
                 )
                 .expect_err("mesh-animation receiver must be rejected before mutation");
-            assert!(matches!(
-                error,
-                BlError::ValueError(message) if message.contains("animation")
-            ));
+            assert!(
+                matches!(
+                    error,
+                    BlError::ValueError(message) if message.contains("animation")
+                ),
+                "animated receiver mutation must be rejected"
+            );
             assert_eq!(mesh_counts(&mesh, py)?, state_before);
             assert_eq!(mesh_positions(&mesh, py)?, positions_before);
             let animation_data_after = mesh.bind(py).getattr(intern!(py, "animation_data"))?;
@@ -852,7 +897,10 @@ def load_linked_mesh(path, name):
                     .extract::<i32>()?,
                 users_before
             );
-            assert!(mesh_is_present(&mesh, py)?);
+            assert!(
+                mesh_is_present(&mesh, py)?,
+                "animation rejection must preserve the receiver"
+            );
             assert_eq!(
                 py.import(intern!(py, "bpy"))?
                     .getattr(intern!(py, "data"))?
@@ -881,7 +929,7 @@ def load_linked_mesh(path, name):
             let second = link_mesh_object(py, &mesh, "MeshReceiverB")?;
             let users_before: i32 = mesh.bind(py).getattr(intern!(py, "users"))?.extract()?;
             let receiver_pointer_before = common::rna_pointer(mesh.bind(py).as_any())?;
-            assert!(users_before >= 2);
+            assert!(users_before >= 2, "shared receiver must have two users");
             // This mutator intentionally performs no cleanup or datablock deletion. The shared
             // receiver remains caller-owned even when Blender repairs malformed geometry.
 
@@ -894,15 +942,21 @@ def load_linked_mesh(path, name):
                     vec![vec![0, 1, 2], vec![0, 1, 2]],
                 )
                 .expect_err("repaired shared geometry must be partial");
-            assert!(matches!(
-                error,
-                BlError::PartialMutation {
-                    operation: "populate mesh from data",
-                    completed_steps: 3,
-                    source,
-                } if matches!(*source, BlError::ValueError(_))
-            ));
-            assert!(mesh_is_present(&mesh, py)?);
+            assert!(
+                matches!(
+                    error,
+                    BlError::PartialMutation {
+                        operation: "populate mesh from data",
+                        completed_steps: 3,
+                        source,
+                    } if matches!(*source, BlError::ValueError(_))
+                ),
+                "shared receiver repair must report partial mutation"
+            );
+            assert!(
+                mesh_is_present(&mesh, py)?,
+                "shared receiver must remain present"
+            );
             assert_eq!(
                 common::rna_pointer(mesh.bind(py).as_any())?,
                 receiver_pointer_before,
@@ -986,10 +1040,13 @@ def load_linked_mesh(path, name):
             let preflight_error = mesh
                 .replace_geometry(access, &vertices, &invalid_edges, &[])
                 .expect_err("invalid borrowed geometry must fail before receiver mutation");
-            assert!(matches!(
-                preflight_error,
-                BlError::ValueError(message) if message.contains("edge 0")
-            ));
+            assert!(
+                matches!(
+                    preflight_error,
+                    BlError::ValueError(message) if message.contains("edge 0")
+                ),
+                "invalid borrowed edges must fail before replacement"
+            );
             assert_eq!(
                 evaluated.positions(access)?.len(),
                 3,
@@ -1009,14 +1066,20 @@ def load_linked_mesh(path, name):
                 replacement_vertices,
                 "replacement mesh positions should match the supplied vertices"
             );
-            assert!(matches!(
-                evaluated.positions(access),
-                Err(BlError::ValueError(message)) if message.contains("owner was invalidated")
-            ));
-            assert!(matches!(
-                evaluated.close(access),
-                Err(BlError::ValueError(message)) if message.contains("owner was invalidated")
-            ));
+            assert!(
+                matches!(
+                    evaluated.positions(access),
+                    Err(BlError::ValueError(message)) if message.contains("owner was invalidated")
+                ),
+                "successful replacement must invalidate held evaluation"
+            );
+            assert!(
+                matches!(
+                    evaluated.close(access),
+                    Err(BlError::ValueError(message)) if message.contains("owner was invalidated")
+                ),
+                "closing invalidated evaluation must report its owner"
+            );
             Ok(())
         })
     }
@@ -1056,7 +1119,7 @@ def load_linked_mesh(path, name):
                     completed_steps: 3,
                     source,
                 } if matches!(&*source, BlError::ValueError(message) if message.contains("Mesh 'BorrowedGeometryActualName'"))
-            ));
+            ), "repair failure must identify the borrowed receiver");
             assert_eq!(
                 common::rna_pointer(mesh.bind(py).as_any())?,
                 receiver_pointer,

@@ -127,6 +127,10 @@ fn surface_modifier_pointers(object: &Object, py: Python<'_>) -> BlResult<Vec<us
     clippy::float_cmp,
     reason = "f32-representable field values round-trip unchanged through Blender"
 )]
+#[expect(
+    clippy::too_many_lines,
+    reason = "linear live-Blender scenario reads clearest as one sequence"
+)]
 fn force_field_round_trip() {
     Python::initialize();
     Python::attach(|py| {
@@ -137,7 +141,8 @@ fn force_field_round_trip() {
         assert!(
             obj.force_field(access)
                 .expect("round-trip operation failed")
-                .is_none()
+                .is_none(),
+            "new object must start without an active force field"
         );
 
         let field = obj
@@ -150,10 +155,13 @@ fn force_field_round_trip() {
                     .use_max_distance(false),
             )
             .expect("round-trip operation failed");
-        assert!(matches!(
-            field.r#type(py).expect("round-trip operation failed"),
-            FieldSettings_type::Wind
-        ));
+        assert!(
+            matches!(
+                field.r#type(py).expect("round-trip operation failed"),
+                FieldSettings_type::Wind
+            ),
+            "initial force-field kind must be Wind"
+        );
         assert_eq!(
             field.strength(py).expect("round-trip operation failed"),
             5.0
@@ -161,7 +169,8 @@ fn force_field_round_trip() {
         assert!(
             !field
                 .use_max_distance(py)
-                .expect("round-trip operation failed")
+                .expect("round-trip operation failed"),
+            "initial force field must not use maximum distance"
         );
         assert_eq!(
             field.distance_max(py).expect("round-trip operation failed"),
@@ -170,7 +179,8 @@ fn force_field_round_trip() {
         assert!(
             obj.force_field(access)
                 .expect("round-trip operation failed")
-                .is_some()
+                .is_some(),
+            "setting the field must activate the force-field role"
         );
 
         let updated = obj
@@ -185,10 +195,13 @@ fn force_field_round_trip() {
                     .use_max_distance(true),
             )
             .expect("round-trip operation failed");
-        assert!(matches!(
-            updated.r#type(py).expect("round-trip operation failed"),
-            FieldSettings_type::Force
-        ));
+        assert!(
+            matches!(
+                updated.r#type(py).expect("round-trip operation failed"),
+                FieldSettings_type::Force
+            ),
+            "updated force-field kind must be Force"
+        );
         assert_eq!(
             updated.strength(py).expect("round-trip operation failed"),
             7.0
@@ -196,7 +209,8 @@ fn force_field_round_trip() {
         assert!(
             updated
                 .use_max_distance(py)
-                .expect("round-trip operation failed")
+                .expect("round-trip operation failed"),
+            "updated force field must use maximum distance"
         );
         assert_eq!(
             updated
@@ -207,18 +221,22 @@ fn force_field_round_trip() {
 
         obj.clear_force_field(access)
             .expect("round-trip operation failed");
-        assert!(matches!(
-            obj.field(py)
-                .expect("round-trip operation failed")
-                .expect("field allocation must remain")
-                .r#type(py)
-                .expect("round-trip operation failed"),
-            FieldSettings_type::None
-        ));
+        assert!(
+            matches!(
+                obj.field(py)
+                    .expect("round-trip operation failed")
+                    .expect("field allocation must remain")
+                    .r#type(py)
+                    .expect("round-trip operation failed"),
+                FieldSettings_type::None
+            ),
+            "clearing the force field must set its retained settings type to None"
+        );
         assert!(
             obj.force_field(access)
                 .expect("round-trip operation failed")
-                .is_none()
+                .is_none(),
+            "clearing the force field must deactivate its role"
         );
     });
 }
@@ -246,13 +264,15 @@ fn force_field_getter_hides_retained_inactive_settings() {
             object
                 .field(py)
                 .expect("inactive-field operation failed")
-                .is_some()
+                .is_some(),
+            "inactive force-field settings allocation must remain accessible"
         );
         assert!(
             object
                 .force_field(access)
                 .expect("inactive-field operation failed")
-                .is_none()
+                .is_none(),
+            "inactive field must not be reported as an active force field"
         );
     });
 }
@@ -302,7 +322,8 @@ fn force_field_surface_modifier_round_trip_owns_exact_modifier() {
                 .iter(py)
                 .expect("Surface transition failed")
                 .into_iter()
-                .any(|modifier| matches!(modifier.r#type(py), Ok(Modifier_type::Surface)))
+                .any(|modifier| matches!(modifier.r#type(py), Ok(Modifier_type::Surface))),
+            "switching to Point shape must remove the owned Surface modifier"
         );
 
         object
@@ -338,13 +359,15 @@ fn force_field_surface_modifier_round_trip_owns_exact_modifier() {
                 .iter(py)
                 .expect("Surface transition failed")
                 .into_iter()
-                .any(|modifier| matches!(modifier.r#type(py), Ok(Modifier_type::Surface)))
+                .any(|modifier| matches!(modifier.r#type(py), Ok(Modifier_type::Surface))),
+            "clearing a Surface field must remove its owned modifier"
         );
         assert!(
             object
                 .force_field(access)
                 .expect("Surface transition failed")
-                .is_none()
+                .is_none(),
+            "clearing a Surface field must deactivate the force-field role"
         );
     });
 }
@@ -386,7 +409,10 @@ fn force_field_invalid_seed_is_rejected_before_mutation() {
         // Raw/generated RNA can legitimately retain a texture on a non-TEXTURE field.
         field.set_texture(py, Some(texture))?;
         field.set_type(py, &FieldSettings_type::Force)?;
-        assert!(matches!(field.r#type(py)?, FieldSettings_type::Force));
+        assert!(
+            matches!(field.r#type(py)?, FieldSettings_type::Force),
+            "fixture must retain the Force kind before preflight"
+        );
         let texture_before = field
             .texture(py)?
             .ok_or_else(|| BlError::ValueError("texture assignment did not stick".to_owned()))?;
@@ -398,7 +424,10 @@ fn force_field_invalid_seed_is_rejected_before_mutation() {
             .bind(py)
             .getattr(intern!(py, "users"))?
             .extract::<i32>()?;
-        assert_eq!(users_before, 1);
+        assert_eq!(
+            users_before, 1,
+            "fixture texture must have one user before preflight"
+        );
 
         let strength_before = field.strength(py)?;
         let seed_before = field.seed(py)?;
@@ -410,17 +439,28 @@ fn force_field_invalid_seed_is_rejected_before_mutation() {
                     .seed(i64::MAX),
             )
             .expect_err("out-of-range seed must fail during numeric preflight");
-        assert!(matches!(error, BlError::ValueError(_)));
+        assert!(
+            matches!(error, BlError::ValueError(_)),
+            "out-of-range seed must be rejected as a value error"
+        );
 
         let restored_field = object
             .field(py)?
             .ok_or_else(|| BlError::ValueError("force-field settings disappeared".to_owned()))?;
-        assert!(matches!(
-            restored_field.r#type(py)?,
-            FieldSettings_type::Force
-        ));
-        assert_eq!(restored_field.strength(py)?, strength_before);
-        assert_eq!(restored_field.seed(py)?, seed_before);
+        assert!(
+            matches!(restored_field.r#type(py)?, FieldSettings_type::Force),
+            "preflight failure must preserve the original Force kind"
+        );
+        assert_eq!(
+            restored_field.strength(py)?,
+            strength_before,
+            "preflight failure must preserve force-field strength"
+        );
+        assert_eq!(
+            restored_field.seed(py)?,
+            seed_before,
+            "preflight failure must preserve force-field seed"
+        );
         let restored_texture = restored_field
             .texture(py)?
             .ok_or_else(|| BlError::ValueError("texture rollback lost pointer".to_owned()))?;
@@ -432,8 +472,14 @@ fn force_field_invalid_seed_is_rejected_before_mutation() {
             .bind(py)
             .getattr(intern!(py, "users"))?
             .extract::<i32>()?;
-        assert_eq!(pointer_after, pointer_before);
-        assert_eq!(users_after, users_before);
+        assert_eq!(
+            pointer_after, pointer_before,
+            "preflight failure must preserve the assigned texture identity"
+        );
+        assert_eq!(
+            users_after, users_before,
+            "preflight failure must preserve texture user count"
+        );
         Ok(())
     })
     .expect("force-field preflight proof must complete");
@@ -463,28 +509,44 @@ fn force_field_injected_setter_failure_restores_prior_values() {
         );
         rna_type.setattr(intern!(py, "__setattr__"), &original_setattr)?;
         let error = result.expect_err("injected setter failure must be reported");
-        assert!(matches!(error, BlError::PartialMutation { .. }));
+        assert!(
+            matches!(error, BlError::PartialMutation { .. }),
+            "setter failure with rollback must report partial mutation"
+        );
         assert!(
             error
                 .to_string()
-                .contains("injected force-field strength setter failure")
+                .contains("injected force-field strength setter failure"),
+            "reported error must include the injected strength setter failure"
         );
 
         let restored = object
             .field(py)?
             .ok_or_else(|| BlError::ValueError("force-field settings disappeared".to_owned()))?;
-        assert!(matches!(restored.r#type(py)?, FieldSettings_type::Force));
-        assert_eq!(restored.strength(py)?, 2.0);
+        assert!(
+            matches!(restored.r#type(py)?, FieldSettings_type::Force),
+            "rollback must restore the original Force kind"
+        );
+        assert_eq!(
+            restored.strength(py)?,
+            2.0,
+            "rollback must restore the original strength"
+        );
         assert_eq!(
             failure_state
                 .call_method1(intern!(py, "__getitem__"), ("calls",))?
                 .extract::<usize>()?,
-            2
+            2,
+            "injected setter must run once for forward write and once for rollback"
         );
         let observed_values = failure_state
             .call_method1(intern!(py, "__getitem__"), ("values",))?
             .extract::<Vec<f64>>()?;
-        assert_eq!(observed_values, [8.0, 2.0]);
+        assert_eq!(
+            observed_values,
+            [8.0, 2.0],
+            "setter observations must show attempted value followed by restored value"
+        );
         Ok(())
     })
     .expect("injected force-field setter rollback proof must complete");
@@ -565,7 +627,10 @@ fn force_field_surface_rollback_without_replacement_reports_cleanup_error() {
         let retained = object
             .field(py)?
             .ok_or_else(|| BlError::ValueError("force-field settings disappeared".to_owned()))?;
-        assert!(matches!(retained.r#type(py)?, FieldSettings_type::Texture));
+        assert!(
+            matches!(retained.r#type(py)?, FieldSettings_type::Texture),
+            "failed rollback must retain the staged Texture type"
+        );
 
         // The cleared owner record does not block recovery: a new Surface field owns its new
         // modifier and can be cleared again.
@@ -573,14 +638,21 @@ fn force_field_surface_rollback_without_replacement_reports_cleanup_error() {
             access,
             &ForceFieldSpec::default().shape(FieldSettings_shape::Surface),
         )?;
-        assert_eq!(surface_modifier_pointers(&object, py)?.len(), 1);
+        assert_eq!(
+            surface_modifier_pointers(&object, py)?.len(),
+            1,
+            "recovered Surface field must own one modifier"
+        );
         object.clear_force_field(access)?;
         let remaining = surface_modifier_pointers(&object, py)?;
         assert!(
             remaining.is_empty(),
             "clearing the recovered field must remove its Surface modifier, got {remaining:?}"
         );
-        assert!(object.force_field(access)?.is_none());
+        assert!(
+            object.force_field(access)?.is_none(),
+            "clearing recovered field must deactivate it"
+        );
         Ok(())
     })
     .expect("Surface rollback cleanup proof must complete");
@@ -634,23 +706,31 @@ fn force_field_and_collision_roles_survive_shared_pd_transitions() {
             .collision_settings(access)
             .expect("collision operation failed")
             .expect("collision role");
-        assert!((collision.damping(py).expect("collision property query") - 0.37).abs() < 1e-6);
+        assert!(
+            (collision.damping(py).expect("collision property query") - 0.37).abs() < 1e-6,
+            "collision damping must survive force-field clearing"
+        );
         assert!(
             (collision
                 .thickness_outer(py)
                 .expect("collision property query")
                 - 0.11)
                 .abs()
-                < 1e-6
+                < 1e-6,
+            "outer collision thickness must survive force-field clearing"
         );
-        assert!(!collision.r#use(py).expect("collision property query"));
+        assert!(
+            !collision.r#use(py).expect("collision property query"),
+            "collision must remain disabled after force-field clearing"
+        );
         assert!(
             (collision
                 .thickness_inner(py)
                 .expect("collision property query")
                 - 0.13)
                 .abs()
-                < 1e-6
+                < 1e-6,
+            "inner collision thickness must survive force-field clearing"
         );
         assert!(
             (collision
@@ -658,22 +738,28 @@ fn force_field_and_collision_roles_survive_shared_pd_transitions() {
                 .expect("collision property query")
                 - 2.7)
                 .abs()
-                < 1e-6
+                < 1e-6,
+            "cloth friction must survive force-field clearing"
         );
-        assert!((collision.stickiness(py).expect("collision property query") - 0.21).abs() < 1e-6);
+        assert!(
+            (collision.stickiness(py).expect("collision property query") - 0.21).abs() < 1e-6,
+            "collision stickiness must survive force-field clearing"
+        );
         assert!(
             (collision
                 .permeability(py)
                 .expect("collision property query")
                 - 0.31)
                 .abs()
-                < 1e-6
+                < 1e-6,
+            "collision permeability must survive force-field clearing"
         );
         assert!(
             object
                 .force_field(access)
                 .expect("collision operation failed")
-                .is_none()
+                .is_none(),
+            "cleared force field must remain inactive while collision is configured"
         );
 
         object
@@ -683,23 +769,31 @@ fn force_field_and_collision_roles_survive_shared_pd_transitions() {
             .collision_settings(access)
             .expect("collision operation failed")
             .expect("collision role after field reactivation");
-        assert!((collision.damping(py).expect("collision property query") - 0.37).abs() < 1e-6);
+        assert!(
+            (collision.damping(py).expect("collision property query") - 0.37).abs() < 1e-6,
+            "collision damping must survive force-field reactivation"
+        );
         assert!(
             (collision
                 .thickness_outer(py)
                 .expect("collision property query")
                 - 0.11)
                 .abs()
-                < 1e-6
+                < 1e-6,
+            "outer collision thickness must survive force-field reactivation"
         );
-        assert!(!collision.r#use(py).expect("collision property query"));
+        assert!(
+            !collision.r#use(py).expect("collision property query"),
+            "collision must remain disabled after force-field reactivation"
+        );
         assert!(
             (collision
                 .thickness_inner(py)
                 .expect("collision property query")
                 - 0.13)
                 .abs()
-                < 1e-6
+                < 1e-6,
+            "inner collision thickness must survive force-field reactivation"
         );
         assert!(
             (collision
@@ -707,16 +801,21 @@ fn force_field_and_collision_roles_survive_shared_pd_transitions() {
                 .expect("collision property query")
                 - 2.7)
                 .abs()
-                < 1e-6
+                < 1e-6,
+            "cloth friction must survive force-field reactivation"
         );
-        assert!((collision.stickiness(py).expect("collision property query") - 0.21).abs() < 1e-6);
+        assert!(
+            (collision.stickiness(py).expect("collision property query") - 0.21).abs() < 1e-6,
+            "collision stickiness must survive force-field reactivation"
+        );
         assert!(
             (collision
                 .permeability(py)
                 .expect("collision property query")
                 - 0.31)
                 .abs()
-                < 1e-6
+                < 1e-6,
+            "collision permeability must survive force-field reactivation"
         );
         let collision_modifier = object
             .modifiers(py)
@@ -799,13 +898,15 @@ fn force_field_rejects_surface_removal_and_preserves_pointer() {
         assert!(
             error
                 .to_string()
-                .contains("foreign or ambiguous Surface modifier")
+                .contains("foreign or ambiguous Surface modifier"),
+            "transition must reject the pre-existing foreign Surface modifier"
         );
         assert!(
             object
                 .field(py)
                 .expect("Surface rejection fixture failed")
-                .is_none()
+                .is_none(),
+            "rejected Surface transition must leave field settings unallocated"
         );
         let surface_after = object
             .modifiers(py)
@@ -895,14 +996,24 @@ fn force_field_preserves_selected_and_active_objects() {
 
         let selected_after = bpy::context_manifest::selected_objects(py)
             .expect("selection fixture operation failed");
-        assert_eq!(selected_after.len(), selected_before.len());
+        assert_eq!(
+            selected_after.len(),
+            selected_before.len(),
+            "force-field creation must preserve selected object count"
+        );
         for (before, after) in selected_before.iter().zip(selected_after.iter()) {
-            assert!(after.bind(py).is(before.bind(py).as_any()));
+            assert!(
+                after.bind(py).is(before.bind(py).as_any()),
+                "force-field creation must preserve each selected object"
+            );
         }
         let active_after =
             bpy::context_manifest::active_object(py).expect("selection fixture operation failed");
         match (active_before, active_after) {
-            (Some(before), Some(after)) => assert!(after.bind(py).is(before.bind(py).as_any())),
+            (Some(before), Some(after)) => assert!(
+                after.bind(py).is(before.bind(py).as_any()),
+                "force-field creation must preserve the active object"
+            ),
             (None, None) => {}
             (before, after) => panic!("active object changed: {before:?} -> {after:?}"),
         }
@@ -945,7 +1056,10 @@ fn force_field_operator_failure_preserves_selected_and_active_objects() {
         let result = receiver.set_force_field(access, &ForceFieldSpec::default());
         common::restore_ops(py, &original_ops)?;
         let error = result.expect_err("injected force-field operator must fail");
-        assert!(matches!(&error, BlError::PartialMutation { .. }));
+        assert!(
+            matches!(&error, BlError::PartialMutation { .. }),
+            "operator failure after mutation must report partial mutation"
+        );
         assert!(
             error
                 .to_string()
@@ -954,13 +1068,23 @@ fn force_field_operator_failure_preserves_selected_and_active_objects() {
         );
 
         let selected_after = bpy::context_manifest::selected_objects(py)?;
-        assert_eq!(selected_after.len(), selected_before.len());
+        assert_eq!(
+            selected_after.len(),
+            selected_before.len(),
+            "failed force-field creation must preserve selected object count"
+        );
         for (before, after) in selected_before.iter().zip(selected_after.iter()) {
-            assert!(after.bind(py).is(before.bind(py).as_any()));
+            assert!(
+                after.bind(py).is(before.bind(py).as_any()),
+                "failed force-field creation must preserve each selected object"
+            );
         }
         let active_after = bpy::context_manifest::active_object(py)?;
         match (active_before, active_after) {
-            (Some(before), Some(after)) => assert!(after.bind(py).is(before.bind(py).as_any())),
+            (Some(before), Some(after)) => assert!(
+                after.bind(py).is(before.bind(py).as_any()),
+                "failed force-field creation must preserve the active object"
+            ),
             (None, None) => {}
             (before, after) => panic!("active object changed: {before:?} -> {after:?}"),
         }

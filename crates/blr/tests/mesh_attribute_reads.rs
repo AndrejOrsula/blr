@@ -66,13 +66,15 @@ fn owned_mesh_attribute_reads_cover_supported_storage_and_uv_membership() {
             mesh.attribute_info(access)
                 .expect_err("the mesh being edited must reject owned reads")
                 .to_string()
-                .contains("Edit Mode")
+                .contains("Edit Mode"),
+            "the mesh being edited rejects owned metadata reads"
         );
         assert!(
             empty_mesh
                 .read_attribute(access, "empty_float")
                 .expect("an unrelated mesh remains readable")
-                .is_some()
+                .is_some(),
+            "an unrelated mesh remains readable during edit mode"
         );
         cube.set_mode(access, Object_mode::Object)
             .expect("return to object mode");
@@ -190,7 +192,10 @@ fn owned_mesh_attribute_reads_cover_supported_storage_and_uv_membership() {
                     .expect("present attribute");
                 assert_eq!(snapshot.info.data_type, data_type);
                 assert_eq!(snapshot.info.domain, domain);
-                assert!(!snapshot.info.is_internal);
+                assert!(
+                    !snapshot.info.is_internal,
+                    "created attributes are not internal"
+                );
                 assert_eq!(snapshot.info.len, len);
                 if data_type == Attribute_data_type::ByteColor {
                     let (MeshAttributeData::Color(actual), MeshAttributeData::Color(expected)) =
@@ -233,21 +238,29 @@ fn owned_mesh_attribute_reads_cover_supported_storage_and_uv_membership() {
         )
         .expect("create unsupported storage for metadata");
         let metadata = mesh.attribute_info(access).expect("all metadata");
-        assert!(metadata.iter().any(|info| info.is_internal));
-        assert!(metadata.iter().any(|info| {
-            info.name == "unsupported_quaternion"
-                && info.data_type == Attribute_data_type::Quaternion
-        }));
+        assert!(
+            metadata.iter().any(|info| info.is_internal),
+            "attribute metadata includes internal attributes"
+        );
+        assert!(
+            metadata.iter().any(|info| {
+                info.name == "unsupported_quaternion"
+                    && info.data_type == Attribute_data_type::Quaternion
+            }),
+            "metadata includes the unsupported quaternion attribute"
+        );
         assert!(
             mesh.read_attribute(access, "unsupported_quaternion")
                 .expect_err("unsupported typed read")
                 .to_string()
-                .contains("unsupported")
+                .contains("unsupported"),
+            "unsupported attribute types reject typed reads"
         );
         assert!(
             mesh.read_attribute(access, "missing_attribute")
                 .expect("missing lookup")
-                .is_none()
+                .is_none(),
+            "missing attributes return no typed value"
         );
 
         mesh.set_uv_map(access, "owned_uv", &[[0.25, 0.75]; 24])
@@ -267,12 +280,14 @@ fn owned_mesh_attribute_reads_cover_supported_storage_and_uv_membership() {
         assert!(
             mesh.read_uv_map(access, "uv_lookalike")
                 .expect("lookalike membership check")
-                .is_none()
+                .is_none(),
+            "a UV-like attribute name does not imply UV membership"
         );
         assert!(
             mesh.read_uv_map(access, "missing_uv")
                 .expect("missing UV")
-                .is_none()
+                .is_none(),
+            "missing UV layers return no UV data"
         );
     });
 }

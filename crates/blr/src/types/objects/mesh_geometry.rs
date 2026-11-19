@@ -406,11 +406,20 @@ pub(crate) fn clear_document_cache() -> Result<()> {
 pub(crate) fn document_cache_probe_for_test() -> impl FnOnce() {
     let old = EvaluatedMeshReservation::reserve(1, 34, 34).expect("live slot");
     drop(EvaluatedMeshReservation::reserve(1, 35, 35).expect("uncertain slot"));
-    assert!(old.is_active().expect("reservation registry healthy"));
-    assert!(matches!(EvaluatedMeshReservation::reserve(1, 35, 35),
-        Err(BlError::ValueError(message)) if message.contains("uncertain")));
+    assert!(
+        old.is_active().expect("reservation registry healthy"),
+        "live reservation should remain active"
+    );
+    assert!(
+        matches!(EvaluatedMeshReservation::reserve(1, 35, 35),
+        Err(BlError::ValueError(message)) if message.contains("uncertain")),
+        "uncertain reservation should reject reuse"
+    );
     move || {
-        assert!(!old.is_active().expect("reservation registry healthy"));
+        assert!(
+            !old.is_active().expect("reservation registry healthy"),
+            "document clearing should invalidate the old reservation"
+        );
         // Reuse the exact old key to distinguish clearing from mere epoch separation.
         let fresh = EvaluatedMeshReservation::reserve(1, 34, 34).expect("cleared live slot");
         drop(old);
@@ -2067,8 +2076,14 @@ mod tests {
             });
             let event = capture.events_named("evaluated mesh cleanup failed during Drop")[0];
             assert_eq!(event.field("category"), Some("python"));
-            assert!(!format!("{event:?}").contains(secret_path));
-            assert!(error.to_string().contains(secret_path));
+            assert!(
+                !format!("{event:?}").contains(secret_path),
+                "cleanup trace should omit the python error path"
+            );
+            assert!(
+                error.to_string().contains(secret_path),
+                "source error should retain its path"
+            );
         });
     }
 
@@ -2131,12 +2146,18 @@ mod tests {
                 .expect("small position buffer length must fit usize"),
             12
         );
-        assert!(checked_flat_len(usize::MAX, 3, "position").is_err());
+        assert!(
+            checked_flat_len(usize::MAX, 3, "position").is_err(),
+            "overflowing position buffer length should be rejected"
+        );
     }
 
     #[test]
     fn triangle_indices_reject_negative_values() {
-        assert!(checked_triangle_index(-1, 0, 0, 8).is_err());
+        assert!(
+            checked_triangle_index(-1, 0, 0, 8).is_err(),
+            "negative triangle vertex index should be rejected"
+        );
         assert_eq!(
             checked_triangle_index(7, 0, 0, 8)
                 .expect("in-range triangle vertex index must be accepted"),
@@ -2150,7 +2171,10 @@ mod tests {
         Python::attach(|py| {
             let collection = fake_collection(py, &[1.0, 2.0, 3.0, 4.0]);
             let result = read_vec3(&collection, py, "co", 2, "mesh position");
-            assert!(matches!(result, Err(BlError::ValueError(_))));
+            assert!(
+                matches!(result, Err(BlError::ValueError(_))),
+                "malformed float buffer should be rejected"
+            );
         });
     }
 
@@ -2159,16 +2183,22 @@ mod tests {
         Python::initialize();
         Python::attach(|py| {
             let short = fake_integer_collection(py, &[0, 1]);
-            assert!(matches!(
-                read_triangle_indices(&short, py, 1, 2),
-                Err(BlError::ValueError(_))
-            ));
+            assert!(
+                matches!(
+                    read_triangle_indices(&short, py, 1, 2),
+                    Err(BlError::ValueError(_))
+                ),
+                "short triangle buffer should be rejected"
+            );
 
             let out_of_range = fake_integer_collection(py, &[0, 1, 2]);
-            assert!(matches!(
-                read_triangle_indices(&out_of_range, py, 1, 2),
-                Err(BlError::ValueError(_))
-            ));
+            assert!(
+                matches!(
+                    read_triangle_indices(&out_of_range, py, 1, 2),
+                    Err(BlError::ValueError(_))
+                ),
+                "out-of-range triangle index should be rejected"
+            );
         });
     }
 
@@ -2193,10 +2223,13 @@ mod tests {
                 .get_item("polygons")
                 .expect("polygons lookup")
                 .expect("polygons defined");
-            assert!(matches!(
-                read_polygon_indices(&polygons, py, 2),
-                Err(BlError::ValueError(_))
-            ));
+            assert!(
+                matches!(
+                    read_polygon_indices(&polygons, py, 2),
+                    Err(BlError::ValueError(_))
+                ),
+                "malformed polygon indices should be rejected"
+            );
         });
     }
 
@@ -2232,7 +2265,10 @@ mod tests {
                 .expect("reservation");
         let error = fenced(|| Err::<(), _>(BlError::ValueError("dispatch failed".to_owned())))
             .expect_err("failed dispatch must remain an error");
-        assert!(matches!(error, BlError::ValueError(message) if message == "dispatch failed"));
+        assert!(
+            matches!(error, BlError::ValueError(message) if message == "dispatch failed"),
+            "failed dispatch should preserve its original error"
+        );
         assert!(
             !reservation
                 .is_active()
@@ -2249,14 +2285,20 @@ mod tests {
         let held = EvaluatedMeshReservation::reserve(epoch, 0x5e0c, usize::MAX - 0x5e09_0005)
             .expect("held reservation");
         let created = fenced(|| {
-            assert!(!held.is_active().expect("registry is healthy"));
+            assert!(
+                !held.is_active().expect("registry is healthy"),
+                "leading dispatch fence should invalidate held reservation"
+            );
             Ok::<_, BlError>(
                 EvaluatedMeshReservation::reserve(epoch, 0x5e0d, usize::MAX - 0x5e09_0006)
                     .expect("reservation created by callback"),
             )
         })
         .expect("dispatch and both fences succeed");
-        assert!(!created.is_active().expect("registry is healthy"));
+        assert!(
+            !created.is_active().expect("registry is healthy"),
+            "trailing dispatch fence should invalidate created reservation"
+        );
         drop((held, created));
     }
 
@@ -2274,9 +2316,12 @@ mod tests {
                 panic!("dispatch unwound");
             });
         }));
-        assert!(unwound.is_err());
+        assert!(unwound.is_err(), "dispatch callback should unwind");
         let created = created.into_inner().expect("call created a reservation");
-        assert!(!created.is_active().expect("registry is healthy"));
+        assert!(
+            !created.is_active().expect("registry is healthy"),
+            "trailing fence should invalidate reservation after unwind"
+        );
     }
 
     #[test]
@@ -2289,14 +2334,20 @@ mod tests {
         let cleanup_failure = EvaluatedMeshReservation::reserve(epoch, 0x5e10, usize::MAX - 9)
             .expect("cleanup-failure reservation");
         drop(cleanup_failure);
-        assert!(matches!(
-            EvaluatedMeshReservation::reserve(epoch, 0x5e0f, usize::MAX - 8),
-            Err(BlError::ValueError(message)) if message == "evaluated mesh reservation was invalidated by a dependency-graph change"
-        ));
-        assert!(matches!(
-            EvaluatedMeshReservation::reserve(epoch, 0x5e10, usize::MAX - 9),
-            Err(BlError::ValueError(message)) if message == "evaluated mesh temporary slot is uncertain after cleanup failure"
-        ));
+        assert!(
+            matches!(
+                EvaluatedMeshReservation::reserve(epoch, 0x5e0f, usize::MAX - 8),
+                Err(BlError::ValueError(message)) if message == "evaluated mesh reservation was invalidated by a dependency-graph change"
+            ),
+            "graph change should poison the evaluated mesh slot"
+        );
+        assert!(
+            matches!(
+                EvaluatedMeshReservation::reserve(epoch, 0x5e10, usize::MAX - 9),
+                Err(BlError::ValueError(message)) if message == "evaluated mesh temporary slot is uncertain after cleanup failure"
+            ),
+            "cleanup failure should poison the evaluated mesh slot"
+        );
         drop(graph_change);
     }
 
@@ -2307,11 +2358,17 @@ mod tests {
         let reservation =
             EvaluatedMeshReservation::reserve(key.0, key.1, key.2).expect("reservation");
         ensure_evaluated_mesh_registry_healthy().expect("registry is healthy");
-        assert!(reservation.is_active().expect("registry is healthy"));
-        assert!(matches!(
-            EvaluatedMeshReservation::reserve(key.0, key.1, key.2),
-            Err(BlError::ValueError(message)) if message.contains("outstanding")
-        ));
+        assert!(
+            reservation.is_active().expect("registry is healthy"),
+            "health probe should preserve the reservation"
+        );
+        assert!(
+            matches!(
+                EvaluatedMeshReservation::reserve(key.0, key.1, key.2),
+                Err(BlError::ValueError(message)) if message.contains("outstanding")
+            ),
+            "duplicate reservation should be rejected"
+        );
         reservation.release().expect("reservation remains healthy");
     }
 
@@ -2332,7 +2389,7 @@ mod tests {
             install_fake_bpy(py);
             let session = BlenderSession::from_attached(py)?;
             let access = session.access(py)?;
-            assert!(access.checked_python().is_ok());
+            assert!(access.checked_python().is_ok(), "session access should start healthy");
             let reservation = EvaluatedMeshReservation::reserve(7, 8, 9)?;
 
             thread::scope(|scope| {
@@ -2342,16 +2399,16 @@ mod tests {
                         .expect("reservation lock is healthy");
                     panic!("poison the reservation lock");
                 });
-                assert!(worker.join().is_err());
+                assert!(worker.join().is_err(), "worker should poison reservation lock");
             });
             assert!(matches!(
                 ensure_evaluated_mesh_registry_healthy(),
                 Err(BlError::DependencyError(_))
-            ));
+            ), "poisoned registry health check should fail");
             assert!(matches!(
                 reservation.release(),
                 Err(BlError::DependencyError(_))
-            ));
+            ), "reservation release should report poisoned registry");
 
             let mut dispatched = false;
             let outcome = fenced_outcome(|| {
@@ -2362,7 +2419,7 @@ mod tests {
                 panic!("poisoned slot registry must reject before dispatch");
             };
             assert!(!dispatched, "poisoned state must prevent dispatch");
-            assert!(matches!(error, BlError::DependencyError(_)));
+            assert!(matches!(error, BlError::DependencyError(_)), "poisoned registry should block dispatch");
 
             let mut transaction_dispatched = false;
             let transaction_error = transaction::run(
@@ -2385,11 +2442,11 @@ mod tests {
             assert!(matches!(
                 access.checked_python(),
                 Err(BlError::DependencyError(_))
-            ));
+            ), "poisoned runtime should reject python access");
             assert!(matches!(
                 EvaluatedMeshReservation::reserve(7, 8, 9),
                 Err(BlError::DependencyError(_))
-            ));
+            ), "poisoned runtime should reject new reservations");
             Ok(())
         })
         .expect("poisoned mesh lock must terminalize the runtime");
@@ -2418,7 +2475,10 @@ mod tests {
                             .expect("reservation lock is healthy before the callback");
                         panic!("poison reservation lock before the trailing fence");
                     });
-                    assert!(worker.join().is_err());
+                    assert!(
+                        worker.join().is_err(),
+                        "worker should poison reservation lock"
+                    );
                     Ok::<_, BlError>(())
                 })
             })
@@ -2428,14 +2488,17 @@ mod tests {
             dispatched,
             "the callback ran before the trailing fence failed"
         );
-        assert!(matches!(
-            error,
-            BlError::PartialMutation {
-                operation: "trailing fence",
-                source,
-                ..
-            } if matches!(*source, BlError::DependencyError(_))
-        ));
+        assert!(
+            matches!(
+                error,
+                BlError::PartialMutation {
+                    operation: "trailing fence",
+                    source,
+                    ..
+                } if matches!(*source, BlError::DependencyError(_))
+            ),
+            "trailing fence failure should report partial mutation"
+        );
     }
 
     #[test]
@@ -2475,19 +2538,28 @@ mod tests {
                         .expect("reservation lock is healthy before poisoning");
                     panic!("poison the reservation lock before first close");
                 });
-                assert!(worker.join().is_err());
+                assert!(
+                    worker.join().is_err(),
+                    "worker should poison reservation lock"
+                );
             });
 
-            assert!(matches!(
-                evaluated.close(access),
-                Err(BlError::DependencyError(message))
-                    if message.contains("evaluated mesh reservation state is poisoned")
-            ));
-            assert!(evaluated.cleanup_attempted);
-            assert!(matches!(
-                access.checked_python(),
-                Err(BlError::DependencyError(_))
-            ));
+            assert!(
+                matches!(
+                    evaluated.close(access),
+                    Err(BlError::DependencyError(message))
+                        if message.contains("evaluated mesh reservation state is poisoned")
+                ),
+                "close should report poisoned reservation state"
+            );
+            assert!(
+                evaluated.cleanup_attempted,
+                "close should record attempted cleanup"
+            );
+            assert!(
+                matches!(access.checked_python(), Err(BlError::DependencyError(_))),
+                "poisoned runtime should reject python access"
+            );
             assert_eq!(
                 fake_object.getattr("clear_calls")?.extract::<usize>()?,
                 0,
@@ -2531,16 +2603,16 @@ mod tests {
                         .expect("reservation lock is healthy before poisoning");
                     panic!("poison the reservation lock");
                 });
-                assert!(worker.join().is_err());
+                assert!(worker.join().is_err(), "worker should poison reservation lock");
             });
 
             let success = invalidate_after_dispatch::<()>(Ok::<(), BlError>(()))
                 .expect_err("successful mutation with poisoned invalidation is uncertain");
-            assert!(matches!(success, BlError::DependencyError(_)));
+            assert!(matches!(success, BlError::DependencyError(_)), "invalidation failure should be reported");
             assert!(matches!(
                 access.checked_python(),
                 Err(BlError::DependencyError(_))
-            ));
+            ), "poisoned runtime should reject python access");
 
             let error = invalidate_after_dispatch::<()>(Err(BlError::ValueError(
                 "dispatch failed".to_owned(),
@@ -2551,7 +2623,7 @@ mod tests {
                 BlError::PrimaryAndCleanup { primary, cleanup }
                     if matches!(primary.as_ref(), BlError::ValueError(message) if message == "dispatch failed")
                         && matches!(cleanup.as_ref(), BlError::DependencyError(_))
-            ));
+            ), "dispatch and invalidation errors should both be preserved");
             Ok(())
         })
         .expect("poisoned mesh lock must terminalize the runtime");
@@ -2574,7 +2646,7 @@ mod tests {
             install_fake_bpy(py);
             let session = BlenderSession::from_attached(py)?;
             let access = session.access(py)?;
-            assert!(access.checked_python().is_ok());
+            assert!(access.checked_python().is_ok(), "session access should start healthy");
 
             let inverse_calls = Cell::new(0);
             let mut dispatched = false;
@@ -2593,16 +2665,16 @@ mod tests {
                             .expect("reservation lock is healthy before poisoning");
                         panic!("poison the reservation lock");
                     });
-                    assert!(worker.join().is_err());
+                    assert!(worker.join().is_err(), "worker should poison reservation lock");
                 });
                 assert!(matches!(
                     ensure_evaluated_mesh_registry_healthy(),
                     Err(BlError::DependencyError(_))
-                ));
+                ), "poisoned registry health check should fail");
                 assert!(matches!(
                     access.checked_python(),
                     Err(BlError::DependencyError(_))
-                ));
+                ), "poisoned runtime should reject python access");
 
                 let before_dispatch = fenced_outcome(|| {
                     dispatched = true;
@@ -2611,7 +2683,7 @@ mod tests {
                 assert!(matches!(
                     before_dispatch,
                     DispatchOutcome::Blocked(BlError::DependencyError(_))
-                ));
+                ), "poisoned registry should block dispatch");
                 invalidate_after_dispatch::<()>(Err(BlError::ValueError(
                     "dispatch failed".to_owned(),
                 )))
@@ -2622,7 +2694,7 @@ mod tests {
             assert!(matches!(
                 access.checked_python(),
                 Err(BlError::DependencyError(_))
-            ));
+            ), "poisoned runtime should reject python access");
             let Err(BlError::PrimaryAndCleanup { primary, cleanup }) = result else {
                 panic!("rollback skip must retain primary and cleanup: {result:?}");
             };
@@ -2641,8 +2713,11 @@ mod tests {
                 BlError::PrimaryAndCleanup { primary, cleanup }
                     if matches!(primary.as_ref(), BlError::ValueError(message) if message == "dispatch failed")
                         && matches!(cleanup.as_ref(), BlError::DependencyError(_))
-            ));
-            assert!(cleanup.to_string().contains("rollback skipped 1 remaining action"));
+            ), "rollback failure should retain both dispatch and cleanup errors");
+            assert!(
+                cleanup.to_string().contains("rollback skipped 1 remaining action"),
+                "poisoned rollback should report skipped inverse"
+            );
             Ok(())
         })
         .expect("poisoned mesh rollback must retain terminal and partial state");
@@ -2684,17 +2759,23 @@ mod snapshot_tests {
     fn topology_validation_rejects_bad_loop_ownership_and_spans() {
         let mut snapshot = triangle_snapshot();
         snapshot.triangle_loops[0][1] = 2;
-        assert!(matches!(
-            validate_snapshot_topology(&snapshot),
-            Err(BlError::ValueError(message)) if message.contains("disagrees")
-        ));
+        assert!(
+            matches!(
+                validate_snapshot_topology(&snapshot),
+                Err(BlError::ValueError(message)) if message.contains("disagrees")
+            ),
+            "triangle loop ownership mismatch should be rejected"
+        );
 
         let mut snapshot = triangle_snapshot();
         snapshot.polygon_loop_ranges[0].start = 1;
-        assert!(matches!(
-            validate_snapshot_topology(&snapshot),
-            Err(BlError::ValueError(message)) if message.contains("loop range")
-        ));
+        assert!(
+            matches!(
+                validate_snapshot_topology(&snapshot),
+                Err(BlError::ValueError(message)) if message.contains("loop range")
+            ),
+            "invalid polygon loop span should be rejected"
+        );
     }
 
     #[test]
@@ -2702,7 +2783,10 @@ mod snapshot_tests {
         let options = MeshSnapshotOptions::default();
         assert_eq!(options.normals, MeshSnapshotNormals::None);
         assert_eq!(options.attributes, Vec::<String>::new());
-        assert!(!options.preserve_all_data_layers);
+        assert!(
+            !options.preserve_all_data_layers,
+            "snapshot options should default to no layer preservation"
+        );
         assert_eq!(MeshSnapshotNormals::default(), MeshSnapshotNormals::None);
     }
 
@@ -2714,7 +2798,10 @@ mod snapshot_tests {
             .preserve_all_data_layers(true);
         assert_eq!(base.normals, MeshSnapshotNormals::Corner);
         assert_eq!(base.attributes, ["first"]);
-        assert!(base.preserve_all_data_layers);
+        assert!(
+            base.preserve_all_data_layers,
+            "builder should enable layer preservation"
+        );
 
         for normals in [
             MeshSnapshotNormals::None,
@@ -2732,13 +2819,17 @@ mod snapshot_tests {
         }
 
         let options = base.clone().preserve_all_data_layers(false);
-        assert!(!options.preserve_all_data_layers);
+        assert!(
+            !options.preserve_all_data_layers,
+            "builder should disable layer preservation"
+        );
         assert_eq!(options.normals, base.normals);
         assert_eq!(options.attributes, base.attributes);
         assert!(
             options
                 .preserve_all_data_layers(true)
-                .preserve_all_data_layers
+                .preserve_all_data_layers,
+            "builder should re-enable layer preservation"
         );
 
         let options = base
@@ -2762,18 +2853,24 @@ mod snapshot_tests {
             attributes: vec!["value".to_owned(), "value".to_owned()],
             ..MeshSnapshotOptions::default()
         };
-        assert!(matches!(
-            duplicate.validate(),
-            Err(BlError::ValueError(message)) if message.contains("duplicate")
-        ));
+        assert!(
+            matches!(
+                duplicate.validate(),
+                Err(BlError::ValueError(message)) if message.contains("duplicate")
+            ),
+            "duplicate attribute names should be rejected"
+        );
         let empty = MeshSnapshotOptions {
             attributes: vec![String::new()],
             ..MeshSnapshotOptions::default()
         };
-        assert!(matches!(
-            empty.validate(),
-            Err(BlError::ValueError(message)) if message.contains("empty")
-        ));
+        assert!(
+            matches!(
+                empty.validate(),
+                Err(BlError::ValueError(message)) if message.contains("empty")
+            ),
+            "empty attribute names should be rejected"
+        );
     }
 
     #[test]
@@ -2800,11 +2897,20 @@ mod snapshot_tests {
             .as_ref()
             .expect("triangle snapshot includes vertex normals")[0];
         let norm = 13.0_f32.sqrt();
-        assert!((normal[0] - 3.0 / norm).abs() < 1.0e-6);
-        assert!((normal[1] - 2.0 / norm).abs() < 1.0e-6);
+        assert!(
+            (normal[0] - 3.0 / norm).abs() < 1.0e-6,
+            "inverse transpose should transform normal x"
+        );
+        assert!(
+            (normal[1] - 2.0 / norm).abs() < 1.0e-6,
+            "inverse transpose should transform normal y"
+        );
         assert_eq!(normal[2], 0.0);
         assert_eq!(snapshot.space, MeshCoordinateSpace::World);
-        assert!(!snapshot.mirrored);
+        assert!(
+            !snapshot.mirrored,
+            "positive determinant should not mark snapshot mirrored"
+        );
         assert_eq!(snapshot.triangles, [[0, 1, 2]]);
         assert_eq!(snapshot.triangle_loops, [[0, 1, 2]]);
     }
@@ -2822,7 +2928,10 @@ mod snapshot_tests {
         snapshot
             .transform_world(matrix)
             .expect("reflection is invertible");
-        assert!(snapshot.mirrored);
+        assert!(
+            snapshot.mirrored,
+            "negative determinant should mark snapshot mirrored"
+        );
         assert_eq!(snapshot.positions[1], [-2.0, 0.0, 0.0]);
         assert_eq!(
             snapshot
@@ -2859,7 +2968,10 @@ mod snapshot_tests {
         ] {
             let mut snapshot = triangle_snapshot();
             let before = snapshot.clone();
-            assert!(snapshot.transform_world(matrix).is_err());
+            assert!(
+                snapshot.transform_world(matrix).is_err(),
+                "invalid world transform should be rejected"
+            );
             assert_eq!(snapshot, before);
         }
 
@@ -2875,7 +2987,8 @@ mod snapshot_tests {
                     [0.0, 0.0, 1.0, 0.0],
                     [0.0, 0.0, 0.0, 1.0],
                 ])
-                .is_err()
+                .is_err(),
+            "singular transform should be rejected without normals"
         );
         assert_eq!(without_normals, before);
     }
@@ -2886,7 +2999,10 @@ mod snapshot_tests {
         let before = overflowing.clone();
         let mut matrix = identity();
         matrix[0][3] = f64::MAX;
-        assert!(overflowing.transform_world(matrix).is_err());
+        assert!(
+            overflowing.transform_world(matrix).is_err(),
+            "unrepresentable positions should be rejected"
+        );
         assert_eq!(overflowing, before);
 
         let mut extreme = triangle_snapshot();
@@ -2901,7 +3017,8 @@ mod snapshot_tests {
                 .positions
                 .iter()
                 .flatten()
-                .all(|value| value.is_finite())
+                .all(|value| value.is_finite()),
+            "extreme valid scale should keep positions finite"
         );
         assert!(
             extreme
@@ -2910,7 +3027,8 @@ mod snapshot_tests {
                 .expect("extreme transform preserves vertex normals")
                 .iter()
                 .flatten()
-                .all(|value| value.is_finite())
+                .all(|value| value.is_finite()),
+            "extreme valid scale should keep normals finite"
         );
     }
 }

@@ -234,8 +234,17 @@ mod tests {
             parse_args([OsString::from("-h")]).expect("-h selects help mode"),
             Mode::Help
         );
-        assert!(parse_args([OsString::from("--chek")]).is_err());
-        assert!(parse_args([OsString::from("--check"), OsString::from("--check")]).is_err());
-        assert!(parse_args([OsString::from("output.rs")]).is_err());
+        assert!(
+            parse_args([OsString::from("--chek")]).is_err(),
+            "misspelled generator flag should be rejected"
+        );
+        assert!(
+            parse_args([OsString::from("--check"), OsString::from("--check")]).is_err(),
+            "duplicate generator flags should be rejected"
+        );
+        assert!(
+            parse_args([OsString::from("output.rs")]).is_err(),
+            "positional generator arguments should be rejected"
+        );
     }
 }

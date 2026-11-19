@@ -219,7 +219,10 @@ fn exercise_ecosystem_values() {
         start: u32::MAX,
         len: 2,
     };
-    assert!(snapshot.polygon_indices().is_err());
+    assert!(
+        snapshot.polygon_indices().is_err(),
+        "invalid polygon spans should be rejected"
+    );
 
     let rows = [
         [1.0, 2.0, 3.0, 4.0],
@@ -246,13 +249,20 @@ fn exercise_ecosystem_values() {
         rows
     );
     description.matrix_world.pop();
-    assert!(description.matrix_world_rows().is_err());
+    assert!(
+        description.matrix_world_rows().is_err(),
+        "matrix with fewer than four rows should be rejected"
+    );
 
     let bone_plan = vec![BoneSpec {
         name: String::from("root"),
         ..BoneSpec::default()
     }];
-    assert_eq!(bone_plan, bone_plan.clone());
+    assert_eq!(
+        bone_plan,
+        bone_plan.clone(),
+        "bone specifications should remain clone-equivalent"
+    );
 }
 
 #[derive(Default)]
@@ -449,17 +459,26 @@ fn main() -> std::result::Result<(), Box<dyn Error>> {
     let importer = BlendImporter::Fbx(importer_config.clone());
     let importer_job = importer.clone();
     let importer_debug = format!("{importer_job:?}");
-    assert!(importer_debug.contains("global_scale: 2.5"));
+    assert!(
+        importer_debug.contains("global_scale: 2.5"),
+        "configured importer debug output should include global scale"
+    );
     let concrete_import_request = import_request(&importer_config, input.as_path())?;
-    assert!(matches!(
-        concrete_import_request.arguments().get("global_scale"),
-        Some(OperatorValue::Float(value)) if *value == 2.5
-    ));
+    assert!(
+        matches!(
+            concrete_import_request.arguments().get("global_scale"),
+            Some(OperatorValue::Float(value)) if *value == 2.5
+        ),
+        "import request should preserve configured global scale"
+    );
     let repeated_import_request = import_request(&importer_config, input.as_path())?;
     assert_eq!(repeated_import_request, concrete_import_request);
     let mut executor = RecordingExecutor::default();
     importer_config.import_with(&mut executor, input.as_path())?;
-    assert_eq!(executor.requests, [concrete_import_request.clone()]);
+    assert_eq!(
+        executor.requests,
+        std::slice::from_ref(&concrete_import_request)
+    );
 
     // The type-erased wrapper keeps the same inspectable request surface as a concrete config.
     let erased_importer = BlendImporter::Fbx(importer_config.clone());
@@ -471,12 +490,18 @@ fn main() -> std::result::Result<(), Box<dyn Error>> {
     let exporter = BlendExporter::Obj(exporter_config.clone());
     let exporter_job = exporter.clone();
     let exporter_debug = format!("{exporter_job:?}");
-    assert!(exporter_debug.contains("global_scale: 3.0"));
+    assert!(
+        exporter_debug.contains("global_scale: 3.0"),
+        "configured exporter debug output should include global scale"
+    );
     let concrete_export_request = export_request(&exporter_config, &output)?.request;
-    assert!(matches!(
-        concrete_export_request.arguments().get("global_scale"),
-        Some(OperatorValue::Float(value)) if *value == 3.0
-    ));
+    assert!(
+        matches!(
+            concrete_export_request.arguments().get("global_scale"),
+            Some(OperatorValue::Float(value)) if *value == 3.0
+        ),
+        "export request should preserve configured global scale"
+    );
     let erased_exporter = BlendExporter::Obj(exporter_config.clone());
     assert_eq!(
         erased_exporter.operator_request(&output)?,
@@ -512,15 +537,24 @@ fn main() -> std::result::Result<(), Box<dyn Error>> {
     let gltf_output = PathBuf::from("consumer-output.glb");
     let typed_request = export_request(&typed_gltf, &gltf_output)?.request;
     let literal_request = export_request(&typed_literal, &gltf_output)?.request;
-    assert_eq!(typed_request, literal_request);
-    assert!(matches!(
-        typed_request.arguments().get("export_format"),
-        Some(OperatorValue::String(value)) if value == "GLB"
-    ));
-    assert!(matches!(
-        typed_request.arguments().get("export_image_format"),
-        Some(OperatorValue::String(value)) if value == "AUTO"
-    ));
+    assert_eq!(
+        typed_request, literal_request,
+        "builder and struct literal should produce equal gltf requests"
+    );
+    assert!(
+        matches!(
+            typed_request.arguments().get("export_format"),
+            Some(OperatorValue::String(value)) if value == "GLB"
+        ),
+        "typed gltf format should serialize to its wire token"
+    );
+    assert!(
+        matches!(
+            typed_request.arguments().get("export_image_format"),
+            Some(OperatorValue::String(value)) if value == "AUTO"
+        ),
+        "typed gltf image format should serialize to its wire token"
+    );
 
     // Default and configured file options stay typed in Rust and keep their canonical Blender
     // wire values when converted into ordinary operator requests.
@@ -556,11 +590,14 @@ fn main() -> std::result::Result<(), Box<dyn Error>> {
     let typed_fbx_request = typed_fbx.operator_request("consumer-typed.fbx")?.request;
     assert_string_argument(&typed_fbx_request, "apply_scale_options", "FBX_SCALE_ALL");
     assert_string_argument(&typed_fbx_request, "colors_type", "LINEAR");
-    assert!(matches!(
-        typed_fbx_request.arguments().get("object_types"),
-        Some(OperatorValue::StringSet(values))
-            if values == &std::collections::HashSet::from(["MESH".to_owned(), "CAMERA".to_owned()])
-    ));
+    assert!(
+        matches!(
+            typed_fbx_request.arguments().get("object_types"),
+            Some(OperatorValue::StringSet(values))
+                if values == &std::collections::HashSet::from(["MESH".to_owned(), "CAMERA".to_owned()])
+        ),
+        "typed fbx object types should serialize to their wire tokens"
+    );
 
     let fbx_import_request = FbxImporter::default().operator_request(&input)?;
     assert_string_argument(&fbx_import_request, "colors_type", "SRGB");
@@ -731,7 +768,8 @@ mod tests {
             fs::symlink_metadata(&path)
                 .expect("preexisting symlink should remain")
                 .file_type()
-                .is_symlink()
+                .is_symlink(),
+            "failed directory creation should preserve the existing symlink"
         );
         assert!(
             !target.exists(),

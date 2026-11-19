@@ -131,28 +131,40 @@ mod tests {
             let initial_scale = object.scale(py)?;
             let initial_mode = object.rotation_mode(py)?;
 
-            assert!(matches!(
-                object.translate(access, [f64::NAN, 0.0, 0.0]),
-                Err(BlError::ValueError(_))
-            ));
-            assert!(matches!(
-                object.rotate_euler(access, [0.0, f64::INFINITY, 0.0]),
-                Err(BlError::ValueError(_))
-            ));
-            assert!(matches!(
-                object.resize(access, [1.0, f64::NAN, 1.0]),
-                Err(BlError::ValueError(_))
-            ));
+            assert!(
+                matches!(
+                    object.translate(access, [f64::NAN, 0.0, 0.0]),
+                    Err(BlError::ValueError(_))
+                ),
+                "non-finite translation must be rejected"
+            );
+            assert!(
+                matches!(
+                    object.rotate_euler(access, [0.0, f64::INFINITY, 0.0]),
+                    Err(BlError::ValueError(_))
+                ),
+                "non-finite Euler rotation must be rejected"
+            );
+            assert!(
+                matches!(
+                    object.resize(access, [1.0, f64::NAN, 1.0]),
+                    Err(BlError::ValueError(_))
+                ),
+                "non-finite resize must be rejected"
+            );
 
             assert_eq!(object.location(py)?, initial_location);
             assert_eq!(object.rotation_euler(py)?, initial_euler);
             assert_eq!(object.rotation_mode(py)?, initial_mode);
             assert_eq!(object.scale(py)?, initial_scale);
 
-            assert!(matches!(
-                object.resize(access, [f64::MAX, 1.0, 1.0]),
-                Err(BlError::ValueError(_))
-            ));
+            assert!(
+                matches!(
+                    object.resize(access, [f64::MAX, 1.0, 1.0]),
+                    Err(BlError::ValueError(_))
+                ),
+                "overflowing resize must be rejected"
+            );
             assert_eq!(
                 object.scale(py)?,
                 initial_scale,
@@ -194,25 +206,34 @@ mod tests {
             let depsgraph = bpy::evaluated_depsgraph_get(py)?;
             let mut evaluated = object.evaluated_mesh(access, &depsgraph)?;
             for delta in [twice_max, -twice_max] {
-                assert!(matches!(
-                    object.translate(access, [delta, 0.0, 0.0]),
-                    Err(BlError::ValueError(_))
-                ));
+                assert!(
+                    matches!(
+                        object.translate(access, [delta, 0.0, 0.0]),
+                        Err(BlError::ValueError(_))
+                    ),
+                    "out-of-range translation must be rejected"
+                );
                 assert_eq!(object.location(py)?, initial_location);
             }
             for delta in [twice_max, -twice_max] {
-                assert!(matches!(
-                    object.rotate_euler(access, [delta, 0.0, 0.0]),
-                    Err(BlError::ValueError(_))
-                ));
+                assert!(
+                    matches!(
+                        object.rotate_euler(access, [delta, 0.0, 0.0]),
+                        Err(BlError::ValueError(_))
+                    ),
+                    "out-of-range Euler rotation must be rejected"
+                );
                 assert_eq!(object.rotation_mode(py)?, initial_mode);
                 assert_eq!(object.rotation_quaternion(py)?, initial_quaternion);
             }
             for factor in [twice_max, -twice_max] {
-                assert!(matches!(
-                    object.resize(access, [factor, 1.0, 1.0]),
-                    Err(BlError::ValueError(_))
-                ));
+                assert!(
+                    matches!(
+                        object.resize(access, [factor, 1.0, 1.0]),
+                        Err(BlError::ValueError(_))
+                    ),
+                    "out-of-range resize must be rejected"
+                );
                 assert_eq!(object.scale(py)?, initial_scale);
             }
             evaluated.positions(access)?;
@@ -569,7 +590,10 @@ mod tests {
                 );
             }
             let actual_parent = child.parent(py)?.expect("child parent");
-            assert!(actual_parent.bind(py).is(second_parent.bind(py).as_any()));
+            assert!(
+                actual_parent.bind(py).is(second_parent.bind(py).as_any()),
+                "child must reference the second parent"
+            );
             Ok(())
         })
         .expect("initialized test interpreter should be attachable")
@@ -629,12 +653,18 @@ mod tests {
             let a_parent_before = a.parent(py)?;
             let child_parent_before = a_child.parent(py)?;
 
-            assert!(a.parent_to(access, &a_child, true).is_err());
+            assert!(
+                a.parent_to(access, &a_child, true).is_err(),
+                "parenting to a descendant must be rejected"
+            );
 
             assert_eq!(a.parent(py)?.is_some(), a_parent_before.is_some());
             assert_eq!(a_child.parent(py)?.is_some(), child_parent_before.is_some());
             let actual_child_parent = a_child.parent(py)?.expect("child parent");
-            assert!(actual_child_parent.bind(py).is(a.bind(py).as_any()));
+            assert!(
+                actual_child_parent.bind(py).is(a.bind(py).as_any()),
+                "rejected parenting must preserve the child parent"
+            );
             Ok(())
         })
         .expect("initialized test interpreter should be attachable")

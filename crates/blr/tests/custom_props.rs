@@ -55,8 +55,14 @@ mod tests {
             assert_eq!(obj.custom_property::<i64>(access, "flag")?, Some(1));
 
             // Presence + key listing.
-            assert!(obj.has_custom_property(access, "class_id")?);
-            assert!(!obj.has_custom_property(access, "missing")?);
+            assert!(
+                obj.has_custom_property(access, "class_id")?,
+                "class_id custom property should be present"
+            );
+            assert!(
+                !obj.has_custom_property(access, "missing")?,
+                "missing custom property should be absent"
+            );
             let keys = obj.custom_property_keys(access)?;
             for k in ["class_id", "mass", "label", "bbox", "flag"] {
                 assert!(keys.iter().any(|s| s == k), "keys missing {k}: {keys:?}");
@@ -66,9 +72,18 @@ mod tests {
             assert_eq!(obj.custom_property::<i64>(access, "missing")?, None);
 
             // remove_custom_property is idempotent and reports prior presence.
-            assert!(obj.remove_custom_property(access, "flag")?); // was present
-            assert!(!obj.remove_custom_property(access, "flag")?); // now absent
-            assert!(!obj.has_custom_property(access, "flag")?);
+            assert!(
+                obj.remove_custom_property(access, "flag")?,
+                "flag custom property should be present before removal"
+            ); // was present
+            assert!(
+                !obj.remove_custom_property(access, "flag")?,
+                "flag custom property should be absent after removal"
+            ); // now absent
+            assert!(
+                !obj.has_custom_property(access, "flag")?,
+                "flag custom property should remain absent"
+            );
 
             // Blanket impl reaches a second datablock: the active Scene.
             let scene = bpy::context::scene(py)?.expect("context scene");

@@ -155,12 +155,21 @@ fn object_name_lookup_contract() -> BlResult<()> {
         let object = Object::new_mesh(access, [0.0; 3], [0.0; 3])?;
         object.bind(py).setattr("name", "LookupProbe")?;
 
-        assert!(Object::try_from_name(access, "LookupProbe")?.is_some());
-        assert!(Object::try_from_name(access, "MissingOptionalLookup")?.is_none());
-        assert!(matches!(
-            Object::from_name(access, "MissingRequiredLookup"),
-            Err(BlError::ValueError(_))
-        ));
+        assert!(
+            Object::try_from_name(access, "LookupProbe")?.is_some(),
+            "existing object lookup must succeed"
+        );
+        assert!(
+            Object::try_from_name(access, "MissingOptionalLookup")?.is_none(),
+            "optional lookup must return none for a missing object"
+        );
+        assert!(
+            matches!(
+                Object::from_name(access, "MissingRequiredLookup"),
+                Err(BlError::ValueError(_))
+            ),
+            "missing required object lookup must return a value error"
+        );
         Ok(())
     })
 }
@@ -204,16 +213,22 @@ fn smoke_export_kwargs(py: Python<'_>) -> BlResult<()> {
 #[test]
 fn export_extension_dispatch_is_case_insensitive() {
     // Upper-case extensions must still resolve.
-    assert!(matches!(
-        BlendExporter::from_filepath_extension("MODEL.OBJ")
-            .expect("uppercase OBJ extension must dispatch to the exporter"),
-        BlendExporter::Obj(_)
-    ));
-    assert!(matches!(
-        BlendImporter::from_filepath_extension("LOGO.SVG")
-            .expect("uppercase SVG extension must dispatch to the importer"),
-        BlendImporter::Svg(_)
-    ));
+    assert!(
+        matches!(
+            BlendExporter::from_filepath_extension("MODEL.OBJ")
+                .expect("uppercase OBJ extension must dispatch to the exporter"),
+            BlendExporter::Obj(_)
+        ),
+        "uppercase obj extension must select the obj exporter"
+    );
+    assert!(
+        matches!(
+            BlendImporter::from_filepath_extension("LOGO.SVG")
+                .expect("uppercase SVG extension must dispatch to the importer"),
+            BlendImporter::Svg(_)
+        ),
+        "uppercase svg extension must select the svg importer"
+    );
 }
 
 #[test]
@@ -263,7 +278,10 @@ fn gltf_export_format_accepts_only_blender_tokens_at_builder_and_request() {
         );
     }
 
-    assert!("INVALID".parse::<GltfFormat>().is_err());
+    assert!(
+        "INVALID".parse::<GltfFormat>().is_err(),
+        "unknown gltf format token must be rejected"
+    );
 }
 
 #[test]
@@ -355,9 +373,18 @@ fn active_exporter_defaults_preserve_enum_wire_tokens() {
     assert_token(&usd, "evaluation_mode", "RENDER");
     assert_token(&usd, "export_textures_mode", "NEW");
 
-    assert!("INVALID".parse::<AlembicQuadMethod>().is_err());
-    assert!("INVALID".parse::<FbxObjectType>().is_err());
-    assert!("INVALID".parse::<VertexColorMode>().is_err());
+    assert!(
+        "INVALID".parse::<AlembicQuadMethod>().is_err(),
+        "unknown alembic quad method must be rejected"
+    );
+    assert!(
+        "INVALID".parse::<FbxObjectType>().is_err(),
+        "unknown fbx object type must be rejected"
+    );
+    assert!(
+        "INVALID".parse::<VertexColorMode>().is_err(),
+        "unknown vertex color mode must be rejected"
+    );
 
     assert_valid_export(&AbcExporter::default(), "abc");
     assert_valid_export(&FbxExporter::default(), "fbx");
@@ -468,9 +495,18 @@ fn exporter_builders_accept_typed_enum_values_and_emit_their_tokens() {
 
 #[test]
 fn unknown_and_missing_extensions_error() {
-    assert!(BlendExporter::from_filepath_extension("model.xyz").is_err());
-    assert!(BlendExporter::from_filepath_extension("noext").is_err());
-    assert!(BlendImporter::from_filepath_extension("model.xyz").is_err());
+    assert!(
+        BlendExporter::from_filepath_extension("model.xyz").is_err(),
+        "unknown export extension must be rejected"
+    );
+    assert!(
+        BlendExporter::from_filepath_extension("noext").is_err(),
+        "missing export extension must be rejected"
+    );
+    assert!(
+        BlendImporter::from_filepath_extension("model.xyz").is_err(),
+        "unknown import extension must be rejected"
+    );
 }
 
 #[test]
@@ -526,26 +562,47 @@ fn extension_dispatch_rejects_a_non_utf8_extension() {
 #[test]
 fn io_builder_facades_return_results_without_panicking() {
     let importer = ObjImporter::builder().build();
-    assert!(importer.is_ok());
+    assert!(importer.is_ok(), "default obj importer options must build");
     let ply_importer = PlyImporter::builder().build();
-    assert!(ply_importer.is_ok());
+    assert!(
+        ply_importer.is_ok(),
+        "default ply importer options must build"
+    );
 
     let exporter = GltfExporter::builder()
         .export_format(GltfFormat::Glb)
         .build();
-    assert!(exporter.is_ok());
+    assert!(exporter.is_ok(), "default gltf exporter options must build");
 }
 
 #[test]
 fn removed_collada_x3d_report_unsupported() {
-    assert!(DaeExporter::default().operator().is_err());
-    assert!(X3dExporter::default().operator().is_err());
-    assert!(DaeImporter::default().operator().is_err());
-    assert!(X3dImporter::default().operator().is_err());
+    assert!(
+        DaeExporter::default().operator().is_err(),
+        "collada export must be unsupported"
+    );
+    assert!(
+        X3dExporter::default().operator().is_err(),
+        "x3d export must be unsupported"
+    );
+    assert!(
+        DaeImporter::default().operator().is_err(),
+        "collada import must be unsupported"
+    );
+    assert!(
+        X3dImporter::default().operator().is_err(),
+        "x3d import must be unsupported"
+    );
 
     for path in ["scene.dae", "scene.x3d"] {
-        assert!(BlendExporter::from_filepath_extension(path).is_err());
-        assert!(BlendImporter::from_filepath_extension(path).is_err());
+        assert!(
+            BlendExporter::from_filepath_extension(path).is_err(),
+            "removed-format export path must be rejected"
+        );
+        assert!(
+            BlendImporter::from_filepath_extension(path).is_err(),
+            "removed-format import path must be rejected"
+        );
     }
 }
 
@@ -594,13 +651,19 @@ fn custom_import_export_implementations_use_the_wire_neutral_contract() {
 fn mtl_is_not_an_importable_scene() {
     // A Wavefront `.mtl` is a companion material file, not an importable scene, so it must not
     // auto-dispatch to the OBJ importer (which would call `wm.obj_import(filepath=<.mtl>)`).
-    assert!(BlendImporter::from_filepath_extension("materials.mtl").is_err());
+    assert!(
+        BlendImporter::from_filepath_extension("materials.mtl").is_err(),
+        "material sidecar must not dispatch as a scene import"
+    );
     // The scene file itself still resolves.
-    assert!(matches!(
-        BlendImporter::from_filepath_extension("scene.obj")
-            .expect("OBJ scene extension must dispatch to the importer"),
-        BlendImporter::Obj(_)
-    ));
+    assert!(
+        matches!(
+            BlendImporter::from_filepath_extension("scene.obj")
+                .expect("OBJ scene extension must dispatch to the importer"),
+            BlendImporter::Obj(_)
+        ),
+        "obj scene extension must select the obj importer"
+    );
 }
 
 #[test]
@@ -622,13 +685,19 @@ fn import_rejects_file_whose_extension_is_outside_the_importer_family() {
     // Existing file with a recognized extension -> accepted.
     let right = dir.path().join("model.obj");
     fs::write(&right, b"x").expect("recognized-extension import fixture must exist");
-    assert!(ObjImporter::default().check_import_filepath(&right).is_ok());
+    assert!(
+        ObjImporter::default().check_import_filepath(&right).is_ok(),
+        "existing recognized obj path must be accepted"
+    );
 
     // Existing file with no extension -> accepted: the importer was chosen explicitly, so there
     // is nothing to infer or contradict.
     let noext = dir.path().join("modelfile");
     fs::write(&noext, b"x").expect("explicit-import no-extension fixture must exist");
-    assert!(ObjImporter::default().check_import_filepath(&noext).is_ok());
+    assert!(
+        ObjImporter::default().check_import_filepath(&noext).is_ok(),
+        "explicit obj importer must accept a path without an extension"
+    );
 
     // Non-existent file -> still rejected (pre-existing behavior preserved).
     assert!(
@@ -694,7 +763,10 @@ fn import_rejects_cancelled_recorded_outcome() {
     let error = ObjImporter::default()
         .import_with(&mut executor, &path)
         .expect_err("CANCELLED must not be reported as a successful import");
-    assert!(error.to_string().contains("CANCELLED"));
+    assert!(
+        error.to_string().contains("CANCELLED"),
+        "import error must retain the cancelled status"
+    );
 }
 
 #[test]
@@ -709,7 +781,10 @@ fn export_rejects_cancelled_recorded_outcome_and_returns_no_success_path() {
     let error = ObjExporter::default()
         .export_with(&mut executor, &path)
         .expect_err("CANCELLED must not be reported as a successful export");
-    assert!(error.to_string().contains("CANCELLED"));
+    assert!(
+        error.to_string().contains("CANCELLED"),
+        "export error must retain the cancelled status"
+    );
     assert!(
         !path.exists(),
         "a cancelled export must not claim an artifact"
@@ -723,36 +798,45 @@ fn operator_execution_errors_convert_structurally_at_the_blr_facade() {
         cleanup: Box::new(BlError::ValueError("cleanup".to_owned())),
     };
     let converted = BlError::from(OperatorExecutionError::Adapter(Box::new(original)));
-    assert!(matches!(
-        converted,
-        BlError::PartialMutation { source, .. }
-            if matches!(*source, BlError::PrimaryAndCleanup { .. })
-    ));
+    assert!(
+        matches!(
+            converted,
+            BlError::PartialMutation { source, .. }
+                if matches!(*source, BlError::PrimaryAndCleanup { .. })
+        ),
+        "partial mutation must retain the paired adapter failure"
+    );
 
     let python_error = PyValueError::new_err("python adapter failure");
     let converted = BlError::from(OperatorExecutionError::Adapter(Box::new(python_error)));
-    assert!(matches!(
-        converted,
-        BlError::PartialMutation { source, .. } if matches!(source.as_ref(), BlError::PyError(_))
-    ));
+    assert!(
+        matches!(
+            converted,
+            BlError::PartialMutation { source, .. } if matches!(source.as_ref(), BlError::PyError(_))
+        ),
+        "partial mutation must retain the python adapter failure"
+    );
 
     let converted = BlError::from(OperatorExecutionError::Outcome(
         OperatorOutcomeError::Cancelled {
             statuses: vec![OperatorStatus::Cancelled],
         },
     ));
-    assert!(matches!(
-        converted,
-        BlError::PartialMutation {
-            operation: "Blender operator",
-            completed_steps: 0,
-            source,
-        } if matches!(
-            source.as_ref(),
-            BlError::OperatorOutcome(OperatorOutcomeError::Cancelled { statuses })
-                if statuses == &[OperatorStatus::Cancelled]
-        )
-    ));
+    assert!(
+        matches!(
+            converted,
+            BlError::PartialMutation {
+                operation: "Blender operator",
+                completed_steps: 0,
+                source,
+            } if matches!(
+                source.as_ref(),
+                BlError::OperatorOutcome(OperatorOutcomeError::Cancelled { statuses })
+                    if statuses == &[OperatorStatus::Cancelled]
+            )
+        ),
+        "partial mutation must retain operation context"
+    );
 }
 
 #[test]
@@ -769,14 +853,17 @@ fn recording_adapter_errors_reach_import_facade_without_stringification() {
     let error = ObjImporter::default()
         .import_with(&mut executor, &path)
         .expect_err("adapter failures must reach the facade");
-    assert!(matches!(
-        error,
-        BlError::PartialMutation {
-            operation: "asset import",
-            completed_steps: 0,
-            source,
-        } if matches!(source.as_ref(), BlError::ValueError(message) if message == "preserved adapter value")
-    ));
+    assert!(
+        matches!(
+            error,
+            BlError::PartialMutation {
+                operation: "asset import",
+                completed_steps: 0,
+                source,
+            } if matches!(source.as_ref(), BlError::ValueError(message) if message == "preserved adapter value")
+        ),
+        "asset import adapter failure must report partial mutation"
+    );
 }
 
 /// Every `domain/*.rs` file except `mod.rs`, by module name, read from the directory itself.
@@ -935,7 +1022,7 @@ fn every_domain_module_and_the_executor_compile_without_external_crates() {
     );
 
     // Every file in the directory is part of the module tree the oracle compiles.
-    let root = fs::read_to_string(domain.join("mod.rs")).unwrap();
+    let root = fs::read_to_string(domain.join("mod.rs")).expect("domain/mod.rs is readable");
     for module in &modules {
         assert!(
             root.lines().any(|line| {
@@ -947,7 +1034,7 @@ fn every_domain_module_and_the_executor_compile_without_external_crates() {
         );
     }
 
-    let temporary = tempfile::tempdir().unwrap();
+    let temporary = tempfile::tempdir().expect("a temporary directory can be created");
     let pure = compile_domain_oracle(&domain, &executor, temporary.path());
     assert!(
         pure.status.success(),
@@ -962,9 +1049,9 @@ fn every_domain_module_and_the_executor_compile_without_external_crates() {
         let copy = scratch.join("domain");
         copy_domain(&domain, &copy);
         let path = copy.join(format!("{file}.rs"));
-        let mut source = fs::read_to_string(&path).unwrap();
+        let mut source = fs::read_to_string(&path).expect("the copied domain file is readable");
         source.push_str("\nuse pyo3 as _;\n");
-        fs::write(&path, source).unwrap();
+        fs::write(&path, source).expect("the copied domain file is writable");
         let impure = compile_domain_oracle(&copy, &executor, &scratch);
         assert!(
             !impure.status.success(),
@@ -1020,6 +1107,10 @@ fn every_supported_format_builds_a_wire_neutral_request() {
 }
 
 #[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one case matrix reads clearest in sequence; each case carries its own context string"
+)]
 fn operator_arguments_preserve_config_fields_and_wire_values() {
     let importer = ObjImporter::builder()
         .global_scale(3.0)
@@ -1113,16 +1204,22 @@ fn operator_arguments_preserve_config_fields_and_wire_values() {
         Some(&OperatorValue::String("NEGATIVE_X".to_owned()))
     );
 
-    assert!(matches!(
-        AbcExporter::default().operator_arguments().get("xsamples"),
-        Some(OperatorValue::Unsigned(_))
-    ));
-    assert!(matches!(
-        FbxExporter::default()
-            .operator_arguments()
-            .get("object_types"),
-        Some(OperatorValue::StringSet(values)) if !values.is_empty()
-    ));
+    assert!(
+        matches!(
+            AbcExporter::default().operator_arguments().get("xsamples"),
+            Some(OperatorValue::Unsigned(_))
+        ),
+        "alembic samples must use unsigned wire values"
+    );
+    assert!(
+        matches!(
+            FbxExporter::default()
+                .operator_arguments()
+                .get("object_types"),
+            Some(OperatorValue::StringSet(values)) if !values.is_empty()
+        ),
+        "fbx object types must contain wire values"
+    );
 }
 
 #[test]
@@ -1234,7 +1331,8 @@ fn ply_importer_valid_options_convert_to_raw_kwargs() {
                 .expect("use_scene_unit lookup must not fail")
                 .expect("use_scene_unit must be present")
                 .extract::<bool>()
-                .expect("use_scene_unit must be a Python bool")
+                .expect("use_scene_unit must be a Python bool"),
+            "use_scene_unit must remain enabled in raw kwargs"
         );
         assert_eq!(
             kwargs
@@ -1260,7 +1358,8 @@ fn ply_importer_valid_options_convert_to_raw_kwargs() {
                 .expect("merge_verts lookup must not fail")
                 .expect("merge_verts must be present")
                 .extract::<bool>()
-                .expect("merge_verts must be a Python bool")
+                .expect("merge_verts must be a Python bool"),
+            "merge_verts must remain enabled in raw kwargs"
         );
         assert_eq!(
             kwargs
@@ -1277,7 +1376,8 @@ fn ply_importer_valid_options_convert_to_raw_kwargs() {
                 .expect("import_attributes lookup must not fail")
                 .expect("import_attributes must be present")
                 .extract::<bool>()
-                .expect("import_attributes must be a Python bool")
+                .expect("import_attributes must be a Python bool"),
+            "import_attributes must remain disabled in raw kwargs"
         );
     });
 }
@@ -1361,7 +1461,10 @@ fn ply_importer_rejects_invalid_scale_and_reused_axis_before_dispatch() {
 
 #[test]
 fn ply_importer_color_parser_rejects_unknown_tokens() {
-    assert!("INVALID".parse::<PlyImportColors>().is_err());
+    assert!(
+        "INVALID".parse::<PlyImportColors>().is_err(),
+        "unknown ply import color token must be rejected"
+    );
 }
 
 #[test]
@@ -1381,7 +1484,8 @@ fn usd_subformat_extensions_all_validate() {
     assert!(
         UsdExporter::default()
             .check_export_filepath("scene.obj")
-            .is_err()
+            .is_err(),
+        "usd exporter must reject a foreign extension"
     );
 }
 
@@ -1395,16 +1499,22 @@ fn smoke_exporter_dispatch_and_operators() {
     assert_eq!(gltf.extension(), "glb");
 
     // Extension-based dispatch resolves to the right variant.
-    assert!(matches!(
-        BlendExporter::from_filepath_extension("model.obj")
-            .expect("OBJ extension must dispatch to the exporter"),
-        BlendExporter::Obj(_)
-    ));
-    assert!(matches!(
-        BlendImporter::from_filepath_extension("logo.svg")
-            .expect("SVG extension must dispatch to the importer"),
-        BlendImporter::Svg(_)
-    ));
+    assert!(
+        matches!(
+            BlendExporter::from_filepath_extension("model.obj")
+                .expect("OBJ extension must dispatch to the exporter"),
+            BlendExporter::Obj(_)
+        ),
+        "obj extension must select the obj exporter"
+    );
+    assert!(
+        matches!(
+            BlendImporter::from_filepath_extension("logo.svg")
+                .expect("SVG extension must dispatch to the importer"),
+            BlendImporter::Svg(_)
+        ),
+        "svg extension must select the svg importer"
+    );
 
     // Supported formats map to a verified operator.
     assert_eq!(
@@ -1421,6 +1531,12 @@ fn smoke_exporter_dispatch_and_operators() {
     );
 
     // COLLADA / X3D were removed in Blender 5.2 and are reported as unsupported.
-    assert!(DaeExporter::default().operator().is_err());
-    assert!(X3dExporter::default().operator().is_err());
+    assert!(
+        DaeExporter::default().operator().is_err(),
+        "collada export must be unsupported"
+    );
+    assert!(
+        X3dExporter::default().operator().is_err(),
+        "x3d export must be unsupported"
+    );
 }

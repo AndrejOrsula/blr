@@ -986,12 +986,15 @@ mod tests {
             },
             |_| panic!("a blocked operator has no cleanup identity"),
         );
-        assert!(matches!(
-            blocked,
-            DispatchOutcome::Blocked(
-                BlError::DependencyError(message)
-            ) if message == "leading fence failed"
-        ));
+        assert!(
+            matches!(
+                blocked,
+                DispatchOutcome::Blocked(
+                    BlError::DependencyError(message)
+                ) if message == "leading fence failed"
+            ),
+            "blocked add role should preserve its dependency error"
+        );
         assert!(
             !probe_called.get(),
             "blocked dispatch must skip role readback"
@@ -999,6 +1002,10 @@ mod tests {
     }
 
     #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one case matrix reads clearest in sequence; each case carries its own context string"
+    )]
     fn add_role_failure_matrix_preserves_exact_visible_role_delta() {
         let dispatch_error =
             || DispatchOutcome::Attempted(Err(BlError::ValueError("operator failed".to_owned())));
@@ -1013,7 +1020,10 @@ mod tests {
             |_| panic!("no visible role must not be removed"),
         )
         .into_result();
-        assert!(result.as_ref().is_err_and(has_partial));
+        assert!(
+            result.as_ref().is_err_and(has_partial),
+            "failed add without a visible role should report partial mutation"
+        );
         assert_eq!(*state.borrow(), FakeRoleState::default());
 
         let state = RefCell::new(FakeRoleState {
@@ -1035,7 +1045,10 @@ mod tests {
             },
         )
         .into_result();
-        assert!(result.as_ref().is_err_and(has_partial));
+        assert!(
+            result.as_ref().is_err_and(has_partial),
+            "failed add with a removed role should report partial mutation"
+        );
         assert_eq!(state.borrow().role, None);
         assert_eq!(state.borrow().events, ["operator", "remove"]);
 
@@ -1056,8 +1069,14 @@ mod tests {
         )
         .into_result();
         let error = result.expect_err("cleanup failure must fail");
-        assert!(has_partial(&error));
-        assert!(matches!(error, BlError::PrimaryAndCleanup { .. }));
+        assert!(
+            has_partial(&error),
+            "cleanup failure should report partial mutation"
+        );
+        assert!(
+            matches!(error, BlError::PrimaryAndCleanup { .. }),
+            "cleanup failure should preserve both errors"
+        );
         assert_eq!(state.borrow().role, Some(23));
 
         let result = classify_add_rigidbody_role(
@@ -1069,7 +1088,10 @@ mod tests {
             |_| panic!("success without a role has no cleanup identity"),
         )
         .into_result();
-        assert!(result.as_ref().is_err_and(has_partial));
+        assert!(
+            result.as_ref().is_err_and(has_partial),
+            "successful add without a visible role should report partial mutation"
+        );
 
         let result = classify_add_rigidbody_role(
             "object_add",
@@ -1095,7 +1117,10 @@ mod tests {
             |_| panic!("probe failure has no proven identity"),
         )
         .into_result();
-        assert!(result.as_ref().is_err_and(has_partial));
+        assert!(
+            result.as_ref().is_err_and(has_partial),
+            "post-dispatch probe failure should report partial mutation"
+        );
         assert_eq!(state.borrow().role, Some(41));
     }
 
@@ -1148,10 +1173,13 @@ mod tests {
             },
             "fake remove",
         );
-        assert!(matches!(
-            blocked,
-            Err(BlError::DependencyError(message)) if message == "leading fence failed"
-        ));
+        assert!(
+            matches!(
+                blocked,
+                Err(BlError::DependencyError(message)) if message == "leading fence failed"
+            ),
+            "blocked removal should preserve its dependency error"
+        );
         assert!(
             !probe_called.get(),
             "blocked dispatch must skip role readback"
@@ -1164,7 +1192,8 @@ mod tests {
                 || Ok(None),
                 "fake remove"
             )
-            .is_ok()
+            .is_ok(),
+            "visible role removal should succeed"
         );
     }
 }

@@ -996,8 +996,14 @@ mod tests {
         let event =
             capture.events_named("temporary context override cleanup failed during Drop")[0];
         assert_eq!(event.field("category"), Some("value"));
-        assert!(!format!("{event:?}").contains(secret_path));
-        assert!(error.to_string().contains(secret_path));
+        assert!(
+            !format!("{event:?}").contains(secret_path),
+            "cleanup trace omits the path"
+        );
+        assert!(
+            error.to_string().contains(secret_path),
+            "returned cleanup error retains the path"
+        );
     }
     use crate::runtime::BlenderSession;
     use crate::utils::{test_child, test_tracing};
@@ -1144,17 +1150,23 @@ sys.modules['bpy'] = fake_bpy
             };
             match error {
                 BlError::PrimaryAndCleanup { primary, cleanup } => {
-                    assert!(primary.to_string().contains("injected enter failure"));
-                    assert!(cleanup.to_string().contains("injected exit failure"));
+                    assert!(
+                        primary.to_string().contains("injected enter failure"),
+                        "entry failure remains primary"
+                    );
+                    assert!(
+                        cleanup.to_string().contains("injected exit failure"),
+                        "cleanup failure remains paired"
+                    );
                 }
                 error => panic!("expected primary and cleanup errors, got {error:?}"),
             }
             assert_eq!(context.getattr("enter_calls")?.extract::<usize>()?, 1);
             assert_eq!(context.getattr("exit_calls")?.extract::<usize>()?, 1);
-            assert!(matches!(
-                session.access(py),
-                Err(BlError::DependencyError(_))
-            ));
+            assert!(
+                matches!(session.access(py), Err(BlError::DependencyError(_))),
+                "failed entry invalidates the session"
+            );
             Ok(())
         })
         .expect("TempOverride enter-failure child must complete");
@@ -1198,16 +1210,16 @@ sys.modules['bpy'] = fake_bpy
             match (body_fails, cleanup_fails, result) {
                 (false, false, Ok(42)) => {}
                 (true, false, Err(BlError::ValueError(message))) => {
-                    assert!(message.contains("injected body failure"));
+                    assert!(message.contains("injected body failure"), "body failure is returned");
                 }
                 (false, true, Err(BlError::PyError(error))) => {
-                    assert!(error.to_string().contains("injected exit failure"));
-                    assert!(matches!(session.access(py), Err(BlError::DependencyError(_))));
+                    assert!(error.to_string().contains("injected exit failure"), "cleanup failure is returned");
+                    assert!(matches!(session.access(py), Err(BlError::DependencyError(_))), "cleanup failure invalidates the session");
                 }
                 (true, true, Err(BlError::PrimaryAndCleanup { primary, cleanup })) => {
-                    assert!(primary.to_string().contains("injected body failure"));
-                    assert!(cleanup.to_string().contains("injected exit failure"));
-                    assert!(matches!(session.access(py), Err(BlError::DependencyError(_))));
+                    assert!(primary.to_string().contains("injected body failure"), "body failure remains primary");
+                    assert!(cleanup.to_string().contains("injected exit failure"), "cleanup failure remains paired");
+                    assert!(matches!(session.access(py), Err(BlError::DependencyError(_))), "paired cleanup failure invalidates the session");
                 }
                 (body_fails, cleanup_fails, result) => panic!(
                     "unexpected result for body_fails={body_fails}, cleanup_fails={cleanup_fails}: {result:?}"
@@ -1250,8 +1262,14 @@ sys.modules['bpy'] = fake_bpy
             assert_eq!(context.getattr("exit_calls")?.extract::<usize>()?, 1);
             match error {
                 BlError::PrimaryAndCleanup { primary, cleanup } => {
-                    assert!(primary.to_string().contains("injected enter failure"));
-                    assert!(cleanup.to_string().contains("injected exit failure"));
+                    assert!(
+                        primary.to_string().contains("injected enter failure"),
+                        "entry failure remains primary"
+                    );
+                    assert!(
+                        cleanup.to_string().contains("injected exit failure"),
+                        "cleanup failure remains paired"
+                    );
                 }
                 error => panic!("expected paired entry and cleanup errors, got {error:?}"),
             }
@@ -1284,7 +1302,7 @@ sys.modules['bpy'] = fake_bpy
                     panic!("injected scoped body panic");
                 })
             }));
-            assert!(panic.is_err());
+            assert!(panic.is_err(), "scoped body panic propagates");
             assert_eq!(context.getattr("exit_calls")?.extract::<usize>()?, 1);
             assert_eq!(context.getattr("stack")?.len()?, 0);
 
@@ -1334,7 +1352,10 @@ sys.modules['bpy'] = fake_bpy
                 || panic::catch_unwind(AssertUnwindSafe(|| TempOverride::new(access, &overrides))),
             );
             assert!(result.is_err(), "the second enter event must panic");
-            assert!(!has_active_overrides());
+            assert!(
+                !has_active_overrides(),
+                "panicking enter hook leaves no active override"
+            );
             let context = py.import("bpy")?.getattr("context")?;
             assert_eq!(context.getattr("exit_calls")?.extract::<usize>()?, 1);
             assert_eq!(context.getattr("stack")?.len()?, 0);
@@ -1376,7 +1397,10 @@ sys.modules['bpy'] = fake_bpy
                 || panic::catch_unwind(AssertUnwindSafe(|| inner.close(access))),
             );
             assert!(result.is_err(), "the close event must panic");
-            assert!(!has_active_overrides());
+            assert!(
+                !has_active_overrides(),
+                "panicking close hook leaves no active override"
+            );
             let context = py.import("bpy")?.getattr("context")?;
             assert_eq!(context.getattr("exit_calls")?.extract::<usize>()?, 2);
             assert_eq!(context.getattr("stack")?.len()?, 0);
@@ -1419,7 +1443,10 @@ sys.modules['bpy'] = fake_bpy
                 .getattr("fail_exit_names")?
                 .call_method1("append", ("outer",))?;
             let ((), log) = test_tracing::with_capture(|| drop(inner));
-            assert!(!has_active_overrides());
+            assert!(
+                !has_active_overrides(),
+                "drop cleanup leaves no active override"
+            );
             assert_eq!(context.getattr("exit_calls")?.extract::<usize>()?, 2);
             assert_eq!(context.getattr("stack")?.len()?, 0);
             let cleanup_events =
@@ -1462,7 +1489,10 @@ sys.modules['bpy'] = fake_bpy
             let error = outer
                 .close(access)
                 .expect_err("closing the outer guard first must fail");
-            assert!(matches!(error, BlError::ValueError(message) if message.contains("LIFO")));
+            assert!(
+                matches!(error, BlError::ValueError(message) if message.contains("LIFO")),
+                "out-of-order close reports the LIFO violation"
+            );
             assert_eq!(
                 py.import("bpy")?
                     .getattr("context")?
@@ -1552,11 +1582,11 @@ sys.modules['bpy'] = fake_bpy
             let Err(error) = TempOverride::new(access, &overrides) else {
                 panic!("reentrant document transition must reject the guard");
             };
-            assert!(matches!(error, BlError::StaleDocument { .. }));
+            assert!(matches!(error, BlError::StaleDocument { .. }), "reentrant transition rejects the override");
             let context = py.import("bpy")?.getattr("context")?;
             assert_eq!(context.getattr("enter_calls")?.extract::<usize>()?, 1);
             assert_eq!(context.getattr("exit_calls")?.extract::<usize>()?, 0);
-            assert!(matches!(session.access(py), Err(BlError::DependencyError(_))));
+            assert!(matches!(session.access(py), Err(BlError::DependencyError(_))), "reentrant transition invalidates the session");
             Ok(())
         })
         .expect("reentrant-enter child must complete");
@@ -1595,18 +1625,27 @@ sys.modules['bpy'] = fake_bpy
             context.setattr("last_override", py.None())?;
             let handlers = py.import("bpy")?.getattr("app")?.getattr("handlers")?;
             handlers.getattr("load_pre")?.get_item(0)?.call0()?;
-            assert!(matches!(
-                session.access(py),
-                Err(BlError::DependencyError(message)) if message.contains("invalidated")
-            ));
+            assert!(
+                matches!(
+                    session.access(py),
+                    Err(BlError::DependencyError(message)) if message.contains("invalidated")
+                ),
+                "load pre invalidates session access"
+            );
             py.import("gc")?.call_method0("collect")?;
             assert_eq!(context.getattr("del_calls")?.extract::<usize>()?, 1);
-            assert!(context.getattr("del_result")?.extract::<bool>()?);
+            assert!(
+                context.getattr("del_result")?.extract::<bool>()?,
+                "manager destructor observes invalidated access"
+            );
             handlers.getattr("load_post")?.get_item(0)?.call0()?;
-            assert!(matches!(
-                session.access(py),
-                Err(BlError::DependencyError(message)) if message.contains("invalidated")
-            ));
+            assert!(
+                matches!(
+                    session.access(py),
+                    Err(BlError::DependencyError(message)) if message.contains("invalidated")
+                ),
+                "load post keeps session access invalidated"
+            );
             drop(
                 guard
                     .close(access)
@@ -1639,11 +1678,14 @@ sys.modules['bpy'] = fake_bpy
             let error = session
                 .begin_document_transition()
                 .expect_err("project transitions must reject live overrides");
-            assert!(matches!(
-                error,
-                BlError::ValueError(message)
-                    if message.contains("temporary context overrides")
-            ));
+            assert!(
+                matches!(
+                    error,
+                    BlError::ValueError(message)
+                        if message.contains("temporary context overrides")
+                ),
+                "document transition rejects live overrides"
+            );
             drop(guard);
             Ok(())
         })
@@ -1680,10 +1722,10 @@ sys.modules['bpy'] = fake_bpy
             assert!(matches!(
                 error,
                 BlError::DependencyError(message) if message.contains("invalidated")
-            ));
+            ), "reentrant exit reports invalidated context");
             let context = py.import("bpy")?.getattr("context")?;
             assert_eq!(context.getattr("exit_calls")?.extract::<usize>()?, 1);
-            assert!(matches!(session.access(py), Err(BlError::DependencyError(_))));
+            assert!(matches!(session.access(py), Err(BlError::DependencyError(_))), "reentrant exit invalidates the session");
             Ok(())
         })
         .expect("reentrant-exit child must complete");
@@ -1733,15 +1775,21 @@ sys.modules['bpy'] = fake_bpy
             let error = guard
                 .close(access)
                 .expect_err("injected exit failure must be returned");
-            assert!(error.to_string().contains("injected exit failure"));
+            assert!(
+                error.to_string().contains("injected exit failure"),
+                "injected exit failure is returned"
+            );
             drop(error);
             py.import("gc")?.call_method0("collect")?;
             assert_eq!(context.getattr("del_calls")?.extract::<usize>()?, 1);
-            assert!(context.getattr("del_result")?.extract::<bool>()?);
-            assert!(matches!(
-                session.access(py),
-                Err(BlError::DependencyError(_))
-            ));
+            assert!(
+                context.getattr("del_result")?.extract::<bool>()?,
+                "manager destructor observes invalidated access"
+            );
+            assert!(
+                matches!(session.access(py), Err(BlError::DependencyError(_))),
+                "exit failure invalidates the session"
+            );
             Ok(())
         })
         .expect("exit-destructor child must complete");
@@ -1778,10 +1826,16 @@ sys.modules['bpy'] = fake_bpy
             let overrides = PyDict::new(py);
             let guard = TempOverride::new(access, &overrides)?;
             context.setattr("last_override", py.None())?;
-            assert!(invalidate_all());
+            assert!(
+                invalidate_all(),
+                "override invalidation releases registered managers"
+            );
             py.import("gc")?.call_method0("collect")?;
             assert_eq!(context.getattr("del_calls")?.extract::<usize>()?, 1);
-            assert!(context.getattr("del_result")?.extract::<bool>()?);
+            assert!(
+                context.getattr("del_result")?.extract::<bool>()?,
+                "manager destructor observes the released registry"
+            );
             drop(guard);
             Ok(())
         })
@@ -1812,13 +1866,16 @@ sys.modules['bpy'] = fake_bpy
             let error = guard
                 .close(access)
                 .expect_err("injected exit failure must be returned");
-            assert!(error.to_string().contains("injected exit failure"));
+            assert!(
+                error.to_string().contains("injected exit failure"),
+                "injected exit failure is returned"
+            );
             drop(guard);
             assert_eq!(context.getattr("exit_calls")?.extract::<usize>()?, 1);
-            assert!(matches!(
-                session.access(py),
-                Err(BlError::DependencyError(_))
-            ));
+            assert!(
+                matches!(session.access(py), Err(BlError::DependencyError(_))),
+                "exit failure invalidates the session"
+            );
             Ok(())
         })
         .expect("exit-failure child must complete");

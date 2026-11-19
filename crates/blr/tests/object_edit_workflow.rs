@@ -137,21 +137,26 @@ fn inventories_are_owned_scoped_bounded_and_names_do_not_prove_truncated_uniquen
         let document = project.inventory_objects(ObjectInventoryScope::Document, 4096)?;
         assert_eq!(scene.scope(), ObjectInventoryScope::CurrentScene);
         assert_eq!(document.scope(), ObjectInventoryScope::Document);
-        assert!(scene.is_complete());
-        assert!(document.is_complete());
+        assert!(scene.is_complete(), "scene inventory is complete");
+        assert!(document.is_complete(), "document inventory is complete");
         assert!(
             !scene
                 .objects()
                 .iter()
-                .any(|item| item.name == "Edit Data Orphan")
+                .any(|item| item.name == "Edit Data Orphan"),
+            "scene inventory excludes unattached orphan"
         );
         assert!(
             document
                 .objects()
                 .iter()
-                .any(|item| item.name == "Edit Data Orphan")
+                .any(|item| item.name == "Edit Data Orphan"),
+            "document inventory includes unattached orphan"
         );
-        assert!(document.objects().iter().all(|item| !item.name.is_empty()));
+        assert!(
+            document.objects().iter().all(|item| !item.name.is_empty()),
+            "document inventory object names are nonempty"
+        );
         let selected_orphan = match document.select_unique_name("Edit Data Orphan") {
             ObjectNameSelection::Unique(snapshot) => snapshot.selector,
             other => panic!("expected one captured orphan, got {other:?}"),
@@ -160,7 +165,8 @@ fn inventories_are_owned_scoped_bounded_and_names_do_not_prove_truncated_uniquen
         assert!(
             captured_document_objects
                 .iter()
-                .any(|snapshot| snapshot.selector == selected_orphan)
+                .any(|snapshot| snapshot.selector == selected_orphan),
+            "captured document inventory retains selected orphan"
         );
 
         let truncated = project.inventory_objects(ObjectInventoryScope::Document, 1)?;
@@ -169,10 +175,13 @@ fn inventories_are_owned_scoped_bounded_and_names_do_not_prove_truncated_uniquen
             !truncated.is_complete(),
             "factory document has more than one object"
         );
-        assert!(matches!(
-            truncated.select_unique_name(&truncated.objects()[0].name),
-            ObjectNameSelection::Incomplete | ObjectNameSelection::Ambiguous
-        ));
+        assert!(
+            matches!(
+                truncated.select_unique_name(&truncated.objects()[0].name),
+                ObjectNameSelection::Incomplete | ObjectNameSelection::Ambiguous
+            ),
+            "truncated inventory cannot prove name uniqueness"
+        );
         assert_eq!(
             truncated.select_unique_name("Edit Name Certainly Missing"),
             ObjectNameSelection::Incomplete
@@ -215,13 +224,19 @@ fn rename_preserves_selector_but_delete_recreate_and_scene_change_do_not_rebind(
         );
         let old_uid = object.session_uid(py)?;
         object.delete(session.access(py)?)?;
-        assert!(project.inspect_object(selector)?.is_none());
+        assert!(
+            project.inspect_object(selector)?.is_none(),
+            "deleted selector no longer resolves"
+        );
         let replacement = Object::new_empty(session.access(py)?, [0.0; 3], [0.0; 3])?;
         replacement
             .bind(py)
             .setattr(intern!(py, "name"), "Edit Stable Name")?;
         assert_ne!(replacement.session_uid(py)?, old_uid);
-        assert!(project.inspect_object(selector)?.is_none());
+        assert!(
+            project.inspect_object(selector)?.is_none(),
+            "replacement object does not rebind deleted selector"
+        );
 
         let scene_selector = match project
             .inventory_objects(ObjectInventoryScope::CurrentScene, 4096)?
@@ -238,15 +253,21 @@ fn rename_preserves_selector_but_delete_recreate_and_scene_change_do_not_rebind(
         let overrides = PyDict::new(py);
         overrides.set_item(intern!(py, "scene"), &other_scene)?;
         let mut scene_override = TempOverride::new(session.access(py)?, &overrides)?;
-        assert!(project.inspect_object(scene_selector)?.is_none());
+        assert!(
+            project.inspect_object(scene_selector)?.is_none(),
+            "selector does not resolve in alternate scene"
+        );
         scene_override.close(session.access(py)?)?;
 
         let old_document_selector = scene_selector;
         let _replacement_document = BlendProject::empty(&session)?;
-        assert!(matches!(
-            project.inspect_object(old_document_selector),
-            Err(BlError::StaleDocument { .. })
-        ));
+        assert!(
+            matches!(
+                project.inspect_object(old_document_selector),
+                Err(BlError::StaleDocument { .. })
+            ),
+            "selector is stale after document replacement"
+        );
         Ok(())
     })
 }
@@ -322,7 +343,10 @@ fn checked_transform_applies_noops_conflicts_and_preserves_context_for_all_rotat
                 },
             )?
             .expect("object exists");
-        assert!(matches!(conflict.state, ObjectEditState::Conflict { .. }));
+        assert!(
+            matches!(conflict.state, ObjectEditState::Conflict { .. }),
+            "stale expected transform reports conflict"
+        );
         assert_eq!(conflict.observed, target);
 
         let modes = [
@@ -430,10 +454,13 @@ fn preflight_and_noop_preserve_held_evaluated_mesh_before_setter_invalidation() 
                 ..before
             },
         };
-        assert!(matches!(
-            project.set_object_transform(selector, invalid),
-            Err(BlError::ValueError(_))
-        ));
+        assert!(
+            matches!(
+                project.set_object_transform(selector, invalid),
+                Err(BlError::ValueError(_))
+            ),
+            "infinite transform target is rejected before mutation"
+        );
         assert_eq!(held.positions(access)?, original_positions);
 
         let noop = project
@@ -459,10 +486,10 @@ fn preflight_and_noop_preserve_held_evaluated_mesh_before_setter_invalidation() 
             )?
             .expect("object exists");
         assert_eq!(applied.state, ObjectEditState::Applied);
-        assert!(matches!(
-            held.positions(access),
-            Err(BlError::ValueError(_))
-        ));
+        assert!(
+            matches!(held.positions(access), Err(BlError::ValueError(_))),
+            "held evaluated mesh is invalidated after transform write"
+        );
         drop(held);
         Ok(())
     })
@@ -524,10 +551,13 @@ fn failed_setter_attempt_is_partial_and_invalidates_held_evaluated_mesh() -> BlR
                 .transform,
             before
         );
-        assert!(matches!(
-            held.positions(session.access(py)?),
-            Err(BlError::ValueError(_))
-        ));
+        assert!(
+            matches!(
+                held.positions(session.access(py)?),
+                Err(BlError::ValueError(_))
+            ),
+            "held evaluated mesh is invalidated after failed write attempt"
+        );
         assert!(
             !positions.is_empty(),
             "the evaluated mesh must have exposed positions before invalidation"
@@ -568,10 +598,13 @@ fn invalid_edits_are_rejected_before_context_or_transform_mutation() -> BlResult
                 ..before
             },
         };
-        assert!(matches!(
-            project.set_object_transform(selector, invalid),
-            Err(BlError::ValueError(_))
-        ));
+        assert!(
+            matches!(
+                project.set_object_transform(selector, invalid),
+                Err(BlError::ValueError(_))
+            ),
+            "nan transform target is rejected before mutation"
+        );
         let invalid_mode = ObjectTransformEdit {
             expected: before,
             target: ObjectTransform {
@@ -579,10 +612,13 @@ fn invalid_edits_are_rejected_before_context_or_transform_mutation() -> BlResult
                 ..before
             },
         };
-        assert!(matches!(
-            project.set_object_transform(selector, invalid_mode),
-            Err(BlError::ValueError(_))
-        ));
+        assert!(
+            matches!(
+                project.set_object_transform(selector, invalid_mode),
+                Err(BlError::ValueError(_))
+            ),
+            "rotation mode mismatch is rejected before mutation"
+        );
         assert_eq!(
             project
                 .inspect_object(selector)?

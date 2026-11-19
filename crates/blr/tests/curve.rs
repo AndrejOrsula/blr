@@ -123,12 +123,14 @@ mod tests {
             assert!(
                 !nurbs
                     .getattr(intern!(py, "use_cyclic_u"))?
-                    .extract::<bool>()?
+                    .extract::<bool>()?,
+                "unweighted nurbs spline is not cyclic"
             );
             assert!(
                 nurbs
                     .getattr(intern!(py, "use_endpoint_u"))?
-                    .extract::<bool>()?
+                    .extract::<bool>()?,
+                "unweighted nurbs spline uses endpoint interpolation"
             );
             let unweighted_co: [f64; 4] = nurbs
                 .getattr(intern!(py, "points"))?
@@ -146,12 +148,14 @@ mod tests {
             assert!(
                 weighted_nurbs
                     .getattr(intern!(py, "use_cyclic_u"))?
-                    .extract::<bool>()?
+                    .extract::<bool>()?,
+                "weighted nurbs spline is cyclic"
             );
             assert!(
                 !weighted_nurbs
                     .getattr(intern!(py, "use_endpoint_u"))?
-                    .extract::<bool>()?
+                    .extract::<bool>()?,
+                "weighted nurbs spline does not use endpoint interpolation"
             );
             let weighted_co: [f64; 4] = weighted_nurbs
                 .getattr(intern!(py, "points"))?
@@ -163,46 +167,58 @@ mod tests {
             // Finite f64 values outside Blender's f32 range fail before spline allocation.
             let spline_count = splines.len()?;
             let too_large = f64::from(f32::MAX) * 2.0;
-            assert!(matches!(
-                curve.add_poly_spline(access, &[[too_large, 0.0, 0.0]], false),
-                Err(BlError::ValueError(_))
-            ));
-            assert!(matches!(
-                curve.add_nurbs_spline(
-                    access,
-                    &[[too_large, 0.0, 0.0]],
-                    NurbsOptions {
-                        order: 2,
-                        cyclic: false,
-                        endpoint: false,
-                    },
+            assert!(
+                matches!(
+                    curve.add_poly_spline(access, &[[too_large, 0.0, 0.0]], false),
+                    Err(BlError::ValueError(_))
                 ),
-                Err(BlError::ValueError(_))
-            ));
-            assert!(matches!(
-                curve.add_bezier_spline_with_handles(
-                    access,
-                    &[BezierPoint {
-                        co: [0.0; 3],
-                        handle_left: [too_large, 0.0, 0.0],
-                        handle_right: [0.0; 3],
-                    }],
-                    false,
+                "poly spline rejects coordinates outside blender f32 range"
+            );
+            assert!(
+                matches!(
+                    curve.add_nurbs_spline(
+                        access,
+                        &[[too_large, 0.0, 0.0]],
+                        NurbsOptions {
+                            order: 2,
+                            cyclic: false,
+                            endpoint: false,
+                        },
+                    ),
+                    Err(BlError::ValueError(_))
                 ),
-                Err(BlError::ValueError(_))
-            ));
-            assert!(matches!(
-                curve.add_nurbs_spline_with_weights(
-                    access,
-                    &[[0.0, 0.0, 0.0, too_large]],
-                    NurbsOptions {
-                        order: 2,
-                        cyclic: false,
-                        endpoint: false,
-                    },
+                "nurbs spline rejects coordinates outside blender f32 range"
+            );
+            assert!(
+                matches!(
+                    curve.add_bezier_spline_with_handles(
+                        access,
+                        &[BezierPoint {
+                            co: [0.0; 3],
+                            handle_left: [too_large, 0.0, 0.0],
+                            handle_right: [0.0; 3],
+                        }],
+                        false,
+                    ),
+                    Err(BlError::ValueError(_))
                 ),
-                Err(BlError::ValueError(_))
-            ));
+                "bezier spline rejects handles outside blender f32 range"
+            );
+            assert!(
+                matches!(
+                    curve.add_nurbs_spline_with_weights(
+                        access,
+                        &[[0.0, 0.0, 0.0, too_large]],
+                        NurbsOptions {
+                            order: 2,
+                            cyclic: false,
+                            endpoint: false,
+                        },
+                    ),
+                    Err(BlError::ValueError(_))
+                ),
+                "weighted nurbs spline rejects weights outside blender f32 range"
+            );
             assert_eq!(
                 splines.len()?,
                 spline_count,

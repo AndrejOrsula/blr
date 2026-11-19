@@ -261,33 +261,45 @@ mod tests {
                 Object::new_mesh_primitive_cube(access, 1.0, true, [0.0; 3], [0.0; 3], [1.0; 3])?;
             owner.link_object(access, &object)?;
 
-            assert!(matches!(
-                wrong.unlink_object(access, &object),
-                Err(BlError::ValueError(message)) if message.contains("not a member")
-            ));
+            assert!(
+                matches!(
+                    wrong.unlink_object(access, &object),
+                    Err(BlError::ValueError(message)) if message.contains("not a member")
+                ),
+                "unlinking an object from the wrong collection must fail"
+            );
             assert_eq!(owner.bind(py).getattr("objects")?.len()?, 1);
             assert_eq!(wrong.bind(py).getattr("objects")?.len()?, 0);
 
             owner.unlink_object(access, &object)?;
-            assert!(matches!(
-                owner.unlink_object(access, &object),
-                Err(BlError::ValueError(message)) if message.contains("not a member")
-            ));
+            assert!(
+                matches!(
+                    owner.unlink_object(access, &object),
+                    Err(BlError::ValueError(message)) if message.contains("not a member")
+                ),
+                "repeated object unlink must fail"
+            );
 
             let child = Collection::new(access, "UnlinkChild")?;
             let child_wrong = Collection::new(access, "UnlinkChildWrong")?;
             owner.link_child(access, &child)?;
             child_wrong.link_to_scene(access)?;
-            assert!(matches!(
-                child_wrong.unlink_child(access, &child),
-                Err(BlError::ValueError(message)) if message.contains("not a member")
-            ));
+            assert!(
+                matches!(
+                    child_wrong.unlink_child(access, &child),
+                    Err(BlError::ValueError(message)) if message.contains("not a member")
+                ),
+                "unlinking a child from the wrong collection must fail"
+            );
             assert_eq!(owner.bind(py).getattr("children")?.len()?, 1);
             owner.unlink_child(access, &child)?;
-            assert!(matches!(
-                owner.unlink_child(access, &child),
-                Err(BlError::ValueError(message)) if message.contains("not a member")
-            ));
+            assert!(
+                matches!(
+                    owner.unlink_child(access, &child),
+                    Err(BlError::ValueError(message)) if message.contains("not a member")
+                ),
+                "repeated child unlink must fail"
+            );
             Ok(())
         })
     }
@@ -630,7 +642,10 @@ mod tests {
             let children = root.children(py)?;
             let n = children.len(py)?;
             assert!(n > 0, "scene root layer collection has at least Props");
-            assert!(!children.is_empty(py)?);
+            assert!(
+                !children.is_empty(py)?,
+                "typed layer collection children must not be empty"
+            );
             let mut seen = 0usize;
             for child in children.iter(py)? {
                 let _name = child.name(py)?; // element is a live typed LayerCollection

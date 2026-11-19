@@ -190,7 +190,10 @@ def view_layer_add(**kwargs):
                 matches!(&stale, Err(BlError::ValueError(message)) if message.contains("removed")),
                 "{stale:?}"
             );
-            assert!(retained_key.set_name(access, "hijacked").is_err());
+            assert!(
+                retained_key.set_name(access, "hijacked").is_err(),
+                "stale node-item key cannot rename replacement"
+            );
 
             // A collection fetched from the live replacement starts its own generation.
             let fresh = replacement.bundle_items(access)?;

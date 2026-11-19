@@ -217,10 +217,22 @@ fn typed_builders_and_direct_enum_fields_preserve_wire_tokens() {
 
 #[test]
 fn invalid_enum_tokens_fail_at_parsing() {
-    assert!("INVALID".parse::<GltfFormat>().is_err());
-    assert!("INVALID".parse::<GltfImageFormat>().is_err());
-    assert!("INVALID".parse::<GltfMaterialMode>().is_err());
-    assert!("INVALID".parse::<GltfAnimationMode>().is_err());
+    assert!(
+        "INVALID".parse::<GltfFormat>().is_err(),
+        "invalid glTF format token must fail to parse"
+    );
+    assert!(
+        "INVALID".parse::<GltfImageFormat>().is_err(),
+        "invalid glTF image format token must fail to parse"
+    );
+    assert!(
+        "INVALID".parse::<GltfMaterialMode>().is_err(),
+        "invalid glTF material mode token must fail to parse"
+    );
+    assert!(
+        "INVALID".parse::<GltfAnimationMode>().is_err(),
+        "invalid glTF animation mode token must fail to parse"
+    );
 }
 
 #[test]

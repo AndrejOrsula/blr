@@ -818,36 +818,98 @@ mod tests {
     #[test]
     fn static_preset_sets_reviewed_glb_fields() {
         let exporter = GlbPreset::StaticMeshInterchange.exporter();
-        assert_eq!(exporter.export_format, GltfFormat::Glb);
-        assert!(exporter.use_selection);
-        assert!(!exporter.use_active_scene);
-        assert!(!exporter.export_animations);
-        assert!(exporter.export_texcoords);
-        assert!(exporter.export_normals);
-        assert_eq!(exporter.export_materials, GltfMaterialMode::Export);
-        assert!(!exporter.export_draco_mesh_compression_enable);
-        assert!(exporter.export_yup);
-        assert!(!exporter.export_apply);
-        assert!(!exporter.use_active_collection_with_nested);
-        assert!(!exporter.use_active_collection);
+        assert_eq!(
+            exporter.export_format,
+            GltfFormat::Glb,
+            "static preset uses glb format"
+        );
+        assert!(exporter.use_selection, "static preset exports selection");
+        assert!(
+            !exporter.use_active_scene,
+            "static preset excludes active scene"
+        );
+        assert!(
+            !exporter.export_animations,
+            "static preset disables animation export"
+        );
+        assert!(
+            exporter.export_texcoords,
+            "static preset exports texture coordinates"
+        );
+        assert!(exporter.export_normals, "static preset exports normals");
+        assert_eq!(
+            exporter.export_materials,
+            GltfMaterialMode::Export,
+            "static preset exports materials"
+        );
+        assert!(
+            !exporter.export_draco_mesh_compression_enable,
+            "static preset disables draco compression"
+        );
+        assert!(exporter.export_yup, "static preset uses yup coordinates");
+        assert!(!exporter.export_apply, "static preset preserves shape keys");
+        assert!(
+            !exporter.use_active_collection_with_nested,
+            "static preset excludes nested active collection"
+        );
+        assert!(
+            !exporter.use_active_collection,
+            "static preset excludes active collection"
+        );
     }
 
     #[test]
     fn animated_preset_sets_reviewed_scene_sampling_fields() {
         let exporter = GlbPreset::AnimatedScene.exporter();
-        assert_eq!(exporter.export_format, GltfFormat::Glb);
-        assert!(!exporter.use_selection);
-        assert!(exporter.use_active_scene);
-        assert!(exporter.export_animations);
-        assert!(exporter.export_frame_range);
-        assert!(exporter.export_force_sampling);
-        assert_eq!(exporter.export_animation_mode, GltfAnimationMode::Scene);
-        assert!(exporter.export_texcoords);
-        assert!(exporter.export_normals);
-        assert_eq!(exporter.export_materials, GltfMaterialMode::Export);
-        assert!(!exporter.export_draco_mesh_compression_enable);
-        assert!(exporter.export_yup);
-        assert!(!exporter.export_apply);
+        assert_eq!(
+            exporter.export_format,
+            GltfFormat::Glb,
+            "animated preset uses glb format"
+        );
+        assert!(
+            !exporter.use_selection,
+            "animated preset excludes selection filter"
+        );
+        assert!(
+            exporter.use_active_scene,
+            "animated preset exports active scene"
+        );
+        assert!(
+            exporter.export_animations,
+            "animated preset exports animations"
+        );
+        assert!(
+            exporter.export_frame_range,
+            "animated preset exports frame range"
+        );
+        assert!(
+            exporter.export_force_sampling,
+            "animated preset forces animation sampling"
+        );
+        assert_eq!(
+            exporter.export_animation_mode,
+            GltfAnimationMode::Scene,
+            "animated preset uses scene animation mode"
+        );
+        assert!(
+            exporter.export_texcoords,
+            "animated preset exports texture coordinates"
+        );
+        assert!(exporter.export_normals, "animated preset exports normals");
+        assert_eq!(
+            exporter.export_materials,
+            GltfMaterialMode::Export,
+            "animated preset exports materials"
+        );
+        assert!(
+            !exporter.export_draco_mesh_compression_enable,
+            "animated preset disables draco compression"
+        );
+        assert!(exporter.export_yup, "animated preset uses yup coordinates");
+        assert!(
+            !exporter.export_apply,
+            "animated preset preserves shape keys"
+        );
     }
 
     #[test]
@@ -858,12 +920,18 @@ mod tests {
             export_format: GltfFormat::Separate,
             ..GltfExporter::default()
         };
-        assert!(validate_export(&separate, &path).is_err());
+        assert!(
+            validate_export(&separate, &path).is_err(),
+            "separate format fails glb preflight"
+        );
         let external = GltfExporter {
             export_keep_originals: true,
             ..GltfExporter::default()
         };
-        assert!(validate_export(&external, &path).is_err());
+        assert!(
+            validate_export(&external, &path).is_err(),
+            "external originals fail glb preflight"
+        );
     }
 
     #[test]
@@ -871,14 +939,20 @@ mod tests {
         let directory = tempfile::tempdir().expect("temporary directory");
         let file = directory.path().join("existing.glb");
         fs::write(&file, []).expect("empty destination file");
-        assert!(validate_export(&GltfExporter::default(), &file).is_err());
+        assert!(
+            validate_export(&GltfExporter::default(), &file).is_err(),
+            "existing output fails preflight"
+        );
 
         #[cfg(unix)]
         {
             use std::os::unix;
             let link = directory.path().join("dangling.glb");
             unix::fs::symlink(directory.path().join("missing"), &link).expect("dangling symlink");
-            assert!(validate_export(&GltfExporter::default(), &link).is_err());
+            assert!(
+                validate_export(&GltfExporter::default(), &link).is_err(),
+                "dangling output symlink fails preflight"
+            );
         }
     }
 
@@ -888,15 +962,27 @@ mod tests {
         let path = directory.path().join("valid.glb");
         fs::write(&path, MINIMAL_GLB).expect("minimal GLB container");
         let observation = observe_file(&path).expect("valid GLB header");
-        assert_eq!(observation.version, 2);
-        assert_eq!(observation.byte_length, 24);
+        assert_eq!(
+            observation.version, 2,
+            "observed glb header has version two"
+        );
+        assert_eq!(
+            observation.byte_length, 24,
+            "observed glb byte length matches fixture"
+        );
 
         fs::write(&path, b"glTF\x01\0\0\0\x18\0\0\0\x04\0\0\0JSON{}  ")
             .expect("wrong version header");
-        assert!(observe_file(&path).is_err());
+        assert!(
+            observe_file(&path).is_err(),
+            "wrong glb version fails header observation"
+        );
         fs::write(&path, b"glTF\x02\0\0\0\x19\0\0\0\x04\0\0\0JSON{}  ")
             .expect("wrong length header");
-        assert!(observe_file(&path).is_err());
+        assert!(
+            observe_file(&path).is_err(),
+            "wrong glb length fails header observation"
+        );
     }
 
     #[test]
@@ -918,7 +1004,10 @@ mod tests {
 
         let gltf = directory.path().join("asset.gltf");
         fs::write(&gltf, MINIMAL_GLB).expect("wrong extension");
-        assert!(validate_import_path(&gltf).is_err());
+        assert!(
+            validate_import_path(&gltf).is_err(),
+            "gltf extension fails glb import preflight"
+        );
     }
 
     fn description(name: &str) -> GlbObjectDescription {
@@ -953,11 +1042,14 @@ mod tests {
         let mut same_length = MINIMAL_GLB.to_vec();
         *same_length.last_mut().expect("non-empty fixture") ^= 1;
         fs::write(&path, &same_length).expect("rewrite source in place");
-        assert!(matches!(
-            observe_source_unchanged(&path, before),
-            Err(BlError::ValueError(message))
-                if message.contains("GLB import source changed during dispatch")
-        ));
+        assert!(
+            matches!(
+                observe_source_unchanged(&path, before),
+                Err(BlError::ValueError(message))
+                    if message.contains("GLB import source changed during dispatch")
+            ),
+            "changed import source is reported"
+        );
 
         fs::remove_file(&path).expect("remove source");
         assert!(
@@ -976,14 +1068,21 @@ mod tests {
             .expect_err("successful import must report stale document");
         assert_eq!(
             successful_dispatch.stage,
-            GlbConversionStage::DocumentValidation
+            GlbConversionStage::DocumentValidation,
+            "successful dispatch reports stale document validation"
         );
-        assert!(matches!(
-            successful_dispatch.source,
-            BlError::StaleDocument { .. }
-        ));
-        assert!(successful_dispatch.observation_errors.is_empty());
-        assert!(successful_dispatch.report.is_some());
+        assert!(
+            matches!(successful_dispatch.source, BlError::StaleDocument { .. }),
+            "successful dispatch retains stale document error"
+        );
+        assert!(
+            successful_dispatch.observation_errors.is_empty(),
+            "stale source is not duplicated as observation error"
+        );
+        assert!(
+            successful_dispatch.report.is_some(),
+            "successful dispatch report is retained"
+        );
 
         let failed_dispatch = import_epoch_failure(
             Err(BlError::ValueError("operator failed".into())),
@@ -991,24 +1090,40 @@ mod tests {
             empty_import_report(),
         )
         .expect_err("dispatch error remains primary when document changes");
-        assert_eq!(failed_dispatch.stage, GlbConversionStage::Operation);
-        assert!(matches!(
-            failed_dispatch.source,
-            BlError::ValueError(message) if message == "operator failed"
-        ));
-        assert!(matches!(
-            failed_dispatch.observation_errors.as_slice(),
-            [BlError::StaleDocument {
-                expected_epoch: 4,
-                actual_epoch: Some(5)
-            }]
-        ));
-        assert!(failed_dispatch.report.is_some());
+        assert_eq!(
+            failed_dispatch.stage,
+            GlbConversionStage::Operation,
+            "dispatch error remains operation stage"
+        );
+        assert!(
+            matches!(
+                failed_dispatch.source,
+                BlError::ValueError(message) if message == "operator failed"
+            ),
+            "dispatch failure remains primary error"
+        );
+        assert!(
+            matches!(
+                failed_dispatch.observation_errors.as_slice(),
+                [BlError::StaleDocument {
+                    expected_epoch: 4,
+                    actual_epoch: Some(5)
+                }]
+            ),
+            "stale document error is retained as observation error"
+        );
+        assert!(
+            failed_dispatch.report.is_some(),
+            "failed dispatch report is retained"
+        );
 
         let deduplicated =
             check_document_after::<GlbImportReport>(Err(successful_dispatch), Err(stale()))
                 .expect_err("outer check also detects the stale project");
-        assert!(deduplicated.observation_errors.is_empty());
+        assert!(
+            deduplicated.observation_errors.is_empty(),
+            "outer stale check deduplicates the error"
+        );
     }
 
     #[test]
@@ -1061,16 +1176,22 @@ mod tests {
                 (uid_reused, description("reused UID, new pointer")),
             ];
             let created = newly_observed_objects(&before, after);
-            assert_eq!(created.len(), 2);
-            assert!(
-                created
-                    .iter()
-                    .any(|object| object.name == "reused pointer, new UID")
+            assert_eq!(
+                created.len(),
+                2,
+                "new identities produce two imported objects"
             );
             assert!(
                 created
                     .iter()
-                    .any(|object| object.name == "reused UID, new pointer")
+                    .any(|object| object.name == "reused pointer, new UID"),
+                "reused pointer with new uid is a created object"
+            );
+            assert!(
+                created
+                    .iter()
+                    .any(|object| object.name == "reused UID, new pointer"),
+                "reused uid with new pointer is a created object"
             );
         });
     }
@@ -1098,7 +1219,11 @@ mod tests {
                 || Ok(()),
             )
             .expect_err("invalid options fail before dispatch");
-            assert_eq!(preflight.stage, GlbConversionStage::Preflight);
+            assert_eq!(
+                preflight.stage,
+                GlbConversionStage::Preflight,
+                "invalid options fail during preflight"
+            );
 
             let operation = export_glb_observed_with_dispatch(
                 py,
@@ -1108,7 +1233,11 @@ mod tests {
                 || Ok(()),
             )
             .expect_err("operator execution path fails");
-            assert_eq!(operation.stage, GlbConversionStage::Operation);
+            assert_eq!(
+                operation.stage,
+                GlbConversionStage::Operation,
+                "operator error is operation stage"
+            );
 
             let observation = export_glb_observed_with_dispatch(
                 py,
@@ -1126,7 +1255,11 @@ mod tests {
                 || Ok(()),
             )
             .expect_err("post-dispatch observation fails");
-            assert_eq!(observation.stage, GlbConversionStage::Observation);
+            assert_eq!(
+                observation.stage,
+                GlbConversionStage::Observation,
+                "post-dispatch failure is observation stage"
+            );
 
             let document = check_document_after::<GlbExportReport>(
                 Ok(GlbExportReport {
@@ -1142,7 +1275,11 @@ mod tests {
                 Err(BlError::ValueError("document changed".into())),
             )
             .expect_err("post-success document validation fails");
-            assert_eq!(document.stage, GlbConversionStage::DocumentValidation);
+            assert_eq!(
+                document.stage,
+                GlbConversionStage::DocumentValidation,
+                "post-success stale document is validation stage"
+            );
             assert!(
                 document.report.is_some(),
                 "successful conversion report retained"
@@ -1172,13 +1309,25 @@ mod tests {
 
             assert_eq!(failure.stage, GlbConversionStage::Observation);
             let report = failure.report.expect("partial report retained");
-            assert!(report.final_selection.is_none());
-            assert!(report.output_file.is_none());
-            assert_eq!(report.output_path_exists, None);
-            assert!(matches!(
-                failure.observation_errors.as_slice(),
-                [BlError::DependencyError(message)] if message == "runtime invalidated"
-            ));
+            assert!(
+                report.final_selection.is_none(),
+                "invalidated runtime skips selection observation"
+            );
+            assert!(
+                report.output_file.is_none(),
+                "invalidated runtime skips file observation"
+            );
+            assert_eq!(
+                report.output_path_exists, None,
+                "invalidated runtime skips existence observation"
+            );
+            assert!(
+                matches!(
+                    failure.observation_errors.as_slice(),
+                    [BlError::DependencyError(message)] if message == "runtime invalidated"
+                ),
+                "runtime invalidation remains an observation error"
+            );
             Ok::<_, BlError>(())
         })
         .expect("export invalidation fixture");
@@ -1204,14 +1353,20 @@ mod tests {
                 || Ok(()),
             )
             .expect_err("scripted operator failure");
-            assert!(matches!(
-                &dispatched.source,
-                BlError::ValueError(message) if message == "scripted dispatch failure"
-            ));
+            assert!(
+                matches!(
+                    &dispatched.source,
+                    BlError::ValueError(message) if message == "scripted dispatch failure"
+                ),
+                "scripted dispatch failure remains primary error"
+            );
             assert_eq!(dispatched.stage, GlbConversionStage::Operation);
             let partial = dispatched.report.expect("partial observations retained");
             assert_eq!(partial.output_path_exists, Some(true));
-            assert!(partial.output_file.is_none());
+            assert!(
+                partial.output_file.is_none(),
+                "invalid partial output fails file observation"
+            );
             assert_eq!(
                 partial
                     .final_selection
@@ -1239,17 +1394,26 @@ mod tests {
                 || Ok(()),
             )
             .expect_err("final selection observation failure");
-            assert!(matches!(
-                &observation_failure.source,
-                BlError::ValueError(message) if message.contains("observations failed")
-            ));
+            assert!(
+                matches!(
+                    &observation_failure.source,
+                    BlError::ValueError(message) if message.contains("observations failed")
+                ),
+                "failed post-dispatch observations report their error"
+            );
             assert_eq!(observation_failure.stage, GlbConversionStage::Observation);
             let partial = observation_failure
                 .report
                 .expect("file observation remains in partial report");
-            assert!(partial.output_file.is_some());
+            assert!(
+                partial.output_file.is_some(),
+                "valid file observation remains in partial report"
+            );
             assert_eq!(partial.output_path_exists, Some(true));
-            assert!(partial.final_selection.is_none());
+            assert!(
+                partial.final_selection.is_none(),
+                "failed selection observation remains absent"
+            );
             assert_eq!(observation_failure.observation_errors.len(), 1);
         });
     }

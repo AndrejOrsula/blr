@@ -147,10 +147,16 @@ mod tests {
     )]
     fn math_axis_angle_keeps_raw_invalid_axis_behavior() {
         let zero_axis = axis_angle_from([1.0, 0.0, 0.0, 0.0]).axis;
-        assert!(zero_axis.iter().all(|component| component.is_nan()));
+        assert!(
+            zero_axis.iter().all(|component| component.is_nan()),
+            "a zero axis must preserve non-finite component behavior"
+        );
 
         let nonfinite_axis = axis_angle_from([1.0, f64::INFINITY, 0.0, 0.0]).axis;
-        assert!(nonfinite_axis.x.is_nan());
+        assert!(
+            nonfinite_axis.x.is_nan(),
+            "a non-finite input axis must keep its x component non-finite"
+        );
         assert_eq!(nonfinite_axis.y, 0.0);
         assert_eq!(nonfinite_axis.z, 0.0);
     }

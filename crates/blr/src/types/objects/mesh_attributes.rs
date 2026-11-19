@@ -1829,7 +1829,7 @@ mod tests {
         });
 
         if fail_at.is_some() {
-            assert!(result.is_err());
+            assert!(result.is_err(), "injected uv failure must fail");
         } else {
             result?;
         }
@@ -1850,17 +1850,34 @@ mod tests {
                     );
                 }
                 1 => {
-                    assert_eq!(state.events, ["create", "active", "remove", "restore"]);
-                    assert!(!state.created);
-                    assert!(!state.active);
+                    assert_eq!(
+                        state.events,
+                        ["create", "active", "remove", "restore"],
+                        "later uv failure must remove before restoring"
+                    );
+                    assert!(
+                        !state.created,
+                        "later uv failure must remove the created layer"
+                    );
+                    assert!(
+                        !state.active,
+                        "later uv failure must restore the active flag"
+                    );
                 }
                 2 => {
                     assert_eq!(
                         state.events,
-                        ["create", "active", "write", "remove", "restore"]
+                        ["create", "active", "write", "remove", "restore"],
+                        "uv write failure must remove before restoring"
                     );
-                    assert!(!state.created);
-                    assert!(!state.active);
+                    assert!(
+                        !state.created,
+                        "uv write failure must remove the created layer"
+                    );
+                    assert!(
+                        !state.active,
+                        "uv write failure must restore the active flag"
+                    );
                 }
                 _ => unreachable!(),
             }
@@ -1875,8 +1892,14 @@ mod tests {
         ])
         .expect("two cleanup errors must combine");
         let rendered = error.to_string();
-        assert!(rendered.contains("first restore failed"));
-        assert!(rendered.contains("second restore failed"));
+        assert!(
+            rendered.contains("first restore failed"),
+            "first cleanup error must be retained"
+        );
+        assert!(
+            rendered.contains("second restore failed"),
+            "second cleanup error must be retained"
+        );
     }
 
     #[test]
@@ -1926,7 +1949,7 @@ mod tests {
 
             restore_uv_state(py, &layers, &snapshot)?;
 
-            assert_eq!(layers.len()?, 2);
+            assert_eq!(layers.len()?, 2, "uv restore must preserve both layers");
             assert_eq!(
                 layers
                     .getattr(intern!(py, "active_index"))?
@@ -1949,17 +1972,25 @@ mod tests {
                     .extract::<i64>()?,
                 0
             );
-            assert!(!first.getattr(intern!(py, "active"))?.extract::<bool>()?);
+            assert!(
+                !first.getattr(intern!(py, "active"))?.extract::<bool>()?,
+                "first uv layer must not remain active"
+            );
             assert!(
                 first
                     .getattr(intern!(py, "active_render"))?
-                    .extract::<bool>()?
+                    .extract::<bool>()?,
+                "first uv layer must retain its render flag"
             );
-            assert!(second.getattr(intern!(py, "active"))?.extract::<bool>()?);
+            assert!(
+                second.getattr(intern!(py, "active"))?.extract::<bool>()?,
+                "second uv layer must be active"
+            );
             assert!(
                 !second
                     .getattr(intern!(py, "active_render"))?
-                    .extract::<bool>()?
+                    .extract::<bool>()?,
+                "second uv layer must not retain its render flag"
             );
             Ok(())
         })
@@ -2032,7 +2063,10 @@ mod tests {
                 Ok(created)
             });
             let error = result.expect_err("injected generic failure must fail");
-            assert!(matches!(error, BlError::PartialMutation { .. }));
+            assert!(
+                matches!(error, BlError::PartialMutation { .. }),
+                "generic attribute failure must report partial mutation"
+            );
             let state = state.borrow();
             if fail_at == 0 {
                 assert_eq!(
@@ -2042,7 +2076,11 @@ mod tests {
                 assert_eq!(state.events, ["create"]);
             } else {
                 assert_eq!(state.generic, [(10, "Attr".to_owned())]);
-                assert_eq!(state.events.last(), Some(&"remove"));
+                assert_eq!(
+                    state.events.last(),
+                    Some(&"remove"),
+                    "generic attribute rollback must remove the created identity"
+                );
             }
         }
     }
@@ -2095,11 +2133,17 @@ mod tests {
             Ok(created)
         });
         let error = result.expect_err("injected color write failure must fail");
-        assert!(matches!(error, BlError::PartialMutation { .. }));
+        assert!(
+            matches!(error, BlError::PartialMutation { .. }),
+            "color attribute failure must report partial mutation"
+        );
         let state = state.borrow();
         assert_eq!(state.colors, [(30, "Old".to_owned())]);
         assert_eq!(state.active_color, Some(30));
-        assert_eq!(state.default_color_name, "");
+        assert_eq!(
+            state.default_color_name, "",
+            "color rollback must restore the empty default name"
+        );
         assert_eq!(
             state.events,
             ["create", "active", "write", "remove", "restore"]
@@ -2129,26 +2173,32 @@ mod tests {
             restore_color_state(py, &colors, &snapshot)?;
             assert_eq!(
                 python_helpers::rna_pointer(colors.getattr(intern!(py, "active_color"))?.as_any())?,
-                31
+                31,
+                "color restore must recover the original active identity"
             );
             assert_eq!(
                 colors
                     .getattr(intern!(py, "active_color_index"))?
                     .extract::<i64>()?,
-                0
+                0,
+                "color restore must recover the original active index"
             );
             assert_eq!(
                 colors
                     .getattr(intern!(py, "default_color_name"))?
                     .extract::<String>()?,
-                ""
+                "",
+                "color restore must recover the empty default name"
             );
 
             let order_snapshot = snapshot_color_state(py, &colors)?;
             colors.setattr(intern!(py, "items"), [second, first.clone()])?;
             let error = restore_color_state(py, &colors, &order_snapshot)
                 .expect_err("collateral color-layer reorder must be reported");
-            assert!(error.to_string().contains("changed layer identity"));
+            assert!(
+                error.to_string().contains("changed layer identity"),
+                "color restore must report a changed layer identity"
+            );
 
             let empty_colors = module
                 .getattr(intern!(py, "Colors"))?
@@ -2156,7 +2206,10 @@ mod tests {
             let empty_snapshot = snapshot_color_state(py, &empty_colors)?;
             empty_colors.setattr(intern!(py, "default_color_name"), "changed")?;
             restore_color_state(py, &empty_colors, &empty_snapshot)?;
-            assert!(empty_colors.getattr(intern!(py, "active_color"))?.is_none());
+            assert!(
+                empty_colors.getattr(intern!(py, "active_color"))?.is_none(),
+                "empty color collection must restore no active layer"
+            );
             Ok(())
         })
     }
@@ -2195,7 +2248,10 @@ mod tests {
 
         validate_finite_components("finite", [0.0_f32, 1.0, -2.0]).expect("finite values pass");
         mutation_count += 1;
-        assert_eq!(mutation_count, 1);
+        assert_eq!(
+            mutation_count, 1,
+            "finite values must pass the preflight once"
+        );
     }
 
     #[test]
@@ -2236,9 +2292,18 @@ mod tests {
             )
             .expect_err("all injected restoration calls must fail");
             let rendered = error.to_string();
-            assert!(rendered.contains("first layer restore failed"));
-            assert!(rendered.contains("second layer restore failed"));
-            assert!(rendered.contains("collection restore failed"));
+            assert!(
+                rendered.contains("first layer restore failed"),
+                "first uv layer restore error must be retained"
+            );
+            assert!(
+                rendered.contains("second layer restore failed"),
+                "second uv layer restore error must be retained"
+            );
+            assert!(
+                rendered.contains("collection restore failed"),
+                "uv collection restore error must be retained"
+            );
             Ok(())
         })
     }
@@ -2320,7 +2385,10 @@ mod tests {
                 Ok(())
             });
             let error = result.expect_err("mismatched readback must fail");
-            assert!(matches!(error, BlError::PartialMutation { .. }));
+            assert!(
+                matches!(error, BlError::PartialMutation { .. }),
+                "readback mismatch must report partial mutation"
+            );
             assert!(
                 *restored.borrow(),
                 "readback failure must run the exact inverse"
@@ -2345,8 +2413,11 @@ mod tests {
                 let data = data_class.call1((values,))?;
                 let error = foreach_get_bool(data.as_any(), py, "value", 2)
                     .expect_err("a resized boolean buffer must fail length validation");
-                assert!(matches!(error, BlError::ValueError(message)
-                    if message.contains("readback returned") && message.contains("expected exactly 2")));
+                assert!(
+                    matches!(error, BlError::ValueError(message)
+                    if message.contains("readback returned") && message.contains("expected exactly 2")),
+                    "resized boolean buffer must fail exact length validation"
+                );
             }
 
             let empty = data_class.call1((Vec::<i8>::new(),))?;
@@ -2379,18 +2450,39 @@ mod tests {
             Ok(())
         });
         let error = result.expect_err("a silent foreach mismatch must fail");
-        assert!(matches!(error, BlError::PartialMutation { .. }));
+        assert!(
+            matches!(error, BlError::PartialMutation { .. }),
+            "foreach readback mismatch must report partial mutation"
+        );
         assert!(*restored.borrow(), "readback failure must run the inverse");
     }
 
     #[test]
     fn typed_attribute_readback_comparators_keep_exact_and_tolerant_boundaries() {
-        assert!(validate_f32_readback("value", &[0.5], &[0.5 + 0.5e-6]).is_ok());
-        assert!(validate_f32_readback("value", &[0.5], &[0.5 + 2.0e-6]).is_err());
-        assert!(validate_i32_readback("value", &[1, -2], &[1, -2]).is_ok());
-        assert!(validate_i32_readback("value", &[1], &[2]).is_err());
-        assert!(validate_bool_readback("value", &[true, false], &[true, false]).is_ok());
-        assert!(validate_bool_readback("value", &[true], &[false]).is_err());
+        assert!(
+            validate_f32_readback("value", &[0.5], &[0.5 + 0.5e-6]).is_ok(),
+            "float readback within tolerance must pass"
+        );
+        assert!(
+            validate_f32_readback("value", &[0.5], &[0.5 + 2.0e-6]).is_err(),
+            "float readback beyond tolerance must fail"
+        );
+        assert!(
+            validate_i32_readback("value", &[1, -2], &[1, -2]).is_ok(),
+            "matching integer readback must pass"
+        );
+        assert!(
+            validate_i32_readback("value", &[1], &[2]).is_err(),
+            "mismatched integer readback must fail"
+        );
+        assert!(
+            validate_bool_readback("value", &[true, false], &[true, false]).is_ok(),
+            "matching boolean readback must pass"
+        );
+        assert!(
+            validate_bool_readback("value", &[true], &[false]).is_err(),
+            "mismatched boolean readback must fail"
+        );
     }
 
     #[test]
@@ -2402,10 +2494,16 @@ mod tests {
             len: usize::MAX,
             is_internal: false,
         };
-        assert!(checked_component_len(&info, 3).is_err());
+        assert!(
+            checked_component_len(&info, 3).is_err(),
+            "component count overflow must fail"
+        );
 
         info.len = 1;
-        assert!(float_rows::<3>(&info, &[1.0, 2.0]).is_err());
+        assert!(
+            float_rows::<3>(&info, &[1.0, 2.0]).is_err(),
+            "incomplete float row must fail"
+        );
         assert_eq!(
             float_rows::<3>(&info, &[1.0, 2.0, 3.0]).expect("valid row"),
             [[1.0, 2.0, 3.0]]
@@ -2424,8 +2522,11 @@ mod tests {
 
         let error = reserve_attribute_rows::<1>(&info)
             .expect_err("an unrepresentable row capacity must fail fallibly");
-        assert!(matches!(error, BlError::ValueError(message)
-            if message.contains("unable to allocate") && message.contains("oversized")));
+        assert!(
+            matches!(error, BlError::ValueError(message)
+            if message.contains("unable to allocate") && message.contains("oversized")),
+            "oversized attribute rows must fail allocation"
+        );
     }
 
     #[test]
@@ -2441,7 +2542,10 @@ mod tests {
             let data = module.getattr(intern!(py, "Data"))?.call0()?;
             let error = foreach_get_i32(data.as_any(), py, "value", usize::MAX)
                 .expect_err("an overflowing byte count must fail before allocation");
-            assert!(matches!(error, BlError::ValueError(message) if message.contains("overflows")));
+            assert!(
+                matches!(error, BlError::ValueError(message) if message.contains("overflows")),
+                "unrepresentable integer buffer must fail before dispatch"
+            );
             let calls: usize = data.getattr(intern!(py, "calls"))?.extract()?;
             assert_eq!(calls, 0, "overflow must fail before Python dispatch");
             Ok(())

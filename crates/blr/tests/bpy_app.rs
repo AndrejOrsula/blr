@@ -102,10 +102,13 @@ fn set_binary_path_rejects_non_utf8_paths_before_python_assignment() -> BlResult
     Python::attach(|py| -> BlResult<()> {
         let error = bpy::app::set_binary_path(py, &invalid)
             .expect_err("non-UTF-8 paths must be rejected before entering Python");
-        assert!(matches!(
-            error,
-            BlError::ValueError(message) if message.contains("Filepath is not valid UTF-8")
-        ));
+        assert!(
+            matches!(
+                error,
+                BlError::ValueError(message) if message.contains("Filepath is not valid UTF-8")
+            ),
+            "non-UTF-8 filepath error should explain the UTF-8 requirement"
+        );
         Ok(())
     })
 }

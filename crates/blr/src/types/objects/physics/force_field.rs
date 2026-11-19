@@ -299,7 +299,7 @@ pub(crate) fn document_cache_probe_for_test() -> impl FnOnce() {
             FieldSettings_shape::Point,
         )
     };
-    assert!(permits_removal());
+    assert!(permits_removal(), "current ownership must permit removal");
     move || {
         assert!(
             !permits_removal(),
@@ -1129,32 +1129,41 @@ mod tests {
                 })
                 .join();
 
-                assert!(matches!(
-                    lock_surface_modifier_owners(),
-                    Err(BlError::DependencyError(_))
-                ));
-                assert!(matches!(
-                    clear_document_cache(),
-                    Err(BlError::DependencyError(_))
-                ));
-                assert!(matches!(
-                    access.checked_python(),
-                    Err(BlError::DependencyError(_))
-                ));
+                assert!(
+                    matches!(
+                        lock_surface_modifier_owners(),
+                        Err(BlError::DependencyError(_))
+                    ),
+                    "poisoned ownership lock must invalidate the runtime"
+                );
+                assert!(
+                    matches!(clear_document_cache(), Err(BlError::DependencyError(_))),
+                    "poisoned document cache must fail to clear"
+                );
+                assert!(
+                    matches!(access.checked_python(), Err(BlError::DependencyError(_))),
+                    "invalidated session access must reject Python"
+                );
                 Ok(())
             });
-            assert!(matches!(
-                invalidated_access,
-                Err(BlError::DependencyError(_))
-            ));
-            assert!(matches!(
-                session.with_python(|_| Ok(())),
-                Err(BlError::DependencyError(_))
-            ));
-            assert!(matches!(
-                BlenderSession::from_attached(py),
-                Err(BlError::DependencyError(_))
-            ));
+            assert!(
+                matches!(invalidated_access, Err(BlError::DependencyError(_))),
+                "session operation must report runtime invalidation"
+            );
+            assert!(
+                matches!(
+                    session.with_python(|_| Ok(())),
+                    Err(BlError::DependencyError(_))
+                ),
+                "invalidated session must reject later operations"
+            );
+            assert!(
+                matches!(
+                    BlenderSession::from_attached(py),
+                    Err(BlError::DependencyError(_))
+                ),
+                "poisoned runtime must reject session activation"
+            );
         });
     }
 
@@ -1193,12 +1202,21 @@ mod tests {
                 completed_steps,
                 source,
             }) => {
-                assert_eq!(operation, "enable force field");
-                assert_eq!(completed_steps, 1);
-                assert!(matches!(
-                    *source,
-                    BlError::ValueError(message) if message == "injected settings failure"
-                ));
+                assert_eq!(
+                    operation, "enable force field",
+                    "partial mutation must name the operation"
+                );
+                assert_eq!(
+                    completed_steps, 1,
+                    "allocated shared data must count as completed"
+                );
+                assert!(
+                    matches!(
+                        *source,
+                        BlError::ValueError(message) if message == "injected settings failure"
+                    ),
+                    "configuration failure must remain the primary error"
+                );
             }
             other => panic!("expected partial mutation, got {other:?}"),
         }
@@ -1207,7 +1225,8 @@ mod tests {
             FakeSharedPd {
                 allocated: true,
                 force_role_active: false,
-            }
+            },
+            "failed configuration must retain allocated data and clean its force role"
         );
     }
 
@@ -1232,16 +1251,23 @@ mod tests {
             )
         });
 
-        assert!(matches!(
-            result,
-            Err(BlError::PartialMutation {
-                operation: "enable force field",
-                completed_steps: 0,
-                source,
-            }) if matches!(&*source, BlError::ValueError(message)
-                if message == "injected allocation failure")
-        ));
-        assert_eq!(*state.borrow(), FakeSharedPd::default());
+        assert!(
+            matches!(
+                result,
+                Err(BlError::PartialMutation {
+                    operation: "enable force field",
+                    completed_steps: 0,
+                    source,
+                }) if matches!(&*source, BlError::ValueError(message)
+                    if message == "injected allocation failure")
+            ),
+            "allocator dispatch failure must report partial mutation"
+        );
+        assert_eq!(
+            *state.borrow(),
+            FakeSharedPd::default(),
+            "failed allocation must leave shared data untouched"
+        );
     }
 
     #[test]
@@ -1269,20 +1295,24 @@ mod tests {
             )
         });
 
-        assert!(matches!(
-            result,
-            Err(BlError::PartialMutation {
-                operation: "enable force field",
-                completed_steps: 0,
-                source,
-            }) if matches!(&*source, BlError::ValueError(message) if message == "injected allocation failure")
-        ));
+        assert!(
+            matches!(
+                result,
+                Err(BlError::PartialMutation {
+                    operation: "enable force field",
+                    completed_steps: 0,
+                    source,
+                }) if matches!(&*source, BlError::ValueError(message) if message == "injected allocation failure")
+            ),
+            "allocator failure after allocation must report partial mutation"
+        );
         assert_eq!(
             *state.borrow(),
             FakeSharedPd {
                 allocated: true,
                 force_role_active: false,
-            }
+            },
+            "failed allocator must retain allocation and clean its force role"
         );
     }
 
@@ -1301,84 +1331,105 @@ mod tests {
             )
         });
 
-        assert!(matches!(
-            result,
-            Err(BlError::PartialMutation {
-                operation: "enable force field",
-                completed_steps: 0,
-                source,
-            }) if matches!(
-                &*source,
-                BlError::PrimaryAndCleanup { primary, cleanup }
-                    if matches!(&**primary, BlError::ValueError(message) if message == "injected allocation failure")
-                        && matches!(&**cleanup, BlError::ValueError(message) if message == "injected pd probe failure")
-            )
-        ));
+        assert!(
+            matches!(
+                result,
+                Err(BlError::PartialMutation {
+                    operation: "enable force field",
+                    completed_steps: 0,
+                    source,
+                }) if matches!(
+                    &*source,
+                    BlError::PrimaryAndCleanup { primary, cleanup }
+                        if matches!(&**primary, BlError::ValueError(message) if message == "injected allocation failure")
+                            && matches!(&**cleanup, BlError::ValueError(message) if message == "injected pd probe failure")
+                )
+            ),
+            "probe failure must preserve allocator and cleanup diagnostics"
+        );
     }
 
     #[test]
     fn surface_transition_preflight_only_allows_stable_surface_roles() {
         let surface = BTreeSet::from([17_usize]);
-        assert!(surface_transition_is_safe(
-            &surface,
-            None,
-            FieldSettings_type::Force,
-            FieldSettings_shape::Surface,
-            FieldSettings_type::Wind,
-            FieldSettings_shape::Surface,
-        ));
+        assert!(
+            surface_transition_is_safe(
+                &surface,
+                None,
+                FieldSettings_type::Force,
+                FieldSettings_shape::Surface,
+                FieldSettings_type::Wind,
+                FieldSettings_shape::Surface,
+            ),
+            "stable surface roles must permit a field type transition"
+        );
         for (kind, shape) in [
             (FieldSettings_type::Force, FieldSettings_shape::Point),
             (FieldSettings_type::None, FieldSettings_shape::Surface),
             (FieldSettings_type::Guide, FieldSettings_shape::Surface),
             (FieldSettings_type::Texture, FieldSettings_shape::Surface),
         ] {
-            assert!(!surface_transition_is_safe(
-                &surface,
-                None,
-                FieldSettings_type::Force,
-                FieldSettings_shape::Surface,
-                kind,
-                shape,
-            ));
+            assert!(
+                !surface_transition_is_safe(
+                    &surface,
+                    None,
+                    FieldSettings_type::Force,
+                    FieldSettings_shape::Surface,
+                    kind,
+                    shape,
+                ),
+                "unstable surface roles must reject a field transition"
+            );
         }
-        assert!(surface_transition_is_safe(
-            &BTreeSet::new(),
-            None,
-            FieldSettings_type::None,
-            FieldSettings_shape::Point,
-            FieldSettings_type::Texture,
-            FieldSettings_shape::Surface,
-        ));
+        assert!(
+            surface_transition_is_safe(
+                &BTreeSet::new(),
+                None,
+                FieldSettings_type::None,
+                FieldSettings_shape::Point,
+                FieldSettings_type::Texture,
+                FieldSettings_shape::Surface,
+            ),
+            "empty surface state must permit adding a surface role"
+        );
     }
 
     #[test]
     fn surface_transition_requires_exact_owner_for_destructive_change() {
         let surface = BTreeSet::from([17_usize]);
-        assert!(surface_transition_is_safe(
-            &surface,
-            Some(17),
-            FieldSettings_type::Force,
-            FieldSettings_shape::Surface,
-            FieldSettings_type::Force,
-            FieldSettings_shape::Point,
-        ));
-        assert!(!surface_transition_is_safe(
-            &surface,
-            Some(18),
-            FieldSettings_type::Force,
-            FieldSettings_shape::Surface,
-            FieldSettings_type::Force,
-            FieldSettings_shape::Point,
-        ));
-        assert!(!surface_transition_is_safe(
-            &BTreeSet::from([17, 18]),
-            Some(17),
-            FieldSettings_type::Force,
-            FieldSettings_shape::Surface,
-            FieldSettings_type::None,
-            FieldSettings_shape::Surface,
-        ));
+        assert!(
+            surface_transition_is_safe(
+                &surface,
+                Some(17),
+                FieldSettings_type::Force,
+                FieldSettings_shape::Surface,
+                FieldSettings_type::Force,
+                FieldSettings_shape::Point,
+            ),
+            "exact owner must permit destructive surface change"
+        );
+        assert!(
+            !surface_transition_is_safe(
+                &surface,
+                Some(18),
+                FieldSettings_type::Force,
+                FieldSettings_shape::Surface,
+                FieldSettings_type::Force,
+                FieldSettings_shape::Point,
+            ),
+            "different owner must not permit destructive surface change"
+        );
+        assert!(
+            !surface_transition_is_safe(
+                &BTreeSet::from([17, 18]),
+                Some(17),
+                FieldSettings_type::Force,
+                FieldSettings_shape::Surface,
+                FieldSettings_type::None,
+                FieldSettings_shape::Surface,
+            ),
+            "multiple surface modifiers must reject destructive change"
+        );
     }
 
     #[test]
@@ -1388,7 +1439,8 @@ mod tests {
             .validate()
             .expect_err("None is a clear operation, not an enable spec");
         assert!(
-            matches!(error, BlError::ValueError(message) if message.contains("clear_force_field"))
+            matches!(error, BlError::ValueError(message) if message.contains("clear_force_field")),
+            "None spec must direct callers to clear_force_field"
         );
     }
 
@@ -1400,12 +1452,14 @@ mod tests {
         let after = BTreeSet::new();
         assert_eq!(
             surface_rollback_replacement(true, Some(17), &after, &[]),
-            None
+            None,
+            "missing replacement must not produce an owner"
         );
         let unrelated = BTreeSet::from([23_usize]);
         assert_eq!(
             surface_rollback_replacement(true, Some(17), &unrelated, &[]),
-            None
+            None,
+            "unrelated modifier must not produce an owner"
         );
     }
 
@@ -1414,25 +1468,30 @@ mod tests {
         let surviving = BTreeSet::from([17_usize, 29]);
         assert_eq!(
             surface_rollback_replacement(true, Some(17), &surviving, &[29]),
-            Some(17)
+            Some(17),
+            "surviving owner must remain tracked"
         );
         let replaced = BTreeSet::from([29_usize]);
         assert_eq!(
             surface_rollback_replacement(true, Some(17), &replaced, &[29]),
-            Some(29)
+            Some(29),
+            "single replacement must become the tracked owner"
         );
         let ambiguous = BTreeSet::from([29_usize, 31]);
         assert_eq!(
             surface_rollback_replacement(true, Some(17), &ambiguous, &[29, 31]),
-            None
+            None,
+            "ambiguous replacements must not produce an owner"
         );
         assert_eq!(
             surface_rollback_replacement(true, None, &replaced, &[29]),
-            None
+            None,
+            "untracked prior state must not produce an owner"
         );
         assert_eq!(
             surface_rollback_replacement(false, Some(17), &replaced, &[29]),
-            None
+            None,
+            "non-destructive rollback must not adopt a replacement"
         );
     }
 }

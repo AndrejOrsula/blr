@@ -1797,18 +1797,24 @@ mod tests {
             },
             generate_uvs: true,
         };
-        assert!(validate_named_primitive_placement(&torus, PrimitivePlacement::default()).is_ok());
+        assert!(
+            validate_named_primitive_placement(&torus, PrimitivePlacement::default()).is_ok(),
+            "default torus placement must be accepted"
+        );
         for scale in [[2.0, 1.0, 1.0], [f64::NAN, 1.0, 1.0], [0.0; 3]] {
-            assert!(matches!(
-                validate_named_primitive_placement(
-                    &torus,
-                    PrimitivePlacement {
-                        scale,
-                        ..PrimitivePlacement::default()
-                    }
+            assert!(
+                matches!(
+                    validate_named_primitive_placement(
+                        &torus,
+                        PrimitivePlacement {
+                            scale,
+                            ..PrimitivePlacement::default()
+                        }
+                    ),
+                    Err(BlError::ValueError(message)) if message.contains("scale")
                 ),
-                Err(BlError::ValueError(message)) if message.contains("scale")
-            ));
+                "named torus placement must reject non-unit scale"
+            );
         }
     }
 
@@ -1852,29 +1858,38 @@ mod tests {
             );
         }
         // Each axis keeps Blender's own property bound and its per-parameter diagnostic.
-        assert!(matches!(
-            grid(MESH_ADD_VERTS_MAX + 1, 1),
-            Err(BlError::ValueError(message))
-                if message.contains("'x_subdivisions' must be in the range 1..=10000000")
-        ));
-        assert!(matches!(
-            grid(1, 0),
-            Err(BlError::ValueError(message))
-                if message.contains("'y_subdivisions' must be in the range 1..=10000000")
-        ));
-        // Whole-primitive preflight (the scene-recipe path) applies the same budget.
-        assert!(matches!(
-            preflight_mesh_primitive(
-                MeshPrimitive::Grid {
-                    x_subdivisions: 524_288,
-                    y_subdivisions: 1,
-                    size: 1.0,
-                    calc_uvs: false,
-                },
-                PrimitivePlacement::default(),
+        assert!(
+            matches!(
+                grid(MESH_ADD_VERTS_MAX + 1, 1),
+                Err(BlError::ValueError(message))
+                    if message.contains("'x_subdivisions' must be in the range 1..=10000000")
             ),
-            Err(BlError::ValueError(message)) if message.contains("vertex budget")
-        ));
+            "grid x subdivisions must respect the blender property bound"
+        );
+        assert!(
+            matches!(
+                grid(1, 0),
+                Err(BlError::ValueError(message))
+                    if message.contains("'y_subdivisions' must be in the range 1..=10000000")
+            ),
+            "grid y subdivisions must respect the blender property bound"
+        );
+        // Whole-primitive preflight (the scene-recipe path) applies the same budget.
+        assert!(
+            matches!(
+                preflight_mesh_primitive(
+                    MeshPrimitive::Grid {
+                        x_subdivisions: 524_288,
+                        y_subdivisions: 1,
+                        size: 1.0,
+                        calc_uvs: false,
+                    },
+                    PrimitivePlacement::default(),
+                ),
+                Err(BlError::ValueError(message)) if message.contains("vertex budget")
+            ),
+            "grid preflight must enforce the vertex budget"
+        );
     }
 
     #[test]
@@ -1888,30 +1903,37 @@ mod tests {
                 },
                 valid,
             )
-            .is_ok()
+            .is_ok(),
+            "valid cube preflight inputs must be accepted"
         );
-        assert!(matches!(
-            preflight_mesh_primitive(
-                MeshPrimitive::Cube {
-                    size: f64::NAN,
-                    calc_uvs: true,
-                },
-                valid,
+        assert!(
+            matches!(
+                preflight_mesh_primitive(
+                    MeshPrimitive::Cube {
+                        size: f64::NAN,
+                        calc_uvs: true,
+                    },
+                    valid,
+                ),
+                Err(BlError::ValueError(message)) if message.contains("size")
             ),
-            Err(BlError::ValueError(message)) if message.contains("size")
-        ));
-        assert!(matches!(
-            preflight_mesh_primitive(
-                MeshPrimitive::Grid {
-                    x_subdivisions: 0,
-                    y_subdivisions: 2,
-                    size: 1.0,
-                    calc_uvs: true,
-                },
-                valid,
+            "cube preflight must reject a non-finite size"
+        );
+        assert!(
+            matches!(
+                preflight_mesh_primitive(
+                    MeshPrimitive::Grid {
+                        x_subdivisions: 0,
+                        y_subdivisions: 2,
+                        size: 1.0,
+                        calc_uvs: true,
+                    },
+                    valid,
+                ),
+                Err(BlError::ValueError(message)) if message.contains("x_subdivisions")
             ),
-            Err(BlError::ValueError(message)) if message.contains("x_subdivisions")
-        ));
+            "grid preflight must reject invalid x subdivisions"
+        );
     }
 
     #[test]
@@ -1933,18 +1955,22 @@ mod tests {
                     ..PrimitivePlacement::default()
                 },
             )
-            .is_ok()
+            .is_ok(),
+            "torus preflight must accept a representable requested scale"
         );
-        assert!(matches!(
-            preflight_mesh_primitive(
-                torus,
-                PrimitivePlacement {
-                    scale: [f64::MAX, 1.0, 1.0],
-                    ..PrimitivePlacement::default()
-                },
+        assert!(
+            matches!(
+                preflight_mesh_primitive(
+                    torus,
+                    PrimitivePlacement {
+                        scale: [f64::MAX, 1.0, 1.0],
+                        ..PrimitivePlacement::default()
+                    },
+                ),
+                Err(BlError::ValueError(message)) if message.contains("scale")
             ),
-            Err(BlError::ValueError(message)) if message.contains("scale")
-        ));
+            "torus preflight must reject an unrepresentable scale"
+        );
     }
 
     #[test]
@@ -1991,58 +2017,74 @@ mod tests {
                 [OBJECT_ADD_SIZE_MAX; 3],
                 [OBJECT_ADD_SIZE_MAX; 3]
             )
-            .is_ok()
+            .is_ok(),
+            "maximum cube size and transforms must be accepted"
         );
-        assert!(matches!(
-            validate_size(
-                "primitive_cube_add",
-                1.0e12,
-                [0.0; 3],
-                [0.0; 3],
-                [1.0; 3]
+        assert!(
+            matches!(
+                validate_size(
+                    "primitive_cube_add",
+                    1.0e12,
+                    [0.0; 3],
+                    [0.0; 3],
+                    [1.0; 3]
+                ),
+                Err(BlError::ValueError(message)) if message.contains("size")
             ),
-            Err(BlError::ValueError(message)) if message.contains("size")
-        ));
-        assert!(matches!(
-            validate_size(
-                "primitive_cube_add",
-                object_transform_next,
-                [0.0; 3],
-                [0.0; 3],
-                [1.0; 3]
+            "cube size above the blender limit must be rejected"
+        );
+        assert!(
+            matches!(
+                validate_size(
+                    "primitive_cube_add",
+                    object_transform_next,
+                    [0.0; 3],
+                    [0.0; 3],
+                    [1.0; 3]
+                ),
+                Err(BlError::ValueError(message)) if message.contains("size")
             ),
-            Err(BlError::ValueError(message)) if message.contains("size")
-        ));
-        assert!(matches!(
-            validate_size(
-                "primitive_cube_add",
-                1.0,
-                [object_transform_next; 3],
-                [0.0; 3],
-                [1.0; 3]
+            "cube size above the representable limit must be rejected"
+        );
+        assert!(
+            matches!(
+                validate_size(
+                    "primitive_cube_add",
+                    1.0,
+                    [object_transform_next; 3],
+                    [0.0; 3],
+                    [1.0; 3]
+                ),
+                Err(BlError::ValueError(message)) if message.contains("location")
             ),
-            Err(BlError::ValueError(message)) if message.contains("location")
-        ));
-        assert!(matches!(
-            validate_size(
-                "primitive_cube_add",
-                1.0,
-                [0.0; 3],
-                [object_transform_next; 3],
-                [1.0; 3]
+            "cube location above the representable limit must be rejected"
+        );
+        assert!(
+            matches!(
+                validate_size(
+                    "primitive_cube_add",
+                    1.0,
+                    [0.0; 3],
+                    [object_transform_next; 3],
+                    [1.0; 3]
+                ),
+                Err(BlError::ValueError(message)) if message.contains("rotation")
             ),
-            Err(BlError::ValueError(message)) if message.contains("rotation")
-        ));
-        assert!(matches!(
-            validate_size(
-                "primitive_cube_add",
-                1.0,
-                [0.0; 3],
-                [0.0; 3],
-                [object_transform_next; 3]
+            "cube rotation above the representable limit must be rejected"
+        );
+        assert!(
+            matches!(
+                validate_size(
+                    "primitive_cube_add",
+                    1.0,
+                    [0.0; 3],
+                    [0.0; 3],
+                    [object_transform_next; 3]
+                ),
+                Err(BlError::ValueError(message)) if message.contains("scale")
             ),
-            Err(BlError::ValueError(message)) if message.contains("scale")
-        ));
+            "cube scale above the representable limit must be rejected"
+        );
 
         assert!(
             validate_torus(
@@ -2055,41 +2097,52 @@ mod tests {
                 [TORUS_TRANSFORM_MAX; 3],
                 [-TORUS_TRANSFORM_MAX; 3]
             )
-            .is_ok()
+            .is_ok(),
+            "maximum torus transforms and radii must be accepted"
         );
-        assert!(matches!(
-            validate_torus(
-                256,
-                256,
-                TorusRadii::MajorMinor { major_radius: 10_000.0, minor_radius: 10_000.0 },
-                [torus_transform_next; 3],
-                [0.0; 3]
+        assert!(
+            matches!(
+                validate_torus(
+                    256,
+                    256,
+                    TorusRadii::MajorMinor { major_radius: 10_000.0, minor_radius: 10_000.0 },
+                    [torus_transform_next; 3],
+                    [0.0; 3]
+                ),
+                Err(BlError::ValueError(message)) if message.contains("location")
             ),
-            Err(BlError::ValueError(message)) if message.contains("location")
-        ));
-        assert!(matches!(
-            validate_torus(
-                256,
-                256,
-                TorusRadii::MajorMinor { major_radius: 10_000.0, minor_radius: 10_000.0 },
-                [0.0; 3],
-                [torus_transform_next; 3]
+            "torus location above the representable limit must be rejected"
+        );
+        assert!(
+            matches!(
+                validate_torus(
+                    256,
+                    256,
+                    TorusRadii::MajorMinor { major_radius: 10_000.0, minor_radius: 10_000.0 },
+                    [0.0; 3],
+                    [torus_transform_next; 3]
+                ),
+                Err(BlError::ValueError(message)) if message.contains("rotation")
             ),
-            Err(BlError::ValueError(message)) if message.contains("rotation")
-        ));
-        assert!(matches!(
-            validate_torus(
-                256,
-                256,
-                TorusRadii::MajorMinor { major_radius: torus_radius_next, minor_radius: 0.25 },
-                [0.0; 3],
-                [0.0; 3]
+            "torus rotation above the representable limit must be rejected"
+        );
+        assert!(
+            matches!(
+                validate_torus(
+                    256,
+                    256,
+                    TorusRadii::MajorMinor { major_radius: torus_radius_next, minor_radius: 0.25 },
+                    [0.0; 3],
+                    [0.0; 3]
+                ),
+                Err(BlError::ValueError(message)) if message.contains("major_radius")
             ),
-            Err(BlError::ValueError(message)) if message.contains("major_radius")
-        ));
+            "torus major radius above the limit must be rejected"
+        );
 
         assert!(
-            validate_circle(3, 0.0, PrimitiveFill::Nothing, [0.0; 3], [0.0; 3], [0.0; 3]).is_ok()
+            validate_circle(3, 0.0, PrimitiveFill::Nothing, [0.0; 3], [0.0; 3], [0.0; 3]).is_ok(),
+            "circle with three vertices and zero radius must be accepted"
         );
         assert!(
             validate_circle(
@@ -2100,7 +2153,8 @@ mod tests {
                 [0.0; 3],
                 [1.0; 3]
             )
-            .is_ok()
+            .is_ok(),
+            "circle at the maximum vertex count must be accepted"
         );
         assert!(
             validate_circle(
@@ -2111,7 +2165,8 @@ mod tests {
                 [0.0; 3],
                 [1.0; 3]
             )
-            .is_ok()
+            .is_ok(),
+            "circle below the maximum vertex count must be accepted"
         );
         assert!(
             validate_uv_sphere(
@@ -2122,47 +2177,63 @@ mod tests {
                 [0.0; 3],
                 [1.0; 3]
             )
-            .is_ok()
+            .is_ok(),
+            "uv sphere at maximum segment counts must be accepted"
         );
-        assert!(matches!(
-            validate_uv_sphere(
-                UV_SPHERE_SEGMENTS_MAX + 1,
-                UV_SPHERE_SEGMENTS_MAX,
-                1.0,
-                [0.0; 3],
-                [0.0; 3],
-                [1.0; 3]
+        assert!(
+            matches!(
+                validate_uv_sphere(
+                    UV_SPHERE_SEGMENTS_MAX + 1,
+                    UV_SPHERE_SEGMENTS_MAX,
+                    1.0,
+                    [0.0; 3],
+                    [0.0; 3],
+                    [1.0; 3]
+                ),
+                Err(BlError::ValueError(message)) if message.contains("segments")
             ),
-            Err(BlError::ValueError(message)) if message.contains("segments")
-        ));
-        assert!(matches!(
-            validate_circle(2, 1.0, PrimitiveFill::Nothing, [0.0; 3], [0.0; 3], [1.0; 3]),
-            Err(BlError::ValueError(message)) if message.contains("vertices")
-        ));
-        assert!(matches!(
-            validate_circle(3, f64::NAN, PrimitiveFill::Nothing, [0.0; 3], [0.0; 3], [1.0; 3]),
-            Err(BlError::ValueError(message)) if message.contains("radius")
-        ));
-        assert!(matches!(
-            validate_torus(
-                2,
-                3,
-                TorusRadii::MajorMinor { major_radius: 1.0, minor_radius: 0.25 },
-                [0.0; 3],
-                [0.0; 3]
+            "uv sphere above the segment limit must be rejected"
+        );
+        assert!(
+            matches!(
+                validate_circle(2, 1.0, PrimitiveFill::Nothing, [0.0; 3], [0.0; 3], [1.0; 3]),
+                Err(BlError::ValueError(message)) if message.contains("vertices")
             ),
-            Err(BlError::ValueError(message)) if message.contains("major_segments")
-        ));
-        assert!(matches!(
-            validate_torus(
-                257,
-                3,
-                TorusRadii::MajorMinor { major_radius: 1.0, minor_radius: 0.25 },
-                [0.0; 3],
-                [0.0; 3]
+            "circle below the minimum vertex count must be rejected"
+        );
+        assert!(
+            matches!(
+                validate_circle(3, f64::NAN, PrimitiveFill::Nothing, [0.0; 3], [0.0; 3], [1.0; 3]),
+                Err(BlError::ValueError(message)) if message.contains("radius")
             ),
-            Err(BlError::ValueError(message)) if message.contains("major_segments")
-        ));
+            "circle with a non-finite radius must be rejected"
+        );
+        assert!(
+            matches!(
+                validate_torus(
+                    2,
+                    3,
+                    TorusRadii::MajorMinor { major_radius: 1.0, minor_radius: 0.25 },
+                    [0.0; 3],
+                    [0.0; 3]
+                ),
+                Err(BlError::ValueError(message)) if message.contains("major_segments")
+            ),
+            "torus below the major segment minimum must be rejected"
+        );
+        assert!(
+            matches!(
+                validate_torus(
+                    257,
+                    3,
+                    TorusRadii::MajorMinor { major_radius: 1.0, minor_radius: 0.25 },
+                    [0.0; 3],
+                    [0.0; 3]
+                ),
+                Err(BlError::ValueError(message)) if message.contains("major_segments")
+            ),
+            "torus above the major segment maximum must be rejected"
+        );
     }
 
     #[test]
@@ -2660,7 +2731,8 @@ mod tests {
                 [0.0; 3],
                 [0.0; 3]
             )
-            .is_ok()
+            .is_ok(),
+            "exterior-interior torus radii may be equal"
         );
         assert!(
             validate_torus(
@@ -2673,13 +2745,17 @@ mod tests {
                 [0.0; 3],
                 [0.0; 3]
             )
-            .is_ok()
+            .is_ok(),
+            "major-minor torus radii may exceed the major radius"
         );
-        assert!(matches!(
-            validate_torus(8, 6, TorusRadii::ExteriorInterior { exterior_radius: 0.75, interior_radius: 1.25 }, [0.0; 3], [0.0; 3]),
-            Err(BlError::ValueError(message))
-                if message.contains("abso_major_rad") && message.contains("EXT_INT")
-        ));
+        assert!(
+            matches!(
+                validate_torus(8, 6, TorusRadii::ExteriorInterior { exterior_radius: 0.75, interior_radius: 1.25 }, [0.0; 3], [0.0; 3]),
+                Err(BlError::ValueError(message))
+                    if message.contains("abso_major_rad") && message.contains("EXT_INT")
+            ),
+            "exterior-interior radii with outer below inner must be rejected"
+        );
     }
 
     #[test]
@@ -2692,33 +2768,42 @@ mod tests {
 
         match error {
             BlError::PrimaryAndCleanup { primary, cleanup } => {
-                assert!(matches!(
-                    *primary,
-                    BlError::PartialMutation {
-                        operation: EDIT_PRIMITIVE_OPERATION,
-                        completed_steps: 1,
-                        source,
+                assert!(
+                    matches!(
+                        *primary,
+                        BlError::PartialMutation {
+                            operation: EDIT_PRIMITIVE_OPERATION,
+                            completed_steps: 1,
+                            source,
                     } if matches!(&*source, BlError::ValueError(message) if message == "operator failed")
-                ));
-                assert!(matches!(
-                    *cleanup,
-                    BlError::ValueError(message) if message == "mode exit failed"
-                ));
+                    ),
+                    "operator failure must remain the primary partial mutation"
+                );
+                assert!(
+                    matches!(
+                        *cleanup,
+                        BlError::ValueError(message) if message == "mode exit failed"
+                    ),
+                    "mode exit failure must remain the cleanup error"
+                );
             }
             other => panic!("expected partial primary and cleanup errors, got {other:?}"),
         }
 
-        assert!(matches!(
-            finish_primitive_edit_mode::<()>(
-                Ok(()),
-                Err(BlError::ValueError("mode exit failed".to_owned()))
+        assert!(
+            matches!(
+                finish_primitive_edit_mode::<()>(
+                    Ok(()),
+                    Err(BlError::ValueError("mode exit failed".to_owned()))
+                ),
+                Err(BlError::PartialMutation {
+                    operation: EDIT_PRIMITIVE_OPERATION,
+                    completed_steps: 1,
+                    source,
+                }) if matches!(&*source, BlError::ValueError(message) if message == "mode exit failed")
             ),
-            Err(BlError::PartialMutation {
-                operation: EDIT_PRIMITIVE_OPERATION,
-                completed_steps: 1,
-                source,
-            }) if matches!(&*source, BlError::ValueError(message) if message == "mode exit failed")
-        ));
+            "mode exit failure after operator success must be partial mutation"
+        );
     }
 
     #[test]
@@ -2737,10 +2822,13 @@ mod tests {
             !cleanup_called,
             "proven preflight failure must not trigger cleanup"
         );
-        assert!(matches!(
-            error,
-            BlError::ValueError(message) if message == "no parent"
-        ));
+        assert!(
+            matches!(
+                error,
+                BlError::ValueError(message) if message == "no parent"
+            ),
+            "proven preflight failure must be returned unchanged"
+        );
     }
 
     #[test]
@@ -2757,25 +2845,31 @@ mod tests {
 
         match error {
             BlError::PrimaryAndCleanup { primary, cleanup } => {
-                assert!(matches!(
-                    primary.as_ref(),
-                    BlError::PartialMutation {
-                        operation: EDIT_PRIMITIVE_OPERATION,
-                        completed_steps: 0,
-                        source,
-                    } if matches!(
-                        source.as_ref(),
+                assert!(
+                    matches!(
+                        primary.as_ref(),
                         BlError::PartialMutation {
-                            operation: "object.mode_set",
+                            operation: EDIT_PRIMITIVE_OPERATION,
                             completed_steps: 0,
                             source,
-                        } if matches!(source.as_ref(), BlError::ValueError(message) if message == "Edit entry raised")
-                    )
-                ));
-                assert!(matches!(
-                    cleanup.as_ref(),
-                    BlError::ValueError(message) if message == "Object cleanup raised"
-                ));
+                        } if matches!(
+                            source.as_ref(),
+                            BlError::PartialMutation {
+                                operation: "object.mode_set",
+                                completed_steps: 0,
+                                source,
+                            } if matches!(source.as_ref(), BlError::ValueError(message) if message == "Edit entry raised")
+                            )
+                    ),
+                    "partial edit entry and cleanup errors must both be preserved"
+                );
+                assert!(
+                    matches!(
+                        cleanup.as_ref(),
+                        BlError::ValueError(message) if message == "Object cleanup raised"
+                    ),
+                    "object cleanup failure must remain the cleanup error"
+                );
             }
             other => panic!("expected entry and cleanup diagnostics, got {other:?}"),
         }

@@ -143,6 +143,10 @@ fn assert_linear_midpoint(mesh: &EvaluatedMesh) {
     clippy::float_cmp,
     reason = "a fresh document's unit scale is exactly Blender's 1.0 default"
 )]
+#[expect(
+    clippy::too_many_lines,
+    reason = "linear live-Blender scenario reads clearest as one sequence"
+)]
 fn animated_scene_preset_roundtrips_evaluated_transforms_and_geometry() {
     Python::initialize();
     Python::attach(|py| {
@@ -201,11 +205,15 @@ bpy.context.view_layer.objects.active = obj
             .expect("observed animated GLB export");
         assert_eq!(exported.selected_candidates.len(), 1);
         assert_eq!(exported.selected_candidates[0].name, "E09Animated");
-        assert!((exported.scene_unit_scale - 0.01).abs() < 1e-6);
+        assert!(
+            (exported.scene_unit_scale - 0.01).abs() < 1e-6,
+            "animated export reports the source scene unit scale"
+        );
         assert!(
             exported
                 .coordinate_policy
-                .contains("export ignores scene scale_length")
+                .contains("export ignores scene scale_length"),
+            "animated export reports its coordinate policy"
         );
         let output_file = exported
             .output_file
@@ -218,7 +226,7 @@ bpy.context.view_layer.objects.active = obj
             .as_ref()
             .expect("export reports final selection");
         assert_eq!(export_selection.len(), 1);
-        assert!(glb.is_file());
+        assert!(glb.is_file(), "animated GLB file was created");
 
         let imported_project = BlendProject::empty(&session).expect("fresh import document");
         let imported = imported_project
@@ -238,7 +246,8 @@ bpy.context.view_layer.objects.active = obj
         assert!(
             import_selection
                 .iter()
-                .any(|object| object.name == "E09Animated")
+                .any(|object| object.name == "E09Animated"),
+            "animated import final selection contains the imported object"
         );
 
         for (frame, expected_mesh) in expected {

@@ -400,42 +400,64 @@ mod tests {
             recovery: Box::new(recovery),
         };
         let rendered = paired.to_string();
-        assert!(rendered.contains("original edit failed:"));
-        assert!(rendered.contains("initial setter failed"));
-        assert!(rendered.contains("retry setter failed"));
-        assert!(matches!(
-            Error::source(&paired).and_then(|source| source.downcast_ref::<BlError>()),
-            Some(BlError::PartialMutation {
-                operation: "initial edit",
-                ..
-            })
-        ));
+        assert!(
+            rendered.contains("original edit failed:"),
+            "partial recovery display should retain the original edit context"
+        );
+        assert!(
+            rendered.contains("initial setter failed"),
+            "partial recovery display should retain the initial setter error"
+        );
+        assert!(
+            rendered.contains("retry setter failed"),
+            "partial recovery display should retain the retry setter error"
+        );
+        assert!(
+            matches!(
+                Error::source(&paired).and_then(|source| source.downcast_ref::<BlError>()),
+                Some(BlError::PartialMutation {
+                    operation: "initial edit",
+                    ..
+                })
+            ),
+            "partial recovery source should retain the initial edit error"
+        );
         let ObjectEditError::PartialRecovery { original, recovery } = paired else {
             unreachable!();
         };
-        assert!(matches!(
-            Error::source(recovery.as_ref()).and_then(|source| source.downcast_ref::<BlError>()),
-            Some(BlError::PartialMutation {
-                operation: "recovery retry",
-                ..
-            })
-        ));
-        assert!(matches!(
-            original,
-            BlError::PartialMutation {
-                operation: "initial edit",
-                completed_steps: 1,
-                source,
-            } if matches!(*source, BlError::ValueError(ref message) if message == "initial setter failed")
-        ));
-        assert!(matches!(
-            recovery.as_ref(),
-            RecoveryFailure::Error(BlError::PartialMutation {
-                operation: "recovery retry",
-                completed_steps: 2,
-                source,
-            }) if matches!(**source, BlError::ValueError(ref message) if message == "retry setter failed")
-        ));
+        assert!(
+            matches!(
+                Error::source(recovery.as_ref())
+                    .and_then(|source| source.downcast_ref::<BlError>()),
+                Some(BlError::PartialMutation {
+                    operation: "recovery retry",
+                    ..
+                })
+            ),
+            "recovery source should retain the retry error"
+        );
+        assert!(
+            matches!(
+                original,
+                BlError::PartialMutation {
+                    operation: "initial edit",
+                    completed_steps: 1,
+                    source,
+                } if matches!(*source, BlError::ValueError(ref message) if message == "initial setter failed")
+            ),
+            "original partial mutation should retain its error details"
+        );
+        assert!(
+            matches!(
+                recovery.as_ref(),
+                RecoveryFailure::Error(BlError::PartialMutation {
+                    operation: "recovery retry",
+                    completed_steps: 2,
+                    source,
+                }) if matches!(**source, BlError::ValueError(ref message) if message == "retry setter failed")
+            ),
+            "recovery partial mutation should retain its error details"
+        );
     }
 
     #[test]
@@ -456,45 +478,67 @@ mod tests {
             }),
         };
         let rendered = paired.to_string();
-        assert!(rendered.contains("initial setter failed"));
-        assert!(rendered.contains("retry setter failed"));
-        assert!(rendered.contains("post-retry inspection failed"));
-        assert!(matches!(
-            Error::source(&paired).and_then(|source| source.downcast_ref::<BlError>()),
-            Some(BlError::PartialMutation {
-                operation: "initial edit",
-                ..
-            })
-        ));
+        assert!(
+            rendered.contains("initial setter failed"),
+            "paired failure display should retain the initial setter error"
+        );
+        assert!(
+            rendered.contains("retry setter failed"),
+            "paired failure display should retain the retry setter error"
+        );
+        assert!(
+            rendered.contains("post-retry inspection failed"),
+            "paired failure display should retain the inspection error"
+        );
+        assert!(
+            matches!(
+                Error::source(&paired).and_then(|source| source.downcast_ref::<BlError>()),
+                Some(BlError::PartialMutation {
+                    operation: "initial edit",
+                    ..
+                })
+            ),
+            "paired recovery source should retain the initial edit error"
+        );
         let ObjectEditError::PartialRecovery { original, recovery } = &paired else {
             unreachable!();
         };
-        assert!(matches!(
-            original,
-            BlError::PartialMutation {
-                operation: "initial edit",
-                completed_steps: 1,
-                ..
-            }
-        ));
-        assert!(matches!(
-            Error::source(recovery.as_ref()).and_then(|source| source.downcast_ref::<BlError>()),
-            Some(BlError::PartialMutation {
-                operation: "recovery retry",
-                ..
-            })
-        ));
-        assert!(matches!(
-            recovery.as_ref(),
-            RecoveryFailure::RetryAndInspection { retry, inspection }
-                if matches!(retry, BlError::PartialMutation {
-                    operation,
-                    completed_steps,
-                    source,
-                } if *operation == "recovery retry"
-                    && *completed_steps == 2
-                    && matches!(source.as_ref(), BlError::ValueError(message) if message == "retry setter failed"))
-                && matches!(inspection.as_ref(), BlError::TypeError(message) if message == "post-retry inspection failed")
-        ));
+        assert!(
+            matches!(
+                original,
+                BlError::PartialMutation {
+                    operation: "initial edit",
+                    completed_steps: 1,
+                    ..
+                }
+            ),
+            "paired recovery should retain the original partial mutation"
+        );
+        assert!(
+            matches!(
+                Error::source(recovery.as_ref())
+                    .and_then(|source| source.downcast_ref::<BlError>()),
+                Some(BlError::PartialMutation {
+                    operation: "recovery retry",
+                    ..
+                })
+            ),
+            "paired recovery source should retain the retry error"
+        );
+        assert!(
+            matches!(
+                recovery.as_ref(),
+                RecoveryFailure::RetryAndInspection { retry, inspection }
+                    if matches!(retry, BlError::PartialMutation {
+                        operation,
+                        completed_steps,
+                        source,
+                    } if *operation == "recovery retry"
+                        && *completed_steps == 2
+                        && matches!(source.as_ref(), BlError::ValueError(message) if message == "retry setter failed"))
+                    && matches!(inspection.as_ref(), BlError::TypeError(message) if message == "post-retry inspection failed")
+            ),
+            "paired recovery should retain retry and inspection errors"
+        );
     }
 }

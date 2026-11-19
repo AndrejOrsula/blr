@@ -74,6 +74,7 @@ struct MeshCapture {
     triangles: Vec<[u32; 3]>,
 }
 
+#[derive(Debug)]
 struct PositionMatch {
     mapping: Vec<u32>,
     max_delta: f64,

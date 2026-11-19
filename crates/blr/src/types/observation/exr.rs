@@ -473,7 +473,10 @@ mod tests {
 
         let wrong_layer = fixture_path(directory.path(), "wrong-layer.exr");
         write_fixture(&wrong_layer, "Other", 2, 2, f32s());
-        assert!(read_pass(&wrong_layer, Pass::Depth, 2, 2, 4).is_err());
+        assert!(
+            read_pass(&wrong_layer, Pass::Depth, 2, 2, 4).is_err(),
+            "wrong layer exr must be rejected"
+        );
 
         let wrong_channel = fixture_path(directory.path(), "wrong-channel.exr");
         write_fixture(
@@ -483,7 +486,10 @@ mod tests {
             2,
             vec![float_channel("Depth.Other", &[1.0, 2.0, 3.0, 4.0])],
         );
-        assert!(read_pass(&wrong_channel, Pass::Depth, 2, 2, 4).is_err());
+        assert!(
+            read_pass(&wrong_channel, Pass::Depth, 2, 2, 4).is_err(),
+            "wrong channel exr must be rejected"
+        );
 
         let wrong_storage = fixture_path(directory.path(), "wrong-storage.exr");
         write_fixture(
@@ -493,11 +499,17 @@ mod tests {
             2,
             vec![("Depth.V", FlatSamples::F16(vec![f16::from_f32(0.0); 4]))],
         );
-        assert!(read_pass(&wrong_storage, Pass::Depth, 2, 2, 4).is_err());
+        assert!(
+            read_pass(&wrong_storage, Pass::Depth, 2, 2, 4).is_err(),
+            "wrong sample storage exr must be rejected"
+        );
 
         let wrong_dimensions = fixture_path(directory.path(), "wrong-dimensions.exr");
         write_fixture(&wrong_dimensions, "Depth", 1, 4, f32s());
-        assert!(read_pass(&wrong_dimensions, Pass::Depth, 2, 2, 4).is_err());
+        assert!(
+            read_pass(&wrong_dimensions, Pass::Depth, 2, 2, 4).is_err(),
+            "wrong dimension exr must be rejected"
+        );
 
         let extra_channel = fixture_path(directory.path(), "extra-channel.exr");
         write_fixture(
@@ -510,7 +522,10 @@ mod tests {
                 float_channel("Depth.X", &[1.0, 2.0, 3.0, 4.0]),
             ],
         );
-        assert!(read_pass(&extra_channel, Pass::Depth, 2, 2, 4).is_err());
+        assert!(
+            read_pass(&extra_channel, Pass::Depth, 2, 2, 4).is_err(),
+            "extra channel exr must be rejected"
+        );
 
         let extra_layer = fixture_path(directory.path(), "extra-layer.exr");
         let size = Vec2(2, 2);
@@ -538,7 +553,10 @@ mod tests {
             .write()
             .to_file(&extra_layer)
             .expect("write extra-layer fixture");
-        assert!(read_pass(&extra_layer, Pass::Depth, 2, 2, 4).is_err());
+        assert!(
+            read_pass(&extra_layer, Pass::Depth, 2, 2, 4).is_err(),
+            "extra layer exr must be rejected"
+        );
     }
 
     #[test]
@@ -557,13 +575,25 @@ mod tests {
         // OpenEXR version flag 0x800 declares a non-image (deep) file.
         deep[7] |= 0x08;
         fs::write(&path, deep).expect("write deep EXR fixture");
-        assert!(read_pass(&path, Pass::Depth, 2, 2, 4).is_err());
+        assert!(
+            read_pass(&path, Pass::Depth, 2, 2, 4).is_err(),
+            "deep exr must be rejected"
+        );
 
         fs::write(&path, b"truncated EXR").expect("write truncated EXR fixture");
-        assert!(read_pass(&path, Pass::Depth, 2, 2, 4).is_err());
+        assert!(
+            read_pass(&path, Pass::Depth, 2, 2, 4).is_err(),
+            "truncated exr must be rejected"
+        );
 
-        assert!(read_pass(&path, Pass::Depth, 2, 2, 3).is_err());
-        assert!(read_pass(&path, Pass::Depth, 0, 2, 4).is_err());
+        assert!(
+            read_pass(&path, Pass::Depth, 2, 2, 3).is_err(),
+            "pixel limit must be enforced"
+        );
+        assert!(
+            read_pass(&path, Pass::Depth, 0, 2, 4).is_err(),
+            "zero width must be rejected"
+        );
     }
 
     #[test]
@@ -633,7 +663,10 @@ mod tests {
 
         let center = 24 * 64 + 32;
         let background = 2 * 64 + 2;
-        assert!((color[center * 4] - 0.296_614_7).abs() < 1e-6);
+        assert!(
+            (color[center * 4] - 0.296_614_7).abs() < 1e-6,
+            "retained center color must match native samples"
+        );
         assert_eq!(
             &color[center * 4..center * 4 + 4],
             &[0.296_614_7, 0.296_614_7, 0.296_614_7, 1.0]
@@ -655,7 +688,10 @@ mod tests {
             &[0.0, 0.0, 0.0, 0.0]
         );
         assert_eq!(depth[center], 5.0);
-        assert!(depth[background] > 1.0e9);
+        assert!(
+            depth[background] > 1.0e9,
+            "retained background depth must be far away"
+        );
         assert_eq!(&normal[center * 3..center * 3 + 3], &[0.0, -1.0, 0.0]);
         assert_eq!(
             &normal[background * 3..background * 3 + 3],

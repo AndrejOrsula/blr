@@ -110,12 +110,14 @@ fn particles_round_trip() {
         assert!(
             cube.particle_system(access, "Sparks")
                 .expect("Sparks particle system should be found")
-                .is_some()
+                .is_some(),
+            "added particle system should be discoverable by name"
         );
         assert!(
             cube.particle_system(access, "Nope")
                 .expect("missing particle system lookup should succeed")
-                .is_none()
+                .is_none(),
+            "unknown particle system lookup should return none"
         );
 
         let system = cube
@@ -135,7 +137,8 @@ fn particles_round_trip() {
         assert!(
             cube.particle_system(access, "Sparks")
                 .expect("Sparks lookup should succeed after removal")
-                .is_none()
+                .is_none(),
+            "removed particle system should no longer be discoverable"
         );
     });
 }
@@ -156,8 +159,14 @@ fn invalid_particle_numbers_fail_before_particle_creation() {
                 &ParticleSpec::default().count(i64::MAX),
             )
             .expect_err("invalid particle count must fail during preflight");
-        assert!(matches!(error, BlError::ValueError(_)));
-        assert!(object.particle_systems(py)?.iter(py)?.is_empty());
+        assert!(
+            matches!(error, BlError::ValueError(_)),
+            "invalid particle count should return a value error"
+        );
+        assert!(
+            object.particle_systems(py)?.iter(py)?.is_empty(),
+            "invalid particle count should not create a particle system"
+        );
         Ok(())
     })
     .expect("particle numeric preflight proof must complete");
@@ -285,7 +294,8 @@ fn failed_particle_add_cleans_only_the_exact_new_identity() -> BlResult<()> {
         assert!(
             error
                 .to_string()
-                .contains("injected particle_system_add failure")
+                .contains("injected particle_system_add failure"),
+            "particle add failure should retain the injected operator error"
         );
 
         let receiver_systems = receiver.particle_systems(py)?.iter(py)?;
@@ -340,7 +350,8 @@ fn failed_particle_remove_restores_active_index() -> BlResult<()> {
         assert!(
             error
                 .to_string()
-                .contains("injected particle_system_remove failure")
+                .contains("injected particle_system_remove failure"),
+            "particle removal failure should retain the injected operator error"
         );
         let after_index: i64 = systems
             .bind(py)

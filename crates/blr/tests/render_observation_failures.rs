@@ -239,7 +239,12 @@ fn render_and_restore_failure_are_paired_and_safe_entry_is_invalidated() {
             f.layer.use_pass_normal(py).expect("normal"),
             f.layer.use_pass_object_index(py).expect("index"),
         ], f.passes);
-        assert!(f.render.getattr(intern!(py, "use_compositing"))?.extract::<bool>()?);
+        assert!(
+            f.render
+                .getattr(intern!(py, "use_compositing"))?
+                .extract::<bool>()?,
+            "failed restoration must preserve the enabled compositing state"
+        );
         assert_eq!(f.render.getattr(intern!(py, "filepath"))?.extract::<String>()?, f.filepath);
         Ok(())
     }).expect("paired failure assertions");

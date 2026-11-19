@@ -144,7 +144,10 @@ mod tests {
                 .expect("Blender property exists")
                 .extract()
                 .expect("Python value has the expected type");
-            assert!((v3 - 1.5).abs() < 1e-6);
+            assert!(
+                (v3 - 1.5).abs() < 1e-6,
+                "float attribute element 3 readback"
+            );
             let float_data = float_attr
                 .bind(py)
                 .getattr(intern!(py, "data"))
@@ -527,8 +530,14 @@ mod tests {
                     Attribute_domain::Face,
                 )
                 .expect("create");
-            assert!(mesh.remove_attribute(access, "fid").expect("remove"));
-            assert!(!mesh.remove_attribute(access, "fid").expect("remove again"));
+            assert!(
+                mesh.remove_attribute(access, "fid").expect("remove"),
+                "generic attribute removal succeeds"
+            );
+            assert!(
+                !mesh.remove_attribute(access, "fid").expect("remove again"),
+                "generic attribute removal is idempotent"
+            );
 
             // Length mismatch -> ValueError, and the mesh is untouched (validate-before-create:
             // no "bad" attribute is left behind).
@@ -537,7 +546,10 @@ mod tests {
                 .expect("Blender collection length is available");
             let bad =
                 mesh.set_float_attribute(access, "bad", Attribute_domain::Point, &[0.0f32, 1.0]);
-            assert!(matches!(bad, Err(BlError::ValueError(_))));
+            assert!(
+                matches!(bad, Err(BlError::ValueError(_))),
+                "float attribute length mismatch returns value error"
+            );
             assert_eq!(
                 attributes
                     .len()
@@ -582,7 +594,10 @@ mod tests {
                 Attribute_domain::Corner,
                 &[[0.0, 0.0, 0.0, 1.0]],
             );
-            assert!(matches!(bad_color, Err(BlError::ValueError(_))));
+            assert!(
+                matches!(bad_color, Err(BlError::ValueError(_))),
+                "color attribute length mismatch returns value error"
+            );
             let colors_after = mesh
                 .bind(py)
                 .getattr(intern!(py, "color_attributes"))
@@ -645,7 +660,10 @@ mod tests {
                 .extract()
                 .expect("Python value has the expected type");
             let bad_uv = mesh.set_uv_map(access, "bad_uv", &[[0.0, 0.0]; 1]);
-            assert!(matches!(bad_uv, Err(BlError::ValueError(_))));
+            assert!(
+                matches!(bad_uv, Err(BlError::ValueError(_))),
+                "uv map length mismatch returns value error"
+            );
             let uv_layers_after = mesh
                 .bind(py)
                 .getattr(intern!(py, "uv_layers"))
@@ -706,7 +724,8 @@ mod tests {
                     .getattr(intern!(py, "active_render"))
                     .expect("Blender property exists")
                     .extract::<bool>()
-                    .expect("Python value has the expected type")
+                    .expect("Python value has the expected type"),
+                "secondary uv layer remains active for render"
             );
 
             // Upsert reuse -> still exactly one "temp" attribute (no ".001").
@@ -788,46 +807,58 @@ mod tests {
 
             let mut float_values = vec![0.0_f32; vertex_count];
             float_values[vertex_count / 2] = f32::NAN;
-            assert!(matches!(
-                mesh.set_float_attribute(
-                    access,
-                    "bad_float",
-                    Attribute_domain::Point,
-                    &float_values
+            assert!(
+                matches!(
+                    mesh.set_float_attribute(
+                        access,
+                        "bad_float",
+                        Attribute_domain::Point,
+                        &float_values
+                    ),
+                    Err(BlError::ValueError(_))
                 ),
-                Err(BlError::ValueError(_))
-            ));
+                "non-finite float attribute input returns value error"
+            );
 
             let mut vector_values = vec![[0.0_f32; 3]; vertex_count];
             vector_values[vertex_count / 2][1] = f32::INFINITY;
-            assert!(matches!(
-                mesh.set_vector_attribute(
-                    access,
-                    "bad_vector",
-                    Attribute_domain::Point,
-                    &vector_values
+            assert!(
+                matches!(
+                    mesh.set_vector_attribute(
+                        access,
+                        "bad_vector",
+                        Attribute_domain::Point,
+                        &vector_values
+                    ),
+                    Err(BlError::ValueError(_))
                 ),
-                Err(BlError::ValueError(_))
-            ));
+                "non-finite vector attribute input returns value error"
+            );
 
             let mut color_values = vec![[0.0_f32; 4]; loop_count];
             color_values[loop_count / 2][2] = f32::NEG_INFINITY;
-            assert!(matches!(
-                mesh.set_color_attribute(
-                    access,
-                    "bad_color",
-                    Attribute_domain::Corner,
-                    &color_values
+            assert!(
+                matches!(
+                    mesh.set_color_attribute(
+                        access,
+                        "bad_color",
+                        Attribute_domain::Corner,
+                        &color_values
+                    ),
+                    Err(BlError::ValueError(_))
                 ),
-                Err(BlError::ValueError(_))
-            ));
+                "non-finite color attribute input returns value error"
+            );
 
             let mut uv_values = vec![[0.0_f32; 2]; loop_count];
             uv_values[loop_count / 2][0] = f32::NAN;
-            assert!(matches!(
-                mesh.set_uv_map(access, "bad_uv", &uv_values),
-                Err(BlError::ValueError(_))
-            ));
+            assert!(
+                matches!(
+                    mesh.set_uv_map(access, "bad_uv", &uv_values),
+                    Err(BlError::ValueError(_))
+                ),
+                "non-finite uv map input returns value error"
+            );
 
             assert_eq!(
                 (
@@ -889,7 +920,10 @@ mod tests {
 
             let attributes = mesh.attributes(py).expect("attributes collection");
             let n = attributes.len(py).expect("len");
-            assert!(!attributes.is_empty(py).expect("is_empty"));
+            assert!(
+                !attributes.is_empty(py).expect("is_empty"),
+                "typed attribute collection contains the created attribute"
+            );
             let found = attributes
                 .get_by_key(py, "fid")
                 .expect("get_by_key")
@@ -919,7 +953,10 @@ mod tests {
             );
 
             // The converted helper still removes exactly the matching attribute.
-            assert!(mesh.remove_attribute(access, "fid").expect("remove"));
+            assert!(
+                mesh.remove_attribute(access, "fid").expect("remove"),
+                "typed lookup attribute is removed"
+            );
             assert!(
                 mesh.attributes(py)
                     .expect("attributes collection")
@@ -928,7 +965,10 @@ mod tests {
                     .is_none(),
                 "fid must be gone after remove_attribute"
             );
-            assert!(!mesh.remove_attribute(access, "fid").expect("remove again"));
+            assert!(
+                !mesh.remove_attribute(access, "fid").expect("remove again"),
+                "repeated typed lookup attribute removal returns false"
+            );
         });
     }
 }
