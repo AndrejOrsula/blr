@@ -141,6 +141,104 @@ fn requested_layers(options: &MeshSnapshotOptions) -> DataLayers {
     }
 }
 
+/// Applies an optional world transform matrix to a local mesh snapshot.
+fn apply_world_transform(
+    mut snapshot: MeshSnapshot,
+    matrix: Option<[[f64; 4]; 4]>,
+) -> Result<MeshSnapshot> {
+    if let Some(matrix) = matrix {
+        snapshot.transform_world(matrix)?;
+    }
+    Ok(snapshot)
+}
+
+/// Captures an original-mesh snapshot in local or world coordinates.
+fn original_mesh_snapshot(
+    object: &Object,
+    access: SessionAccess<'_, '_>,
+    world: bool,
+    options: &MeshSnapshotOptions,
+    expected_epoch: u64,
+) -> Result<MeshSnapshot> {
+    use crate::types::objects::mesh_geometry::MeshGeometryExt;
+
+    // Type and mode are directly inspectable; reject them before a World update can
+    // invalidate an unrelated evaluated-mesh reservation. Do not carry this data handle
+    // across the update: a document epoch change may invalidate its RNA wrapper.
+    mesh_data(object, access)?;
+    let matrix = if world {
+        Some(synchronized_original_world_matrix(
+            object,
+            access,
+            expected_epoch,
+        )?)
+    } else {
+        None
+    };
+    ensure_document_epoch(access, expected_epoch)?;
+    // Reacquire after synchronization and the epoch check before reading mesh buffers.
+    let mesh = mesh_data(object, access)?;
+    let snapshot = mesh.snapshot(access, options)?;
+    apply_world_transform(snapshot, matrix)
+}
+
+/// Updates the supplied dependency graph inside the evaluated-mesh fence and checks epoch.
+fn update_evaluated_depsgraph(
+    access: SessionAccess<'_, '_>,
+    depsgraph: &Depsgraph,
+    expected_epoch: u64,
+) -> Result<()> {
+    let py = access.checked_python()?;
+    let update = mesh_geometry::fenced(|| {
+        depsgraph
+            .bind(py)
+            .call_method0(intern!(py, "update"))
+            .map(|_| ())
+    });
+    update?;
+    ensure_document_epoch(access, expected_epoch)
+}
+
+/// Captures an evaluated-mesh snapshot in local or world coordinates.
+fn evaluated_mesh_snapshot(
+    object: &Object,
+    access: SessionAccess<'_, '_>,
+    depsgraph: &Depsgraph,
+    world: bool,
+    options: &MeshSnapshotOptions,
+    expected_epoch: u64,
+) -> Result<MeshSnapshot> {
+    use super::ObjectExt;
+    use crate::types::objects::mesh_geometry::MeshGeometryExt;
+
+    // Updating first is essential: both the evaluated mesh and its object matrix must
+    // come from the same synchronized graph state. update() invalidates prior slots even
+    // when Blender reports an error after partially dispatching the update.
+    let matrix = if world {
+        Some(updated_evaluated_world_matrix(
+            object,
+            access,
+            depsgraph,
+            expected_epoch,
+        )?)
+    } else {
+        update_evaluated_depsgraph(access, depsgraph, expected_epoch)?;
+        None
+    };
+
+    object.with_evaluated_mesh(
+        access,
+        depsgraph,
+        requested_layers(options),
+        |_access, evaluated| {
+            // The world matrix was read from this source graph after update and checked
+            // before reading any bulk geometry buffers.
+            let snapshot = evaluated.snapshot(access, options)?;
+            apply_world_transform(snapshot, matrix)
+        },
+    )
+}
+
 pub(super) fn mesh_snapshot(
     object: &Object,
     access: SessionAccess<'_, '_>,
@@ -148,9 +246,6 @@ pub(super) fn mesh_snapshot(
     space: MeshCoordinateSpace,
     options: &MeshSnapshotOptions,
 ) -> Result<MeshSnapshot> {
-    use super::ObjectExt;
-    use crate::types::objects::mesh_geometry::MeshGeometryExt;
-
     // Reject invalid requests before synchronizing Blender or reserving an evaluated temporary.
     options.validate()?;
     let expected_epoch = document_epoch()?;
@@ -158,66 +253,10 @@ pub(super) fn mesh_snapshot(
 
     match source {
         MeshSnapshotSource::Original => {
-            // Type and mode are directly inspectable; reject them before a World update can
-            // invalidate an unrelated evaluated-mesh reservation. Do not carry this data handle
-            // across the update: a document epoch change may invalidate its RNA wrapper.
-            mesh_data(object, access)?;
-            let matrix = if world {
-                Some(synchronized_original_world_matrix(
-                    object,
-                    access,
-                    expected_epoch,
-                )?)
-            } else {
-                None
-            };
-            ensure_document_epoch(access, expected_epoch)?;
-            // Reacquire after synchronization and the epoch check before reading mesh buffers.
-            let mesh = mesh_data(object, access)?;
-            let mut snapshot = mesh.snapshot(access, options)?;
-            if let Some(matrix) = matrix {
-                snapshot.transform_world(matrix)?;
-            }
-            Ok(snapshot)
+            original_mesh_snapshot(object, access, world, options, expected_epoch)
         }
         MeshSnapshotSource::Evaluated(depsgraph) => {
-            // Updating first is essential: both the evaluated mesh and its object matrix must
-            // come from the same synchronized graph state. update() invalidates prior slots even
-            // when Blender reports an error after partially dispatching the update.
-            let matrix = if world {
-                Some(updated_evaluated_world_matrix(
-                    object,
-                    access,
-                    depsgraph,
-                    expected_epoch,
-                )?)
-            } else {
-                let py = access.checked_python()?;
-                let update = mesh_geometry::fenced(|| {
-                    depsgraph
-                        .bind(py)
-                        .call_method0(intern!(py, "update"))
-                        .map(|_| ())
-                });
-                update?;
-                ensure_document_epoch(access, expected_epoch)?;
-                None
-            };
-
-            object.with_evaluated_mesh(
-                access,
-                depsgraph,
-                requested_layers(options),
-                |_access, evaluated| {
-                    // The world matrix was read from this source graph after update and checked
-                    // before reading any bulk geometry buffers.
-                    let mut snapshot = evaluated.snapshot(access, options)?;
-                    if let Some(matrix) = matrix {
-                        snapshot.transform_world(matrix)?;
-                    }
-                    Ok(snapshot)
-                },
-            )
+            evaluated_mesh_snapshot(object, access, depsgraph, world, options, expected_epoch)
         }
     }
 }

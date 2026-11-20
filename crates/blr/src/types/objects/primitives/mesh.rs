@@ -547,16 +547,80 @@ fn finish_primitive_edit_mode<T>(operator: Result<T>, exit: Result<()>) -> Resul
     }
 }
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "one exhaustive match arm forwards each primitive variant to its constructor"
-)]
-fn dispatch_new_primitive(
+/// Dispatches polyhedral and planar `MeshPrimitive` variants to their constructors.
+fn dispatch_polyhedral_new_primitive(
+    access: SessionAccess<'_, '_>,
+    primitive: MeshPrimitive,
+    placement: PrimitivePlacement,
+) -> Option<Result<Object>> {
+    let PrimitivePlacement {
+        location,
+        rotation,
+        scale,
+    } = placement;
+    match primitive {
+        MeshPrimitive::Cube { size, calc_uvs } => Some(Object::new_mesh_primitive_cube(
+            access,
+            size,
+            PrimitiveUvs::from_generate_flag(calc_uvs),
+            location,
+            rotation,
+            scale,
+        )),
+        MeshPrimitive::Grid {
+            x_subdivisions,
+            y_subdivisions,
+            size,
+            calc_uvs,
+        } => Some(Object::new_mesh_primitive_grid(
+            access,
+            x_subdivisions,
+            y_subdivisions,
+            size,
+            PrimitiveUvs::from_generate_flag(calc_uvs),
+            location,
+            rotation,
+            scale,
+        )),
+        MeshPrimitive::IcoSphere {
+            subdivisions,
+            radius,
+            calc_uvs,
+        } => Some(Object::new_mesh_primitive_ico_sphere(
+            access,
+            subdivisions,
+            radius,
+            PrimitiveUvs::from_generate_flag(calc_uvs),
+            location,
+            rotation,
+            scale,
+        )),
+        MeshPrimitive::Monkey { size, calc_uvs } => Some(Object::new_mesh_primitive_monkey(
+            access,
+            size,
+            PrimitiveUvs::from_generate_flag(calc_uvs),
+            location,
+            rotation,
+            scale,
+        )),
+        MeshPrimitive::Plane { size, calc_uvs } => Some(Object::new_mesh_primitive_plane(
+            access,
+            size,
+            PrimitiveUvs::from_generate_flag(calc_uvs),
+            location,
+            rotation,
+            scale,
+        )),
+        _ => None,
+    }
+}
+
+/// Dispatches curved and revolved `MeshPrimitive` variants to their constructors.
+fn dispatch_curved_new_primitive(
     access: SessionAccess<'_, '_>,
     primitive: MeshPrimitive,
     placement: PrimitivePlacement,
 ) -> Result<Object> {
-    validate_named_primitive_placement(&primitive, placement)?;
     let PrimitivePlacement {
         location,
         rotation,
@@ -597,14 +661,6 @@ fn dispatch_new_primitive(
             rotation,
             scale,
         ),
-        MeshPrimitive::Cube { size, calc_uvs } => Object::new_mesh_primitive_cube(
-            access,
-            size,
-            PrimitiveUvs::from_generate_flag(calc_uvs),
-            location,
-            rotation,
-            scale,
-        ),
         MeshPrimitive::Cylinder {
             vertices,
             radius,
@@ -617,50 +673,6 @@ fn dispatch_new_primitive(
             radius,
             depth,
             end_fill_type,
-            PrimitiveUvs::from_generate_flag(calc_uvs),
-            location,
-            rotation,
-            scale,
-        ),
-        MeshPrimitive::Grid {
-            x_subdivisions,
-            y_subdivisions,
-            size,
-            calc_uvs,
-        } => Object::new_mesh_primitive_grid(
-            access,
-            x_subdivisions,
-            y_subdivisions,
-            size,
-            PrimitiveUvs::from_generate_flag(calc_uvs),
-            location,
-            rotation,
-            scale,
-        ),
-        MeshPrimitive::IcoSphere {
-            subdivisions,
-            radius,
-            calc_uvs,
-        } => Object::new_mesh_primitive_ico_sphere(
-            access,
-            subdivisions,
-            radius,
-            PrimitiveUvs::from_generate_flag(calc_uvs),
-            location,
-            rotation,
-            scale,
-        ),
-        MeshPrimitive::Monkey { size, calc_uvs } => Object::new_mesh_primitive_monkey(
-            access,
-            size,
-            PrimitiveUvs::from_generate_flag(calc_uvs),
-            location,
-            rotation,
-            scale,
-        ),
-        MeshPrimitive::Plane { size, calc_uvs } => Object::new_mesh_primitive_plane(
-            access,
-            size,
             PrimitiveUvs::from_generate_flag(calc_uvs),
             location,
             rotation,
@@ -695,7 +707,27 @@ fn dispatch_new_primitive(
             rotation,
             scale,
         ),
+        MeshPrimitive::Cube { .. }
+        | MeshPrimitive::Grid { .. }
+        | MeshPrimitive::IcoSphere { .. }
+        | MeshPrimitive::Monkey { .. }
+        | MeshPrimitive::Plane { .. } => {
+            unreachable!("polyhedral primitives are dispatched before curved primitives")
+        }
     }
+}
+
+/// Validates placement and dispatches a named `MeshPrimitive` to its constructor.
+fn dispatch_new_primitive(
+    access: SessionAccess<'_, '_>,
+    primitive: MeshPrimitive,
+    placement: PrimitivePlacement,
+) -> Result<Object> {
+    validate_named_primitive_placement(&primitive, placement)?;
+    if let Some(result) = dispatch_polyhedral_new_primitive(access, primitive, placement) {
+        return result;
+    }
+    dispatch_curved_new_primitive(access, primitive, placement)
 }
 
 /// Constructs new objects from mesh primitives (each leaves the new object active).

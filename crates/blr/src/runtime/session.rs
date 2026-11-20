@@ -12,8 +12,8 @@ use crate::foundation::{python_helpers, thread_safety};
 use pyo3::PyErr;
 use pyo3::exceptions::PyAttributeError;
 use pyo3::prelude::{Bound, PyAny, PyModule, Python};
-use pyo3::types::{PyAnyMethods, PyDict, PyDictMethods, PyTuple};
-use pyo3::{intern, pyfunction, wrap_pyfunction};
+use pyo3::types::{PyAnyMethods, PyCFunction, PyDict, PyDictMethods, PyTuple};
+use pyo3::{PyResult, intern, pyfunction, wrap_pyfunction};
 use semver::Version;
 use std::any::Any;
 use std::fmt::{Debug, Formatter};
@@ -890,32 +890,13 @@ impl SessionRuntime {
         if lifecycle.state != SessionState::Active {
             return Err(invalidated_runtime());
         }
-
-        let valid = match (entry, boundary) {
-            (PythonEntry::Stable(expected), _) => lifecycle.document == expected,
-            (PythonEntry::ProjectTransition, PythonBoundary::Entry) => {
-                matches!(
-                    lifecycle.document,
-                    DocumentState::Transitioning(TransitionOrigin::Project)
-                ) && lifecycle.project_callback_phase == Some(ProjectCallbackPhase::AwaitingPre)
-            }
-            (PythonEntry::ProjectTransition, PythonBoundary::Exit) => {
-                matches!(
-                    lifecycle.document,
-                    DocumentState::Transitioning(TransitionOrigin::Project)
-                ) && lifecycle.project_callback_phase == Some(ProjectCallbackPhase::Completed)
-            }
-        };
-        if valid {
+        if python_entry_matches_lifecycle(lifecycle, entry, boundary) {
             Ok(())
         } else {
-            let expected = match entry {
-                PythonEntry::Stable(expected) => expected,
-                PythonEntry::ProjectTransition => {
-                    DocumentState::Transitioning(TransitionOrigin::Project)
-                }
-            };
-            Err(stale_for_documents(expected, lifecycle.document))
+            Err(stale_for_documents(
+                expected_document_state(entry),
+                lifecycle.document,
+            ))
         }
     }
 
@@ -1195,20 +1176,59 @@ enum HandlerRegistryMode {
     Existing,
 }
 
-/// Returns the ordinary Python module that owns our persistent callback wrappers. Blender's
-/// handler container is a restricted RNA object and does not accept arbitrary marker attributes,
-/// so callback retention and integrity markers live in this dedicated `sys.modules` entry instead.
-fn handler_registry(py: Python<'_>, mode: HandlerRegistryMode) -> BlResult<Bound<'_, PyModule>> {
+/// Checks whether `lifecycle` satisfies the expected document state for `entry` and `boundary`.
+fn python_entry_matches_lifecycle(
+    lifecycle: LifecycleState,
+    entry: PythonEntry,
+    boundary: PythonBoundary,
+) -> bool {
+    match (entry, boundary) {
+        (PythonEntry::Stable(expected), _) => lifecycle.document == expected,
+        (PythonEntry::ProjectTransition, PythonBoundary::Entry) => {
+            matches!(
+                lifecycle.document,
+                DocumentState::Transitioning(TransitionOrigin::Project)
+            ) && lifecycle.project_callback_phase == Some(ProjectCallbackPhase::AwaitingPre)
+        }
+        (PythonEntry::ProjectTransition, PythonBoundary::Exit) => {
+            matches!(
+                lifecycle.document,
+                DocumentState::Transitioning(TransitionOrigin::Project)
+            ) && lifecycle.project_callback_phase == Some(ProjectCallbackPhase::Completed)
+        }
+    }
+}
+
+/// Returns the expected `DocumentState` reported when `validate_python_state` fails.
+fn expected_document_state(entry: PythonEntry) -> DocumentState {
+    match entry {
+        PythonEntry::Stable(expected) => expected,
+        PythonEntry::ProjectTransition => DocumentState::Transitioning(TransitionOrigin::Project),
+    }
+}
+
+/// Returns `sys.modules` as a `PyDict`.
+fn sys_modules_dict(py: Python<'_>) -> BlResult<Bound<'_, PyDict>> {
     let sys = PyModule::import(py, "sys")?;
     let modules_object = sys.getattr("modules")?;
-    let modules = modules_object
+    modules_object
         .cast::<PyDict>()
-        .map_err(|_| BlError::TypeError("sys.modules was not a dict".to_owned()))?;
-    match modules.get_item(HANDLER_REGISTRY_MODULE)? {
-        Some(_) if mode == HandlerRegistryMode::Create => Err(BlError::DependencyError(format!(
+        .map_err(|_| BlError::TypeError("sys.modules was not a dict".to_owned()))
+        .cloned()
+}
+
+/// Resolves or creates the `HANDLER_REGISTRY_MODULE` entry in `sys.modules`.
+fn resolve_handler_registry_entry<'py>(
+    py: Python<'py>,
+    modules: &Bound<'py, PyDict>,
+    existing: Option<Bound<'py, PyAny>>,
+    mode: HandlerRegistryMode,
+) -> BlResult<Bound<'py, PyModule>> {
+    match (existing, mode) {
+        (Some(_), HandlerRegistryMode::Create) => Err(BlError::DependencyError(format!(
             "sys.modules[{HANDLER_REGISTRY_MODULE:?}] is already occupied; refusing to trust foreign Blender handler callbacks"
         ))),
-        Some(module) => module
+        (Some(module), HandlerRegistryMode::Existing) => module
             .cast::<PyModule>()
             .map_err(|_| {
                 BlError::DependencyError(format!(
@@ -1216,13 +1236,24 @@ fn handler_registry(py: Python<'_>, mode: HandlerRegistryMode) -> BlResult<Bound
                 ))
             })
             .cloned(),
-        None if mode == HandlerRegistryMode::Create => {
+        (None, HandlerRegistryMode::Create) => {
             let module = PyModule::new(py, HANDLER_REGISTRY_MODULE)?;
             modules.set_item(HANDLER_REGISTRY_MODULE, &module)?;
             Ok(module)
         }
-        None => Err(handler_integrity_error("registry", "was removed")),
+        (None, HandlerRegistryMode::Existing) => {
+            Err(handler_integrity_error("registry", "was removed"))
+        }
     }
+}
+
+/// Returns the ordinary Python module that owns our persistent callback wrappers. Blender's
+/// handler container is a restricted RNA object and does not accept arbitrary marker attributes,
+/// so callback retention and integrity markers live in this dedicated `sys.modules` entry instead.
+fn handler_registry(py: Python<'_>, mode: HandlerRegistryMode) -> BlResult<Bound<'_, PyModule>> {
+    let modules = sys_modules_dict(py)?;
+    let existing = modules.get_item(HANDLER_REGISTRY_MODULE)?;
+    resolve_handler_registry_entry(py, &modules, existing, mode)
 }
 
 fn persistent_callback<'py>(
@@ -1278,10 +1309,17 @@ fn remove_handler_if_present(list: &Bound<'_, PyAny>, callback: &Bound<'_, PyAny
     Ok(())
 }
 
-fn rollback_handlers(
-    primary: BlError,
-    added: &[(&Bound<'_, PyAny>, &Bound<'_, PyAny>)],
-) -> BlError {
+/// Shared Python objects used when installing persistent Blender load handlers.
+struct HandlerInstallContext<'py> {
+    /// `bpy.app.handlers` container object.
+    container: Bound<'py, PyAny>,
+    /// Dedicated `sys.modules` registry retaining the wrapped callbacks.
+    registry: Bound<'py, PyModule>,
+    /// `bpy.app.handlers.persistent` decorator function.
+    persistent: Bound<'py, PyAny>,
+}
+
+fn rollback_handlers(primary: BlError, added: &[(Bound<'_, PyAny>, Bound<'_, PyAny>)]) -> BlError {
     let mut cleanup = None;
     for (list, callback) in added.iter().rev() {
         if let Err(error) = remove_handler_if_present(list, callback) {
@@ -1303,94 +1341,102 @@ fn rollback_handlers(
     }
 }
 
+/// Wraps `load_pre_callback` as a Python callable.
+fn wrap_load_pre_callback(py: Python<'_>) -> PyResult<Bound<'_, PyCFunction>> {
+    wrap_pyfunction!(load_pre_callback, py)
+}
+
+/// Wraps `load_post_callback` as a Python callable.
+fn wrap_load_post_callback(py: Python<'_>) -> PyResult<Bound<'_, PyCFunction>> {
+    wrap_pyfunction!(load_post_callback, py)
+}
+
+/// Wraps `load_post_fail_callback` as a Python callable.
+fn wrap_load_post_fail_callback(py: Python<'_>) -> PyResult<Bound<'_, PyCFunction>> {
+    wrap_pyfunction!(load_post_fail_callback, py)
+}
+
+/// Installs one persistent callback into `ctx.container.<list_attr>` and records it for rollback.
+fn install_one_handler<'py>(
+    py: Python<'py>,
+    ctx: &HandlerInstallContext<'py>,
+    list_attr: &str,
+    marker: &str,
+    build_native: fn(Python<'py>) -> PyResult<Bound<'py, PyCFunction>>,
+    added: &mut Vec<(Bound<'py, PyAny>, Bound<'py, PyAny>)>,
+) -> BlResult<Bound<'py, PyAny>> {
+    let list = ctx
+        .container
+        .getattr(list_attr)
+        .map_err(|error| rollback_handlers(error.into(), added))?;
+    let native = build_native(py).map_err(|error| rollback_handlers(error.into(), added))?;
+    let callback = persistent_callback(py, &ctx.registry, &ctx.persistent, marker, native.as_any())
+        .map_err(|error| rollback_handlers(error, added))?;
+    match append_handler_if_missing(&list, &callback) {
+        Ok(true) => {
+            added.push((list, callback.clone()));
+            Ok(callback)
+        }
+        Ok(false) => Ok(callback),
+        Err(error) => Err(rollback_handlers(error, added)),
+    }
+}
+
+/// Extracts identities for all installed handler callbacks, rolling back added entries on failure.
+fn collect_handler_identities(
+    pre_callback: &Bound<'_, PyAny>,
+    post_callback: &Bound<'_, PyAny>,
+    post_fail_callback: &Bound<'_, PyAny>,
+    added: &[(Bound<'_, PyAny>, Bound<'_, PyAny>)],
+) -> BlResult<HandlerIdentities> {
+    let pre = callback_identity(pre_callback).map_err(|error| rollback_handlers(error, added))?;
+    let post = callback_identity(post_callback).map_err(|error| rollback_handlers(error, added))?;
+    let post_fail =
+        callback_identity(post_fail_callback).map_err(|error| rollback_handlers(error, added))?;
+    Ok(HandlerIdentities {
+        pre,
+        post,
+        post_fail,
+    })
+}
+
 fn install_handlers(py: Python<'_>) -> BlResult<HandlerIdentities> {
     let container = handlers(py)?;
     let registry = handler_registry(py, HandlerRegistryMode::Create)?;
     let persistent = container.getattr("persistent")?;
+    let ctx = HandlerInstallContext {
+        container,
+        registry,
+        persistent,
+    };
     let mut added = Vec::new();
 
-    let pre_list = container.getattr("load_pre")?;
-
-    let native = wrap_pyfunction!(load_pre_callback, py)?;
-    let pre_callback = persistent_callback(
+    let pre_callback = install_one_handler(
         py,
-        &registry,
-        &persistent,
+        &ctx,
+        "load_pre",
         "_blr_load_pre_callback",
-        native.as_any(),
+        wrap_load_pre_callback,
+        &mut added,
     )?;
-    match append_handler_if_missing(&pre_list, &pre_callback) {
-        Ok(true) => added.push((&pre_list, &pre_callback)),
-        Ok(false) => {}
-        Err(error) => return Err(rollback_handlers(error, &added)),
-    }
-
-    let post_list = match container.getattr("load_post") {
-        Ok(list) => list,
-        Err(error) => return Err(rollback_handlers(error.into(), &added)),
-    };
-    let native = match wrap_pyfunction!(load_post_callback, py) {
-        Ok(native) => native,
-        Err(error) => return Err(rollback_handlers(error.into(), &added)),
-    };
-    let post_callback = match persistent_callback(
+    let post_callback = install_one_handler(
         py,
-        &registry,
-        &persistent,
+        &ctx,
+        "load_post",
         "_blr_load_post_callback",
-        native.as_any(),
-    ) {
-        Ok(callback) => callback,
-        Err(error) => return Err(rollback_handlers(error, &added)),
-    };
-    match append_handler_if_missing(&post_list, &post_callback) {
-        Ok(true) => added.push((&post_list, &post_callback)),
-        Ok(false) => {}
-        Err(error) => return Err(rollback_handlers(error, &added)),
-    }
-
-    let post_fail_list = match container.getattr("load_post_fail") {
-        Ok(list) => list,
-        Err(error) => return Err(rollback_handlers(error.into(), &added)),
-    };
-    let native = match wrap_pyfunction!(load_post_fail_callback, py) {
-        Ok(native) => native,
-        Err(error) => return Err(rollback_handlers(error.into(), &added)),
-    };
-    let post_fail_callback = match persistent_callback(
+        wrap_load_post_callback,
+        &mut added,
+    )?;
+    let post_fail_callback = install_one_handler(
         py,
-        &registry,
-        &persistent,
+        &ctx,
+        "load_post_fail",
         "_blr_load_post_fail_callback",
-        native.as_any(),
-    ) {
-        Ok(callback) => callback,
-        Err(error) => return Err(rollback_handlers(error, &added)),
-    };
-    match append_handler_if_missing(&post_fail_list, &post_fail_callback) {
-        Ok(true) => added.push((&post_fail_list, &post_fail_callback)),
-        Ok(false) => {}
-        Err(error) => return Err(rollback_handlers(error, &added)),
-    }
+        wrap_load_post_fail_callback,
+        &mut added,
+    )?;
 
-    let pre_identity = match callback_identity(&pre_callback) {
-        Ok(identity) => identity,
-        Err(error) => return Err(rollback_handlers(error, &added)),
-    };
-    let post_identity = match callback_identity(&post_callback) {
-        Ok(identity) => identity,
-        Err(error) => return Err(rollback_handlers(error, &added)),
-    };
-    let post_fail_identity = match callback_identity(&post_fail_callback) {
-        Ok(identity) => identity,
-        Err(error) => return Err(rollback_handlers(error, &added)),
-    };
-
-    Ok(HandlerIdentities {
-        pre: pre_identity,
-        post: post_identity,
-        post_fail: post_fail_identity,
-    })
+    collect_handler_identities(&pre_callback, &post_callback, &post_fail_callback, &added)
 }
 
 fn callback_identity(callback: &Bound<'_, PyAny>) -> BlResult<HandlerIdentity> {
@@ -2009,6 +2055,53 @@ mod tests {
     use std::cell::Cell;
     use std::process::Command;
     use std::{env, fs, panic, process};
+
+    #[test]
+    fn project_transition_entry_and_exit_require_both_document_and_callback_phase() {
+        let lifecycle = |document, phase| LifecycleState {
+            state: SessionState::Active,
+            document,
+            next_epoch: 1,
+            project_callback_phase: phase,
+        };
+        let project = DocumentState::Transitioning(TransitionOrigin::Project);
+        let external = DocumentState::Transitioning(TransitionOrigin::External);
+        let awaiting = Some(ProjectCallbackPhase::AwaitingPre);
+        let completed = Some(ProjectCallbackPhase::Completed);
+        let cases = [
+            (project, awaiting, PythonBoundary::Entry, true),
+            (project, completed, PythonBoundary::Entry, false),
+            (project, None, PythonBoundary::Entry, false),
+            (external, awaiting, PythonBoundary::Entry, false),
+            (
+                DocumentState::Invalidated,
+                awaiting,
+                PythonBoundary::Entry,
+                false,
+            ),
+            (project, completed, PythonBoundary::Exit, true),
+            (project, awaiting, PythonBoundary::Exit, false),
+            (project, None, PythonBoundary::Exit, false),
+            (external, completed, PythonBoundary::Exit, false),
+            (
+                DocumentState::Invalidated,
+                completed,
+                PythonBoundary::Exit,
+                false,
+            ),
+        ];
+        for (document, phase, boundary, expected) in cases {
+            assert_eq!(
+                python_entry_matches_lifecycle(
+                    lifecycle(document, phase),
+                    PythonEntry::ProjectTransition,
+                    boundary,
+                ),
+                expected,
+                "document {document:?} with phase {phase:?} at {boundary:?}"
+            );
+        }
+    }
 
     fn poison_mutex<T: Send>(mutex: &Mutex<T>) {
         thread::scope(|scope| {
@@ -3418,6 +3511,123 @@ sys.modules['_blr_runtime_handlers'] = types.ModuleType('_blr_runtime_handlers')
             Ok::<(), BlError>(())
         })
         .expect("hostile registry child must complete");
+    }
+
+    #[test]
+    fn handler_install_failure_rolls_back_in_reverse_order() {
+        const CHILD: &str = "BLR_SESSION_HANDLER_INSTALL_ROLLBACK_CHILD";
+        let Ok(mode) = env::var(CHILD) else {
+            for mode in ["clean", "absent", "post", "both"] {
+                test_child::run_exact_child(
+                    "runtime::session::tests::handler_install_failure_rolls_back_in_reverse_order",
+                    CHILD,
+                    mode,
+                );
+            }
+            return;
+        };
+
+        Python::initialize();
+        Python::attach(|py| {
+            install_fake_bpy(py, (5, 2, 2));
+            let globals = PyDict::new(py);
+            globals.set_item("mode", mode.as_str())?;
+            py.run(
+                c"import bpy
+events = []
+class HandlerList(list):
+    def __init__(self, name):
+        self.name = name
+        self.original = object()
+        super().__init__([self.original])
+    def append(self, callback):
+        events.append('append ' + self.name)
+        if self.name == 'fail':
+            if mode == 'absent':
+                handlers.load_pre.pop()
+            raise RuntimeError('append fail')
+        super().append(callback)
+    def remove(self, callback):
+        events.append('remove ' + self.name)
+        if mode == 'both' or (mode == 'post' and self.name == 'post'):
+            raise RuntimeError('remove ' + self.name)
+        super().remove(callback)
+handlers = bpy.app.handlers
+handlers.load_pre = HandlerList('pre')
+handlers.load_post = HandlerList('post')
+handlers.load_post_fail = HandlerList('fail')
+",
+                Some(&globals),
+                None,
+            )?;
+            let error = BlenderSession::from_attached(py)
+                .expect_err("the final handler append must fail session activation");
+            assert_handler_install_failure(&error, &mode);
+
+            let mut expected_events =
+                vec!["append pre", "append post", "append fail", "remove post"];
+            if mode != "absent" {
+                expected_events.push("remove pre");
+            }
+            let events: Vec<String> = py.eval(c"events", Some(&globals), None)?.extract()?;
+            assert_eq!(events, expected_events, "handler rollback order in {mode}");
+
+            let container = handlers(py)?;
+            let registry = handler_registry(py, HandlerRegistryMode::Existing)?;
+            for (list_name, marker, retained) in [
+                ("load_pre", "_blr_load_pre_callback", mode == "both"),
+                (
+                    "load_post",
+                    "_blr_load_post_callback",
+                    matches!(mode.as_str(), "post" | "both"),
+                ),
+                ("load_post_fail", "_blr_load_post_fail_callback", false),
+            ] {
+                let list = container.getattr(list_name)?;
+                assert_eq!(
+                    list.len()?,
+                    1 + usize::from(retained),
+                    "{mode}: {list_name}"
+                );
+                assert!(
+                    list.get_item(0)?.is(&list.getattr("original")?),
+                    "{mode}: {list_name} must retain its original callback"
+                );
+                if retained {
+                    assert!(
+                        list.get_item(1)?.is(&registry.getattr(marker)?),
+                        "{mode}: {list_name} must retain the exact callback whose removal failed"
+                    );
+                }
+            }
+            Ok::<(), BlError>(())
+        })
+        .expect("handler installation rollback scenario must complete");
+    }
+
+    /// Checks the original append error and the ordered removal errors, when present.
+    fn assert_handler_install_failure(error: &BlError, mode: &str) {
+        let assert_python_error = |error: &BlError, message: &str| {
+            assert!(
+                matches!(error, BlError::PyError(error) if error.to_string() == message),
+                "expected {message}, got {error:?} in {mode}"
+            );
+        };
+        match (mode, error) {
+            ("both", BlError::PrimaryAndCleanup { primary, cleanup }) => {
+                assert_python_error(primary, "RuntimeError: append fail");
+                let BlError::PrimaryAndCleanup { primary, cleanup } = &**cleanup else {
+                    panic!("expected both removal errors, got {cleanup:?}");
+                };
+                assert_python_error(primary, "RuntimeError: remove post");
+                assert_python_error(cleanup, "RuntimeError: remove pre");
+            }
+            ("post", BlError::PrimaryAndCleanup { primary, cleanup }) => {
+                assert_python_error(primary, "RuntimeError: append fail");
+                assert_python_error(cleanup, "RuntimeError: remove post");
+            }
+            _ => assert_python_error(error, "RuntimeError: append fail"),
+        }
     }
 
     #[test]

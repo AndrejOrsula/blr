@@ -9,8 +9,8 @@ use super::{BMesh, BmGeom};
 use crate::error::BlError;
 use crate::result::Result;
 use crate::runtime::SessionAccess;
-use pyo3::intern;
 use pyo3::types::{PyDict, PyDictMethods};
+use pyo3::{Bound, Python, intern};
 
 #[expect(
     clippy::cast_possible_truncation,
@@ -578,19 +578,60 @@ impl BMesh {
         steps: i32,
         use_duplicate: SpinCopy,
     ) -> Result<BmGeom> {
-        validate_blender_vector(center, "spin center")?;
-        validate_blender_vector(axis, "spin axis")?;
-        validate_blender_float(angle, "spin angle")?;
+        validate_spin_inputs(center, axis, angle)?;
         let py = self.checked_python(access)?;
-        let kwargs = PyDict::new(py);
-        kwargs.set_item(intern!(py, "geom"), geom.all(py))?;
-        kwargs.set_item(intern!(py, "cent"), center)?;
-        kwargs.set_item(intern!(py, "axis"), axis)?;
-        kwargs.set_item(intern!(py, "angle"), angle)?;
-        kwargs.set_item(intern!(py, "steps"), steps)?;
-        kwargs.set_item(intern!(py, "use_duplicate"), use_duplicate.is_enabled())?;
+        let kwargs = build_spin_kwargs(
+            py,
+            &SpinKwargs {
+                geom,
+                center,
+                axis,
+                angle,
+                steps,
+                use_duplicate,
+            },
+        )?;
         self.run_op_returning(py, "spin", geom, &kwargs)
     }
+}
+
+/// Inputs required to construct keyword arguments for `bmesh.ops.spin`.
+struct SpinKwargs<'a> {
+    /// Geometry selection passed to `geom`.
+    geom: &'a BmGeom,
+    /// Spin pivot center passed to `cent`.
+    center: [f64; 3],
+    /// Spin axis passed to `axis`.
+    axis: [f64; 3],
+    /// Spin angle in radians passed to `angle`.
+    angle: f64,
+    /// Number of spin steps passed to `steps`.
+    steps: i32,
+    /// Whether to duplicate profile geometry at each step.
+    use_duplicate: SpinCopy,
+}
+
+/// Validates numeric arguments for [`BMesh::spin`] before acquiring Python.
+fn validate_spin_inputs(center: [f64; 3], axis: [f64; 3], angle: f64) -> Result<()> {
+    validate_blender_vector(center, "spin center")?;
+    validate_blender_vector(axis, "spin axis")?;
+    validate_blender_float(angle, "spin angle")?;
+    Ok(())
+}
+
+/// Builds the keyword dictionary passed to `bmesh.ops.spin`.
+fn build_spin_kwargs<'py>(py: Python<'py>, params: &SpinKwargs<'_>) -> Result<Bound<'py, PyDict>> {
+    let kwargs = PyDict::new(py);
+    kwargs.set_item(intern!(py, "geom"), params.geom.all(py))?;
+    kwargs.set_item(intern!(py, "cent"), params.center)?;
+    kwargs.set_item(intern!(py, "axis"), params.axis)?;
+    kwargs.set_item(intern!(py, "angle"), params.angle)?;
+    kwargs.set_item(intern!(py, "steps"), params.steps)?;
+    kwargs.set_item(
+        intern!(py, "use_duplicate"),
+        params.use_duplicate.is_enabled(),
+    )?;
+    Ok(kwargs)
 }
 
 #[cfg(test)]

@@ -1333,6 +1333,18 @@ fn remove_new_links(
         ));
     };
 
+    verify_sole_link_addition(links, snapshots, returned_pointer)?;
+    let _created = remove_returned_link(py, links, returned_pointer)?;
+    restore_link_metadata(links, snapshots)?;
+    verify_restored_links(links, snapshots)
+}
+
+/// Proves that only the returned link was added and that old link endpoints are intact.
+fn verify_sole_link_addition(
+    links: &Bound<'_, PyAny>,
+    snapshots: &[LinkSnapshot],
+    returned_pointer: u64,
+) -> Result<()> {
     let (_, current) = snapshot_links(links).map_err(|error| {
         link_rollback_partial(format!(
             "node link rollback could not snapshot current links: {error}"
@@ -1348,6 +1360,14 @@ fn remove_new_links(
             "node link rollback refused uncertain/collateral removal (expected sole addition {returned_pointer}, got {added:?})"
         )));
     }
+    verify_preexisting_link_endpoints(snapshots, &current)
+}
+
+/// Verifies that every pre-existing link still has its original endpoints.
+fn verify_preexisting_link_endpoints(
+    snapshots: &[LinkSnapshot],
+    current: &[LinkSnapshot],
+) -> Result<()> {
     for expected in snapshots {
         let Some(actual) = current
             .iter()
@@ -1365,7 +1385,15 @@ fn remove_new_links(
             )));
         }
     }
+    Ok(())
+}
 
+/// Reacquires and removes the link, retaining its handle through the rest of rollback.
+fn remove_returned_link<'py>(
+    py: Python<'py>,
+    links: &Bound<'py, PyAny>,
+    returned_pointer: u64,
+) -> Result<Bound<'py, PyAny>> {
     let Some(created) = find_link_by_pointer(links, returned_pointer).map_err(|error| {
         link_rollback_partial(format!(
             "node link rollback could not reacquire returned link {returned_pointer}: {error}"
@@ -1382,8 +1410,11 @@ fn remove_new_links(
             "node link rollback could not remove returned link {returned_pointer}: {error}"
         ))
     })?;
+    Ok(created)
+}
 
-    restore_link_metadata(links, snapshots)?;
+/// Confirms that the final link identities, endpoints, and metadata match the snapshot exactly.
+fn verify_restored_links(links: &Bound<'_, PyAny>, snapshots: &[LinkSnapshot]) -> Result<()> {
     let (_, remaining) = snapshot_links(links).map_err(|error| {
         link_rollback_partial(format!(
             "node link rollback could not verify final link state: {error}"
@@ -1397,13 +1428,18 @@ fn remove_new_links(
     Ok(())
 }
 
-fn validate_socket_endpoint(
-    tree: &Bound<'_, PyAny>,
-    socket: &NodeSocket,
+/// Returns the raw RNA pointer of a Python Blender object via `as_pointer()`.
+fn rna_as_pointer(value: &Bound<'_, PyAny>) -> Result<u64> {
+    let py = value.py();
+    Ok(value.call_method0(intern!(py, "as_pointer"))?.extract()?)
+}
+
+/// Checks that `socket` matches `direction` and returns its node socket collection name.
+fn validate_socket_direction(
+    py: Python<'_>,
+    socket: &Bound<'_, PyAny>,
     direction: SocketDirection,
-) -> Result<()> {
-    let py = tree.py();
-    let socket = socket.bind(py);
+) -> Result<&'static str> {
     let (expect_output, expected, collection_name) = match direction {
         SocketDirection::Input => (false, "input", "inputs"),
         SocketDirection::Output => (true, "output", "outputs"),
@@ -1414,13 +1450,29 @@ fn validate_socket_endpoint(
             "link endpoint has wrong direction (expected {expected})"
         )));
     }
+    Ok(collection_name)
+}
 
+/// Resolves the owning node of `socket`, rejecting unowned endpoints.
+fn require_socket_node<'py>(
+    py: Python<'py>,
+    socket: &Bound<'py, PyAny>,
+) -> Result<Bound<'py, PyAny>> {
     let node = socket.getattr(intern!(py, "node"))?;
     if node.is_none() {
         return Err(BlError::ValueError(
             "link endpoint has no owning node".to_string(),
         ));
     }
+    Ok(node)
+}
+
+/// Checks that `node`'s `id_data` session UID matches `tree`.
+fn verify_node_belongs_to_tree(
+    py: Python<'_>,
+    tree: &Bound<'_, PyAny>,
+    node: &Bound<'_, PyAny>,
+) -> Result<()> {
     let tree_uid: i64 = tree.getattr(intern!(py, "session_uid"))?.extract()?;
     let owner_uid: i64 = node
         .getattr(intern!(py, "id_data"))?
@@ -1431,26 +1483,33 @@ fn validate_socket_endpoint(
             "link endpoint belongs to a different node tree".to_string(),
         ));
     }
+    Ok(())
+}
 
-    let node_pointer: u64 = node.call_method0(intern!(py, "as_pointer"))?.extract()?;
+/// Checks that `node` is present in `tree.nodes`.
+fn verify_node_in_tree(
+    py: Python<'_>,
+    tree: &Bound<'_, PyAny>,
+    node: &Bound<'_, PyAny>,
+) -> Result<()> {
+    let node_pointer = rna_as_pointer(node)?;
     let nodes = tree.getattr(intern!(py, "nodes"))?;
-    let mut node_is_member = false;
     for candidate in nodes.try_iter()? {
-        let candidate = candidate?;
-        let candidate_pointer: u64 = candidate
-            .call_method0(intern!(py, "as_pointer"))?
-            .extract()?;
-        if candidate_pointer == node_pointer {
-            node_is_member = true;
-            break;
+        if rna_as_pointer(&candidate?)? == node_pointer {
+            return Ok(());
         }
     }
-    if !node_is_member {
-        return Err(BlError::ValueError(
-            "link endpoint node is not a member of this node tree".to_string(),
-        ));
-    }
+    Err(BlError::ValueError(
+        "link endpoint node is not a member of this node tree".to_string(),
+    ))
+}
 
+/// Checks that `socket` belongs to `node.<collection_name>`.
+fn verify_socket_in_node(
+    socket: &Bound<'_, PyAny>,
+    node: &Bound<'_, PyAny>,
+    collection_name: &str,
+) -> Result<()> {
     let endpoint_pointer = socket_pointer(socket)?;
     let sockets = node.getattr(collection_name)?;
     for candidate in sockets.try_iter()? {
@@ -1461,6 +1520,20 @@ fn validate_socket_endpoint(
     Err(BlError::ValueError(
         "link endpoint is not a socket of its owning node".to_string(),
     ))
+}
+
+fn validate_socket_endpoint(
+    tree: &Bound<'_, PyAny>,
+    socket: &NodeSocket,
+    direction: SocketDirection,
+) -> Result<()> {
+    let py = tree.py();
+    let socket = socket.bind(py);
+    let collection_name = validate_socket_direction(py, socket, direction)?;
+    let node = require_socket_node(py, socket)?;
+    verify_node_belongs_to_tree(py, tree, &node)?;
+    verify_node_in_tree(py, tree, &node)?;
+    verify_socket_in_node(socket, &node, collection_name)
 }
 
 fn socket_rna_identifier(socket: &Bound<'_, PyAny>) -> Result<String> {
@@ -2316,6 +2389,109 @@ links = FakeLinks([existing, returned, collateral])
                     .extract::<bool>()?,
                 "link rollback restores the existing muted flag"
             );
+            Ok(())
+        })
+    }
+
+    #[test]
+    fn node_membership_matches_by_identity_anywhere_in_the_tree() -> Result<()> {
+        let _python = test_tracing::python_test_lock();
+        Python::initialize();
+        Python::attach(|py| {
+            let globals = PyDict::new(py);
+            py.run(
+                c"class Node:
+    def __init__(self, pointer):
+        self.pointer = pointer
+    def as_pointer(self):
+        return self.pointer
+class Tree:
+    def __init__(self, nodes):
+        self.nodes = nodes
+",
+                Some(&globals),
+                None,
+            )?;
+            let node_class = globals
+                .get_item("Node")?
+                .expect("the fake Node class is defined");
+            let tree_class = globals
+                .get_item("Tree")?
+                .expect("the fake Tree class is defined");
+            let node = |pointer: u64| node_class.call1((pointer,));
+            let tree = tree_class.call1((vec![node(1)?, node(2)?, node(3)?],))?;
+            for member in [1, 2, 3] {
+                verify_node_in_tree(py, &tree, &node(member)?)
+                    .expect("a member is accepted wherever it sits in tree.nodes");
+            }
+            let foreign = verify_node_in_tree(py, &tree, &node(9)?);
+            assert!(
+                matches!(
+                    &foreign,
+                    Err(BlError::ValueError(message))
+                        if message == "link endpoint node is not a member of this node tree"
+                ),
+                "a node outside the tree must be rejected although others are present: {foreign:?}"
+            );
+            let single = tree_class.call1((vec![node(7)?],))?;
+            verify_node_in_tree(py, &single, &node(7)?)
+                .expect("the only node of a tree is a member");
+            Ok(())
+        })
+    }
+
+    #[test]
+    fn link_rollback_refuses_missing_identity_and_changed_preexisting_endpoints() -> Result<()> {
+        let _python = test_tracing::python_test_lock();
+        Python::initialize();
+        Python::attach(|py| {
+            let globals = PyDict::new(py);
+            py.run(
+                c"from types import SimpleNamespace as Namespace
+def link(pointer, from_pointer):
+    return Namespace(as_pointer=lambda: pointer,
+                     from_socket=Namespace(as_pointer=lambda: from_pointer),
+                     to_socket=Namespace(as_pointer=lambda: 10),
+                     is_valid=True, is_muted=False, is_hidden=False, multi_input_sort_id=0)
+class Links(list):
+    removals = 0
+    def remove(self, link):
+        self.removals += 1
+        super().remove(link)
+before = Links([link(11, 1)])
+unchanged = Links([before[0], link(33, 3)])
+missing = Links([unchanged[1]])
+changed = Links([link(11, 2), unchanged[1]])
+",
+                Some(&globals),
+                None,
+            )?;
+            let (_, before) = snapshot_links(&py.eval(c"before", Some(&globals), None)?)?;
+            for (expression, returned, expected) in [
+                (c"unchanged", None, "has no returned link identity"),
+                (c"missing", Some(33), "lost pre-existing link 11"),
+                (
+                    c"changed",
+                    Some(33),
+                    "changed endpoint for pre-existing link 11",
+                ),
+            ] {
+                let links = py.eval(expression, Some(&globals), None)?;
+                let (_, attempted_state) = snapshot_links(&links)?;
+                let result = remove_new_links(&links, &before, returned);
+                assert!(
+                    matches!(&result, Err(BlError::PartialMutation {
+                        operation: "link node sockets", completed_steps: 1, source,
+                    }) if matches!(&**source, BlError::ValueError(message) if message.contains(expected))),
+                    "link rollback must report {expected:?}, got {result:?}"
+                );
+                assert_eq!(
+                    links.getattr("removals")?.extract::<usize>()?,
+                    0,
+                    "{expected}"
+                );
+                assert_eq!(snapshot_links(&links)?.1, attempted_state, "{expected}");
+            }
             Ok(())
         })
     }

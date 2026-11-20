@@ -183,6 +183,71 @@ pub(super) fn resize(object: &Object, access: SessionAccess<'_, '_>, size: [f64;
     Ok(())
 }
 
+/// Captures the child's current world matrix after updating the view layer when `KeepWorld` is active.
+fn snapshot_world_before_parenting<'py>(
+    py: Python<'py>,
+    access: SessionAccess<'_, '_>,
+    child: &Bound<'py, PyAny>,
+    parent_transform: ParentTransform,
+    epoch: u64,
+) -> Result<Option<Bound<'py, PyAny>>> {
+    if parent_transform != ParentTransform::KeepWorld {
+        return Ok(None);
+    }
+    // Blender refreshes an original object's `matrix_world` only when the depsgraph is
+    // evaluated, and assigning it derives the local transform from the parent's *stored* world
+    // matrix. Evaluate before copying, so the copy includes pending transform edits, and again
+    // before the restore, so the new parent's world matrix is current.
+    update_view_layer(py)?;
+    access.ensure_document_epoch(epoch)?;
+    Ok(Some(
+        child
+            .getattr(intern!(py, "matrix_world"))?
+            .call_method0(intern!(py, "copy"))?,
+    ))
+}
+
+/// Assigns `parent_value` as `child.parent` and verifies Blender kept the requested parent.
+fn assign_and_verify_parent(
+    runner: &mut transaction::RollbackRunner<'_>,
+    py: Python<'_>,
+    child: &Bound<'_, PyAny>,
+    parent_value: &Bound<'_, PyAny>,
+) -> Result<()> {
+    runner.irreversible_dispatch(|| {
+        mesh_geometry::fenced_outcome(|| child.setattr(intern!(py, "parent"), parent_value))
+    })?;
+    // Blender may decline the assignment without raising; report what it kept. The
+    // successful parent write is irreversible for this plan, so a failed readback stays
+    // partial even though the read itself is outside the dispatch fence.
+    if !child.getattr(intern!(py, "parent"))?.eq(parent_value)? {
+        return Err(BlError::ValueError(
+            "Object::parent_to: Blender did not keep the requested parent".to_owned(),
+        ));
+    }
+    Ok(())
+}
+
+/// Restores the saved world matrix after re-evaluating the view layer under the new parent.
+fn restore_world_after_parenting(
+    runner: &mut transaction::RollbackRunner<'_>,
+    py: Python<'_>,
+    access: SessionAccess<'_, '_>,
+    child: &Bound<'_, PyAny>,
+    world_before: Option<Bound<'_, PyAny>>,
+    epoch: u64,
+) -> Result<()> {
+    let Some(world_before) = world_before else {
+        return Ok(());
+    };
+    update_view_layer(py)?;
+    access.ensure_document_epoch(epoch)?;
+    runner.irreversible_dispatch(|| {
+        mesh_geometry::fenced_outcome(|| child.setattr(intern!(py, "matrix_world"), world_before))
+    })?;
+    Ok(())
+}
+
 pub(super) fn parent_to(
     object: &Object,
     access: SessionAccess<'_, '_>,
@@ -194,43 +259,11 @@ pub(super) fn parent_to(
     let parent_value = parent.bind(py);
     reject_parent_cycle(py, child.as_any(), parent_value.as_any())?;
     let epoch = runtime::current_document_epoch()?;
-    // Blender refreshes an original object's `matrix_world` only when the depsgraph is
-    // evaluated, and assigning it derives the local transform from the parent's *stored* world
-    // matrix. Evaluate before copying, so the copy includes pending transform edits, and again
-    // before the restore, so the new parent's world matrix is current.
-    let world_before = if parent_transform == ParentTransform::KeepWorld {
-        update_view_layer(py)?;
-        access.ensure_document_epoch(epoch)?;
-        Some(
-            child
-                .getattr(intern!(py, "matrix_world"))?
-                .call_method0(intern!(py, "copy"))?,
-        )
-    } else {
-        None
-    };
+    let world_before =
+        snapshot_world_before_parenting(py, access, child.as_any(), parent_transform, epoch)?;
     transaction::run("Object::parent_to", |runner| {
-        runner.irreversible_dispatch(|| {
-            mesh_geometry::fenced_outcome(|| child.setattr(intern!(py, "parent"), parent_value))
-        })?;
-        // Blender may decline the assignment without raising; report what it kept. The
-        // successful parent write is irreversible for this plan, so a failed readback stays
-        // partial even though the read itself is outside the dispatch fence.
-        if !child.getattr(intern!(py, "parent"))?.eq(parent_value)? {
-            return Err(BlError::ValueError(
-                "Object::parent_to: Blender did not keep the requested parent".to_owned(),
-            ));
-        }
-        if let Some(world_before) = world_before {
-            update_view_layer(py)?;
-            access.ensure_document_epoch(epoch)?;
-            runner.irreversible_dispatch(|| {
-                mesh_geometry::fenced_outcome(|| {
-                    child.setattr(intern!(py, "matrix_world"), world_before)
-                })
-            })?;
-        }
-        Ok(())
+        assign_and_verify_parent(runner, py, child.as_any(), parent_value.as_any())?;
+        restore_world_after_parenting(runner, py, access, child.as_any(), world_before, epoch)
     })
 }
 
