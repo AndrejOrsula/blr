@@ -67,6 +67,7 @@ use crate::utils::{python_helpers, transaction};
 
 /// Owned Blender attribute metadata. `len` counts domain elements, not scalar components.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct MeshAttributeInfo {
     /// Exact Blender attribute name.
     pub name: String,
@@ -100,6 +101,7 @@ pub enum MeshAttributeData {
 
 /// Owned attribute metadata and values copied from Blender.
 #[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct MeshAttributeSnapshot {
     /// Owned metadata for the copied attribute.
     pub info: MeshAttributeInfo,

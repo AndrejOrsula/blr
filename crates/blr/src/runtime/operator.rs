@@ -405,8 +405,6 @@ fake_bpy.ops.test.failed = failed\n",
         reason = "one fake-bpy fixture drives every preflight and invoked failure phase in sequence"
     )]
     fn ops_call_distinguishes_preflight_from_invoked_failures() {
-        use crate::utils::test_tracing::python_test_lock;
-
         const CHILD: &str = "BLR_BPY_OPERATOR_PHASE_CHILD";
         if env::var_os(CHILD).is_none() {
             test_child::run_exact_child(
@@ -417,7 +415,7 @@ fake_bpy.ops.test.failed = failed\n",
             return;
         }
 
-        let _python = python_test_lock();
+        let _python = test_tracing::python_test_lock();
         Python::initialize();
         Python::attach(|py| -> Result<()> {
             let globals = PyDict::new(py);
@@ -542,11 +540,10 @@ fake_bpy.ops.test.failed = failed\n",
         reason = "one tracing fixture checks each operator outcome's spans and events in turn"
     )]
     fn ops_call_emits_contract_spans_and_single_failure_events() {
-        use crate::utils::test_tracing::{python_test_lock, with_capture};
         use tracing::Level;
 
         // Serialize with every other host test that swaps interpreter-global fakes.
-        let _python = python_test_lock();
+        let _python = test_tracing::python_test_lock();
         Python::initialize();
         Python::attach(|py| -> Result<()> {
             let globals = PyDict::new(py);
@@ -572,7 +569,8 @@ fake_bpy.ops.test.failed = failed\n",
             let kwargs = PyDict::new(py);
 
             // Success: the dispatch span carries the pinned fields and no warning is emitted.
-            let (result, log) = with_capture(|| ops_call(py, "test", "finished", &kwargs));
+            let (result, log) =
+                test_tracing::with_capture(|| ops_call(py, "test", "finished", &kwargs));
             result.expect("FINISHED must succeed");
             assert_eq!(log.spans.len(), 1);
             let span = &log.spans[0];
@@ -606,7 +604,8 @@ fake_bpy.ops.test.failed = failed\n",
             }
 
             // Adapter failure (missing operator): exactly one warning at this owning seam.
-            let (result, log) = with_capture(|| ops_call(py, "test", "does_not_exist", &kwargs));
+            let (result, log) =
+                test_tracing::with_capture(|| ops_call(py, "test", "does_not_exist", &kwargs));
             drop(result.expect_err("a missing operator must fail"));
             let warns = log.warn_events();
             assert_eq!(warns.len(), 1, "one failure event at the owning seam");
@@ -618,7 +617,8 @@ fake_bpy.ops.test.failed = failed\n",
             // A Python exception may include a private path; the caller keeps it while tracing
             // records only the adapter category.
             let secret_path = "/private/users/alice/operator.blend";
-            let (result, log) = with_capture(|| ops_call(py, "test", "failed", &kwargs));
+            let (result, log) =
+                test_tracing::with_capture(|| ops_call(py, "test", "failed", &kwargs));
             let error = result.expect_err("the fake operator must fail");
             let rendered = error.to_string();
             assert!(rendered.contains(secret_path), "returned {error:?}");
@@ -631,7 +631,8 @@ fake_bpy.ops.test.failed = failed\n",
             );
 
             // Malformed status set: the parse failure owns its single warning.
-            let (result, log) = with_capture(|| ops_call(py, "test", "malformed", &kwargs));
+            let (result, log) =
+                test_tracing::with_capture(|| ops_call(py, "test", "malformed", &kwargs));
             let error = result.expect_err("a malformed status set must fail");
             let warns = log.warn_events();
             assert_eq!(warns.len(), 1);
@@ -648,7 +649,8 @@ fake_bpy.ops.test.failed = failed\n",
             // Unknown operator statuses are preserved in the returned error and represented by
             // a bounded marker in both trace events.
             let secret_status = "/private/users/alice/unknown-status.blend";
-            let (result, log) = with_capture(|| ops_call(py, "test", "unknown", &kwargs));
+            let (result, log) =
+                test_tracing::with_capture(|| ops_call(py, "test", "unknown", &kwargs));
             let error = result.expect_err("unknown status must be rejected");
             assert!(
                 error.to_string().contains(secret_status),
@@ -668,7 +670,8 @@ fake_bpy.ops.test.failed = failed\n",
             );
 
             // Policy rejection: statuses and error are reported together, once.
-            let (result, log) = with_capture(|| ops_call(py, "test", "cancelled", &kwargs));
+            let (result, log) =
+                test_tracing::with_capture(|| ops_call(py, "test", "cancelled", &kwargs));
             drop(result.expect_err("CANCELLED must be rejected"));
             let warns = log.warn_events();
             assert_eq!(warns.len(), 1);

@@ -33,7 +33,7 @@ use crate::bpy;
 use crate::error::BlError;
 use crate::project::BlendProject;
 use crate::result::Result;
-use crate::utils::observability::redacted_path;
+use crate::utils::observability;
 use crate::utils::python_helpers;
 use blr_sys::bpy::types::{Collection, Material, NodeTree, Object};
 use pyo3::intern;
@@ -825,7 +825,7 @@ where
 {
     let span = tracing::info_span!(
         "blr.library.load",
-        file_name = %redacted_path(filepath),
+        file_name = %observability::redacted_path(filepath),
         data_kind = attr,
         link,
         requested_count = names.len(),

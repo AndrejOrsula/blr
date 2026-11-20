@@ -118,11 +118,10 @@ fn set_binary_path_rejects_non_utf8_paths_before_python_assignment() -> BlResult
 #[ignore = "requires a live bpy runtime; run with --ignored inside the bpy container"]
 fn live_binary_path_assignment_and_autodetection_round_trip() -> BlResult<()> {
     use std::os::unix::fs::PermissionsExt;
-    use tempfile::tempdir;
 
     const CHILD: &str = "BLR_TEST_BINARY_PATH_CHILD";
     if env::var_os(CHILD).is_none() {
-        let temp = tempdir()?;
+        let temp = tempfile::tempdir()?;
         let fake_binary = temp.path().join("blender");
         fs::write(&fake_binary, b"#!/bin/sh\n")?;
         let mut permissions = fs::metadata(&fake_binary)?.permissions();

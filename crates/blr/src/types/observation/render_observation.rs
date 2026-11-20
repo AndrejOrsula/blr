@@ -84,6 +84,7 @@ impl Default for RenderObservationOptions {
 ///
 /// Duplicate values and index zero are retained. This is not a stable or per-instance identity.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct ObjectIndexMappingEntry {
     /// Object `pass_index` value.
     pub index: u32,
@@ -95,6 +96,7 @@ pub struct ObjectIndexMappingEntry {
 
 /// Owned render settings that give meaning to an observation.
 #[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct ObservationRenderSettings {
     /// Active render engine identifier.
     pub engine: String,
@@ -124,6 +126,7 @@ pub struct ObservationRenderSettings {
 /// captured passes. Capture rechecks scene object identity, name, type, and `pass_index` after
 /// rendering and fails if those values no longer match.
 #[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct RenderObservation {
     /// Camera calibration for the exact rendered dimensions and frame.
     pub camera: CameraCalibration,

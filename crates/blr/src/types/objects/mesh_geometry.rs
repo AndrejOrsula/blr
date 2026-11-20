@@ -2032,7 +2032,6 @@ impl MeshGeometryExt for EvaluatedMesh {
 mod tests {
     use super::*;
     use crate::runtime::BlenderSession;
-    use crate::runtime::invalidation::invalidate_after_dispatch;
     use crate::utils::transaction::DispatchOutcome;
     use crate::utils::{test_child, test_tracing, transaction};
     use pyo3::exceptions::PyRuntimeError;
@@ -2615,7 +2614,7 @@ mod tests {
                 assert!(worker.join().is_err(), "worker should poison reservation lock");
             });
 
-            let success = invalidate_after_dispatch::<()>(Ok::<(), BlError>(()))
+            let success = invalidation::invalidate_after_dispatch::<()>(Ok::<(), BlError>(()))
                 .expect_err("successful mutation with poisoned invalidation is uncertain");
             assert!(matches!(success, BlError::DependencyError(_)), "invalidation failure should be reported");
             assert!(matches!(
@@ -2623,7 +2622,7 @@ mod tests {
                 Err(BlError::DependencyError(_))
             ), "poisoned runtime should reject python access");
 
-            let error = invalidate_after_dispatch::<()>(Err(BlError::ValueError(
+            let error = invalidation::invalidate_after_dispatch::<()>(Err(BlError::ValueError(
                 "dispatch failed".to_owned(),
             )))
             .expect_err("dispatch error and poisoned invalidation must both be reported");
@@ -2693,7 +2692,7 @@ mod tests {
                     before_dispatch,
                     DispatchOutcome::Blocked(BlError::DependencyError(_))
                 ), "poisoned registry should block dispatch");
-                invalidate_after_dispatch::<()>(Err(BlError::ValueError(
+                invalidation::invalidate_after_dispatch::<()>(Err(BlError::ValueError(
                     "dispatch failed".to_owned(),
                 )))
             });
@@ -3045,7 +3044,7 @@ mod snapshot_tests {
 #[cfg(test)]
 #[cfg(blr_perf_probe)]
 mod perf_byte_tests {
-    use super::perf_probe::bulk_polygon_indices_bytes;
+    use super::perf_probe;
     use super::{BlError, Mesh};
     use crate::result;
     use crate::runtime::BlenderSession;
@@ -3188,7 +3187,7 @@ sys.modules['bpy.types'] = fake_types
                 "",
                 "none",
             )?;
-            let faces = bulk_polygon_indices_bytes(&valid, access)?;
+            let faces = perf_probe::bulk_polygon_indices_bytes(&valid, access)?;
             assert_eq!(faces, vec![vec![0, 1, 2, 3], vec![0, 3, 4]]);
             let polygons = valid.bind(py).getattr("polygons")?;
             let loops = valid.bind(py).getattr("loops")?;
@@ -3329,7 +3328,7 @@ sys.modules['bpy.types'] = fake_types
                     loop_resize_attr,
                     loop_resize_mode,
                 )?;
-                assert_value_error(bulk_polygon_indices_bytes(&mesh, access), case);
+                assert_value_error(perf_probe::bulk_polygon_indices_bytes(&mesh, access), case);
             }
             Ok(())
         })

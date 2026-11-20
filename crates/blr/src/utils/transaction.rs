@@ -917,7 +917,6 @@ mod tests {
 
     #[test]
     fn rollback_emits_structured_primary_and_rollback_diagnostics() {
-        use crate::utils::test_tracing::with_capture;
         use tracing::Level;
 
         let graph = Rc::new(RefCell::new(RecordingGraph {
@@ -925,7 +924,7 @@ mod tests {
             fail_rollbacks: vec!["input", "output"],
             ..RecordingGraph::default()
         }));
-        let (result, log) = with_capture(|| {
+        let (result, log) = test_tracing::with_capture(|| {
             run("recording zone", |runner| {
                 runner.non_restorable_step(|| graph.borrow_mut().apply_node("input"))?;
                 let graph_for_rollback = Rc::clone(&graph);
@@ -1007,11 +1006,9 @@ mod tests {
 
     #[test]
     fn rollback_trace_omits_private_paths_and_returned_pair_keeps_both_errors() {
-        use crate::utils::test_tracing::with_capture;
-
         let primary_path = "/private/users/alice/primary.blend";
         let cleanup_path = "/private/users/alice/cleanup.blend";
-        let (result, capture) = with_capture(|| {
+        let (result, capture) = test_tracing::with_capture(|| {
             run("private operation", |runner| {
                 runner.register_rollback(|| {
                     Err(BlError::ValueError(format!(
@@ -1058,9 +1055,7 @@ mod tests {
 
     #[test]
     fn successful_plan_emits_no_rollback_events() {
-        use crate::utils::test_tracing::with_capture;
-
-        let (result, log) = with_capture(|| {
+        let (result, log) = test_tracing::with_capture(|| {
             run("quiet plan", |runner| {
                 runner.step(|| Ok(()))?;
                 runner.register_rollback(|| Ok(()));

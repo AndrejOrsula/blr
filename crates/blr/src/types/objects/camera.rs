@@ -107,6 +107,7 @@ pub enum CameraProjection {
 /// One projected world-space point, with image and clipping membership reported separately.
 #[must_use]
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct CameraProjectedPoint {
     /// Pixel coordinates with top-left origin and integer pixel centers.
     pub pixel: [f64; 2],

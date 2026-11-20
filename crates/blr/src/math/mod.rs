@@ -221,9 +221,7 @@ mod tests {
 
     #[cfg(feature = "glam")]
     mod glam_backend {
-        use super::super::glam_conv::{
-            dmat4_from_rows, dmat4_to_rows, dquat_from_wxyz, dquat_to_wxyz, dvec3_from, dvec3_to,
-        };
+        use super::super::glam_conv;
 
         fn approx(a: f64, b: f64) {
             assert!((a - b).abs() < 1e-12, "expected {b}, got {a}");
@@ -236,14 +234,14 @@ mod tests {
         )]
         fn glam_vec3_roundtrip() {
             let v = [1.5, -2.0, 3.25];
-            assert_eq!(dvec3_to(dvec3_from(v)), v);
+            assert_eq!(glam_conv::dvec3_to(glam_conv::dvec3_from(v)), v);
         }
 
         #[test]
         fn glam_quat_wxyz_semantics() {
             // 180deg about +X is WXYZ [0,1,0,0]; ordering must survive the XYZW store.
-            let q = dquat_from_wxyz([0.0, 1.0, 0.0, 0.0]);
-            let wxyz = dquat_to_wxyz(q);
+            let q = glam_conv::dquat_from_wxyz([0.0, 1.0, 0.0, 0.0]);
+            let wxyz = glam_conv::dquat_to_wxyz(q);
             approx(wxyz[0], 0.0);
             approx(wxyz[1], 1.0);
             approx(wxyz[2], 0.0);
@@ -258,8 +256,8 @@ mod tests {
                 [f64::MAX, -f64::MAX, 0.0, 0.0],
             ] {
                 let na = super::super::quat_from_wxyz(wxyz);
-                let gl = dquat_from_wxyz(wxyz);
-                let gl_wxyz = dquat_to_wxyz(gl);
+                let gl = glam_conv::dquat_from_wxyz(wxyz);
+                let gl_wxyz = glam_conv::dquat_to_wxyz(gl);
                 let na_wxyz = super::super::quat_to_wxyz(&na);
                 for i in 0..4 {
                     approx(gl_wxyz[i], na_wxyz[i]);
@@ -272,8 +270,8 @@ mod tests {
         fn glam_quat_min_subnormal_all_components_matches_nalgebra() {
             let wxyz = [f64::from_bits(1); 4];
             let na = super::super::quat_from_wxyz(wxyz);
-            let gl = dquat_from_wxyz(wxyz);
-            let gl_wxyz = dquat_to_wxyz(gl);
+            let gl = glam_conv::dquat_from_wxyz(wxyz);
+            let gl_wxyz = glam_conv::dquat_to_wxyz(gl);
             let na_wxyz = super::super::quat_to_wxyz(&na);
             for i in 0..4 {
                 approx(gl_wxyz[i], na_wxyz[i]);
@@ -284,13 +282,13 @@ mod tests {
 
         #[test]
         fn glam_quat_invalid_inputs_use_identity_policy() {
-            assert_eq!(dquat_from_wxyz([0.0; 4]), glam::DQuat::IDENTITY);
+            assert_eq!(glam_conv::dquat_from_wxyz([0.0; 4]), glam::DQuat::IDENTITY);
             assert_eq!(
-                dquat_from_wxyz([f64::NAN, 0.0, 0.0, 0.0]),
+                glam_conv::dquat_from_wxyz([f64::NAN, 0.0, 0.0, 0.0]),
                 glam::DQuat::IDENTITY
             );
             assert_eq!(
-                dquat_from_wxyz([f64::INFINITY, 0.0, 0.0, 0.0]),
+                glam_conv::dquat_from_wxyz([f64::INFINITY, 0.0, 0.0, 0.0]),
                 glam::DQuat::IDENTITY
             );
         }
@@ -303,7 +301,10 @@ mod tests {
                 [9.0, 10.0, 11.0, 12.0],
                 [13.0, 14.0, 15.0, 16.0],
             ];
-            assert_eq!(dmat4_to_rows(dmat4_from_rows(rows)), rows);
+            assert_eq!(
+                glam_conv::dmat4_to_rows(glam_conv::dmat4_from_rows(rows)),
+                rows
+            );
         }
 
         #[test]
@@ -316,7 +317,7 @@ mod tests {
                 [13.0, 14.0, 15.0, 16.0],
             ];
             let na = super::super::mat4_from_rows(rows);
-            let gl = dmat4_from_rows(rows);
+            let gl = glam_conv::dmat4_from_rows(rows);
             for r in 0..4 {
                 for c in 0..4 {
                     approx(na[(r, c)], gl.col(c)[r]);
@@ -324,7 +325,7 @@ mod tests {
             }
             let wxyz = [0.5, 0.5, 0.5, 0.5];
             let na_q = super::super::quat_from_wxyz(wxyz);
-            let gl_q = dquat_from_wxyz(wxyz);
+            let gl_q = glam_conv::dquat_from_wxyz(wxyz);
             approx(na_q.w, gl_q.w);
             approx(na_q.i, gl_q.x);
             approx(na_q.j, gl_q.y);

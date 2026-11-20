@@ -1051,7 +1051,8 @@ fn every_domain_module_and_the_executor_compile_without_external_crates() {
     );
 
     // Negative control: an external crate in any one domain file must fail the oracle.
-    for file in modules.iter().map(String::as_str).chain(["mod"]) {
+    let files = modules.iter().map(String::as_str).chain(["mod"]);
+    for file in files {
         let scratch = temporary.path().join(format!("impure_{file}"));
         let copy = scratch.join("domain");
         copy_domain(&domain, &copy);

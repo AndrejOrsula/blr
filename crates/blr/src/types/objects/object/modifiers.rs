@@ -419,7 +419,7 @@ struct PreparedEvaluatedMesh<'py> {
 /// Builds the keyword dictionary for `Object.to_mesh`.
 fn evaluated_mesh_kwargs<'py>(
     py: Python<'py>,
-    depsgraph: &Depsgraph,
+    depsgraph: &pyo3::Bound<'py, pyo3::PyAny>,
     data_layers: DataLayers,
 ) -> Result<pyo3::Bound<'py, PyDict>> {
     let kwargs = PyDict::new(py);
@@ -427,7 +427,7 @@ fn evaluated_mesh_kwargs<'py>(
         intern!(py, "preserve_all_data_layers"),
         data_layers == DataLayers::PreserveAll,
     )?;
-    kwargs.set_item(intern!(py, "depsgraph"), depsgraph.bind(py))?;
+    kwargs.set_item(intern!(py, "depsgraph"), depsgraph)?;
     Ok(kwargs)
 }
 
@@ -443,7 +443,7 @@ fn prepare_evaluated_mesh<'py>(
     let evaluated = object
         .evaluated_get(py, depsgraph)?
         .downcast::<Object>(py)?;
-    let kwargs = evaluated_mesh_kwargs(py, depsgraph, data_layers)?;
+    let kwargs = evaluated_mesh_kwargs(py, depsgraph.bind(py), data_layers)?;
     Ok(PreparedEvaluatedMesh {
         document_epoch,
         owner_session_uid,
@@ -578,6 +578,31 @@ fn log_evaluated_mesh_cleanup_after_callback_panic(error: &BlError) {
 mod tests {
     use super::*;
     use pyo3::Bound;
+
+    #[test]
+    fn evaluated_mesh_kwargs_pass_the_requested_data_layers_and_depsgraph() -> Result<()> {
+        Python::initialize();
+        Python::attach(|py| {
+            let fake = py.eval(c"object()", None, None)?;
+            for (data_layers, preserve_all) in [
+                (DataLayers::Minimal, false),
+                (DataLayers::PreserveAll, true),
+            ] {
+                let kwargs = evaluated_mesh_kwargs(py, &fake, data_layers)?;
+                assert_eq!(kwargs.len(), 2, "to_mesh receives exactly two keywords");
+                let flag = kwargs
+                    .get_item("preserve_all_data_layers")?
+                    .expect("the data-layer keyword is always passed")
+                    .extract::<bool>()?;
+                assert_eq!(flag, preserve_all, "keyword for {data_layers:?}");
+                let passed = kwargs
+                    .get_item("depsgraph")?
+                    .expect("the depsgraph keyword is always passed");
+                assert!(passed.is(&fake), "to_mesh receives the caller's depsgraph");
+            }
+            Ok(())
+        })
+    }
 
     #[test]
     fn clear_modifier_sequence_counts_success_and_stops_at_failure() {
