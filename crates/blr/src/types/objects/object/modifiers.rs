@@ -404,25 +404,56 @@ pub(super) fn clear_modifiers(object: &Object, access: SessionAccess<'_, '_>) ->
     })
 }
 
-fn make_evaluated_mesh(
-    object: &Object,
-    access: SessionAccess<'_, '_>,
+/// Inputs staged before reserving and invoking `Object.to_mesh`.
+struct PreparedEvaluatedMesh<'py> {
+    /// Document epoch captured before calling `evaluated_get`.
+    document_epoch: u64,
+    /// Session UID of the owning source object.
+    owner_session_uid: i64,
+    /// Evaluated object returned by `evaluated_get`.
+    evaluated: Object,
+    /// Keyword dictionary passed to `evaluated.to_mesh`.
+    kwargs: pyo3::Bound<'py, PyDict>,
+}
+
+/// Builds the keyword dictionary for `Object.to_mesh`.
+fn evaluated_mesh_kwargs<'py>(
+    py: Python<'py>,
     depsgraph: &Depsgraph,
     data_layers: DataLayers,
-) -> Result<EvaluatedMesh> {
-    let py = access.checked_python()?;
-    let document_epoch = runtime::current_document_epoch()?;
-    let owner_session_uid = object.session_uid(py)?;
-    let evaluated = object
-        .evaluated_get(py, depsgraph)?
-        .downcast::<Object>(py)?;
+) -> Result<pyo3::Bound<'py, PyDict>> {
     let kwargs = PyDict::new(py);
     kwargs.set_item(
         intern!(py, "preserve_all_data_layers"),
         data_layers == DataLayers::PreserveAll,
     )?;
     kwargs.set_item(intern!(py, "depsgraph"), depsgraph.bind(py))?;
-    let evaluated_pointer = python_helpers::rna_pointer(evaluated.bind(py).as_any())?;
+    Ok(kwargs)
+}
+
+/// Evaluates `object` on `depsgraph` and builds the `to_mesh` keyword dict.
+fn prepare_evaluated_mesh<'py>(
+    py: Python<'py>,
+    object: &Object,
+    depsgraph: &Depsgraph,
+    data_layers: DataLayers,
+) -> Result<PreparedEvaluatedMesh<'py>> {
+    let document_epoch = runtime::current_document_epoch()?;
+    let owner_session_uid = object.session_uid(py)?;
+    let evaluated = object
+        .evaluated_get(py, depsgraph)?
+        .downcast::<Object>(py)?;
+    let kwargs = evaluated_mesh_kwargs(py, depsgraph, data_layers)?;
+    Ok(PreparedEvaluatedMesh {
+        document_epoch,
+        owner_session_uid,
+        evaluated,
+        kwargs,
+    })
+}
+
+/// Verifies that the document epoch did not change while staging the evaluated object.
+fn ensure_same_document_epoch(document_epoch: u64) -> Result<()> {
     let actual_epoch = runtime::current_document_epoch()?;
     if actual_epoch != document_epoch {
         return Err(BlError::StaleDocument {
@@ -430,11 +461,20 @@ fn make_evaluated_mesh(
             actual_epoch: Some(actual_epoch),
         });
     }
-    let reservation =
-        EvaluatedMeshReservation::reserve(document_epoch, owner_session_uid, evaluated_pointer)?;
+    Ok(())
+}
+
+/// Invokes `evaluated.to_mesh` under an existing reservation and extracts the temporary `Mesh`.
+fn acquire_evaluated_mesh(
+    py: Python<'_>,
+    access: SessionAccess<'_, '_>,
+    evaluated: Object,
+    reservation: EvaluatedMeshReservation,
+    kwargs: &pyo3::Bound<'_, PyDict>,
+) -> Result<EvaluatedMesh> {
     let temporary = match evaluated
         .bind(py)
-        .call_method(intern!(py, "to_mesh"), (), Some(&kwargs))
+        .call_method(intern!(py, "to_mesh"), (), Some(kwargs))
     {
         Ok(temporary) => temporary,
         Err(error) => {
@@ -463,6 +503,30 @@ fn make_evaluated_mesh(
         mesh,
         reservation,
     ))
+}
+
+fn make_evaluated_mesh(
+    object: &Object,
+    access: SessionAccess<'_, '_>,
+    depsgraph: &Depsgraph,
+    data_layers: DataLayers,
+) -> Result<EvaluatedMesh> {
+    let py = access.checked_python()?;
+    let prepared = prepare_evaluated_mesh(py, object, depsgraph, data_layers)?;
+    let evaluated_pointer = python_helpers::rna_pointer(prepared.evaluated.bind(py).as_any())?;
+    ensure_same_document_epoch(prepared.document_epoch)?;
+    let reservation = EvaluatedMeshReservation::reserve(
+        prepared.document_epoch,
+        prepared.owner_session_uid,
+        evaluated_pointer,
+    )?;
+    acquire_evaluated_mesh(
+        py,
+        access,
+        prepared.evaluated,
+        reservation,
+        &prepared.kwargs,
+    )
 }
 
 pub(super) fn evaluated_mesh(

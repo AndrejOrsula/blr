@@ -166,22 +166,54 @@ struct ValidatedRenderSettings {
     settings: ObservationRenderSettings,
 }
 
-/// Renders selected passes together and returns only owned Rust buffers.
-#[expect(
-    clippy::too_many_lines,
-    reason = "snapshot, render, readback and validation must stay one ordered transaction"
-)]
-pub(crate) fn capture_scene(
-    scene: &Scene,
-    access: SessionAccess<'_, '_>,
-    options: &RenderObservationOptions,
-) -> Result<RenderObservation> {
-    use crate::types::ViewLayerExt;
+/// Validated camera, render settings, and scene references staged before capture.
+struct ObservationPreflight<'py> {
+    /// Active camera handle for the scene.
+    camera_handle: Object,
+    /// Calibrated camera model for the active camera.
+    camera: CameraCalibration,
+    /// Blender `scene.render` RNA object.
+    render: Bound<'py, PyAny>,
+    /// Owned render settings captured after calibration.
+    settings: ObservationRenderSettings,
+}
 
-    let py = access.checked_python()?;
-    validate_options(options)?;
-    let epoch = runtime::current_document_epoch()?;
-    let scene_value = scene.bind(py);
+/// Frame and subframe numbers read from a Blender scene.
+struct SceneFrameState {
+    /// Current integer frame (`frame_current`).
+    frame: i32,
+    /// Current subframe (`frame_subframe`).
+    subframe: f64,
+}
+
+/// Output filepath and compositing toggle read from `scene.render`.
+struct RenderOutputState {
+    /// Original `render.filepath`.
+    filepath: String,
+    /// Original `render.use_compositing`.
+    use_compositing: bool,
+}
+
+/// Saved scene, view-layer, and compositor state restored after capture.
+struct ObservationState {
+    /// Snapshot of scene identity, camera, objects, frame, and render settings.
+    snapshot: SceneSnapshot,
+    /// Descriptive object-index mapping captured before rendering.
+    mapping: Vec<ObjectIndexMappingEntry>,
+    /// Active view layer whose observation pass flags are modified.
+    layer: ViewLayer,
+    /// Original view-layer observation pass flags.
+    original_passes: ViewLayerPasses,
+    /// Original scene compositor node group handle, if any.
+    original_group: Option<NodeTree>,
+    /// RNA pointer of `original_group`, if any.
+    original_group_pointer: Option<usize>,
+    /// Temporary directory holding rendered EXR pass files.
+    temp_dir: TempDir,
+}
+
+/// Verifies that `scene_value` is the active `bpy.context.scene`.
+fn ensure_current_context_scene(py: Python<'_>, scene_value: &Bound<'_, PyAny>) -> Result<()> {
     let current_scene = py
         .import(intern!(py, "bpy"))?
         .getattr(intern!(py, "context"))?
@@ -191,16 +223,22 @@ pub(crate) fn capture_scene(
             "render observation requires the current context scene".to_owned(),
         ));
     }
-    let camera_handle = scene.camera(py)?.ok_or_else(|| {
-        BlError::ValueError("render observation requires an active scene camera".to_owned())
-    })?;
-    let render = scene_value.getattr(intern!(py, "render"))?;
-    let cycles = scene_value.getattr(intern!(py, "cycles"))?;
-    let preflight_settings =
-        validate_and_snapshot_settings(py, &render, &cycles, options.max_pixels)?;
-    let camera = CameraCalibration::from_object(access, &camera_handle, scene)?;
-    let validated_settings =
-        validate_and_snapshot_settings(py, &render, &cycles, options.max_pixels)?;
+    Ok(())
+}
+
+/// Validates render/cycles settings before and after calibrating the active camera.
+fn validate_calibrated_render_settings(
+    py: Python<'_>,
+    access: SessionAccess<'_, '_>,
+    scene: &Scene,
+    camera_handle: &Object,
+    render: &Bound<'_, PyAny>,
+    cycles: &Bound<'_, PyAny>,
+    max_pixels: usize,
+) -> Result<(CameraCalibration, ObservationRenderSettings)> {
+    let preflight_settings = validate_and_snapshot_settings(py, render, cycles, max_pixels)?;
+    let camera = CameraCalibration::from_object(access, camera_handle, scene)?;
+    let validated_settings = validate_and_snapshot_settings(py, render, cycles, max_pixels)?;
     if validated_settings != preflight_settings {
         return Err(BlError::ValueError(
             "render settings changed during camera calibration synchronization".to_owned(),
@@ -211,39 +249,120 @@ pub(crate) fn capture_scene(
             "camera calibration dimensions changed during render settings validation".to_owned(),
         ));
     }
-    let settings = validated_settings.settings;
-    let objects = collect_object_index_snapshot(py, scene_value)?;
-    let mapping: Vec<ObjectIndexMappingEntry> = objects
-        .iter()
-        .map(|object| object.mapping.clone())
-        .collect();
-    let snapshot = SceneSnapshot {
-        epoch,
-        scene: python_helpers::rna_pointer(scene_value)?,
-        camera: Some(python_helpers::rna_pointer(
-            camera_handle.bind(py).as_any(),
-        )?),
-        objects,
+    Ok((camera, validated_settings.settings))
+}
+
+/// Validates active camera, render settings, and camera calibration before snapshotting state.
+fn preflight_observation_capture<'py>(
+    py: Python<'py>,
+    access: SessionAccess<'_, '_>,
+    scene: &Scene,
+    scene_value: &Bound<'py, PyAny>,
+    options: &RenderObservationOptions,
+) -> Result<ObservationPreflight<'py>> {
+    let camera_handle = scene.camera(py)?.ok_or_else(|| {
+        BlError::ValueError("render observation requires an active scene camera".to_owned())
+    })?;
+    let render = scene_value.getattr(intern!(py, "render"))?;
+    let cycles = scene_value.getattr(intern!(py, "cycles"))?;
+    let (camera, settings) = validate_calibrated_render_settings(
+        py,
+        access,
+        scene,
+        &camera_handle,
+        &render,
+        &cycles,
+        options.max_pixels,
+    )?;
+    Ok(ObservationPreflight {
+        camera_handle,
+        camera,
+        render,
+        settings,
+    })
+}
+
+/// Reads the scene's current integer frame and subframe.
+fn read_scene_frame_state(
+    py: Python<'_>,
+    scene_value: &Bound<'_, PyAny>,
+) -> Result<SceneFrameState> {
+    Ok(SceneFrameState {
         frame: scene_value
             .getattr(intern!(py, "frame_current"))?
             .extract()?,
         subframe: scene_value
             .getattr(intern!(py, "frame_subframe"))?
             .extract()?,
+    })
+}
+
+/// Reads `render.filepath` and `render.use_compositing`.
+fn read_render_output_state(
+    py: Python<'_>,
+    render: &Bound<'_, PyAny>,
+) -> Result<RenderOutputState> {
+    Ok(RenderOutputState {
         filepath: render.getattr(intern!(py, "filepath"))?.extract()?,
         use_compositing: render.getattr(intern!(py, "use_compositing"))?.extract()?,
-        render_settings: settings.clone(),
+    })
+}
+
+/// Captures the pre-render scene snapshot and descriptive object-index mapping.
+fn build_scene_snapshot(
+    py: Python<'_>,
+    scene_value: &Bound<'_, PyAny>,
+    preflight: &ObservationPreflight<'_>,
+    epoch: u64,
+) -> Result<(SceneSnapshot, Vec<ObjectIndexMappingEntry>)> {
+    let objects = collect_object_index_snapshot(py, scene_value)?;
+    let mapping: Vec<ObjectIndexMappingEntry> = objects
+        .iter()
+        .map(|object| object.mapping.clone())
+        .collect();
+    // Identity pointers are read before the frame and output properties, so an identity failure
+    // stays the primary error and the properties are sampled last.
+    let scene_pointer = python_helpers::rna_pointer(scene_value)?;
+    let camera_pointer = python_helpers::rna_pointer(preflight.camera_handle.bind(py).as_any())?;
+    let frame_state = read_scene_frame_state(py, scene_value)?;
+    let render_state = read_render_output_state(py, &preflight.render)?;
+    let snapshot = SceneSnapshot {
+        epoch,
+        scene: scene_pointer,
+        camera: Some(camera_pointer),
+        objects,
+        frame: frame_state.frame,
+        subframe: frame_state.subframe,
+        filepath: render_state.filepath,
+        use_compositing: render_state.use_compositing,
+        render_settings: preflight.settings.clone(),
     };
+    Ok((snapshot, mapping))
+}
+
+/// Reads `bpy.context.view_layer` as a typed [`ViewLayer`].
+fn context_view_layer(py: Python<'_>) -> Result<ViewLayer> {
     let view_layer = py
         .import(intern!(py, "bpy"))?
         .getattr(intern!(py, "context"))?
         .getattr(intern!(py, "view_layer"))?;
-    let layer = view_layer.extract::<ViewLayer>()?;
-    let original_passes = ViewLayerPasses {
+    Ok(view_layer.extract::<ViewLayer>()?)
+}
+
+/// Captures the current observation pass toggles on `layer`.
+fn read_view_layer_passes(py: Python<'_>, layer: &ViewLayer) -> Result<ViewLayerPasses> {
+    Ok(ViewLayerPasses {
         depth: layer.use_pass_z(py)?,
         normal: layer.use_pass_normal(py)?,
         object_index: layer.use_pass_object_index(py)?,
-    };
+    })
+}
+
+/// Captures the scene's original compositor node group, its RNA pointer, and a fresh tempdir.
+fn capture_compositor_and_tempdir(
+    py: Python<'_>,
+    scene: &Scene,
+) -> Result<(Option<NodeTree>, Option<usize>, TempDir)> {
     let original_group = scene.compositing_node_group(py)?;
     let original_group_pointer = original_group
         .as_ref()
@@ -252,116 +371,265 @@ pub(crate) fn capture_scene(
     let temp_dir = tempfile::Builder::new()
         .prefix("blr-render-observation-")
         .tempdir()?;
+    Ok((original_group, original_group_pointer, temp_dir))
+}
+
+/// Snapshots scene, view-layer, and compositor state and allocates the observation tempdir.
+fn capture_observation_state(
+    py: Python<'_>,
+    scene: &Scene,
+    scene_value: &Bound<'_, PyAny>,
+    preflight: &ObservationPreflight<'_>,
+    epoch: u64,
+) -> Result<ObservationState> {
+    let (snapshot, mapping) = build_scene_snapshot(py, scene_value, preflight, epoch)?;
+    let layer = context_view_layer(py)?;
+    let original_passes = read_view_layer_passes(py, &layer)?;
+    let (original_group, original_group_pointer, temp_dir) =
+        capture_compositor_and_tempdir(py, scene)?;
+    Ok(ObservationState {
+        snapshot,
+        mapping,
+        layer,
+        original_passes,
+        original_group,
+        original_group_pointer,
+        temp_dir,
+    })
+}
+
+/// Enables requested view-layer passes, turns on compositing, and sets the temporary filepath.
+fn configure_observation_render(
+    py: Python<'_>,
+    access: SessionAccess<'_, '_>,
+    scene: &Scene,
+    state: &ObservationState,
+    render: &Bound<'_, PyAny>,
+    options: &RenderObservationOptions,
+) -> Result<()> {
+    use crate::types::ViewLayerExt;
+
+    state.layer.set_observation_passes(
+        access,
+        ViewLayerPasses {
+            depth: options.passes.depth,
+            normal: options.passes.normal,
+            object_index: options.passes.object_index,
+        },
+    )?;
+    render.setattr(intern!(py, "use_compositing"), true)?;
+    if !render
+        .getattr(intern!(py, "use_compositing"))?
+        .extract::<bool>()?
+    {
+        return Err(BlError::ValueError(
+            "enabling render compositing failed".to_owned(),
+        ));
+    }
+    let render_target = state.temp_dir.path().join("observation_render");
+    scene.set_render_filepath(access, &render_target)
+}
+
+/// Creates and assigns the temporary observation compositor group and verifies its identity.
+fn install_observation_compositor_group<'py>(
+    py: Python<'py>,
+    scene_value: &Bound<'py, PyAny>,
+    temp_dir: &Path,
+    passes: ObservationPasses,
+    owned_group: &mut Option<Bound<'py, PyAny>>,
+) -> Result<()> {
+    let group = create_observation_group(py, scene_value, temp_dir, passes, owned_group)?;
+    let group_pointer = python_helpers::rna_pointer(&group)?;
+    let assigned = scene_value.getattr(intern!(py, "compositing_node_group"))?;
+    if python_helpers::rna_pointer(&assigned)? != group_pointer {
+        return Err(BlError::ValueError(
+            "temporary compositor group assignment readback mismatch".to_owned(),
+        ));
+    }
+    Ok(())
+}
+
+/// Computes `camera.width * camera.height` with overflow checking.
+fn observation_pixel_count(camera: &CameraCalibration) -> Result<usize> {
+    (camera.width as usize)
+        .checked_mul(camera.height as usize)
+        .ok_or_else(|| {
+            BlError::ValueError("render observation pixel count overflows usize".to_owned())
+        })
+}
+
+/// Reads an EXR pass file and checks that the decoded sample count matches `count * channels`.
+fn read_and_check_pass_samples(
+    temp_dir: &Path,
+    pass: Pass,
+    camera: &CameraCalibration,
+    count: usize,
+    max_pixels: usize,
+) -> Result<Vec<f32>> {
+    let path = pass_path(temp_dir, pass);
+    let values = exr::read_pass(&path, pass, camera.width, camera.height, max_pixels)?;
+    let expected_samples = count.checked_mul(pass.channels()).ok_or_else(|| {
+        BlError::ValueError(format!(
+            "{} EXR sample count overflows usize",
+            pass.file_stem()
+        ))
+    })?;
+    if values.len() != expected_samples {
+        return Err(BlError::ValueError(format!(
+            "{} EXR decoded an unexpected number of samples",
+            pass.file_stem()
+        )));
+    }
+    Ok(values)
+}
+
+/// Stores decoded `Normal` or `ObjectIndex` samples into `observation`.
+fn store_auxiliary_pass(
+    observation: &mut RenderObservation,
+    pass: Pass,
+    values: Vec<f32>,
+    count: usize,
+) -> Result<()> {
+    match pass {
+        Pass::Normal => observation.normals = Some(to_xyz(values, count)?),
+        Pass::ObjectIndex => observation.object_indices = Some(to_indices(values)?),
+        Pass::Color | Pass::Depth => {
+            unreachable!("color and depth passes are stored before auxiliary passes")
+        }
+    }
+    Ok(())
+}
+
+/// Stores decoded EXR pass samples into the corresponding field of `observation`.
+fn store_decoded_pass(
+    observation: &mut RenderObservation,
+    pass: Pass,
+    values: Vec<f32>,
+    count: usize,
+) -> Result<()> {
+    match pass {
+        Pass::Color => observation.color = Some(to_rgba(values, count)?),
+        Pass::Depth => observation.depth = Some(validate_finite(values, "depth")?),
+        Pass::Normal | Pass::ObjectIndex => {
+            return store_auxiliary_pass(observation, pass, values, count);
+        }
+    }
+    Ok(())
+}
+
+/// Decodes all requested EXR pass files into `observation`.
+fn decode_observation_passes(
+    observation: &mut RenderObservation,
+    passes: ObservationPasses,
+    temp_dir: &Path,
+    camera: &CameraCalibration,
+    max_pixels: usize,
+) -> Result<()> {
+    let count = observation_pixel_count(camera)?;
+    for pass in passes.requested() {
+        let values = read_and_check_pass_samples(temp_dir, pass, camera, count, max_pixels)?;
+        store_decoded_pass(observation, pass, values, count)?;
+    }
+    Ok(())
+}
+
+/// Executes the configured observation render, validates scene invariance, and decodes passes.
+fn execute_observation_capture<'py>(
+    py: Python<'py>,
+    access: SessionAccess<'_, '_>,
+    scene: &Scene,
+    preflight: &ObservationPreflight<'py>,
+    state: &ObservationState,
+    options: &RenderObservationOptions,
+    owned_group: &mut Option<Bound<'py, PyAny>>,
+) -> Result<RenderObservation> {
+    let scene_value = scene.bind(py);
+    configure_observation_render(py, access, scene, state, &preflight.render, options)?;
+    install_observation_compositor_group(
+        py,
+        scene_value,
+        state.temp_dir.path(),
+        options.passes,
+        owned_group,
+    )?;
+    scene.render_still(access)?;
+    validate_scene_snapshot(
+        py,
+        scene_value,
+        scene,
+        &state.snapshot,
+        access,
+        &preflight.camera_handle,
+        &preflight.camera,
+    )?;
+    let mut observation = RenderObservation {
+        camera: preflight.camera.clone(),
+        color: None,
+        depth: None,
+        normals: None,
+        object_indices: None,
+        object_index_mapping: state.mapping.clone(),
+        render_settings: preflight.settings.clone(),
+    };
+    decode_observation_passes(
+        &mut observation,
+        options.passes,
+        state.temp_dir.path(),
+        &preflight.camera,
+        options.max_pixels,
+    )?;
+    validate_scene_snapshot(
+        py,
+        scene_value,
+        scene,
+        &state.snapshot,
+        access,
+        &preflight.camera_handle,
+        &preflight.camera,
+    )?;
+    Ok(observation)
+}
+
+/// Renders selected passes together and returns only owned Rust buffers.
+pub(crate) fn capture_scene(
+    scene: &Scene,
+    access: SessionAccess<'_, '_>,
+    options: &RenderObservationOptions,
+) -> Result<RenderObservation> {
+    let py = access.checked_python()?;
+    validate_options(options)?;
+    let epoch = runtime::current_document_epoch()?;
+    let scene_value = scene.bind(py);
+    ensure_current_context_scene(py, scene_value)?;
+    let preflight = preflight_observation_capture(py, access, scene, scene_value, options)?;
+    let state = capture_observation_state(py, scene, scene_value, &preflight, epoch)?;
 
     let mut owned_group: Option<Bound<'_, PyAny>> = None;
-    let primary = (|| {
-        layer.set_observation_passes(
-            access,
-            ViewLayerPasses {
-                depth: options.passes.depth,
-                normal: options.passes.normal,
-                object_index: options.passes.object_index,
-            },
-        )?;
-        render.setattr(intern!(py, "use_compositing"), true)?;
-        if !render
-            .getattr(intern!(py, "use_compositing"))?
-            .extract::<bool>()?
-        {
-            return Err(BlError::ValueError(
-                "enabling render compositing failed".to_owned(),
-            ));
-        }
-        let render_target = temp_dir.path().join("observation_render");
-        scene.set_render_filepath(access, &render_target)?;
-        let group = create_observation_group(
-            py,
-            scene_value,
-            temp_dir.path(),
-            options.passes,
-            &mut owned_group,
-        )?;
-        let group_pointer = python_helpers::rna_pointer(&group)?;
-        let assigned = scene_value.getattr(intern!(py, "compositing_node_group"))?;
-        if python_helpers::rna_pointer(&assigned)? != group_pointer {
-            return Err(BlError::ValueError(
-                "temporary compositor group assignment readback mismatch".to_owned(),
-            ));
-        }
-        scene.render_still(access)?;
-        validate_scene_snapshot(
-            py,
-            scene_value,
-            scene,
-            &snapshot,
-            access,
-            &camera_handle,
-            &camera,
-        )?;
-        let count = (camera.width as usize)
-            .checked_mul(camera.height as usize)
-            .ok_or_else(|| {
-                BlError::ValueError("render observation pixel count overflows usize".to_owned())
-            })?;
-        let mut observation = RenderObservation {
-            camera: camera.clone(),
-            color: None,
-            depth: None,
-            normals: None,
-            object_indices: None,
-            object_index_mapping: mapping,
-            render_settings: settings.clone(),
-        };
-        for pass in options.passes.requested() {
-            let path = pass_path(temp_dir.path(), pass);
-            let values =
-                exr::read_pass(&path, pass, camera.width, camera.height, options.max_pixels)?;
-            let expected_samples = count.checked_mul(pass.channels()).ok_or_else(|| {
-                BlError::ValueError(format!(
-                    "{} EXR sample count overflows usize",
-                    pass.file_stem()
-                ))
-            })?;
-            if values.len() != expected_samples {
-                return Err(BlError::ValueError(format!(
-                    "{} EXR decoded an unexpected number of samples",
-                    pass.file_stem()
-                )));
-            }
-            match pass {
-                Pass::Color => observation.color = Some(to_rgba(values, count)?),
-                Pass::Depth => observation.depth = Some(validate_finite(values, "depth")?),
-                Pass::Normal => observation.normals = Some(to_xyz(values, count)?),
-                Pass::ObjectIndex => observation.object_indices = Some(to_indices(values)?),
-            }
-        }
-        validate_scene_snapshot(
-            py,
-            scene_value,
-            scene,
-            &snapshot,
-            access,
-            &camera_handle,
-            &camera,
-        )?;
-        Ok(observation)
-    })();
+    let primary = execute_observation_capture(
+        py,
+        access,
+        scene,
+        &preflight,
+        &state,
+        options,
+        &mut owned_group,
+    );
 
     let cleanup = cleanup_capture(
         py,
         &CaptureCleanup {
             scene,
-            layer: &layer,
+            layer: &state.layer,
             access,
-            passes: original_passes,
-            original_group: original_group.as_ref(),
-            original_group_pointer,
+            passes: state.original_passes,
+            original_group: state.original_group.as_ref(),
+            original_group_pointer: state.original_group_pointer,
             owned_group: owned_group.as_ref(),
-            original_filepath: &snapshot.filepath,
-            snapshot_use_compositing: snapshot.use_compositing,
-            expected_epoch: snapshot.epoch,
+            original_filepath: &state.snapshot.filepath,
+            snapshot_use_compositing: state.snapshot.use_compositing,
+            expected_epoch: state.snapshot.epoch,
         },
-        temp_dir,
+        state.temp_dir,
     );
     combine_capture_result(primary, cleanup, || (access.temp_override_poisoner())())
 }
@@ -667,41 +935,88 @@ fn to_indices(values: Vec<f32>) -> Result<Vec<u32>> {
         .collect()
 }
 
-fn validate_scene_snapshot(
-    py: Python<'_>,
-    scene: &Bound<'_, PyAny>,
-    scene_handle: &Scene,
-    before: &SceneSnapshot,
+/// Checks the snapshot epoch before reading the assigned scene camera.
+fn snapshot_scene_camera<'py>(
+    py: Python<'py>,
+    scene: &Bound<'py, PyAny>,
+    epoch: u64,
     access: SessionAccess<'_, '_>,
-    camera_handle: &Object,
-    expected_calibration: &CameraCalibration,
-) -> Result<()> {
-    access.ensure_document_epoch(before.epoch)?;
-    let camera = scene.getattr(intern!(py, "camera"))?;
-    let camera_pointer = if camera.is_none() {
+) -> Result<Bound<'py, PyAny>> {
+    access.ensure_document_epoch(epoch)?;
+    Ok(scene.getattr(intern!(py, "camera"))?)
+}
+
+/// Reads the assigned scene camera's RNA identity, if there is a camera.
+fn snapshot_camera_pointer(camera: &Bound<'_, PyAny>) -> Result<Option<usize>> {
+    Ok(if camera.is_none() {
         None
     } else {
-        Some(python_helpers::rna_pointer(&camera)?)
-    };
-    #[expect(
-        clippy::float_cmp,
-        reason = "subframe is re-read from the same Blender property, so any difference is a change"
-    )]
-    if python_helpers::rna_pointer(scene)? != before.scene
-        || camera_pointer != before.camera
-        || scene
-            .getattr(intern!(py, "frame_current"))?
-            .extract::<i32>()?
-            != before.frame
-        || scene
-            .getattr(intern!(py, "frame_subframe"))?
-            .extract::<f64>()?
-            != before.subframe
+        Some(python_helpers::rna_pointer(camera)?)
+    })
+}
+
+/// Compares the scene and assigned camera RNA identities with the snapshot.
+fn snapshot_scene_identity_changed(
+    scene: &Bound<'_, PyAny>,
+    camera: &Bound<'_, PyAny>,
+    before: &SceneSnapshot,
+) -> Result<bool> {
+    let camera_pointer = snapshot_camera_pointer(camera)?;
+    Ok(python_helpers::rna_pointer(scene)? != before.scene || camera_pointer != before.camera)
+}
+
+/// Compares the subframe with the snapshot using the exact Blender property value.
+#[expect(
+    clippy::float_cmp,
+    reason = "subframe is re-read from the same Blender property, so any difference is a change"
+)]
+fn snapshot_subframe_changed(
+    py: Python<'_>,
+    scene: &Bound<'_, PyAny>,
+    subframe: f64,
+) -> Result<bool> {
+    Ok(scene
+        .getattr(intern!(py, "frame_subframe"))?
+        .extract::<f64>()?
+        != subframe)
+}
+
+/// Checks the integer frame and then, if unchanged, the subframe.
+fn snapshot_frame_changed(
+    py: Python<'_>,
+    scene: &Bound<'_, PyAny>,
+    before: &SceneSnapshot,
+) -> Result<bool> {
+    Ok(scene
+        .getattr(intern!(py, "frame_current"))?
+        .extract::<i32>()?
+        != before.frame
+        || snapshot_subframe_changed(py, scene, before.subframe)?)
+}
+
+/// Rejects changes to scene identity, assigned camera, or frame in that order.
+fn validate_snapshot_scene_frame(
+    py: Python<'_>,
+    scene: &Bound<'_, PyAny>,
+    camera: &Bound<'_, PyAny>,
+    before: &SceneSnapshot,
+) -> Result<()> {
+    if snapshot_scene_identity_changed(scene, camera, before)?
+        || snapshot_frame_changed(py, scene, before)?
     {
         return Err(BlError::ValueError(
             "scene frame or camera changed during render observation".to_owned(),
         ));
     }
+    Ok(())
+}
+
+/// Compares object identities and pass-index mappings independently of collection order.
+fn validate_snapshot_objects(
+    py: Python<'_>,
+    scene: &Bound<'_, PyAny>,
+    before: &SceneSnapshot,
+) -> Result<()> {
     let mut actual_objects = collect_object_index_snapshot(py, scene)?;
     let mut expected_objects = before.objects.clone();
     actual_objects.sort_unstable_by_key(|object| object.identity);
@@ -711,12 +1026,30 @@ fn validate_scene_snapshot(
             "scene object membership or pass_index changed during render observation".to_owned(),
         ));
     }
+    Ok(())
+}
+
+/// Recomputes the camera calibration and verifies that it matches the pre-render calibration.
+fn validate_snapshot_calibration(
+    access: SessionAccess<'_, '_>,
+    camera_handle: &Object,
+    scene_handle: &Scene,
+    expected_calibration: &CameraCalibration,
+) -> Result<()> {
     if CameraCalibration::from_object(access, camera_handle, scene_handle)? != *expected_calibration
     {
         return Err(BlError::ValueError(
             "camera transform or calibration settings changed during render observation".to_owned(),
         ));
     }
+    Ok(())
+}
+
+/// Reads the render settings object and verifies that compositing is still enabled.
+fn snapshot_compositing_render<'py>(
+    py: Python<'py>,
+    scene: &Bound<'py, PyAny>,
+) -> Result<Bound<'py, PyAny>> {
     let render = scene.getattr(intern!(py, "render"))?;
     if !render
         .getattr(intern!(py, "use_compositing"))?
@@ -726,6 +1059,16 @@ fn validate_scene_snapshot(
             "render compositing was disabled during observation".to_owned(),
         ));
     }
+    Ok(render)
+}
+
+/// Verifies compositing and the settings captured for the observation.
+fn validate_snapshot_render_settings(
+    py: Python<'_>,
+    scene: &Bound<'_, PyAny>,
+    before: &SceneSnapshot,
+) -> Result<()> {
+    let render = snapshot_compositing_render(py, scene)?;
     let cycles = scene.getattr(intern!(py, "cycles"))?;
     let actual_settings = validate_and_snapshot_settings(py, &render, &cycles, usize::MAX)?;
     if actual_settings.settings != before.render_settings {
@@ -734,6 +1077,23 @@ fn validate_scene_snapshot(
         ));
     }
     Ok(())
+}
+
+/// Validates the document epoch and checks the scene snapshot in observation order.
+fn validate_scene_snapshot(
+    py: Python<'_>,
+    scene: &Bound<'_, PyAny>,
+    scene_handle: &Scene,
+    before: &SceneSnapshot,
+    access: SessionAccess<'_, '_>,
+    camera_handle: &Object,
+    expected_calibration: &CameraCalibration,
+) -> Result<()> {
+    let camera = snapshot_scene_camera(py, scene, before.epoch, access)?;
+    validate_snapshot_scene_frame(py, scene, &camera, before)?;
+    validate_snapshot_objects(py, scene, before)?;
+    validate_snapshot_calibration(access, camera_handle, scene_handle, expected_calibration)?;
+    validate_snapshot_render_settings(py, scene, before)
 }
 
 struct CaptureCleanup<'capture, 'session, 'py> {
@@ -749,20 +1109,21 @@ struct CaptureCleanup<'capture, 'session, 'py> {
     expected_epoch: u64,
 }
 
-fn cleanup_capture(
+/// Records any cleanup error in order without aborting subsequent restore steps.
+fn record_cleanup_error(errors: &mut Vec<BlError>, step: Result<()>) {
+    if let Err(error) = step {
+        errors.push(error);
+    }
+}
+
+/// Restores `scene.compositing_node_group` to its prior handle and verifies its RNA pointer.
+fn restore_compositing_node_group(
     py: Python<'_>,
     state: &CaptureCleanup<'_, '_, '_>,
-    temp_dir: TempDir,
 ) -> Result<()> {
-    use crate::types::ViewLayerExt;
     use blr_sys::PyTypeMarker;
 
-    let mut errors = Vec::new();
-    if let Err(error) = state.access.ensure_document_epoch(state.expected_epoch) {
-        let cleanup = temp_dir.close().map_err(Into::into);
-        return python_helpers::finish_with_cleanup(Err(error), cleanup);
-    }
-    let restore_group = match state.original_group {
+    let set_result: Result<()> = match state.original_group {
         Some(group) => state
             .scene
             .set_compositing_node_group(py, Some(group.clone_ref(py)))
@@ -771,68 +1132,71 @@ fn cleanup_capture(
             .scene
             .set_compositing_node_group(py, None)
             .map_err(Into::into),
+    };
+    set_result?;
+    let actual = state.scene.compositing_node_group(py)?;
+    let pointer = actual
+        .as_ref()
+        .map(|v| python_helpers::rna_pointer(v.bind(py).as_any()))
+        .transpose()?;
+    if pointer == state.original_group_pointer {
+        Ok(())
+    } else {
+        Err(BlError::ValueError(
+            "restoring scene compositor identity failed".to_owned(),
+        ))
     }
-    .and_then(|()| {
-        let actual = state.scene.compositing_node_group(py)?;
-        let pointer = actual
-            .as_ref()
-            .map(|v| python_helpers::rna_pointer(v.bind(py).as_any()))
-            .transpose()?;
-        if pointer == state.original_group_pointer {
-            Ok(())
-        } else {
-            Err(BlError::ValueError(
-                "restoring scene compositor identity failed".to_owned(),
-            ))
-        }
-    });
-    if let Err(error) = restore_group {
-        errors.push(error);
+}
+
+/// Restores `scene.render.use_compositing` and verifies its readback value.
+fn restore_use_compositing(py: Python<'_>, state: &CaptureCleanup<'_, '_, '_>) -> Result<()> {
+    let render = state.scene.bind(py).getattr(intern!(py, "render"))?;
+    render.setattr(
+        intern!(py, "use_compositing"),
+        state.snapshot_use_compositing,
+    )?;
+    let actual = render
+        .getattr(intern!(py, "use_compositing"))?
+        .extract::<bool>()?;
+    if actual == state.snapshot_use_compositing {
+        Ok(())
+    } else {
+        Err(BlError::ValueError(
+            "restoring render compositing flag failed".to_owned(),
+        ))
     }
-    if let Err(error) = state
-        .layer
-        .set_observation_passes(state.access, state.passes)
-    {
-        errors.push(error);
+}
+
+fn cleanup_capture(
+    py: Python<'_>,
+    state: &CaptureCleanup<'_, '_, '_>,
+    temp_dir: TempDir,
+) -> Result<()> {
+    use crate::types::ViewLayerExt;
+
+    let mut errors = Vec::new();
+    if let Err(error) = state.access.ensure_document_epoch(state.expected_epoch) {
+        let cleanup = temp_dir.close().map_err(Into::into);
+        return python_helpers::finish_with_cleanup(Err(error), cleanup);
     }
-    let restore_compositing: Result<()> = state
-        .scene
-        .bind(py)
-        .getattr(intern!(py, "render"))
-        .map_err(Into::into)
-        .and_then(|render| {
-            render.setattr(
-                intern!(py, "use_compositing"),
-                state.snapshot_use_compositing,
-            )?;
-            let actual = render
-                .getattr(intern!(py, "use_compositing"))?
-                .extract::<bool>()?;
-            if actual == state.snapshot_use_compositing {
-                Ok(())
-            } else {
-                Err(BlError::ValueError(
-                    "restoring render compositing flag failed".to_owned(),
-                ))
-            }
-        });
-    if let Err(error) = restore_compositing {
-        errors.push(error);
+    record_cleanup_error(&mut errors, restore_compositing_node_group(py, state));
+    record_cleanup_error(
+        &mut errors,
+        state
+            .layer
+            .set_observation_passes(state.access, state.passes),
+    );
+    record_cleanup_error(&mut errors, restore_use_compositing(py, state));
+    record_cleanup_error(
+        &mut errors,
+        state
+            .scene
+            .set_render_filepath(state.access, Path::new(state.original_filepath)),
+    );
+    if let Some(group) = state.owned_group {
+        record_cleanup_error(&mut errors, remove_owned_group(py, group));
     }
-    if let Err(error) = state
-        .scene
-        .set_render_filepath(state.access, Path::new(state.original_filepath))
-    {
-        errors.push(error);
-    }
-    if let Some(group) = state.owned_group
-        && let Err(error) = remove_owned_group(py, group)
-    {
-        errors.push(error);
-    }
-    if let Err(error) = temp_dir.close() {
-        errors.push(error.into());
-    }
+    record_cleanup_error(&mut errors, temp_dir.close().map_err(Into::into));
     errors
         .into_iter()
         .reduce(|primary, cleanup| BlError::PrimaryAndCleanup {
@@ -884,6 +1248,98 @@ fn remove_owned_group(py: Python<'_>, group: &Bound<'_, PyAny>) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::utils::test_tracing;
+    use std::ffi::CStr;
+
+    /// Python fake exposing RNA identity and the frame properties the snapshot checks read.
+    const SNAPSHOT_FAKE: &CStr = c"class Rna:
+    def __init__(self, pointer, frame=0, subframe=0.0):
+        self.pointer = pointer
+        self.frame_current = frame
+        self.frame_subframe = subframe
+    def as_pointer(self):
+        return self.pointer
+";
+
+    fn snapshot_before() -> SceneSnapshot {
+        SceneSnapshot {
+            epoch: 1,
+            scene: 10,
+            camera: Some(20),
+            objects: Vec::new(),
+            frame: 5,
+            subframe: 0.25,
+            filepath: String::new(),
+            use_compositing: false,
+            render_settings: ObservationRenderSettings {
+                engine: "CYCLES".to_owned(),
+                device: "CPU".to_owned(),
+                samples: 1,
+                seed: 0,
+                denoising: false,
+                film_transparent: false,
+                view_transform: "Standard".to_owned(),
+                resolution: [1, 1],
+                resolution_percentage: 100,
+                pixel_aspect: [1.0, 1.0],
+            },
+        }
+    }
+
+    #[test]
+    fn snapshot_scene_frame_check_flags_each_single_change() -> Result<()> {
+        let _python = test_tracing::python_test_lock();
+        Python::initialize();
+        Python::attach(|py| {
+            let globals = PyDict::new(py);
+            py.run(SNAPSHOT_FAKE, Some(&globals), None)?;
+            let rna = globals
+                .get_item("Rna")?
+                .expect("the fake Rna class is defined");
+            let before = snapshot_before();
+            // (scene pointer, camera pointer, frame, subframe, identity changed, frame changed)
+            let cases = [
+                (10_usize, 20_usize, 5, 0.25, false, false),
+                (11, 20, 5, 0.25, true, false),
+                (10, 21, 5, 0.25, true, false),
+                (11, 21, 5, 0.25, true, false),
+                (10, 20, 6, 0.25, false, true),
+                (10, 20, 5, 0.5, false, true),
+                (10, 20, 6, 0.5, false, true),
+            ];
+            for (scene_pointer, camera_pointer, frame, subframe, identity, frame_changed) in cases {
+                let scene = rna.call1((scene_pointer, frame, subframe))?;
+                let camera = rna.call1((camera_pointer,))?;
+                let label = format!(
+                    "scene {scene_pointer}, camera {camera_pointer}, frame {frame}+{subframe}"
+                );
+                assert_eq!(
+                    snapshot_scene_identity_changed(&scene, &camera, &before)?,
+                    identity,
+                    "identity change for {label}"
+                );
+                assert_eq!(
+                    snapshot_frame_changed(py, &scene, &before)?,
+                    frame_changed,
+                    "frame change for {label}"
+                );
+                let verdict = validate_snapshot_scene_frame(py, &scene, &camera, &before);
+                if identity || frame_changed {
+                    assert!(
+                        matches!(
+                            &verdict,
+                            Err(BlError::ValueError(message)) if message
+                                == "scene frame or camera changed during render observation"
+                        ),
+                        "a single change must be rejected for {label}, got {verdict:?}"
+                    );
+                } else {
+                    verdict.expect("an unchanged scene, camera and frame must validate");
+                }
+            }
+            Ok(())
+        })
+    }
 
     #[test]
     fn options_reject_empty_passes_and_zero_budget() {
