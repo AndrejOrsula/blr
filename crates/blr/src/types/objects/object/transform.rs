@@ -11,8 +11,7 @@ use pyo3::types::PyAnyMethods;
 use crate::result::Result;
 use crate::runtime::SessionAccess;
 use crate::types::objects::mesh_geometry;
-use crate::utils::numeric::is_finite_blender_float;
-use crate::utils::transaction;
+use crate::utils::{numeric, transaction};
 use crate::{BlError, math, runtime};
 
 fn require_finite(values: &[f64], operation: &str) -> Result<()> {
@@ -26,7 +25,7 @@ fn require_finite(values: &[f64], operation: &str) -> Result<()> {
 }
 
 fn checked_result(values: [f64; 3], operation: &str) -> Result<[f64; 3]> {
-    if values.iter().copied().all(is_finite_blender_float) {
+    if values.iter().copied().all(numeric::is_finite_blender_float) {
         Ok(values)
     } else {
         Err(BlError::ValueError(format!(
@@ -153,7 +152,11 @@ pub(super) fn rotate_quaternion(
     let mode = object.rotation_mode(py)?;
     let current = math::quat_from_wxyz(current_rotation_quaternion(object, py, mode)?);
     let composed = math::quat_to_wxyz(&(current * rotation));
-    if !composed.iter().copied().all(is_finite_blender_float) {
+    if !composed
+        .iter()
+        .copied()
+        .all(numeric::is_finite_blender_float)
+    {
         return Err(BlError::ValueError(
             "Object::rotate_quaternion computed values outside Blender's finite float range"
                 .to_owned(),

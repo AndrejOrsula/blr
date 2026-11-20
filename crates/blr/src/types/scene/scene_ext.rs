@@ -8,9 +8,10 @@ use crate::error::BlError;
 use crate::result::Result;
 use crate::runtime::SessionAccess;
 use crate::types::TempOverride;
-use crate::types::nodes::{CompositorNodeTree, bl_idname};
+use crate::types::nodes::{self, CompositorNodeTree};
 use crate::types::observation::{RenderObservation, RenderObservationOptions};
-use crate::utils::{python_helpers, transaction};
+use crate::utils::python_helpers;
+use crate::utils::transaction::{self, RollbackRunner};
 use blr_sys::bpy::types::{
     NodeTree, Object, Object_type, RenderSettingsMethods, RigidBodyWorld, Scene, SceneMethods,
     World,
@@ -403,6 +404,50 @@ fn scene_compositor_pointer(scene: &Scene, py: Python<'_>) -> Result<Option<usiz
     } else {
         Ok(Some(python_helpers::rna_pointer(value.as_any())?))
     }
+}
+
+fn compositor_node_groups(py: Python<'_>) -> Result<Bound<'_, PyAny>> {
+    Ok(py
+        .import(intern!(py, "bpy"))?
+        .getattr(intern!(py, "data"))?
+        .getattr(intern!(py, "node_groups"))?)
+}
+
+/// Creates a compositor node tree in `node_groups` and registers removal of that exact tree.
+fn create_compositor_tree<'scope, 'py: 'scope>(
+    runner: &mut RollbackRunner<'scope>,
+    py: Python<'py>,
+    node_groups: Bound<'py, PyAny>,
+    name: &str,
+) -> Result<CompositorNodeTree> {
+    // Preserve the actual object returned by Blender.  The requested name may be uniquified
+    // (for example, to `name.001`), so rollback must never call `get(name)`.
+    let created = runner.non_restorable_step(|| {
+        Ok(node_groups.call_method1(
+            intern!(py, "new"),
+            (name, nodes::bl_idname::<CompositorNodeTree>()),
+        )?)
+    })?;
+    let rollback_tree = created.clone().unbind();
+    runner.register_rollback(move || {
+        remove_datablock(py, &node_groups, rollback_tree.bind(py).as_any())
+    });
+    runner.non_restorable_step(|| Ok(created.extract()?))
+}
+
+/// Proves that `scene` now uses exactly `tree` as its compositor node group.
+fn verify_compositor_assignment(
+    py: Python<'_>,
+    scene: &Scene,
+    tree: &CompositorNodeTree,
+) -> Result<()> {
+    let actual_pointer = scene_compositor_pointer(scene, py)?;
+    let expected_pointer = python_helpers::rna_pointer(tree.bind(py).as_any())?;
+    validate_pointer_postcondition(
+        "scene compositor assignment",
+        expected_pointer,
+        actual_pointer,
+    )
 }
 
 fn clear_scene_compositor(py: Python<'_>, scene: &Scene) -> Result<()> {
@@ -1137,25 +1182,10 @@ impl SceneExt for Scene {
             return Ok(existing);
         }
         let py = access.checked_python()?;
-        let node_groups = py
-            .import(intern!(py, "bpy"))?
-            .getattr(intern!(py, "data"))?
-            .getattr(intern!(py, "node_groups"))?;
+        let node_groups = compositor_node_groups(py)?;
 
         transaction::run("ensure scene compositor", |runner| {
-            // Preserve the actual object returned by Blender.  The requested name may be
-            // uniquified (for example, to `name.001`), so rollback must never call `get(name)`.
-            let created = runner.non_restorable_step(|| {
-                Ok(node_groups.call_method1(
-                    intern!(py, "new"),
-                    (name, bl_idname::<CompositorNodeTree>()),
-                )?)
-            })?;
-            let rollback_tree = created.clone().unbind();
-            runner.register_rollback(move || {
-                remove_datablock(py, &node_groups, rollback_tree.bind(py).as_any())
-            });
-            let tree: CompositorNodeTree = runner.non_restorable_step(|| Ok(created.extract()?))?;
+            let tree = create_compositor_tree(runner, py, node_groups, name)?;
 
             // Creation was performed while the scene had no compositor group.  Restore that
             // pre-state before removing the exact new node tree during rollback.
@@ -1165,22 +1195,7 @@ impl SceneExt for Scene {
                 self.set_compositing_node_group(py, Some(tree.clone_ref(py)))?;
                 Ok(())
             })?;
-            runner.non_restorable_step(|| {
-                let assigned = self
-                    .bind(py)
-                    .getattr(intern!(py, "compositing_node_group"))?;
-                let actual_pointer = if assigned.is_none() {
-                    None
-                } else {
-                    Some(python_helpers::rna_pointer(assigned.as_any())?)
-                };
-                let expected_pointer = python_helpers::rna_pointer(tree.bind(py).as_any())?;
-                validate_pointer_postcondition(
-                    "scene compositor assignment",
-                    expected_pointer,
-                    actual_pointer,
-                )
-            })?;
+            runner.non_restorable_step(|| verify_compositor_assignment(py, self, &tree))?;
             Ok(tree)
         })
     }

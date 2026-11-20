@@ -3720,8 +3720,8 @@ mod tests {
     use serde_json::Value;
     use std::collections::{BTreeSet, HashMap};
     use std::ffi::CString;
+    use std::sync::Mutex;
     use std::sync::atomic::Ordering;
-    use std::sync::{Mutex, PoisonError};
 
     #[derive(Deserialize)]
     struct Fixtures {
@@ -4591,7 +4591,8 @@ data = Data()
             .expect("limit name");
         let vector_abs = number(&limits[vector_limit]);
         let types = rules["types"].as_object().expect("spec types");
-        for (field, _) in types.iter().filter(|(_, kind)| *kind == "vector3") {
+        let vector_fields = types.iter().filter(|(_, kind)| *kind == "vector3");
+        for (field, _) in vector_fields {
             for value in [
                 json!("0"),
                 json!([0, 0]),
@@ -4873,7 +4874,9 @@ data = Data()
     /// operation, nor start one, since each side's cleanup would remove IDs the other still owns.
     #[test]
     fn python_scene_refuses_while_a_gui_operation_is_active() {
-        let _state = BRIDGE_STATE.lock().unwrap_or_else(PoisonError::into_inner);
+        let _state = BRIDGE_STATE
+            .lock()
+            .expect("an earlier bridge-state test panicked while holding the lock");
         Python::initialize();
         Python::attach(|py| {
             let outer = GuiOperationGuard::acquire().expect("no GUI operation is active");
@@ -4890,7 +4893,9 @@ data = Data()
 
     #[test]
     fn python_scene_refuses_after_uncertain_cleanup() {
-        let _state = BRIDGE_STATE.lock().unwrap_or_else(PoisonError::into_inner);
+        let _state = BRIDGE_STATE
+            .lock()
+            .expect("an earlier bridge-state test panicked while holding the lock");
         Python::initialize();
         Python::attach(|py| {
             RUNTIME_CLEANUP_UNCERTAIN.store(true, Ordering::Release);
@@ -4910,7 +4915,9 @@ data = Data()
 
     #[test]
     fn oversized_python_source_fails_as_json_without_running() {
-        let _state = BRIDGE_STATE.lock().unwrap_or_else(PoisonError::into_inner);
+        let _state = BRIDGE_STATE
+            .lock()
+            .expect("an earlier bridge-state test panicked while holding the lock");
         Python::initialize();
         Python::attach(|py| {
             let source = "#".repeat(MAX_PYTHON_SOURCE + 1);

@@ -23,12 +23,23 @@ change increments the minor version.
   regenerated for another Blender release, is a breaking `blr` release.
 - **Enum exhaustiveness.** Enums whose variants spell the pinned Blender release's enum tokens
   change only with that pin, and enums that partition a closed set (`OperatorExecutionError`,
-  `OperatorOutcomeError`, `GlbConversionStage`, `ObjectNameSelection`, `CameraProjection` and
-  `RecipeError`) stay exhaustive so a `match` can rely on every case; changing their variants is
+  `OperatorOutcomeError`, `GlbConversionStage`, `ObjectNameSelection`, `CameraProjection`,
+  `RecipeError`, `ObjectEditState` and `MeshSnapshotNormals`) stay exhaustive so a `match` can rely on every case; changing their variants is
   breaking. Error enums that grow with new failure shapes (`BlError`, `BlErrorKind`) and open
   value families (`OperatorValue`, `MeshAttributeData`, and the format and preset families
   `BlendExporter`, `BlendImporter` and `GlbPreset`) are `#[non_exhaustive]`: adding a variant
   is not breaking, and matches outside `blr` need a wildcard arm.
+- **Struct exhaustiveness.** Records that `blr` returns and callers only read (`ObjectSnapshot`, `ObjectEditReport`, `CameraProjectedPoint`, `MeshAttributeInfo`,
+  `MeshAttributeSnapshot`, `ObjectIndexMappingEntry`, `ObservationRenderSettings` and
+  `RenderObservation`) are `#[non_exhaustive]`: adding a field is not breaking, and code outside
+  `blr` reads fields or destructures with `..` but cannot build them with a struct literal.
+  Structs that callers build stay exhaustive: option structs with a `Default` keep struct-update
+  syntax, and value structs with a fixed shape (`AxisAngle`, `BezierPoint`, `MeshRecipe`,
+  `ExportRequest`, the object transform types) change only in a breaking release. So do records
+  with methods that work without Blender, which callers also build directly to compute with or
+  to test their own handling: `CameraCalibration`, `MeshSnapshot`, `KeyframeTransformOutcome`,
+  `ModeAwareKeyframeTransformOutcome` and the GLB report types (`GlbObjectDescription`,
+  `GlbFileObservation`, `GlbExportReport`, `GlbImportReport`, `GlbConversionError`).
 
 ## blr [0.2.0] - unreleased
 
@@ -37,6 +48,10 @@ change increments the minor version.
 - `enums::gltf` and `enums::io` declare one private leaf module per enum, named after it, instead
   of inline wrapper modules, and share one `impl_string_conversions!` macro from `enums`; every
   public path and conversion is unchanged.
+
+- **Breaking:** the records `blr` returns for callers to read are `#[non_exhaustive]` (the list is
+  in the compatibility policy above), so code outside `blr` can no longer build them with a struct
+  literal and must destructure them with `..`; reading fields is unchanged.
 
 - **Breaking:** `BlendExporter`, `BlendImporter` and `gltf::GlbPreset` are `#[non_exhaustive]`, so
   a new format or preset is not breaking; a `match` outside `blr` needs a wildcard arm.

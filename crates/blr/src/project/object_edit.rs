@@ -41,6 +41,7 @@ pub struct ObjectSelector {
 /// An owned object description. The name is display metadata; [`selector`](Self::selector) is the
 /// identity used by project-bound operations.
 #[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct ObjectSnapshot {
     /// Opaque document and object identity.
     pub selector: ObjectSelector,
@@ -218,6 +219,7 @@ pub struct ObjectTransformEdit {
 
 /// Verified result of a checked local-transform edit.
 #[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct ObjectEditReport {
     /// Identity the edit resolved.
     pub selector: ObjectSelector,

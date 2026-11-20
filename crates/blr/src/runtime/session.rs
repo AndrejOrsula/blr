@@ -3359,11 +3359,10 @@ mod tests {
 
     #[test]
     fn invalidation_and_release_events_are_captured() {
-        use crate::utils::test_tracing::with_capture;
         use tracing::Level;
         let _python = test_tracing::python_test_lock();
 
-        let ((), log) = with_capture(|| {
+        let ((), log) = test_tracing::with_capture(|| {
             let session = active_test_session();
             session.runtime.invalidate();
             // Idempotent re-invalidation must not emit a second warning.
@@ -4253,7 +4252,6 @@ bpy.ops.wm.read_factory_settings = op\n",
     fn session_lifecycle_events_cover_claim_activation_operator_and_release() {
         use crate::domain::{OperatorArguments, OperatorId, OperatorRequest};
         use crate::runtime::{BlenderOperatorExecutor, OperatorExecutor};
-        use crate::utils::test_tracing::with_capture;
         use tracing::Level;
 
         const CHILD: &str = "BLR_SESSION_TRACE_LIFECYCLE_CHILD";
@@ -4267,7 +4265,7 @@ bpy.ops.wm.read_factory_settings = op\n",
         }
 
         Python::initialize();
-        let ((), log) = with_capture(|| {
+        let ((), log) = test_tracing::with_capture(|| {
             Python::attach(|py| {
                 install_fake_bpy(py, (5, 2, 2));
                 let session =
@@ -4349,7 +4347,6 @@ bpy.ops.wm.read_factory_settings = op\n",
 
     #[test]
     fn session_compatibility_rejection_events_are_captured() {
-        use crate::utils::test_tracing::with_capture;
         use tracing::Level;
 
         const CHILD: &str = "BLR_SESSION_TRACE_REJECTION_CHILD";
@@ -4363,7 +4360,7 @@ bpy.ops.wm.read_factory_settings = op\n",
         }
 
         Python::initialize();
-        let ((), log) = with_capture(|| {
+        let ((), log) = test_tracing::with_capture(|| {
             Python::attach(|py| {
                 // The previous patch release is rejected: activation requires the exact version.
                 install_fake_bpy(py, (5, 2, 0));

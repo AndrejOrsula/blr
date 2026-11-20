@@ -446,11 +446,11 @@ mod tests {
 
     #[test]
     fn cleanup_failure_events_follow_the_tracing_contract() {
-        use crate::utils::test_tracing::with_capture;
+        use crate::utils::test_tracing;
         use tracing::Level;
 
         // Dual failure: one warning that identifies both failure categories.
-        let (result, log) = with_capture(|| {
+        let (result, log) = test_tracing::with_capture(|| {
             finish_with_cleanup::<()>(
                 Err(BlError::ValueError(
                     "/private/users/alice/primary.blend".to_owned(),
@@ -490,7 +490,7 @@ mod tests {
         );
 
         // Cleanup-only failure: the bounded category remains present.
-        let (result, log) = with_capture(|| {
+        let (result, log) = test_tracing::with_capture(|| {
             finish_with_cleanup(Ok(7), Err(BlError::ValueError("cleanup boom".to_owned())))
         });
         drop(result.expect_err("cleanup failure must fail"));
@@ -505,7 +505,7 @@ mod tests {
 
         // Primary-only failure and full success stay silent: the primary error is owned by the
         // failing operation's own seam, not by this combinator.
-        let (_, log) = with_capture(|| {
+        let (_, log) = test_tracing::with_capture(|| {
             let primary_only = finish_with_cleanup::<()>(
                 Err(BlError::ValueError("primary boom".to_owned())),
                 Ok(()),

@@ -458,7 +458,7 @@ fn cold_build_collection_uses_only_mocked_subprocesses_in_gates() {
 
 #[test]
 fn no_timing_artifact_is_committed() {
-    fn walk(directory: &PathBuf, found: &mut Vec<PathBuf>) {
+    fn walk(directory: &Path, found: &mut Vec<PathBuf>) {
         let Ok(entries) = fs::read_dir(directory) else {
             return;
         };
