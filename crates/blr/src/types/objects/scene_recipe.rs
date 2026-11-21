@@ -177,8 +177,11 @@ impl SceneRecipe {
                 require_document_epoch(access, document_epoch)?;
                 let existing_mesh_uids = mesh_session_uids(&meshes)?;
                 let creation_placement = recipe_primitive_placement(mesh_recipe.placement);
-                let object =
-                    Object::new_mesh_primitive(access, mesh_recipe.primitive, creation_placement)?;
+                let object = Object::try_new_mesh_primitive(
+                    access,
+                    mesh_recipe.primitive,
+                    creation_placement,
+                )?;
 
                 // The primitive constructor may have committed an object and mesh before it
                 // returns. Register one exact cleanup action immediately, before recipe metadata

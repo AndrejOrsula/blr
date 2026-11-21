@@ -22,13 +22,16 @@ change increments the minor version.
   are part of the `blr` API: a semver-incompatible update of any of them, including a `blr_sys`
   regenerated for another Blender release, is a breaking `blr` release.
 - **Enum exhaustiveness.** Enums whose variants spell the pinned Blender release's enum tokens
-  change only with that pin, and enums that partition a closed set (`OperatorExecutionError`,
-  `OperatorOutcomeError`, `GlbConversionStage`, `ObjectNameSelection`, `CameraProjection`,
-  `RecipeError`, `ObjectEditState` and `MeshSnapshotNormals`) stay exhaustive so a `match` can rely on every case; changing their variants is
-  breaking. Error enums that grow with new failure shapes (`BlError`, `BlErrorKind`) and open
-  value families (`OperatorValue`, `MeshAttributeData`, and the format and preset families
-  `BlendExporter`, `BlendImporter` and `GlbPreset`) are `#[non_exhaustive]`: adding a variant
-  is not breaking, and matches outside `blr` need a wildcard arm.
+  describe that release's ontology and change only with the pin, which is itself a breaking
+  release. Enums that partition a closed set (`OperatorExecutionError`, `ObjectNameSelection`,
+  `CameraProjection`, `MeshSnapshotNormals`, `TorusRadii`, `MeshSnapshotSource`,
+  `ObjectInventoryScope`) and two-state replacements for `bool` stay exhaustive so a `match` can
+  rely on every case; changing their variants is breaking. Error enums that grow with new failure
+  shapes (`BlError`, `BlErrorKind`, `OperatorOutcomeError`, `RecipeError`), the outcome and phase
+  enums `ObjectEditState` and `GlbConversionStage`, and open value families
+  (`OperatorValue`, `MeshAttributeData`, and the format and preset families `BlendExporter`,
+  `BlendImporter` and `GlbPreset`) are `#[non_exhaustive]`: adding a variant is not breaking, and
+  matches outside `blr` need a wildcard arm.
 - **Struct exhaustiveness.** Records that `blr` returns and callers only read (`ObjectSnapshot`, `ObjectEditReport`, `CameraProjectedPoint`, `MeshAttributeInfo`,
   `MeshAttributeSnapshot`, `ObjectIndexMappingEntry`, `ObservationRenderSettings` and
   `RenderObservation`) are `#[non_exhaustive]`: adding a field is not breaking, and code outside
@@ -45,9 +48,37 @@ change increments the minor version.
 
 ### Changed
 
+- Internal code no longer reaches `expect` or `unreachable!` to pair cleanup errors, dispatch
+  view-layer observation passes or convert rotation modes, and imports `pyo3` items by name
+  instead of through `pyo3::prelude::*`; behavior and the public API are unchanged.
+
+- Module documentation sits at the top of each module's file as `//!`, private modules without
+  one gained a summary, each `use` statement imports from a distinct module, and the
+  `CollisionSpec` `stickiness` and `permeability` docs describe the setting instead of restating
+  its name.
+
 - `enums::gltf` and `enums::io` declare one private leaf module per enum, named after it, instead
   of inline wrapper modules, and share one `impl_string_conversions!` macro from `enums`; every
   public path and conversion is unchanged.
+
+- **Breaking:** `MeshExt::replace_geometry` is renamed `MeshExt::set_geometry`. The style guide
+  reserves `replace_` for setters that return the old value, and this one returns `Result<()>`;
+  arguments and behavior are unchanged.
+
+- **Breaking:** `OperatorOutcomeError`, `RecipeError`, `GlbConversionStage` and
+  `ObjectEditState` are `#[non_exhaustive]`, so a new failure shape, phase or edit outcome is
+  not breaking; a `match` outside `blr` needs a wildcard arm.
+
+- **Breaking:** fallible constructors are named `try_new`, as the style guide asks of a
+  constructor that returns `Result`: `BMesh::try_new`, `TempOverride::try_new` and the
+  `try_new` of `MaterialExt`, `ImageExt`, `CollectionExt`, `CurveExt`, `TextCurveExt`,
+  `NodeTreeNewExt` and `ViewLayerExt`. Constructors named after what they create follow the
+  same pattern: `ObjectExt::try_new_mesh`, `try_new_camera`, `try_new_empty`, `try_new_light`,
+  `try_new_pointcloud`, `try_new_text`, `try_new_volume`, `try_new_collection_instance` and
+  `try_new_armature`; `ViewLayerExt::try_new_copy` and `try_new_empty`; and
+  `ObjectPrimitivesExt::try_new_mesh_primitive` with its eleven `try_new_mesh_primitive_*`
+  forms. Behavior is unchanged. `NodeTreeNewExt::new` remains as a deprecated forwarder for
+  callers still migrating; the other old names are removed.
 
 - **Breaking:** the records `blr` returns for callers to read are `#[non_exhaustive]` (the list is
   in the compatibility policy above), so code outside `blr` can no longer build them with a struct
@@ -467,7 +498,7 @@ change increments the minor version.
 - Native primitive creation and mesh append use named `MeshPrimitive` inputs, typed fill and
   torus-radius choices, and shared placement. Shape-specific methods remain available with the
   typed fill and torus-radius arguments described above.
-  `MeshExt::replace_geometry` borrows geometry buffers and returns unit; legacy `from_data` retains
+  `MeshExt::set_geometry` borrows geometry buffers and returns unit; legacy `from_data` retains
   its signature and diagnostics.
 
 - Captured object inventory fields are private; migrate to `scope()`, `objects()`, `is_complete()`

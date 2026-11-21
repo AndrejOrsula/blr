@@ -68,7 +68,7 @@
 //!     let session = BlenderSession::initialize()?;
 //!     let project = BlendProject::empty(&session)?;
 //!     session.with_python(|access| {
-//!         Object::new_mesh_primitive(
+//!         Object::try_new_mesh_primitive(
 //!             access,
 //!             MeshPrimitive::Cube { size: 1.0, calc_uvs: true },
 //!             PrimitivePlacement::default(),
@@ -90,9 +90,6 @@ pub mod import;
 pub mod library;
 pub mod math;
 pub mod observation;
-/// Measurement seams for the `BLR-PERF-*` program.
-///
-/// Compiled only under `--cfg blr_perf_probe`; never part of an ordinary build or the package.
 #[cfg(blr_perf_probe)]
 #[doc(hidden)]
 pub mod perf;

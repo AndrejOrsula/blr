@@ -146,18 +146,38 @@ fn restore_view_layer(
     }
 }
 
+/// One of the three view-layer passes that render observation toggles, in array order.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ObservationPass {
+    Depth,
+    Normal,
+    ObjectIndex,
+}
+
+impl ObservationPass {
+    const ALL: [Self; 3] = [Self::Depth, Self::Normal, Self::ObjectIndex];
+
+    fn set(self, layer: &ViewLayer, py: Python<'_>, value: bool) -> Result<()> {
+        match self {
+            Self::Depth => Ok(layer.set_use_pass_z(py, value)?),
+            Self::Normal => Ok(layer.set_use_pass_normal(py, value)?),
+            Self::ObjectIndex => Ok(layer.set_use_pass_object_index(py, value)?),
+        }
+    }
+}
+
 fn restore_observation_passes<Apply, Readback>(
     values: [bool; 3],
     mut apply: Apply,
     readback: Readback,
 ) -> Result<()>
 where
-    Apply: FnMut(usize, bool) -> Result<()>,
+    Apply: FnMut(ObservationPass, bool) -> Result<()>,
     Readback: FnOnce([bool; 3]) -> Result<()>,
 {
     let mut errors = Vec::new();
-    for (index, value) in values.into_iter().enumerate() {
-        if let Err(error) = apply(index, value) {
+    for (pass, value) in ObservationPass::ALL.into_iter().zip(values) {
+        if let Err(error) = apply(pass, value) {
             errors.push(error);
         }
     }
@@ -197,14 +217,14 @@ fn run_observation_passes<'a, Apply, Restore, Readback>(
     readback: Readback,
 ) -> Result<()>
 where
-    Apply: FnMut(usize, bool) -> Result<()> + 'a,
+    Apply: FnMut(ObservationPass, bool) -> Result<()> + 'a,
     Restore: FnOnce([bool; 3]) -> Result<()> + 'a,
     Readback: FnOnce([bool; 3]) -> Result<()> + 'a,
 {
     transaction::run("set view-layer observation passes", |runner| {
         runner.register_rollback(move || restore(previous));
-        for (index, value) in desired.into_iter().enumerate() {
-            runner.non_restorable_step(|| apply(index, value))?;
+        for (pass, value) in ObservationPass::ALL.into_iter().zip(desired) {
+            runner.non_restorable_step(|| apply(pass, value))?;
         }
         runner.non_restorable_step(|| readback(desired))?;
         Ok(())
@@ -224,7 +244,7 @@ pub trait ViewLayerExt: Sized {
     /// every new layer and restoration of the previous active layer are attempted; a cleanup
     /// failure, including a layer count or order that cannot be verified as restored, is paired
     /// with it.
-    fn new(access: SessionAccess<'_, '_>) -> Result<Self>;
+    fn try_new(access: SessionAccess<'_, '_>) -> Result<Self>;
     /// Adds a new view layer copied from the active one.
     ///
     /// # Errors
@@ -236,7 +256,7 @@ pub trait ViewLayerExt: Sized {
     /// every new layer and restoration of the previous active layer are attempted; a cleanup
     /// failure, including a layer count or order that cannot be verified as restored, is paired
     /// with it.
-    fn new_copy(access: SessionAccess<'_, '_>) -> Result<ViewLayer>;
+    fn try_new_copy(access: SessionAccess<'_, '_>) -> Result<ViewLayer>;
     /// Adds a new, empty view layer.
     ///
     /// # Errors
@@ -248,7 +268,7 @@ pub trait ViewLayerExt: Sized {
     /// of every new layer and restoration of the previous active layer are attempted; a cleanup
     /// failure, including a layer count or order that cannot be verified as restored, is paired
     /// with it.
-    fn new_empty(access: SessionAccess<'_, '_>) -> Result<ViewLayer>;
+    fn try_new_empty(access: SessionAccess<'_, '_>) -> Result<ViewLayer>;
     /// Enables (or disables) the render passes most useful as observation channels in one call:
     /// depth (`use_pass_z`), surface `use_pass_normal`, and `use_pass_object_index` (segmentation
     /// keyed by each object's `pass_index`). The three flags are read back before success is
@@ -358,15 +378,15 @@ fn add_view_layer(access: SessionAccess<'_, '_>, kind: &str) -> Result<ViewLayer
 }
 
 impl ViewLayerExt for ViewLayer {
-    fn new(access: SessionAccess<'_, '_>) -> Result<Self> {
+    fn try_new(access: SessionAccess<'_, '_>) -> Result<Self> {
         add_view_layer(access, "NEW")
     }
 
-    fn new_copy(access: SessionAccess<'_, '_>) -> Result<ViewLayer> {
+    fn try_new_copy(access: SessionAccess<'_, '_>) -> Result<ViewLayer> {
         add_view_layer(access, "COPY")
     }
 
-    fn new_empty(access: SessionAccess<'_, '_>) -> Result<ViewLayer> {
+    fn try_new_empty(access: SessionAccess<'_, '_>) -> Result<ViewLayer> {
         add_view_layer(access, "EMPTY")
     }
 
@@ -384,21 +404,11 @@ impl ViewLayerExt for ViewLayer {
         run_observation_passes(
             previous,
             [passes.depth, passes.normal, passes.object_index],
-            move |index, value| match index {
-                0 => Ok(self.set_use_pass_z(py, value)?),
-                1 => Ok(self.set_use_pass_normal(py, value)?),
-                2 => Ok(self.set_use_pass_object_index(py, value)?),
-                _ => unreachable!(),
-            },
+            move |pass, value| pass.set(self, py, value),
             move |values| {
                 restore_observation_passes(
                     values,
-                    |index, value| match index {
-                        0 => Ok(self.set_use_pass_z(py, value)?),
-                        1 => Ok(self.set_use_pass_normal(py, value)?),
-                        2 => Ok(self.set_use_pass_object_index(py, value)?),
-                        _ => unreachable!(),
-                    },
+                    |pass, value| pass.set(self, py, value),
                     move |expected| validate_observation_passes(self, py, expected),
                 )
             },
@@ -434,7 +444,7 @@ mod tests {
     }
 
     fn fake_step(
-        state: &Rc<RefCell<FakeViewLayerState>>,
+        state: &RefCell<FakeViewLayerState>,
         name: &'static str,
         mutate: impl FnOnce(&mut FakeViewLayerState),
     ) -> Result<()> {
@@ -458,7 +468,18 @@ mod tests {
             BlError::PrimaryAndCleanup { primary, cleanup } => {
                 has_partial(primary) || has_partial(cleanup)
             }
-            _ => false,
+            BlError::BuilderUninitializedFieldError(_)
+            | BlError::DependencyError(_)
+            | BlError::IoError(_)
+            | BlError::PyError(_)
+            | BlError::TypeError(_)
+            | BlError::ResourceClosed { .. }
+            | BlError::WrongOwner { .. }
+            | BlError::StaleDocument { .. }
+            | BlError::PrimaryAndValidation { .. }
+            | BlError::OperatorOutcome(_)
+            | BlError::OperatorAdapter(_)
+            | BlError::ValueError(_) => false,
         }
     }
 
@@ -851,7 +872,7 @@ sys.modules['bpy.types'] = fake_types
             // operator leaves the old layer active, so success depends on the pointer delta and
             // the inverse must remove the new pointer captured by the production path.
             reset_view_layer_fake(py, "exact", "wrong")?;
-            let error = ViewLayer::new_copy(access)
+            let error = ViewLayer::try_new_copy(access)
                 .expect_err("a wrong active handoff must fail the postcondition");
             assert!(
                 matches!(error, BlError::PartialMutation { .. }),
@@ -877,7 +898,7 @@ sys.modules['bpy.types'] = fake_types
 
             for remove_mode in ["noop", "wrong", "collateral"] {
                 reset_view_layer_fake(py, remove_mode, "wrong")?;
-                let error = ViewLayer::new_empty(access)
+                let error = ViewLayer::try_new_empty(access)
                     .expect_err("a failed inverse must retain paired diagnostics");
                 assert!(
                     matches!(error, BlError::PrimaryAndCleanup { .. }),
@@ -933,7 +954,7 @@ sys.modules['bpy.types'] = fake_types
             // before the multi-create error is returned. The successful removals leave nothing
             // for the restore validation to pair, so the error stays a plain partial mutation.
             reset_view_layer_fake_creating(py, "exact", "new", 2)?;
-            let error = ViewLayer::new(access).expect_err("a two-layer delta must fail");
+            let error = ViewLayer::try_new(access).expect_err("a two-layer delta must fail");
             let BlError::PartialMutation {
                 operation,
                 completed_steps,
@@ -966,7 +987,7 @@ sys.modules['bpy.types'] = fake_types
             // A scan that fails on the second new layer still removes the first one it
             // identified; the layer it could not identify stays for the restore to report.
             reset_view_layer_fake_failing(py, "exact", "new", 2, 1)?;
-            let error = ViewLayer::new(access).expect_err("a failed identity scan must fail");
+            let error = ViewLayer::try_new(access).expect_err("a failed identity scan must fail");
             assert!(
                 matches!(error, BlError::PrimaryAndCleanup { .. }),
                 "{error:?}"
@@ -1026,15 +1047,15 @@ sys.modules['bpy.types'] = fake_types
         let result = run_observation_passes(
             previous,
             desired,
-            move |index, value| {
+            move |pass, value| {
+                let index = pass as usize;
                 let mut state = apply_state.borrow_mut();
                 let step = state.step;
                 state.step += 1;
-                state.events.push(match index {
-                    0 => "depth",
-                    1 => "normal",
-                    2 => "object_index",
-                    _ => unreachable!(),
+                state.events.push(match pass {
+                    ObservationPass::Depth => "depth",
+                    ObservationPass::Normal => "normal",
+                    ObservationPass::ObjectIndex => "object_index",
                 });
                 if state.noop_apply_at != Some(index) {
                     state.passes[index] = value;
@@ -1049,7 +1070,8 @@ sys.modules['bpy.types'] = fake_types
                 let readback_state = Rc::clone(&restore_state);
                 restore_observation_passes(
                     values,
-                    |index, value| {
+                    |pass, value| {
+                        let index = pass as usize;
                         let mut state = restore_state.borrow_mut();
                         state.events.push("restore");
                         if state.fail_restore_at == Some(index) {

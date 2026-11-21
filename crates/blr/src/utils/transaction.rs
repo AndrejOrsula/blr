@@ -733,7 +733,19 @@ mod tests {
                 diagnostic_messages(primary, messages);
                 diagnostic_messages(cleanup, messages);
             }
-            other => messages.push(other.to_string()),
+            other @ (BlError::BuilderUninitializedFieldError(_)
+            | BlError::DependencyError(_)
+            | BlError::IoError(_)
+            | BlError::PyError(_)
+            | BlError::TypeError(_)
+            | BlError::ResourceClosed { .. }
+            | BlError::WrongOwner { .. }
+            | BlError::StaleDocument { .. }
+            | BlError::PrimaryAndValidation { .. }
+            | BlError::PartialMutation { .. }
+            | BlError::OperatorOutcome(_)
+            | BlError::OperatorAdapter(_)
+            | BlError::ValueError(_)) => messages.push(other.to_string()),
         }
     }
 

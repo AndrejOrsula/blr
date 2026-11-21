@@ -1,7 +1,7 @@
 //! Ergonomics for the generated [`Image`] newtype — create/load images, read/write pixels, save.
 //!
 //! Images live in `bpy.data.images` (not on any object), so the constructors are associated
-//! functions ([`Image::new`]/[`Image::load`]), following the [`crate::MaterialExt`] pattern. They
+//! functions ([`Image::try_new`]/[`Image::load`]), following the [`crate::MaterialExt`] pattern. They
 //! use raw pyo3 on the `bpy.data.images` attribute (like `material.rs`), passing only the required
 //! arguments so Blender fills its own defaults.
 //!
@@ -23,7 +23,7 @@
 //!     let session = BlenderSession::initialize()?;
 //!     let _blend = BlendProject::empty(&session)?;
 //!     session.with_python(|access| {
-//!         let image = Image::new(access, "Tex", 4, 4)?;
+//!         let image = Image::try_new(access, "Tex", 4, 4)?;
 //!         let mut pixels = image.read_pixels(access)?;
 //!         pixels.fill(0.5);
 //!         image.write_pixels(access, &pixels)?;
@@ -59,7 +59,7 @@ pub trait ImageExt: Sized {
     ///
     /// Returns [`BlError::PyError`] if `bpy.data.images.new` cannot be reached, Blender rejects
     /// the name or dimensions, or the result is not an `Image`.
-    fn new(access: SessionAccess<'_, '_>, name: &str, width: u32, height: u32) -> Result<Self>;
+    fn try_new(access: SessionAccess<'_, '_>, name: &str, width: u32, height: u32) -> Result<Self>;
 
     /// Loads an image from disk (`bpy.data.images.load`, `check_existing = true`).
     ///
@@ -210,7 +210,7 @@ pub mod perf_probe {
 }
 
 impl ImageExt for Image {
-    fn new(access: SessionAccess<'_, '_>, name: &str, width: u32, height: u32) -> Result<Self> {
+    fn try_new(access: SessionAccess<'_, '_>, name: &str, width: u32, height: u32) -> Result<Self> {
         use pyo3::types::PyDictMethods;
 
         let py = access.checked_python()?;

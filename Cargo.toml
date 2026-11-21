@@ -67,6 +67,8 @@ absolute_paths = "warn"
 # Google Rust Style Guide: give assertions a context string, and build strings with `push_str`.
 missing_assert_message = "warn"
 string_add = "warn"
+# Google Rust Style Guide: a doc comment opens with a one-line summary paragraph.
+too_long_first_doc_paragraph = "warn"
 todo = "warn"
 unimplemented = "warn"
 exit = "warn"

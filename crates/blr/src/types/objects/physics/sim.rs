@@ -155,9 +155,9 @@ pub struct CollisionSpec {
     pub thickness_inner: f64,
     /// Cloth friction against this collider (maps to `CollisionSettings.cloth_friction`).
     pub cloth_friction: f64,
-    /// Stickiness.
+    /// How strongly particles stick to this collider's surface (`CollisionSettings.stickiness`).
     pub stickiness: f64,
-    /// Permeability.
+    /// Chance, 0 to 1, that a particle passes through this collider (`CollisionSettings.permeability`).
     pub permeability: f64,
 }
 
@@ -227,13 +227,13 @@ impl CollisionSpec {
         self.cloth_friction = friction;
         self
     }
-    /// Stickiness.
+    /// How strongly particles stick to this collider's surface (`CollisionSettings.stickiness`).
     #[must_use]
     pub fn stickiness(mut self, stickiness: f64) -> Self {
         self.stickiness = stickiness;
         self
     }
-    /// Permeability.
+    /// Chance, 0 to 1, that a particle passes through this collider (`CollisionSettings.permeability`).
     #[must_use]
     pub fn permeability(mut self, permeability: f64) -> Self {
         self.permeability = permeability;

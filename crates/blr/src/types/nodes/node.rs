@@ -98,7 +98,18 @@ fn finish_socket_default_dispatch(
         DispatchOutcome::Attempted(Err(source)) => {
             let primary = match source {
                 BlError::PrimaryAndCleanup { .. } | BlError::PartialMutation { .. } => source,
-                source => BlError::PartialMutation {
+                source @ (BlError::BuilderUninitializedFieldError(_)
+                | BlError::DependencyError(_)
+                | BlError::IoError(_)
+                | BlError::PyError(_)
+                | BlError::TypeError(_)
+                | BlError::ResourceClosed { .. }
+                | BlError::WrongOwner { .. }
+                | BlError::StaleDocument { .. }
+                | BlError::PrimaryAndValidation { .. }
+                | BlError::OperatorOutcome(_)
+                | BlError::OperatorAdapter(_)
+                | BlError::ValueError(_)) => BlError::PartialMutation {
                     operation: "set node input default",
                     completed_steps: 0,
                     source: Box::new(source),
@@ -251,7 +262,6 @@ impl<T: NodeMethods> NodeExt for T {}
 
 #[cfg(test)]
 mod tests {
-    use super::{dispatch_socket_default_value, finish_socket_default_dispatch};
     use crate::error::BlError;
     use crate::types::nodes::NodeSocket;
     use crate::types::objects::mesh_geometry::EvaluatedMeshReservation;
@@ -316,8 +326,8 @@ socket = FakeSocket()
 ",
             );
             let reservation = reserve_slot(usize::MAX - 2);
-            let result = dispatch_socket_default_value(py, &socket, 17_i64);
-            let result = finish_socket_default_dispatch(
+            let result = super::dispatch_socket_default_value(py, &socket, 17_i64);
+            let result = super::finish_socket_default_dispatch(
                 result.expect("convert input before dispatch"),
                 Ok(()),
             );
@@ -379,7 +389,7 @@ socket = FakeSocket()
 ",
             );
             let reservation = reserve_slot(usize::MAX - 1);
-            let result = dispatch_socket_default_value(py, &socket, FailingPyConversion);
+            let result = super::dispatch_socket_default_value(py, &socket, FailingPyConversion);
             assert!(
                 matches!(result, Err(BlError::PyError(_))),
                 "conversion failure is returned"
@@ -424,8 +434,8 @@ class FakeSocket:
 socket = FakeSocket()
 ",
             );
-            let dispatch = dispatch_socket_default_value(py, &socket, 17_i64);
-            let result = finish_socket_default_dispatch(
+            let dispatch = super::dispatch_socket_default_value(py, &socket, 17_i64);
+            let result = super::finish_socket_default_dispatch(
                 dispatch.expect("convert input before dispatch"),
                 Err(BlError::DependencyError("runtime invalidated".to_owned())),
             );
@@ -454,7 +464,7 @@ socket = FakeSocket()
 
     #[test]
     fn blocked_leading_fence_is_not_partial_mutation() {
-        let result = finish_socket_default_dispatch(
+        let result = super::finish_socket_default_dispatch(
             DispatchOutcome::Blocked(BlError::DependencyError("leading fence failed".to_owned())),
             Ok(()),
         );
@@ -469,7 +479,7 @@ socket = FakeSocket()
 
     #[test]
     fn dispatch_and_liveness_failures_preserve_both_errors() {
-        let result = finish_socket_default_dispatch(
+        let result = super::finish_socket_default_dispatch(
             DispatchOutcome::Attempted(Err(BlError::PartialMutation {
                 operation: "set node input default",
                 completed_steps: 0,

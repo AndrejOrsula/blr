@@ -1,3 +1,6 @@
+//! Owned render observations: the selected passes of one render, copied out of Blender into
+//! bounded buffers.
+
 use super::exr;
 
 use super::exr::Pass;

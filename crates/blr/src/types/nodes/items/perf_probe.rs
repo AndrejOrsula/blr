@@ -1,4 +1,8 @@
-//! Python-free generation map measurement seam for BLR-PERF-06.
+//! Python-free generation map measurement seam for `BLR-PERF-06`.
+//!
+//! Compiled only under `--cfg blr_perf_probe`, so ordinary builds, the published package, and
+//! every repository gate are byte-identical without it. The probe reaches the real generation map
+//! and the real mutex; it never touches Python, so its cells can run on any thread.
 
 use super::identity;
 use super::identity::{

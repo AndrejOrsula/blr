@@ -30,7 +30,7 @@ mod tests {
             let session = BlenderSession::from_attached(py)?;
             let _blend = BlendProject::empty(&session)?;
             let access = session.access(py)?;
-            let tree = GeometryNodeTree::new(access, "Bundles")?;
+            let tree = GeometryNodeTree::try_new(access, "Bundles")?;
             let combine = tree.add_node::<NodeCombineBundle>(access)?;
 
             // Add the first item and read it back IMMEDIATELY, before any further mutation of
@@ -117,7 +117,7 @@ mod tests {
             let session = BlenderSession::from_attached(py)?;
             let _blend = BlendProject::empty(&session)?;
             let access = session.access(py)?;
-            let tree = GeometryNodeTree::new(access, "StaleKeys")?;
+            let tree = GeometryNodeTree::try_new(access, "StaleKeys")?;
             let combine = tree.add_node::<NodeCombineBundle>(access)?;
 
             // A second lookup of the same RNA node creates a distinct Python proxy. Mutating
@@ -241,7 +241,7 @@ mod tests {
             let session = BlenderSession::from_attached(py)?;
             let _blend = BlendProject::empty(&session)?;
             let access = session.access(py)?;
-            let tree = GeometryNodeTree::new(access, "Closures")?;
+            let tree = GeometryNodeTree::try_new(access, "Closures")?;
 
             // Zone pairing + typed round-trip back to the output node.
             let node_count = tree.nodes(py)?.len(py)?;
@@ -371,7 +371,7 @@ mod tests {
             let session = BlenderSession::from_attached(py)?;
             let _blend = BlendProject::empty(&session)?;
             let access = session.access(py)?;
-            let cube = Object::new_mesh_primitive_cube(
+            let cube = Object::try_new_mesh_primitive_cube(
                 access,
                 2.0,
                 PrimitiveUvs::Generate,
@@ -395,7 +395,7 @@ mod tests {
                 },
             )?;
 
-            let tree = GeometryNodeTree::new(access, "BundleClosureE2E")?;
+            let tree = GeometryNodeTree::try_new(access, "BundleClosureE2E")?;
             let interface = tree.interface(py)?.expect("node tree interface");
             interface.add_geometry_io(access)?;
             let group_in = tree.add_node::<NodeGroupInput>(access)?;

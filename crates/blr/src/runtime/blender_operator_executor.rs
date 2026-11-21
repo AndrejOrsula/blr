@@ -3,8 +3,7 @@
 //! The adapter calls the runtime-owned dynamic dispatch in [`super::operator`]; [`crate::runtime`]
 //! re-exports it at its public `blr::runtime::BlenderOperatorExecutor` path.
 
-use super::operator;
-use super::{OperatorExecutor, SessionAccess};
+use super::{OperatorExecutor, SessionAccess, operator};
 use crate::domain::execution::{OperatorExecutionError, OperatorResult};
 use crate::domain::{OperatorArguments, OperatorOutcome, OperatorRequest, OperatorValue};
 use crate::foundation::result::Result;

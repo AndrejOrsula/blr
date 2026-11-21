@@ -158,7 +158,7 @@ fn main() {
             session
                 .with_python(|access| {
                     for _ in 0..reps {
-                        let mut bmesh = BMesh::new(access)?;
+                        let mut bmesh = BMesh::try_new(access)?;
                         bmesh.close(access)?;
                     }
                     Ok(())
@@ -170,7 +170,7 @@ fn main() {
             session
                 .with_python(|access| {
                     let py = access.raw_python();
-                    let cube = Object::new_mesh_primitive_cube(
+                    let cube = Object::try_new_mesh_primitive_cube(
                         access,
                         2.0,
                         PrimitiveUvs::Generate,

@@ -1,7 +1,7 @@
-//! Armature / bone ergonomics — the `BoneSpec` skeleton descriptor and the generated
-//! armature type surface. The armature *methods* live on [`crate::ObjectExt`]
-//! (`new_armature` / `add_bones` / `bones` / `bone`) because bones are created in the
-//! object's EDIT mode.
+//! Armature and bone ergonomics: the `BoneSpec` skeleton descriptor and the armature types.
+//!
+//! The armature *methods* live on [`crate::ObjectExt`] (`try_new_armature` / `add_bones` /
+//! `bones` / `bone`) because bones are created in the object's EDIT mode.
 //!
 //! # Example
 //!
@@ -13,7 +13,7 @@
 //! let session = BlenderSession::initialize()?;
 //! let _blend = BlendProject::empty(&session)?;
 //! session.with_python(|access| {
-//!     let armature = Object::new_armature(access, [0.0; 3], [0.0; 3])?;
+//!     let armature = Object::try_new_armature(access, [0.0; 3], [0.0; 3])?;
 //!     armature.add_bones(
 //!         access,
 //!         &[
@@ -694,7 +694,19 @@ mod tests {
                 diagnostic_messages(primary, output);
                 diagnostic_messages(cleanup, output);
             }
-            other => output.push(other.to_string()),
+            other @ (BlError::BuilderUninitializedFieldError(_)
+            | BlError::DependencyError(_)
+            | BlError::IoError(_)
+            | BlError::PyError(_)
+            | BlError::TypeError(_)
+            | BlError::ResourceClosed { .. }
+            | BlError::WrongOwner { .. }
+            | BlError::StaleDocument { .. }
+            | BlError::PrimaryAndValidation { .. }
+            | BlError::PartialMutation { .. }
+            | BlError::OperatorOutcome(_)
+            | BlError::OperatorAdapter(_)
+            | BlError::ValueError(_)) => output.push(other.to_string()),
         }
     }
 

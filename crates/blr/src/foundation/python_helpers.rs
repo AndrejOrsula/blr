@@ -13,27 +13,39 @@ use crate::foundation::result::Result;
 /// When both fail, the returned [`crate::error::BlError::PrimaryAndCleanup`] retains both
 /// diagnostics instead of silently discarding the secondary cleanup failure.
 pub(crate) fn finish_with_cleanup<T>(primary: Result<T>, cleanup: Result<()>) -> Result<T> {
-    match (primary, cleanup) {
-        (Err(primary), Err(cleanup)) => {
-            tracing::warn!(
-                primary_category = primary.tracing_category(),
-                cleanup_category = cleanup.tracing_category(),
-                "cleanup failed after primary operation failed; preserving both errors",
-            );
-            Err(BlError::PrimaryAndCleanup {
-                primary: Box::new(primary),
-                cleanup: Box::new(cleanup),
-            })
-        }
-        (Err(primary), Ok(())) => Err(primary),
-        (Ok(_value), Err(cleanup)) => {
+    match cleanup {
+        Ok(()) => primary,
+        Err(cleanup) => Err(fail_cleanup(primary, cleanup)),
+    }
+}
+
+/// Combines a failed cleanup with the primary outcome; the result is an error by type.
+///
+/// A successful primary yields the cleanup error itself, and a failed one is paired with it by
+/// [`primary_and_cleanup`].
+pub(crate) fn fail_cleanup<T>(primary: Result<T>, cleanup: BlError) -> BlError {
+    match primary {
+        Err(primary) => primary_and_cleanup(primary, cleanup),
+        Ok(_value) => {
             tracing::warn!(
                 cleanup_category = cleanup.tracing_category(),
                 "cleanup failed; cleanup error returned",
             );
-            Err(cleanup)
+            cleanup
         }
-        (Ok(value), Ok(())) => Ok(value),
+    }
+}
+
+/// Pairs a primary failure with the cleanup failure that followed it, keeping both diagnostics.
+pub(crate) fn primary_and_cleanup(primary: BlError, cleanup: BlError) -> BlError {
+    tracing::warn!(
+        primary_category = primary.tracing_category(),
+        cleanup_category = cleanup.tracing_category(),
+        "cleanup failed after primary operation failed; preserving both errors",
+    );
+    BlError::PrimaryAndCleanup {
+        primary: Box::new(primary),
+        cleanup: Box::new(cleanup),
     }
 }
 
@@ -238,10 +250,6 @@ pub(crate) fn scene_master_collection(py: Python<'_>) -> Result<Bound<'_, PyAny>
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        array_to_i32_vec, finish_with_cleanup, flatten, foreach_get_f32, native_f32_array,
-        new_zeroed_array, new_zeroed_i8_array, new_zeroed_i32_array, try_result_vec,
-    };
     use crate::foundation::error::BlError;
     use crate::foundation::result;
     use pyo3::intern;
@@ -254,26 +262,29 @@ mod tests {
         Python::initialize();
         Python::attach(|py| -> result::Result<()> {
             let floats = fake_collection(py, "out.extend([1.25, -2.5])");
-            assert_eq!(foreach_get_f32(&floats, py, Some("co"), 2)?, [1.25, -2.5]);
+            assert_eq!(
+                super::foreach_get_f32(&floats, py, Some("co"), 2)?,
+                [1.25, -2.5]
+            );
             let empty = fake_collection(py, "pass");
             assert_eq!(
-                foreach_get_f32(&empty, py, Some("co"), 0)?,
+                super::foreach_get_f32(&empty, py, Some("co"), 0)?,
                 Vec::<f32>::new()
             );
 
-            let ints = new_zeroed_i32_array(py, 2)?;
+            let ints = super::new_zeroed_i32_array(py, 2)?;
             let zeroed_ints: Vec<u8> = ints.call_method0(intern!(py, "tobytes"))?.extract()?;
             assert_eq!(zeroed_ints, [0; 8]);
             let values = py
                 .import(intern!(py, "array"))?
                 .call_method1(intern!(py, "array"), ("i", vec![i32::MIN, i32::MAX]))?;
-            assert_eq!(array_to_i32_vec(&values)?, [i32::MIN, i32::MAX]);
+            assert_eq!(super::array_to_i32_vec(&values)?, [i32::MIN, i32::MAX]);
             assert_eq!(
-                array_to_i32_vec(&new_zeroed_i32_array(py, 0)?)?,
+                super::array_to_i32_vec(&super::new_zeroed_i32_array(py, 0)?)?,
                 Vec::<i32>::new()
             );
 
-            let bytes = new_zeroed_i8_array(py, 2)?;
+            let bytes = super::new_zeroed_i8_array(py, 2)?;
             let zeroed_bytes: Vec<u8> = bytes.call_method0(intern!(py, "tobytes"))?.extract()?;
             assert_eq!(zeroed_bytes, [0; 2]);
             assert_eq!(
@@ -294,7 +305,7 @@ mod tests {
         Python::initialize();
         Python::attach(|py| -> result::Result<()> {
             let values = [1.25_f32, -2.5, -0.0];
-            let array = native_f32_array(py, &values)?;
+            let array = super::native_f32_array(py, &values)?;
             let actual: Vec<u8> = array.call_method0(intern!(py, "tobytes"))?.extract()?;
             let expected: Vec<u8> = values
                 .iter()
@@ -311,7 +322,7 @@ mod tests {
 
         assert!(
             matches!(
-                try_result_vec::<u8>(usize::MAX, "pixel staging"),
+                super::try_result_vec::<u8>(usize::MAX, "pixel staging"),
                 Err(BlError::ValueError(message)) if message == "unable to allocate pixel staging result"
             ),
             "oversized pixel staging allocation must fail"
@@ -345,17 +356,17 @@ mod tests {
         Python::attach(|py| -> result::Result<()> {
             let extra_float = fake_collection(py, "out.extend([1.0, 2.0, 3.0])");
             assert!(matches!(
-                foreach_get_f32(&extra_float, py, Some("co"), 2),
+                super::foreach_get_f32(&extra_float, py, Some("co"), 2),
                 Err(BlError::ValueError(message)) if message.contains("has 12 byte(s); expected exactly 8")
             ), "extra foreach values must be rejected");
             let short_float = fake_collection(py, "out.append(1.0)");
             assert!(matches!(
-                foreach_get_f32(&short_float, py, Some("co"), 2),
+                super::foreach_get_f32(&short_float, py, Some("co"), 2),
                 Err(BlError::ValueError(message)) if message.contains("has 4 byte(s); expected exactly 8")
             ), "short foreach values must be rejected");
 
             assert!(matches!(
-                new_zeroed_array(py, "b", 1, 4),
+                super::new_zeroed_array(py, "b", 1, 4),
                 Err(BlError::ValueError(message)) if message.contains("itemsize is 1 byte(s); expected 4")
             ), "array itemsize mismatch must be rejected");
             Ok(())
@@ -383,14 +394,14 @@ mod tests {
                 .call0()?;
             assert!(
                 matches!(
-                    array_to_i32_vec(&value),
+                    super::array_to_i32_vec(&value),
                     Err(BlError::ValueError(message)) if message.contains("not a multiple")
                 ),
                 "trailing i32 readback bytes must be rejected"
             );
             assert!(
                 matches!(
-                    new_zeroed_i32_array(py, usize::MAX),
+                    super::new_zeroed_i32_array(py, usize::MAX),
                     Err(BlError::ValueError(message)) if message.contains("overflows")
                 ),
                 "overflowing i32 array length must be rejected"
@@ -403,17 +414,17 @@ mod tests {
     #[test]
     fn flatten_is_row_major() {
         assert_eq!(
-            flatten(&[[1.0f32, 2.0, 3.0], [4.0, 5.0, 6.0]]),
+            super::flatten(&[[1.0f32, 2.0, 3.0], [4.0, 5.0, 6.0]]),
             vec![1.0, 2.0, 3.0, 4.0, 5.0, 6.0]
         );
-        assert_eq!(flatten::<2>(&[]), Vec::<f32>::new());
+        assert_eq!(super::flatten::<2>(&[]), Vec::<f32>::new());
     }
 
     #[test]
     fn cleanup_combination_preserves_both_errors() {
         let primary = BlError::ValueError("primary".to_owned());
         let cleanup = BlError::ValueError("cleanup".to_owned());
-        let result = finish_with_cleanup::<()>(Err(primary), Err(cleanup));
+        let result = super::finish_with_cleanup::<()>(Err(primary), Err(cleanup));
         match result {
             Err(BlError::PrimaryAndCleanup { primary, cleanup }) => {
                 assert!(
@@ -429,7 +440,7 @@ mod tests {
         }
 
         let cleanup = BlError::ValueError("cleanup".to_owned());
-        let result = finish_with_cleanup(Ok(42), Err(cleanup));
+        let result = super::finish_with_cleanup(Ok(42), Err(cleanup));
         assert!(
             matches!(
                 result,
@@ -438,9 +449,51 @@ mod tests {
             "cleanup-only failure must be returned"
         );
         assert_eq!(
-            finish_with_cleanup(Ok(42), Ok(()))
+            super::finish_with_cleanup(Ok(42), Ok(()))
                 .expect("successful cleanup must preserve the value"),
             42
+        );
+    }
+
+    #[test]
+    fn a_cleanup_failure_always_yields_an_error() {
+        use crate::utils::test_tracing;
+
+        let (paired, log) = test_tracing::with_capture(|| {
+            super::primary_and_cleanup(
+                BlError::ValueError("primary".to_owned()),
+                BlError::ValueError("cleanup".to_owned()),
+            )
+        });
+        let BlError::PrimaryAndCleanup { primary, cleanup } = paired else {
+            panic!("pairing must keep both errors, got {paired:?}");
+        };
+        assert_eq!(primary.to_string(), "Value error: primary");
+        assert_eq!(cleanup.to_string(), "Value error: cleanup");
+        assert_eq!(
+            log.event_messages(),
+            ["cleanup failed after primary operation failed; preserving both errors"]
+        );
+
+        let (cleanup_only, log) = test_tracing::with_capture(|| {
+            super::fail_cleanup(Ok(5), BlError::ValueError("cleanup".to_owned()))
+        });
+        assert!(
+            matches!(&cleanup_only, BlError::ValueError(message) if message == "cleanup"),
+            "a successful primary returns the cleanup error itself, got {cleanup_only:?}"
+        );
+        assert_eq!(
+            log.event_messages(),
+            ["cleanup failed; cleanup error returned"]
+        );
+
+        let both = super::fail_cleanup::<()>(
+            Err(BlError::ValueError("primary".to_owned())),
+            BlError::ValueError("cleanup".to_owned()),
+        );
+        assert!(
+            matches!(both, BlError::PrimaryAndCleanup { .. }),
+            "a failed primary pairs with the cleanup error, got {both:?}"
         );
     }
 
@@ -451,7 +504,7 @@ mod tests {
 
         // Dual failure: one warning that identifies both failure categories.
         let (result, log) = test_tracing::with_capture(|| {
-            finish_with_cleanup::<()>(
+            super::finish_with_cleanup::<()>(
                 Err(BlError::ValueError(
                     "/private/users/alice/primary.blend".to_owned(),
                 )),
@@ -491,7 +544,7 @@ mod tests {
 
         // Cleanup-only failure: the bounded category remains present.
         let (result, log) = test_tracing::with_capture(|| {
-            finish_with_cleanup(Ok(7), Err(BlError::ValueError("cleanup boom".to_owned())))
+            super::finish_with_cleanup(Ok(7), Err(BlError::ValueError("cleanup boom".to_owned())))
         });
         drop(result.expect_err("cleanup failure must fail"));
         assert_eq!(
@@ -506,12 +559,12 @@ mod tests {
         // Primary-only failure and full success stay silent: the primary error is owned by the
         // failing operation's own seam, not by this combinator.
         let (_, log) = test_tracing::with_capture(|| {
-            let primary_only = finish_with_cleanup::<()>(
+            let primary_only = super::finish_with_cleanup::<()>(
                 Err(BlError::ValueError("primary boom".to_owned())),
                 Ok(()),
             );
             drop(primary_only.expect_err("primary failure must fail"));
-            finish_with_cleanup(Ok(1), Ok(())).expect("success must succeed")
+            super::finish_with_cleanup(Ok(1), Ok(())).expect("success must succeed")
         });
         assert!(
             log.events.is_empty(),

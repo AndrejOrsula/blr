@@ -5,7 +5,8 @@ use blr::result::BlResult;
 use blr::runtime::BlenderSession;
 use blr::types::{Material, MaterialExt, World, WorldExt};
 use pyo3::intern;
-use pyo3::prelude::*;
+use pyo3::prelude::{PyModule, Python};
+use pyo3::types::PyAnyMethods;
 
 #[test]
 fn nonfinite_shader_requests_do_not_lookup_fake_bpy_node_tree() -> BlResult<()> {

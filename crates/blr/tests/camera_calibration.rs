@@ -488,7 +488,7 @@ fn calibration_matches_blender_projection_oracle_across_camera_settings() -> BlR
         let _project = BlendProject::empty(&session)?;
         let access = session.access(py)?;
         let bpy = py.import(intern!(py, "bpy"))?;
-        let camera_object = Object::new_camera(access, [0.0, 0.0, 4.0], [0.0; 3])?;
+        let camera_object = Object::try_new_camera(access, [0.0, 0.0, 4.0], [0.0; 3])?;
         let scene = bpy::context::scene(py)?
             .ok_or_else(|| BlError::ValueError("background context has no scene".to_owned()))?;
         scene.set_render_resolution(access, 80, 48)?;
@@ -599,7 +599,7 @@ fn calibration_matches_blender_projection_oracle_across_camera_settings() -> BlR
         camera_object
             .bind(py)
             .setattr(intern!(py, "scale"), [1.0; 3])?;
-        let parent = Object::new_empty(access, [0.0; 3], [0.0; 3])?;
+        let parent = Object::try_new_empty(access, [0.0; 3], [0.0; 3])?;
         parent
             .bind(py)
             .setattr(intern!(py, "scale"), [2.0, 1.0, 1.0])?;
@@ -660,7 +660,7 @@ fn invalid_calibration_requests_preserve_evaluated_mesh_reservations() -> BlResu
         let scene = bpy::context::scene(py)?
             .ok_or_else(|| BlError::ValueError("background context has no scene".to_owned()))?;
         scene.set_render_resolution(access, 80, 48)?;
-        let mesh = Object::new_mesh_primitive_cube(
+        let mesh = Object::try_new_mesh_primitive_cube(
             access,
             2.0,
             PrimitiveUvs::Generate,
@@ -668,7 +668,7 @@ fn invalid_calibration_requests_preserve_evaluated_mesh_reservations() -> BlResu
             [0.0; 3],
             [1.0; 3],
         )?;
-        let camera = Object::new_camera(access, [0.0, 0.0, 4.0], [0.0; 3])?;
+        let camera = Object::try_new_camera(access, [0.0, 0.0, 4.0], [0.0; 3])?;
         let depsgraph = bpy::evaluated_depsgraph_get(py)?;
         let mut held = mesh.evaluated_mesh(access, &depsgraph)?;
         let context = py

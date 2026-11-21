@@ -5,14 +5,19 @@ use crate::result::Result;
 use crate::runtime;
 use crate::utils::transaction;
 use pyo3::intern;
-use pyo3::prelude::*;
+use pyo3::prelude::{PyModule, Python};
+use pyo3::types::{PyAnyMethods, PyDictMethods, PyListMethods};
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
-use super::collection::*;
-use super::identity::*;
-use super::item_types::*;
-use super::key::*;
+use super::collection::NodeItemCollection;
+use super::identity::{
+    CollectionAttribute, CollectionGeneration, CollectionIdentity, ItemCapability, ItemKind,
+    NodeIdentity, NodeLocator,
+};
+use super::item_types::{SocketItemType, StructureType};
+use super::key::NodeItemKey;
+use super::{collection, identity, key};
 use crate::types::objects::mesh_geometry::EvaluatedMeshReservation;
 use crate::utils::{test_child, test_tracing};
 use blr_sys::bpy::types::{
@@ -119,11 +124,11 @@ fn cached_node_locator_avoids_repeated_tree_scans() -> Result<()> {
             index_hint: Arc::new(AtomicUsize::new(usize::MAX)),
         };
 
-        let (index, _) = locate_node(&tree, &locator)?;
+        let (index, _) = identity::locate_node(&tree, &locator)?;
         assert_eq!(index, 511);
         let first_scan_calls = calls.get_item(0)?.extract::<usize>()?;
         assert_eq!(first_scan_calls, 512);
-        locate_node(&tree, &locator)?;
+        identity::locate_node(&tree, &locator)?;
         assert_eq!(
             calls.get_item(0)?.extract::<usize>()?,
             first_scan_calls + 1,
@@ -146,7 +151,7 @@ fn collection_generation_sweeps_are_amortized() {
     let mut handles = Vec::with_capacity(SIZE);
     for pointer in 0..SIZE {
         handles.push(
-            collection_generation(&CollectionIdentity {
+            identity::collection_generation(&CollectionIdentity {
                 node: NodeIdentity {
                     epoch: 400,
                     owner_session_uid: 401,
@@ -157,7 +162,7 @@ fn collection_generation_sweeps_are_amortized() {
             .expect("generation cache available"),
         );
     }
-    let cache = COLLECTION_GENERATIONS
+    let cache = identity::COLLECTION_GENERATIONS
         .get()
         .expect("prior collection lookups initialize the generation cache")
         .lock()
@@ -291,8 +296,8 @@ fn poisoned_generation_cache_fails_closed() -> Result<()> {
             },
             attribute: CollectionAttribute::Bundle,
         };
-        let issued = collection_generation(&identity)?;
-        let cache = COLLECTION_GENERATIONS
+        let issued = identity::collection_generation(&identity)?;
+        let cache = identity::COLLECTION_GENERATIONS
             .get()
             .expect("lookup initializes generation cache");
         let poisoner = thread::spawn(move || {
@@ -303,14 +308,14 @@ fn poisoned_generation_cache_fails_closed() -> Result<()> {
 
         assert!(
             matches!(
-                collection_generation(&identity),
+                identity::collection_generation(&identity),
                 Err(BlError::DependencyError(_))
             ),
             "poisoned cache rejects generation lookup"
         );
         assert!(
             matches!(
-                invalidate_node_generations(&identity.node),
+                identity::invalidate_node_generations(&identity.node),
                 Err(BlError::DependencyError(_))
             ),
             "poisoned cache rejects node invalidation"
@@ -425,10 +430,14 @@ fn collection_identity_is_stable_per_node_and_attribute() {
         attribute: CollectionAttribute::Bundle,
     };
 
-    let bundle_generation = collection_generation(&bundle).expect("generation cache available");
-    let same_generation = collection_generation(&same_bundle).expect("generation cache available");
-    let input_generation = collection_generation(&input).expect("generation cache available");
-    let other_generation = collection_generation(&other_owner).expect("generation cache available");
+    let bundle_generation =
+        identity::collection_generation(&bundle).expect("generation cache available");
+    let same_generation =
+        identity::collection_generation(&same_bundle).expect("generation cache available");
+    let input_generation =
+        identity::collection_generation(&input).expect("generation cache available");
+    let other_generation =
+        identity::collection_generation(&other_owner).expect("generation cache available");
 
     assert!(
         Arc::ptr_eq(&bundle_generation, &same_generation),
@@ -469,11 +478,11 @@ fn dropped_collections_do_not_accumulate_generation_entries() {
             },
             attribute: CollectionAttribute::State,
         };
-        drop(collection_generation(&identity).expect("generation cache available"));
+        drop(identity::collection_generation(&identity).expect("generation cache available"));
     }
 
     // A sweep is due after 64 misses, including the 64th distinct collection.
-    let live = collection_generation(&CollectionIdentity {
+    let live = identity::collection_generation(&CollectionIdentity {
         node: NodeIdentity {
             epoch: 1,
             owner_session_uid: 7,
@@ -482,7 +491,7 @@ fn dropped_collections_do_not_accumulate_generation_entries() {
         attribute: CollectionAttribute::State,
     })
     .expect("generation cache available");
-    let cache = COLLECTION_GENERATIONS
+    let cache = identity::COLLECTION_GENERATIONS
         .get()
         .expect("the map exists after the lookups above")
         .lock()
@@ -600,14 +609,15 @@ tree.nodes = [node]
         let node = globals
             .get_item("node")?
             .ok_or_else(|| BlError::ValueError("fake node was not created".into()))?;
-        let collection = items_collection(&node, "bundle_items", ItemKind::NodeCombineBundle)?;
+        let collection =
+            collection::items_collection(&node, "bundle_items", ItemKind::NodeCombineBundle)?;
         let key = collection
             .get(access, 0)?
             .ok_or_else(|| BlError::ValueError("fake item key was not created".into()))?;
         let item = node.getattr(intern!(py, "bundle_items"))?.get_item(0)?;
         item.setattr(intern!(py, "fail_name"), true)?;
 
-        let result = items_new(
+        let result = key::items_new(
             access,
             &node,
             py,
@@ -710,7 +720,7 @@ collection = FakeItems()
             let collection = globals
                 .get_item("collection")?
                 .ok_or_else(|| BlError::ValueError("fake item collection missing".into()))?;
-            let before = collection_item_identities(&collection)?;
+            let before = identity::collection_item_identities(&collection)?;
             let result = transaction::run("fake add node item", |runner| {
                 let created = runner.irreversible_step(|| {
                     let result = collection.call_method1(intern!(py, "new"), ("Float", "created"));
@@ -725,7 +735,7 @@ collection = FakeItems()
                 let rollback_item = created.clone().unbind();
                 let rollback_expected = before.clone();
                 runner.register_rollback(move || {
-                    remove_created_item(
+                    identity::remove_created_item(
                         &rollback_collection,
                         &rollback_item,
                         &rollback_expected,
@@ -733,13 +743,15 @@ collection = FakeItems()
                     )
                 });
 
-                let returned_pointer = runner.non_restorable_step(|| item_pointer(&created))?;
-                let returned_identity = runner.non_restorable_step(|| item_identity(&created))?;
-                let after =
-                    runner.non_restorable_step(|| collection_item_identities(&collection))?;
+                let returned_pointer =
+                    runner.non_restorable_step(|| identity::item_pointer(&created))?;
+                let returned_identity =
+                    runner.non_restorable_step(|| identity::item_identity(&created))?;
+                let after = runner
+                    .non_restorable_step(|| identity::collection_item_identities(&collection))?;
                 runner.non_restorable_step(|| {
-                    validate_item_creation(&before, &after, &returned_identity)?;
-                    exact_created_item(
+                    identity::validate_item_creation(&before, &after, &returned_identity)?;
+                    identity::exact_created_item(
                         &collection,
                         &before,
                         &returned_identity,
@@ -755,7 +767,7 @@ collection = FakeItems()
                             "injected socket type readback mismatch".into(),
                         ));
                     }
-                    collection_item_index(&collection, &created).map(|_| ())
+                    identity::collection_item_index(&collection, &created).map(|_| ())
                 })?;
                 Ok(())
             });
@@ -803,7 +815,7 @@ fn stale_key_rejects_before_injected_python_item_access() {
                 node: identity.clone(),
                 attribute: CollectionAttribute::Bundle,
             };
-            let state = collection_generation(&collection_identity).expect("generation cache available");
+            let state = identity::collection_generation(&collection_identity).expect("generation cache available");
             let key = NodeItemKey {
                 owner_tree,
                 locator: NodeLocator {
@@ -854,7 +866,7 @@ fn stale_key_rejects_before_python_after_real_runtime_epoch_advance() {
 
     let _python = test_tracing::python_test_lock();
     Python::initialize();
-    Python::attach(stale_key_runtime_oracle_impl)
+    Python::attach(identity::stale_key_runtime_oracle_impl)
         .expect("real-runtime stale-key ordering test should run");
 }
 
@@ -884,7 +896,7 @@ fn stale_collection_rejects_before_injected_python_node_access() {
                 node: identity.clone(),
                 attribute: CollectionAttribute::Bundle,
             };
-            let generation = collection_generation(&collection_identity).expect("generation cache available");
+            let generation = identity::collection_generation(&collection_identity).expect("generation cache available");
             let collection = NodeItemCollection {
                 owner_tree,
                 locator: NodeLocator {
@@ -987,8 +999,8 @@ fn every_item_family_shares_generation_and_rejects_stale_before_python() {
                     node: identity.clone(),
                     attribute,
                 };
-                let state = collection_generation(&collection_identity).expect("generation cache available");
-                let same_state = collection_generation(&collection_identity).expect("generation cache available");
+                let state = identity::collection_generation(&collection_identity).expect("generation cache available");
+                let same_state = identity::collection_generation(&collection_identity).expect("generation cache available");
                 assert!(Arc::ptr_eq(&state, &same_state), "family {kind:?}");
                 let key = NodeItemKey {
                     owner_tree: owner_tree.clone_ref(py),
@@ -1053,7 +1065,18 @@ fn contains_partial_mutation(error: &BlError) -> bool {
         BlError::PrimaryAndCleanup { primary, cleanup } => {
             contains_partial_mutation(primary) || contains_partial_mutation(cleanup)
         }
-        _ => false,
+        BlError::BuilderUninitializedFieldError(_)
+        | BlError::DependencyError(_)
+        | BlError::IoError(_)
+        | BlError::PyError(_)
+        | BlError::TypeError(_)
+        | BlError::ResourceClosed { .. }
+        | BlError::WrongOwner { .. }
+        | BlError::StaleDocument { .. }
+        | BlError::PrimaryAndValidation { .. }
+        | BlError::OperatorOutcome(_)
+        | BlError::OperatorAdapter(_)
+        | BlError::ValueError(_) => false,
     }
 }
 
@@ -1167,7 +1190,19 @@ fn contains_error_text(error: &BlError, expected: &str) -> bool {
         BlError::PrimaryAndCleanup { primary, cleanup } => {
             contains_error_text(primary, expected) || contains_error_text(cleanup, expected)
         }
-        other => other.to_string().contains(expected),
+        other @ (BlError::BuilderUninitializedFieldError(_)
+        | BlError::DependencyError(_)
+        | BlError::IoError(_)
+        | BlError::PyError(_)
+        | BlError::TypeError(_)
+        | BlError::ResourceClosed { .. }
+        | BlError::WrongOwner { .. }
+        | BlError::StaleDocument { .. }
+        | BlError::PrimaryAndValidation { .. }
+        | BlError::PartialMutation { .. }
+        | BlError::OperatorOutcome(_)
+        | BlError::OperatorAdapter(_)
+        | BlError::ValueError(_)) => other.to_string().contains(expected),
     }
 }
 
@@ -1222,7 +1257,7 @@ fn property_setter_failure_positions_preserve_state_and_invalidation_truth() {
         let read_new_state = Rc::clone(&state);
         let restore_state = Rc::clone(&state);
         let verify_restore_state = Rc::clone(&state);
-        let result = set_item_property(
+        let result = key::set_item_property(
             "fake node item property",
             || Ok(()),
             move || {
@@ -1406,10 +1441,13 @@ fn node_invalidation_bumps_every_collection_generation() {
         node: node.clone(),
         attribute: CollectionAttribute::Input,
     };
-    let bundle_generation = collection_generation(&bundle).expect("generation cache available");
-    let input_generation = collection_generation(&input).expect("generation cache available");
+    let bundle_generation =
+        identity::collection_generation(&bundle).expect("generation cache available");
+    let input_generation =
+        identity::collection_generation(&input).expect("generation cache available");
 
-    invalidate_node_generations(&node).expect("node invalidation should advance generation");
+    identity::invalidate_node_generations(&node)
+        .expect("node invalidation should advance generation");
 
     assert_eq!(bundle_generation.current(), 1);
     assert_eq!(input_generation.current(), 1);
@@ -1435,8 +1473,8 @@ fn node_removal_retires_issued_cells_and_reissues_fresh_generations() {
         node: node.clone(),
         attribute: CollectionAttribute::Bundle,
     };
-    let removed = collection_generation(&identity).expect("generation cache available");
-    let unrelated = collection_generation(&CollectionIdentity {
+    let removed = identity::collection_generation(&identity).expect("generation cache available");
+    let unrelated = identity::collection_generation(&CollectionIdentity {
         node: NodeIdentity {
             node_pointer: 97,
             ..node.clone()
@@ -1447,12 +1485,13 @@ fn node_removal_retires_issued_cells_and_reissues_fresh_generations() {
     assert!(
         Arc::ptr_eq(
             &removed,
-            &collection_generation(&identity).expect("generation cache available")
+            &identity::collection_generation(&identity).expect("generation cache available")
         ),
         "repeated lookup returns the issued generation"
     );
 
-    invalidate_node_generations(&node).expect("node invalidation should advance generation");
+    identity::invalidate_node_generations(&node)
+        .expect("node invalidation should advance generation");
     assert!(
         removed.is_retired(),
         "node invalidation retires removed generation"
@@ -1465,10 +1504,12 @@ fn node_removal_retires_issued_cells_and_reissues_fresh_generations() {
     assert_eq!(unrelated.current(), 0);
 
     // Repeated invalidation before a reissue still reaches the retired cell.
-    invalidate_node_generations(&node).expect("node invalidation should advance generation");
+    identity::invalidate_node_generations(&node)
+        .expect("node invalidation should advance generation");
     assert_eq!(removed.current(), 2);
 
-    let replacement = collection_generation(&identity).expect("generation cache available");
+    let replacement =
+        identity::collection_generation(&identity).expect("generation cache available");
     assert!(
         !Arc::ptr_eq(&removed, &replacement),
         "replacement receives a fresh generation"
@@ -1478,7 +1519,7 @@ fn node_removal_retires_issued_cells_and_reissues_fresh_generations() {
     assert!(
         Arc::ptr_eq(
             &replacement,
-            &collection_generation(&identity).expect("generation cache available")
+            &identity::collection_generation(&identity).expect("generation cache available")
         ),
         "replacement lookup reuses its fresh generation"
     );
@@ -1487,7 +1528,8 @@ fn node_removal_retires_issued_cells_and_reissues_fresh_generations() {
         "reissue must not revive the removed node's cell"
     );
 
-    invalidate_node_generations(&node).expect("node invalidation should advance generation");
+    identity::invalidate_node_generations(&node)
+        .expect("node invalidation should advance generation");
     assert!(
         replacement.is_retired(),
         "later node invalidation retires replacement generation"
@@ -1504,7 +1546,7 @@ fn node_removal_retires_issued_cells_and_reissues_fresh_generations() {
 fn collection_indices_use_checked_i64_conversion() {
     let past_i64 = usize::try_from(i64::MAX).expect("64-bit usize holds i64::MAX") + 1;
     assert!(
-        checked_i64_index(past_i64, "from_index").is_err(),
+        key::checked_i64_index(past_i64, "from_index").is_err(),
         "index above i64 range is rejected"
     );
 }
@@ -1522,19 +1564,20 @@ fn node_invalidation_retires_all_collections_before_reporting_overflow() {
         owner_session_uid: 502,
         node_pointer: 503,
     };
-    let overflow = collection_generation(&CollectionIdentity {
+    let overflow = identity::collection_generation(&CollectionIdentity {
         node: node.clone(),
         attribute: CollectionAttribute::Bundle,
     })
     .expect("generation cache available");
-    let bumpable = collection_generation(&CollectionIdentity {
+    let bumpable = identity::collection_generation(&CollectionIdentity {
         node: node.clone(),
         attribute: CollectionAttribute::Input,
     })
     .expect("generation cache available");
     overflow.current.store(u64::MAX, Ordering::Release);
 
-    let error = invalidate_node_generations(&node).expect_err("overflow must be reported");
+    let error =
+        identity::invalidate_node_generations(&node).expect_err("overflow must be reported");
     assert!(
         matches!(error, BlError::ValueError(message) if message.contains("overflowed")),
         "node invalidation reports generation overflow"

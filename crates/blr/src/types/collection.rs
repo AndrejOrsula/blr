@@ -2,10 +2,10 @@
 //!
 //! Collections organize a Blender scene: named groups of objects, nested into a tree, each
 //! toggleable per view layer. [`CollectionExt`] adds creation, object/child linking, scene
-//! linking, and per-view-layer exclusion; [`crate::ObjectExt::new_collection_instance`]
+//! linking, and per-view-layer exclusion; [`crate::ObjectExt::try_new_collection_instance`]
 //! instances a whole collection as one object.
 //!
-//! [`CollectionExt::new`] creates an *unlinked* datablock (like `bpy.data.collections.new`):
+//! [`CollectionExt::try_new`] creates an *unlinked* datablock (like `bpy.data.collections.new`):
 //! call [`link_to_scene`](CollectionExt::link_to_scene) to place it at the scene root, or
 //! `parent.link_child(&it)` to nest it, before it becomes visible.
 //!
@@ -20,9 +20,9 @@
 //!     let _blend = BlendProject::empty(&session)?;
 //!     session
 //!         .with_python(|access| {
-//!             let props = Collection::new(access, "Props")?;
+//!             let props = Collection::try_new(access, "Props")?;
 //!             props.link_to_scene(access)?;
-//!             let cube = Object::new_mesh_primitive_cube(
+//!             let cube = Object::try_new_mesh_primitive_cube(
 //!                 access,
 //!                 1.0,
 //!                 PrimitiveUvs::Generate,
@@ -31,7 +31,7 @@
 //!                 [1.0; 3],
 //!             )?;
 //!             props.link_object(access, &cube)?;
-//!             let _instance = Object::new_collection_instance(access, &props, [3.0, 0.0, 0.0])?;
+//!             let _instance = Object::try_new_collection_instance(access, &props, [3.0, 0.0, 0.0])?;
 //!             Ok(())
 //!         })?;
 //!     Ok(())
@@ -174,7 +174,7 @@ pub trait CollectionExt: Sized {
     ///
     /// Propagates the Python exception if `bpy.data.collections.new` raises or returns a value that
     /// is not a `Collection`.
-    fn new(access: SessionAccess<'_, '_>, name: &str) -> Result<Self>;
+    fn try_new(access: SessionAccess<'_, '_>, name: &str) -> Result<Self>;
 
     /// Returns the collection named `name`, or `None` if there is none such
     /// (`bpy.data.collections.get`).
@@ -265,7 +265,7 @@ pub trait CollectionExt: Sized {
 }
 
 impl CollectionExt for Collection {
-    fn new(access: SessionAccess<'_, '_>, name: &str) -> Result<Self> {
+    fn try_new(access: SessionAccess<'_, '_>, name: &str) -> Result<Self> {
         let py = access.checked_python()?;
         Ok(py
             .import(intern!(py, "bpy"))?
@@ -498,10 +498,7 @@ impl CollectionExt for Collection {
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        Collection, LayerCollection, collect_layer_nodes, contains_rna_identity,
-        contains_rna_identity_and_uid,
-    };
+    use super::{Collection, LayerCollection};
     use crate::error::BlError;
     use crate::result;
     use crate::utils::test_child;
@@ -599,7 +596,7 @@ bad_tree = FakeLayerCollection('bad-root', target, [
                     .ok_or_else(|| PyKeyError::new_err("ordered"))?
                     .extract()?;
                 let mut nodes = Vec::new();
-                collect_layer_nodes(py, &ordered, &target, &mut nodes)
+                super::collect_layer_nodes(py, &ordered, &target, &mut nodes)
                     .map_err(|error| PyRuntimeError::new_err(error.to_string()))?;
                 let names = nodes
                     .iter()
@@ -611,7 +608,7 @@ bad_tree = FakeLayerCollection('bad-root', target, [
                     .ok_or_else(|| PyKeyError::new_err("deep"))?
                     .extract()?;
                 let mut deep_matches = Vec::new();
-                collect_layer_nodes(py, &deep, &target, &mut deep_matches)
+                super::collect_layer_nodes(py, &deep, &target, &mut deep_matches)
                     .map_err(|error| PyRuntimeError::new_err(error.to_string()))?;
                 let deep_names = deep_matches
                     .iter()
@@ -627,7 +624,7 @@ bad_tree = FakeLayerCollection('bad-root', target, [
                     .ok_or_else(|| PyKeyError::new_err("visits"))?
                     .call_method0("clear")?;
                 let mut partial = Vec::new();
-                let error = match collect_layer_nodes(py, &bad_tree, &target, &mut partial) {
+                let error = match super::collect_layer_nodes(py, &bad_tree, &target, &mut partial) {
                     Ok(()) => {
                         return Err(PyAssertionError::new_err(
                             "invalid child extraction unexpectedly succeeded",
@@ -701,11 +698,11 @@ bad_tree = FakeLayerCollection('bad-root', target, [
                 .get_item("members")?
                 .ok_or_else(|| BlError::ValueError("members missing".to_owned()))?;
             assert!(
-                contains_rna_identity(&members, 22)?,
+                super::contains_rna_identity(&members, 22)?,
                 "collection membership should match RNA identity"
             );
             assert!(
-                !contains_rna_identity(&members, 33)?,
+                !super::contains_rna_identity(&members, 33)?,
                 "collection membership should reject a different RNA identity"
             );
             Ok(())
@@ -730,11 +727,11 @@ bad_tree = FakeLayerCollection('bad-root', target, [
                 .get_item("members")?
                 .ok_or_else(|| BlError::ValueError("members missing".to_owned()))?;
             assert!(
-                contains_rna_identity_and_uid(&members, 11, 101)?,
+                super::contains_rna_identity_and_uid(&members, 11, 101)?,
                 "collection membership should match RNA identity and session UID"
             );
             assert!(
-                !contains_rna_identity_and_uid(&members, 11, 202)?,
+                !super::contains_rna_identity_and_uid(&members, 11, 202)?,
                 "collection membership should reject a different session UID"
             );
             Ok(())

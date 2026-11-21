@@ -172,6 +172,7 @@ pub struct GlbImportReport {
 /// `Operation` means the attempted operator execution path returned an error; it does not prove
 /// that Blender dispatched the operator. `Observation` means dispatch returned success but a
 /// post-operation observation failed. No stage establishes whether retrying is safe.
+#[non_exhaustive]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum GlbConversionStage {
     /// Input validation or observations required before attempting the operator.
@@ -398,10 +399,10 @@ fn observe_file(path: &Path) -> Result<GlbFileObservation> {
     }
     let mut header = [0_u8; 12];
     File::open(path)?.read_exact(&mut header)?;
-    let magic: [u8; 4] = header[..4].try_into().expect("fixed GLB header slice");
-    let version = u32::from_le_bytes(header[4..8].try_into().expect("fixed GLB header slice"));
-    let declared_length =
-        u32::from_le_bytes(header[8..12].try_into().expect("fixed GLB header slice"));
+    let [m0, m1, m2, m3, v0, v1, v2, v3, l0, l1, l2, l3] = header;
+    let magic = [m0, m1, m2, m3];
+    let version = u32::from_le_bytes([v0, v1, v2, v3]);
+    let declared_length = u32::from_le_bytes([l0, l1, l2, l3]);
     if &magic != GLB_MAGIC || version != 2 || u64::from(declared_length) != metadata.len() {
         return Err(BlError::ValueError(format!(
             "GLB output has invalid header (magic {:?}, version {version}, declared length {declared_length}, file length {})",

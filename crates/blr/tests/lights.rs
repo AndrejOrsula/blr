@@ -22,16 +22,16 @@ mod tests {
 
             // Each light type's data must downcast to its concrete light subtype (the downcast
             // succeeding via `?` is the assertion).
-            let sun = Object::new_light(access, Light_type::Sun, z, z)?;
+            let sun = Object::try_new_light(access, Light_type::Sun, z, z)?;
             let _ = sun.light_data(access)?.as_sun_light(access)?;
 
-            let point = Object::new_light(access, Light_type::Point, z, z)?;
+            let point = Object::try_new_light(access, Light_type::Point, z, z)?;
             let _ = point.light_data(access)?.as_point_light(access)?;
 
-            let spot = Object::new_light(access, Light_type::Spot, z, z)?;
+            let spot = Object::try_new_light(access, Light_type::Spot, z, z)?;
             let _ = spot.light_data(access)?.as_spot_light(access)?;
 
-            let area = Object::new_light(access, Light_type::Area, z, z)?;
+            let area = Object::try_new_light(access, Light_type::Area, z, z)?;
             let _ = area.light_data(access)?.as_area_light(access)?;
 
             // Wrong-downcast contract: a sun light's data is not a spot light.

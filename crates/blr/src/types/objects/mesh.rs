@@ -311,7 +311,7 @@ pub trait MeshExt: Sized {
     ///
     /// Returns the same errors as [`MeshExt::from_data`], and additionally propagates the Python
     /// error if the receiver's name cannot be read.
-    fn replace_geometry(
+    fn set_geometry(
         &self,
         access: SessionAccess<'_, '_>,
         vertices: &[[f64; 3]],
@@ -393,7 +393,7 @@ impl MeshExt for Mesh {
         Ok(self.clone_ref(py))
     }
 
-    fn replace_geometry(
+    fn set_geometry(
         &self,
         access: SessionAccess<'_, '_>,
         vertices: &[[f64; 3]],
@@ -491,14 +491,12 @@ fn first_visible_parent_index(
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        MeshReceiverFacts, first_visible_parent_index, populate_mesh_from_data,
-        populate_mesh_from_data_with_preflight, validate_mesh_input,
-    };
+    use super::MeshReceiverFacts;
     use crate::error::BlError;
     use crate::result;
     use pyo3::intern;
-    use pyo3::prelude::*;
+    use pyo3::prelude::{PyModule, Python};
+    use pyo3::types::PyAnyMethods;
     use std::collections::HashSet;
 
     #[test]
@@ -508,18 +506,18 @@ mod tests {
         let mut parents: Vec<_> = (0..size).collect();
         parents.push(size + 17);
         parents.push(size + 3);
-        let (found, parent_probes) = first_visible_parent_index(&parents, &visible);
+        let (found, parent_probes) = super::first_visible_parent_index(&parents, &visible);
         assert_eq!(found, Some(size));
         assert_eq!(parent_probes, size + 1);
         assert_eq!(
-            first_visible_parent_index(&parents[..size], &visible),
+            super::first_visible_parent_index(&parents[..size], &visible),
             (None, size)
         );
     }
 
     #[test]
     fn mesh_input_validation_accepts_well_shaped_geometry() {
-        validate_mesh_input(
+        super::validate_mesh_input(
             &[[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]],
             &[[0, 1]],
             &[vec![0, 1, 2]],
@@ -529,14 +527,14 @@ mod tests {
 
     #[test]
     fn mesh_input_validation_rejects_out_of_range_indices_before_mutation() {
-        let edge = validate_mesh_input(&[[0.0, 0.0, 0.0]], &[[0, 1]], &[])
+        let edge = super::validate_mesh_input(&[[0.0, 0.0, 0.0]], &[[0, 1]], &[])
             .expect_err("out-of-range edge must be rejected");
         assert!(
             matches!(edge, BlError::ValueError(message) if message.contains("edge 0")),
             "out-of-range edge should report its index"
         );
 
-        let face = validate_mesh_input(&[[0.0, 0.0, 0.0]], &[], &[vec![0, 1, 0]])
+        let face = super::validate_mesh_input(&[[0.0, 0.0, 0.0]], &[], &[vec![0, 1, 0]])
             .expect_err("out-of-range face must be rejected");
         assert!(
             matches!(face, BlError::ValueError(message) if message.contains("face 0")),
@@ -546,14 +544,14 @@ mod tests {
 
     #[test]
     fn mesh_input_validation_rejects_invalid_shapes_before_mutation() {
-        let edge = validate_mesh_input(&[[0.0, 0.0, 0.0]], &[[0, 0]], &[])
+        let edge = super::validate_mesh_input(&[[0.0, 0.0, 0.0]], &[[0, 0]], &[])
             .expect_err("zero-length edge must be rejected");
         assert!(
             matches!(edge, BlError::ValueError(message) if message.contains("edge 0")),
             "zero-length edge should report its index"
         );
 
-        let face = validate_mesh_input(&[[0.0, 0.0, 0.0]], &[], &[vec![0, 0]])
+        let face = super::validate_mesh_input(&[[0.0, 0.0, 0.0]], &[], &[vec![0, 0]])
             .expect_err("face with fewer than three corners must be rejected");
         assert!(
             matches!(face, BlError::ValueError(message) if message.contains("face 0")),
@@ -563,7 +561,7 @@ mod tests {
 
     #[test]
     fn mesh_input_validation_rejects_non_finite_vertices_before_mutation() {
-        let error = validate_mesh_input(&[[f64::NAN, 0.0, 0.0]], &[], &[])
+        let error = super::validate_mesh_input(&[[f64::NAN, 0.0, 0.0]], &[], &[])
             .expect_err("non-finite coordinates must be rejected");
         assert!(
             matches!(error, BlError::ValueError(message) if message.contains("vertex 0")),
@@ -578,7 +576,7 @@ mod tests {
             oversized.is_finite(),
             "test coordinate should be finite in f64"
         );
-        let error = validate_mesh_input(&[[oversized, 0.0, 0.0]], &[], &[])
+        let error = super::validate_mesh_input(&[[oversized, 0.0, 0.0]], &[], &[])
             .expect_err("coordinates that overflow Blender f32 must be rejected");
         assert!(
             matches!(error, BlError::ValueError(message) if message.contains("f32")),
@@ -588,7 +586,7 @@ mod tests {
 
     #[test]
     fn mesh_input_validation_leaves_duplicate_edges_and_faces_to_runtime_validation() {
-        validate_mesh_input(
+        super::validate_mesh_input(
             &[[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]],
             &[[0, 1], [0, 1]],
             &[vec![0, 1, 2], vec![0, 1, 2]],
@@ -598,7 +596,7 @@ mod tests {
 
     #[test]
     fn mesh_input_validation_rejects_repeated_face_vertex_indices() {
-        let adjacent = validate_mesh_input(
+        let adjacent = super::validate_mesh_input(
             &[[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]],
             &[],
             &[vec![0, 0, 1]],
@@ -613,7 +611,7 @@ mod tests {
             "adjacent repeated face corner should be rejected"
         );
 
-        let non_adjacent = validate_mesh_input(
+        let non_adjacent = super::validate_mesh_input(
             &[[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [1.0, 1.0, 0.0]],
             &[],
             &[vec![0, 1, 2, 1]],
@@ -628,7 +626,7 @@ mod tests {
             "non-adjacent repeated face corner should be rejected"
         );
 
-        let repeated_closing_corner = validate_mesh_input(
+        let repeated_closing_corner = super::validate_mesh_input(
             &[[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [1.0, 1.0, 0.0]],
             &[],
             &[vec![0, 1, 2, 0]],
@@ -698,7 +696,7 @@ mod tests {
             let faces = vec![vec![0, 1, 2]];
 
             let clear_mesh = mesh_type.call1(("clear",))?;
-            let error = populate_mesh_from_data(
+            let error = super::populate_mesh_from_data(
                 py,
                 &clear_mesh,
                 "injected-clear",
@@ -716,7 +714,7 @@ mod tests {
             );
 
             let from_mesh = mesh_type.call1(("from",))?;
-            let error = populate_mesh_from_data(
+            let error = super::populate_mesh_from_data(
                 py,
                 &from_mesh,
                 "injected-from-pydata",
@@ -740,7 +738,7 @@ mod tests {
             );
 
             let validate_mesh = mesh_type.call1(("validate",))?;
-            let error = populate_mesh_from_data(
+            let error = super::populate_mesh_from_data(
                 py,
                 &validate_mesh,
                 "injected-validate",
@@ -769,7 +767,7 @@ mod tests {
             );
 
             let repair_mesh = mesh_type.call1(("repair",))?;
-            let error = populate_mesh_from_data(
+            let error = super::populate_mesh_from_data(
                 py,
                 &repair_mesh,
                 "injected-repair",
@@ -885,7 +883,7 @@ mod tests {
                     "library override" => fake.setattr(intern!(py, "override_library"), true)?,
                     _ => {}
                 }
-                let error = populate_mesh_from_data_with_preflight(
+                let error = super::populate_mesh_from_data_with_preflight(
                     py,
                     &fake,
                     "preflight",

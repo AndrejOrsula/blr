@@ -265,7 +265,7 @@ fn observe_identified_cube(
 
 fn create_cube(access: SessionAccess<'_, '_>, size: f64) -> BlResult<Object> {
     match panic::catch_unwind(AssertUnwindSafe(|| {
-        Object::new_mesh_primitive_cube(
+        Object::try_new_mesh_primitive_cube(
             access,
             size,
             PrimitiveUvs::Generate,
@@ -3535,7 +3535,7 @@ fn create_primitive(
             minor_segments,
             radii,
             generate_uvs,
-        } => Object::new_mesh_primitive_torus(
+        } => Object::try_new_mesh_primitive_torus(
             access,
             item.placement.location,
             item.placement.rotation,
@@ -3548,7 +3548,7 @@ fn create_primitive(
                 PrimitiveUvs::Skip
             },
         ),
-        primitive => Object::new_mesh_primitive(
+        primitive => Object::try_new_mesh_primitive(
             access,
             primitive,
             PrimitivePlacement {
@@ -3714,8 +3714,8 @@ mod tests {
     };
     use blr::BlError;
     use pyo3::exceptions::{PyLookupError, PyTypeError};
-    use pyo3::prelude::*;
-    use pyo3::types::PyDict;
+    use pyo3::prelude::{Bound, PyAny, PyResult, Python};
+    use pyo3::types::{PyAnyMethods, PyDict, PyDictMethods};
     use serde::Deserialize;
     use serde_json::Value;
     use std::collections::{BTreeSet, HashMap};

@@ -1,4 +1,7 @@
 //! Untimed runtime ordering oracle for node item key validity.
+//!
+//! The Python/session ordering oracle is separate from the Python-free map measurement seam.
+
 use crate::result;
 use pyo3::Python;
 

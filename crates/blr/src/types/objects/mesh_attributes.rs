@@ -20,7 +20,7 @@
 //!     let session = BlenderSession::initialize()?;
 //!     let _blend = BlendProject::empty(&session)?;
 //!     session.with_python(|access| {
-//!         let _cube = Object::new_mesh_primitive_cube(
+//!         let _cube = Object::try_new_mesh_primitive_cube(
 //!             access,
 //!             1.0,
 //!             PrimitiveUvs::Generate,
@@ -1777,8 +1777,8 @@ mod tests {
     fn fake_uv_plan(fail_at: Option<usize>) -> Result<Rc<RefCell<FakeUvState>>> {
         let state = Rc::new(RefCell::new(FakeUvState::default()));
         let attempts = Rc::new(RefCell::new(0_usize));
-        let step = |state: &Rc<RefCell<FakeUvState>>,
-                    attempts: &Rc<RefCell<usize>>,
+        let step = |state: &RefCell<FakeUvState>,
+                    attempts: &RefCell<usize>,
                     name: &'static str,
                     mutate: fn(&mut FakeUvState)| {
             let index = *attempts.borrow();
@@ -2011,7 +2011,7 @@ mod tests {
     }
 
     fn fake_attribute_step(
-        state: &Rc<RefCell<FakeAttributeState>>,
+        state: &RefCell<FakeAttributeState>,
         name: &'static str,
         mutate: impl FnOnce(&mut FakeAttributeState),
     ) -> Result<()> {

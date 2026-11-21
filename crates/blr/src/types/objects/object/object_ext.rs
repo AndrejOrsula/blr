@@ -98,7 +98,7 @@ impl ModeAwareKeyframeTransformOutcome {
 /// Ergonomic extension methods for the generated [`Object`] newtype.
 ///
 /// Bring this trait into scope to call the constructors and transform helpers, e.g.
-/// `use blr::types::ObjectExt;` then `Object::new_mesh(access, [0.0; 3], [0.0; 3])`. Operator-backed
+/// `use blr::types::ObjectExt;` then `Object::try_new_mesh(access, [0.0; 3], [0.0; 3])`. Operator-backed
 /// object constructors validate finite, Blender-range location and rotation components before
 /// changing interaction mode or dispatching the creation operator; invalid transforms return
 /// [`crate::BlError::ValueError`] without changing Blender context or creating data.
@@ -113,7 +113,7 @@ pub trait ObjectExt: Sized {
     /// is dispatched, an operator failure or an active result that is missing or not new is
     /// [`crate::BlError::PartialMutation`]. Operator lookup and Python read failures before
     /// dispatch are propagated.
-    fn new_camera(
+    fn try_new_camera(
         access: SessionAccess<'_, '_>,
         location: [f64; 3],
         rotation: [f64; 3],
@@ -128,7 +128,7 @@ pub trait ObjectExt: Sized {
     /// dispatched, an operator failure or an active result that is missing or not new is
     /// [`crate::BlError::PartialMutation`]. Operator lookup and Python read failures before
     /// dispatch are propagated.
-    fn new_empty(
+    fn try_new_empty(
         access: SessionAccess<'_, '_>,
         location: [f64; 3],
         rotation: [f64; 3],
@@ -143,7 +143,7 @@ pub trait ObjectExt: Sized {
     /// dispatched, an operator failure or an active result that is missing or not new is
     /// [`crate::BlError::PartialMutation`]. Operator lookup and Python read failures before
     /// dispatch are propagated.
-    fn new_light(
+    fn try_new_light(
         access: SessionAccess<'_, '_>,
         r#type: Light_type,
         location: [f64; 3],
@@ -159,7 +159,7 @@ pub trait ObjectExt: Sized {
     /// dispatched, an operator failure or an active result that is missing or not new is
     /// [`crate::BlError::PartialMutation`]. Operator lookup and Python read failures before
     /// dispatch are propagated.
-    fn new_mesh(
+    fn try_new_mesh(
         access: SessionAccess<'_, '_>,
         location: [f64; 3],
         rotation: [f64; 3],
@@ -176,7 +176,7 @@ pub trait ObjectExt: Sized {
     /// `object.pointcloud_random_add` is dispatched, an operator failure or an active result that
     /// is missing or not new is [`crate::BlError::PartialMutation`]. Operator lookup and Python
     /// read failures before dispatch are propagated.
-    fn new_pointcloud(
+    fn try_new_pointcloud(
         access: SessionAccess<'_, '_>,
         location: [f64; 3],
         rotation: [f64; 3],
@@ -191,7 +191,7 @@ pub trait ObjectExt: Sized {
     /// dispatched, an operator failure or an active result that is missing or not new is
     /// [`crate::BlError::PartialMutation`]. Operator lookup and Python read failures before
     /// dispatch are propagated.
-    fn new_text(
+    fn try_new_text(
         access: SessionAccess<'_, '_>,
         location: [f64; 3],
         rotation: [f64; 3],
@@ -206,7 +206,7 @@ pub trait ObjectExt: Sized {
     /// is dispatched, an operator failure or an active result that is missing or not new is
     /// [`crate::BlError::PartialMutation`]. Operator lookup and Python read failures before
     /// dispatch are propagated.
-    fn new_volume(
+    fn try_new_volume(
         access: SessionAccess<'_, '_>,
         location: [f64; 3],
         rotation: [f64; 3],
@@ -755,7 +755,7 @@ pub trait ObjectExt: Sized {
     /// reaching `bpy.data.objects` or the scene collection are propagated. From `objects.new`
     /// onward, a failed step is [`crate::BlError::PartialMutation`]; a created object is removed by
     /// RNA identity, and a removal failure is kept in [`crate::BlError::PrimaryAndCleanup`].
-    fn new_collection_instance(
+    fn try_new_collection_instance(
         access: SessionAccess<'_, '_>,
         collection: &Collection,
         location: [f64; 3],
@@ -774,7 +774,7 @@ pub trait ObjectExt: Sized {
     /// `armatures.new` onward, a failed step is [`crate::BlError::PartialMutation`]; a created
     /// armature or object is removed by RNA identity, and a removal failure is kept in
     /// [`crate::BlError::PrimaryAndCleanup`].
-    fn new_armature(
+    fn try_new_armature(
         access: SessionAccess<'_, '_>,
         location: [f64; 3],
         rotation: [f64; 3],
@@ -860,61 +860,61 @@ pub trait ObjectExt: Sized {
 }
 
 impl ObjectExt for Object {
-    fn new_camera(
+    fn try_new_camera(
         access: SessionAccess<'_, '_>,
         location: [f64; 3],
         rotation: [f64; 3],
     ) -> Result<Self> {
-        lifecycle::new_camera(access, location, rotation)
+        lifecycle::try_new_camera(access, location, rotation)
     }
 
-    fn new_empty(
+    fn try_new_empty(
         access: SessionAccess<'_, '_>,
         location: [f64; 3],
         rotation: [f64; 3],
     ) -> Result<Self> {
-        lifecycle::new_empty(access, location, rotation)
+        lifecycle::try_new_empty(access, location, rotation)
     }
 
-    fn new_light(
+    fn try_new_light(
         access: SessionAccess<'_, '_>,
         r#type: Light_type,
         location: [f64; 3],
         rotation: [f64; 3],
     ) -> Result<Self> {
-        lifecycle::new_light(access, r#type, location, rotation)
+        lifecycle::try_new_light(access, r#type, location, rotation)
     }
 
-    fn new_mesh(
+    fn try_new_mesh(
         access: SessionAccess<'_, '_>,
         location: [f64; 3],
         rotation: [f64; 3],
     ) -> Result<Self> {
-        lifecycle::new_mesh(access, location, rotation)
+        lifecycle::try_new_mesh(access, location, rotation)
     }
 
-    fn new_pointcloud(
+    fn try_new_pointcloud(
         access: SessionAccess<'_, '_>,
         location: [f64; 3],
         rotation: [f64; 3],
     ) -> Result<Self> {
-        lifecycle::new_pointcloud(access, location, rotation)
+        lifecycle::try_new_pointcloud(access, location, rotation)
     }
 
-    fn new_text(
+    fn try_new_text(
         access: SessionAccess<'_, '_>,
         location: [f64; 3],
         rotation: [f64; 3],
     ) -> Result<Self> {
-        lifecycle::new_text(access, location, rotation)
+        lifecycle::try_new_text(access, location, rotation)
     }
 
-    fn new_volume(
+    fn try_new_volume(
         access: SessionAccess<'_, '_>,
         location: [f64; 3],
         rotation: [f64; 3],
     ) -> Result<Self> {
-        lifecycle::new_volume(access, location, rotation)
+        lifecycle::try_new_volume(access, location, rotation)
     }
 
     fn from_name(access: SessionAccess<'_, '_>, name: &str) -> Result<Object> {
@@ -1150,20 +1150,20 @@ impl ObjectExt for Object {
         lifecycle::light_data(self, access)
     }
 
-    fn new_collection_instance(
+    fn try_new_collection_instance(
         access: SessionAccess<'_, '_>,
         collection: &Collection,
         location: [f64; 3],
     ) -> Result<Self> {
-        lifecycle::new_collection_instance(access, collection, location)
+        lifecycle::try_new_collection_instance(access, collection, location)
     }
 
-    fn new_armature(
+    fn try_new_armature(
         access: SessionAccess<'_, '_>,
         location: [f64; 3],
         rotation: [f64; 3],
     ) -> Result<Self> {
-        lifecycle::new_armature(access, location, rotation)
+        lifecycle::try_new_armature(access, location, rotation)
     }
 
     fn add_bones(&self, access: SessionAccess<'_, '_>, bones: &[BoneSpec]) -> Result<()> {

@@ -1473,7 +1473,7 @@ mod probe {
             let mut retention_observation = None;
             let primary = (|| {
                 let created =
-                    Image::new(access, &name, size, size).map_err(|error| error.to_string())?;
+                    Image::try_new(access, &name, size, size).map_err(|error| error.to_string())?;
                 image = Some(created);
                 perf01::production_write_pixels(
                     image.as_ref().expect("PERF-01 image stored during setup"),
@@ -1676,7 +1676,7 @@ mod probe {
             let mut retention_observation = None;
             let primary = (|| {
                 let created =
-                    Image::new(access, &name, size, size).map_err(|error| error.to_string())?;
+                    Image::try_new(access, &name, size, size).map_err(|error| error.to_string())?;
                 image = Some(created);
                 let setup_ns = setup_start.elapsed().as_nanos();
                 let cell = format!("size={size}");

@@ -1,3 +1,8 @@
+//! Measurement seam for `BLR-PERF-05`, separating dynamic lookup from operator execution.
+//!
+//! Compiled only under `--cfg blr_perf_probe`; its timing helps determine whether resolution
+//! caching could materially affect operator calls.
+
 use crate::bpy;
 use crate::domain::execution::{OperatorExecutionError, OperatorResult};
 use crate::domain::{OperatorArguments, OperatorOutcome, OperatorOutcomePolicy};

@@ -355,7 +355,7 @@ fn compile_node_lookup_and_create(
 
 #[allow(dead_code)]
 fn compile_scoped_bmesh(access: SessionAccess<'_, '_>) -> Result<()> {
-    BMesh::new(access)?.with(access, |access, bm| {
+    BMesh::try_new(access)?.with(access, |access, bm| {
         let a = bm.add_vert(access, [0.0, 0.0, 0.0])?;
         let b = bm.add_vert(access, [1.0, 0.0, 0.0])?;
         let c = bm.add_vert(access, [0.0, 1.0, 0.0])?;
@@ -368,7 +368,7 @@ fn compile_typed_primitives(access: SessionAccess<'_, '_>, mesh: &Mesh) -> Resul
     use blr::types::objects::primitives::{MeshPrimitivesExt, ObjectPrimitivesExt};
 
     let placement = PrimitivePlacement::default();
-    let _ = Object::new_mesh_primitive(
+    let _ = Object::try_new_mesh_primitive(
         access,
         MeshPrimitive::Torus {
             major_segments: 48,
@@ -381,7 +381,7 @@ fn compile_typed_primitives(access: SessionAccess<'_, '_>, mesh: &Mesh) -> Resul
         },
         placement,
     )?;
-    let _ = Object::new_mesh_primitive(
+    let _ = Object::try_new_mesh_primitive(
         access,
         MeshPrimitive::Circle {
             vertices: 32,

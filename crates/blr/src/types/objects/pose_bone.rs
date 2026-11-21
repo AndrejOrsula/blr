@@ -18,7 +18,7 @@
 //!     let _blend = BlendProject::empty(&session)?;
 //!     session
 //!         .with_python(|access| {
-//!             let armature = Object::new_armature(access, [0.0; 3], [0.0; 3])?;
+//!             let armature = Object::try_new_armature(access, [0.0; 3], [0.0; 3])?;
 //!             armature.add_bones(
 //!                 access,
 //!                 &[BoneSpec {
@@ -119,8 +119,10 @@ fn checked_rotation_wxyz(rotation: &UnitQuaternion<f64>) -> Result<[f64; 4]> {
     Ok(wxyz)
 }
 
-/// Rotation ergonomics for the generated [`PoseBone`] newtype (a `nalgebra` quaternion, matching
-/// [`crate::ObjectExt::rotate_quaternion`]). Location/scale are the generated
+/// Rotation ergonomics for the generated [`PoseBone`] newtype.
+///
+/// Rotation takes a `nalgebra` quaternion, matching [`crate::ObjectExt::rotate_quaternion`].
+/// Location/scale are the generated
 /// [`PoseBoneMethods::set_location`]/[`PoseBoneMethods::set_scale`].
 pub trait PoseBoneExt: Sized {
     /// Sets this pose bone's rotation from `rotation` — switches `rotation_mode` to `QUATERNION`,

@@ -8,7 +8,7 @@ fn main() -> BlResult<()> {
     let session = BlenderSession::initialize()?;
     let _project = BlendProject::empty(&session)?;
     session.with_python(|access| {
-        Object::new_mesh_primitive(
+        Object::try_new_mesh_primitive(
             access,
             MeshPrimitive::Cube {
                 size: 1.0,

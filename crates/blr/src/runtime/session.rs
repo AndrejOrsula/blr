@@ -2645,7 +2645,7 @@ mod tests {
             );
 
             let overrides = PyDict::new(py);
-            let mut guard = TempOverride::new(access, &overrides)?;
+            let mut guard = TempOverride::try_new(access, &overrides)?;
             assert!(
                 matches!(guard.close(access), Err(BlError::PyError(_))),
                 "closing the override must return the injected Python exit error",
@@ -2667,7 +2667,7 @@ mod tests {
             );
             assert!(
                 matches!(
-                    TempOverride::new(access, &overrides),
+                    TempOverride::try_new(access, &overrides),
                     Err(BlError::DependencyError(message)) if message.contains("invalidated")
                 ),
                 "invalidated access must refuse to open another override",

@@ -16,10 +16,17 @@ fn fluid_round_trip() {
         let access = session
             .access(py)
             .expect("session owns attached Python thread");
-        let uvs = PrimitiveUvs::Generate;
-        let domain =
-            Object::new_mesh_primitive_cube(access, 2.0, uvs, [0.0; 3], [0.0; 3], [1.0; 3])
-                .expect("create fluid domain mesh");
+        let cube_at = |location: [f64; 3]| {
+            Object::try_new_mesh_primitive_cube(
+                access,
+                2.0,
+                PrimitiveUvs::Generate,
+                location,
+                [0.0; 3],
+                [1.0; 3],
+            )
+        };
+        let domain = cube_at([0.0; 3]).expect("create fluid domain mesh");
         assert!(
             domain
                 .fluid_domain_settings(access)
@@ -50,9 +57,7 @@ fn fluid_round_trip() {
             "enabling a fluid domain attaches its settings"
         );
 
-        let flow =
-            Object::new_mesh_primitive_cube(access, 2.0, uvs, [3.0, 0.0, 0.0], [0.0; 3], [1.0; 3])
-                .expect("create fluid flow mesh");
+        let flow = cube_at([3.0, 0.0, 0.0]).expect("create fluid flow mesh");
         let flow_settings = flow
             .enable_fluid_flow(
                 access,
@@ -73,9 +78,7 @@ fn fluid_round_trip() {
             "enabling a fluid flow attaches its settings"
         );
 
-        let effector =
-            Object::new_mesh_primitive_cube(access, 2.0, uvs, [6.0, 0.0, 0.0], [0.0; 3], [1.0; 3])
-                .expect("create fluid effector mesh");
+        let effector = cube_at([6.0, 0.0, 0.0]).expect("create fluid effector mesh");
         assert!(
             effector
                 .fluid_effector_settings(access)

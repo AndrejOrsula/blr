@@ -147,7 +147,7 @@ impl OperatorStatus {
     /// Parses one Blender status token without applying an execution policy.
     #[must_use]
     pub fn from_token(token: impl Into<String>) -> Self {
-        let token = token.into();
+        let token: String = token.into();
         match token.as_str() {
             "FINISHED" => Self::Finished,
             "CANCELLED" => Self::Cancelled,
@@ -186,6 +186,7 @@ impl OperatorStatus {
 
 /// A precise failure produced while parsing or validating a Blender operator outcome.
 #[must_use]
+#[non_exhaustive]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum OperatorOutcomeError {
     /// The Python return value was not a set of string status tokens.
@@ -461,8 +462,8 @@ impl OperatorArguments {
         name: impl Into<Cow<'static, str>>,
         value: impl Into<OperatorValue>,
     ) -> Option<OperatorValue> {
-        let name = name.into();
-        let value = value.into();
+        let name: Cow<'static, str> = name.into();
+        let value: OperatorValue = value.into();
         if let Some((_, current)) = self
             .values
             .iter_mut()

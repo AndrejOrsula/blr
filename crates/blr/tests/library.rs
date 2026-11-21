@@ -96,16 +96,16 @@ mod tests {
                 let session = BlenderSession::from_attached(py)?;
                 let access = session.access(py)?;
                 let project = BlendProject::empty(&session)?;
-                let obj = Object::new_mesh(access, [0.0; 3], [0.0; 3])?;
+                let obj = Object::try_new_mesh(access, [0.0; 3], [0.0; 3])?;
                 obj.bind(py).setattr(intern!(py, "name"), "Chair")?;
 
-                let coll = Collection::new(access, "Props")?;
+                let coll = Collection::try_new(access, "Props")?;
                 coll.link_to_scene(access)?; // gives the collection a user so it is saved
 
                 // Orphan material/node-group need a fake user to survive save -> reload.
-                let mat = Material::new(access, "Steel")?;
+                let mat = Material::try_new(access, "Steel")?;
                 mat.bind(py).setattr(intern!(py, "use_fake_user"), true)?;
-                let ng = GeometryNodeTree::new(access, "Geo")?;
+                let ng = GeometryNodeTree::try_new(access, "Geo")?;
                 ng.bind(py).setattr(intern!(py, "use_fake_user"), true)?;
 
                 project.save(&src)?;
@@ -169,9 +169,9 @@ mod tests {
                 let session = BlenderSession::from_attached(py)?;
                 let access = session.access(py)?;
                 let project = BlendProject::empty(&session)?;
-                let obj = Object::new_mesh(access, [0.0; 3], [0.0; 3])?;
+                let obj = Object::try_new_mesh(access, [0.0; 3], [0.0; 3])?;
                 obj.bind(py).setattr(intern!(py, "name"), "Prop")?;
-                let mat = Material::new(access, "Paint")?;
+                let mat = Material::try_new(access, "Paint")?;
                 mat.bind(py).setattr(intern!(py, "use_fake_user"), true)?;
                 project.save(&src)?;
             }
@@ -226,11 +226,11 @@ mod tests {
                 let session = BlenderSession::from_attached(py)?;
                 let access = session.access(py)?;
                 let project = BlendProject::empty(&session)?;
-                let object = Object::new_mesh(access, [0.0; 3], [0.0; 3])?;
+                let object = Object::try_new_mesh(access, [0.0; 3], [0.0; 3])?;
                 object
                     .bind(py)
                     .setattr(intern!(py, "name"), "DeltaObject")?;
-                let material = Material::new(access, "DeltaMaterial")?;
+                let material = Material::try_new(access, "DeltaMaterial")?;
                 material
                     .bind(py)
                     .setattr(intern!(py, "use_fake_user"), true)?;
@@ -311,7 +311,7 @@ mod tests {
         let session = BlenderSession::from_attached(py)?;
         let access = session.access(py)?;
         let project = BlendProject::empty(&session)?;
-        let object = Object::new_mesh(access, [0.0; 3], [0.0; 3])?;
+        let object = Object::try_new_mesh(access, [0.0; 3], [0.0; 3])?;
         object.bind(py).setattr(intern!(py, "name"), name)?;
         project.save(path)?;
         Ok(())

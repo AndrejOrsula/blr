@@ -230,6 +230,7 @@ pub struct ObjectEditReport {
 }
 
 /// State of a checked local-transform edit.
+#[non_exhaustive]
 #[derive(Clone, Debug, PartialEq)]
 pub enum ObjectEditState {
     /// Setters completed and exact readback matched the target.

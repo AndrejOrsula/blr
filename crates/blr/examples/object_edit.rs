@@ -133,8 +133,8 @@ fn require_target(report: &ObjectEditReport, target: ObjectTransform) -> BlResul
     match report.state {
         ObjectEditState::Applied => println!("EDIT_APPLIED"),
         ObjectEditState::Noop => println!("EDIT_NOOP"),
-        ObjectEditState::Conflict { .. } => {
-            return Err(example_error("edit unexpectedly reported a conflict"));
+        ObjectEditState::Conflict { .. } | _ => {
+            return Err(example_error("edit did not report Applied or Noop"));
         }
     }
     Ok(())
@@ -241,7 +241,7 @@ pub(crate) fn run() -> Result<(), ObjectEditError> {
         use blr::types::{ObjectPrimitivesExt, PrimitiveUvs};
 
         let py = access.raw_python();
-        let cube = Object::new_mesh_primitive_cube(
+        let cube = Object::try_new_mesh_primitive_cube(
             access,
             1.0,
             PrimitiveUvs::Generate,

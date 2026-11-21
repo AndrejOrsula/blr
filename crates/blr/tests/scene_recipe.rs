@@ -285,7 +285,8 @@ mod tests {
         PyObjectBase, TorusRadii,
     };
     use pyo3::intern;
-    use pyo3::prelude::*;
+    use pyo3::prelude::{PyResult, Python};
+    use pyo3::types::PyAnyMethods;
 
     #[must_use]
     fn scene_recipe() -> SceneRecipe {

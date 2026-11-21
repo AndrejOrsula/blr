@@ -33,7 +33,7 @@
 //!     let session = BlenderSession::initialize()?;
 //!     let _project = BlendProject::empty(&session)?;
 //!     session.with_python(|access| {
-//!         let cube = Object::new_mesh_primitive_cube(
+//!         let cube = Object::try_new_mesh_primitive_cube(
 //!             access,
 //!             1.0,
 //!             PrimitiveUvs::Generate,
@@ -42,7 +42,7 @@
 //!             [1.0, 1.0, 1.0],
 //!         )?;
 //!
-//!         let tree = GeometryNodeTree::new(access, "Extrude")?;
+//!         let tree = GeometryNodeTree::try_new(access, "Extrude")?;
 //!         let iface = tree
 //!             .group_interface(access)?
 //!             .expect("a new node tree has an interface");

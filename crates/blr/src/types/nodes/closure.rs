@@ -21,7 +21,7 @@
 //!     let session = BlenderSession::initialize()?;
 //!     let _blend = BlendProject::empty(&session)?;
 //!     session.with_python(|access| {
-//!         let tree = GeometryNodeTree::new(access, "Closures")?;
+//!         let tree = GeometryNodeTree::try_new(access, "Closures")?;
 //!
 //!         // Zone pairing: the input/output node pair defines the closure.
 //!         let (closure_input, closure_output) = tree.add_closure_zone(access)?;
@@ -57,8 +57,7 @@ use blr_sys::bpy::types::{
 };
 
 // Re-exported (publicly) so callers can name the node/item types via `blr::types::...`.
-use super::items;
-use super::tree;
+use super::{items, tree};
 pub use blr_sys::bpy::types::{
     GeometryNodeClosureToList, NodeClosureInput, NodeClosureOutput, NodeEvaluateClosure,
     NodeSocketClosure,

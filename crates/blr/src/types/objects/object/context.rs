@@ -8,8 +8,8 @@ use blr_sys::bpy::types::{
     IDMethods, Object, Object_mode, ObjectMethods, ViewLayer, ViewLayerMethods,
 };
 use pyo3::intern;
-use pyo3::prelude::*;
-use pyo3::types::PyDict;
+use pyo3::prelude::Python;
+use pyo3::types::{PyAnyMethods, PyDict, PyDictMethods};
 
 use crate::enums::{OriginCenter, OriginType};
 use crate::error::BlError;
@@ -378,7 +378,18 @@ fn contains_partial_mutation(error: &BlError) -> bool {
         BlError::PrimaryAndCleanup { primary, cleanup } => {
             contains_partial_mutation(primary) || contains_partial_mutation(cleanup)
         }
-        _ => false,
+        BlError::BuilderUninitializedFieldError(_)
+        | BlError::DependencyError(_)
+        | BlError::IoError(_)
+        | BlError::PyError(_)
+        | BlError::TypeError(_)
+        | BlError::ResourceClosed { .. }
+        | BlError::WrongOwner { .. }
+        | BlError::StaleDocument { .. }
+        | BlError::PrimaryAndValidation { .. }
+        | BlError::OperatorOutcome(_)
+        | BlError::OperatorAdapter(_)
+        | BlError::ValueError(_) => false,
     }
 }
 
@@ -524,7 +535,7 @@ fn run_receiver_override_parts<'py, R>(
 ) -> Result<(Result<R>, Result<()>)> {
     let py = access.checked_python()?;
     let overrides = python_helpers::single_object_override(py, object.bind(py).as_any())?;
-    let mut guard = TempOverride::new(access, &overrides)?;
+    let mut guard = TempOverride::try_new(access, &overrides)?;
     let primary = operation(py);
     let cleanup = guard.close(access);
     Ok((primary, cleanup))
@@ -567,8 +578,7 @@ fn with_receiver_operator<'py, R>(
     // The operator callback and override exit are retained calls. Either can invalidate safe
     // access, so recheck before restoring process-wide Blender context.
     if let Err(integrity) = access.checked_python() {
-        let cleanup = python_helpers::finish_with_cleanup(override_cleanup, Err(integrity))
-            .expect_err("a failed integrity check cannot produce successful cleanup");
+        let cleanup = python_helpers::fail_cleanup(override_cleanup, integrity);
         let primary =
             primary.map_err(|error| uncertain_mutation_failure("object.origin_set", error));
         return match primary {
@@ -783,13 +793,7 @@ fn reconcile_mode_result(
         Err(readback) => {
             let (source, completed_steps) = match primary {
                 Ok(()) => (readback, 1),
-                Err(primary) => (
-                    match python_helpers::finish_with_cleanup::<()>(Err(primary), Err(readback)) {
-                        Err(error) => error,
-                        Ok(()) => unreachable!("two errors cannot combine into success"),
-                    },
-                    0,
-                ),
+                Err(primary) => (python_helpers::primary_and_cleanup(primary, readback), 0),
             };
             (Err(partial_mode_failure(source, completed_steps)), None)
         }
@@ -873,10 +877,8 @@ pub(super) fn set_mode(
             // retained operator callback is the last safe point before mode readback and context
             // restoration; never touch Blender after it fails.
             if let Err(integrity) = access.checked_python() {
-                let cleanup = python_helpers::finish_with_cleanup(override_cleanup, Err(integrity))
-                    .expect_err("a failed integrity check cannot produce successful cleanup");
-                let primary = python_helpers::finish_with_cleanup::<()>(Err(primary), Err(cleanup))
-                    .expect_err("a failed mode operator or integrity check cannot succeed");
+                let cleanup = python_helpers::fail_cleanup(override_cleanup, integrity);
+                let primary = python_helpers::primary_and_cleanup(primary, cleanup);
                 return finish_mode_set(Err(partial_mode_failure(primary, 0)), Ok(()));
             }
             let (mode_result, actual_mode) = reconcile_mode_result(
@@ -899,8 +901,7 @@ pub(super) fn set_mode(
             // The override exit callback can poison the runtime after the operator returns.
             // Do not continue with mode readback or context restoration in that state.
             if let Err(integrity) = access.checked_python() {
-                let cleanup = python_helpers::finish_with_cleanup(override_cleanup, Err(integrity))
-                    .expect_err("a failed integrity check cannot produce successful cleanup");
+                let cleanup = python_helpers::fail_cleanup(override_cleanup, integrity);
                 return finish_mode_set(
                     Err(successful_mutation_cleanup(MODE_SET_OPERATION, cleanup)),
                     Ok(()),
@@ -973,6 +974,7 @@ mod tests {
     use crate::runtime::BlenderSession;
     use crate::utils::{test_child, test_tracing};
     use blr_sys::PyTypeMarker;
+    use pyo3::prelude::PyModule;
     use std::ffi::CString;
     use std::{env, result, thread};
 
@@ -2395,7 +2397,7 @@ sys.modules['bpy.types'] = fake_types
     }
 
     /// The wrapper is installed on `bpy.types.Context.temp_override`, the attribute
-    /// `TempOverride::new` resolves.
+    /// `TempOverride::try_new` resolves.
     #[test]
     #[ignore = "requires a live bpy runtime; run alone (one process per test) inside the bpy container"]
     fn live_mode_exit_fault_does_not_resave_deferred_snapshot() -> Result<()> {

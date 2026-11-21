@@ -1,3 +1,6 @@
+//! Crate-internal declaration macros: enum token tables, operator configuration structs and
+//! their builders.
+
 macro_rules! enum_expand_inner_match {
     { match $value:ident for $inner:ident in [$($variant:path,)+] {
         => $target:expr_2021,
@@ -341,9 +344,9 @@ mod operator_config_tests {
     operator_config! {
         #[derive(Debug, Clone)]
         struct DemoConfig {
-            /// a flag
+            /// A flag.
             pub flag: bool,
-            /// a count
+            /// A count.
             pub count: i32,
         }
     }

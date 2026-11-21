@@ -3,8 +3,8 @@
 use blr_sys::bpy::types::{Camera, Collection, Light, Light_type, Object, Object_type};
 use blr_sys::{PyCollection, PyObjectBase};
 use pyo3::intern;
-use pyo3::prelude::*;
-use pyo3::types::PyDict;
+use pyo3::prelude::{Bound, Python};
+use pyo3::types::{PyAnyMethods, PyDict, PyDictMethods};
 
 use crate::bpy;
 use crate::enums::Alignment;
@@ -60,7 +60,7 @@ fn data_contains_object(
     Ok(false)
 }
 
-pub(super) fn new_camera(
+pub(super) fn try_new_camera(
     access: SessionAccess<'_, '_>,
     location: [f64; 3],
     rotation: [f64; 3],
@@ -74,7 +74,7 @@ pub(super) fn new_camera(
     })
 }
 
-pub(super) fn new_empty(
+pub(super) fn try_new_empty(
     access: SessionAccess<'_, '_>,
     location: [f64; 3],
     rotation: [f64; 3],
@@ -89,7 +89,7 @@ pub(super) fn new_empty(
     })
 }
 
-pub(super) fn new_light(
+pub(super) fn try_new_light(
     access: SessionAccess<'_, '_>,
     r#type: Light_type,
     location: [f64; 3],
@@ -105,7 +105,7 @@ pub(super) fn new_light(
     })
 }
 
-pub(super) fn new_mesh(
+pub(super) fn try_new_mesh(
     access: SessionAccess<'_, '_>,
     location: [f64; 3],
     rotation: [f64; 3],
@@ -121,7 +121,7 @@ pub(super) fn new_mesh(
     })
 }
 
-pub(super) fn new_pointcloud(
+pub(super) fn try_new_pointcloud(
     access: SessionAccess<'_, '_>,
     location: [f64; 3],
     rotation: [f64; 3],
@@ -135,7 +135,7 @@ pub(super) fn new_pointcloud(
     })
 }
 
-pub(super) fn new_text(
+pub(super) fn try_new_text(
     access: SessionAccess<'_, '_>,
     location: [f64; 3],
     rotation: [f64; 3],
@@ -150,7 +150,7 @@ pub(super) fn new_text(
     })
 }
 
-pub(super) fn new_volume(
+pub(super) fn try_new_volume(
     access: SessionAccess<'_, '_>,
     location: [f64; 3],
     rotation: [f64; 3],
@@ -281,7 +281,7 @@ pub(super) fn light_data(object: &Object, access: SessionAccess<'_, '_>) -> Resu
         .downcast::<Light>(py)?)
 }
 
-pub(super) fn new_collection_instance(
+pub(super) fn try_new_collection_instance(
     access: SessionAccess<'_, '_>,
     collection: &Collection,
     location: [f64; 3],
@@ -289,7 +289,7 @@ pub(super) fn new_collection_instance(
     creation::collection_instance(access, collection, location)
 }
 
-pub(super) fn new_armature(
+pub(super) fn try_new_armature(
     access: SessionAccess<'_, '_>,
     location: [f64; 3],
     rotation: [f64; 3],
@@ -299,13 +299,12 @@ pub(super) fn new_armature(
 
 #[cfg(test)]
 mod tests {
-    use super::{get_object_by_name, with_object_transform_preflight};
     use crate::error::BlError;
     use blr_sys::PyCollection;
     use blr_sys::bpy::types::Object;
     use pyo3::ffi::c_str;
-    use pyo3::prelude::*;
-    use pyo3::types::PyDict;
+    use pyo3::prelude::{PyModule, Python};
+    use pyo3::types::{PyAnyMethods, PyDict};
     use std::cell::Cell;
     use std::env;
     use std::process::Command;
@@ -318,11 +317,12 @@ mod tests {
             ([f64::MAX, 0.0, 0.0], [0.0; 3]),
         ] {
             let called = Cell::new(false);
-            let error = with_object_transform_preflight("empty_add", invalid.0, invalid.1, || {
-                called.set(true);
-                Ok(())
-            })
-            .expect_err("invalid transform must fail preflight");
+            let error =
+                super::with_object_transform_preflight("empty_add", invalid.0, invalid.1, || {
+                    called.set(true);
+                    Ok(())
+                })
+                .expect_err("invalid transform must fail preflight");
             assert!(
                 matches!(error, BlError::ValueError(_)),
                 "invalid transform {invalid:?} should fail with ValueError"
@@ -334,7 +334,7 @@ mod tests {
         }
 
         let called = Cell::new(false);
-        with_object_transform_preflight("empty_add", [1.0; 3], [0.0; 3], || {
+        super::with_object_transform_preflight("empty_add", [1.0; 3], [0.0; 3], || {
             called.set(true);
             Ok(())
         })
@@ -370,7 +370,7 @@ mod tests {
                 let objects =
                     PyCollection::<Object>::__from_obj(values.clone().unbind().into_any());
                 assert!(
-                    get_object_by_name(&objects, py, "missing")
+                    super::get_object_by_name(&objects, py, "missing")
                         .expect("missing object lookup should succeed")
                         .is_none(),
                     "missing name should produce no object"
@@ -389,7 +389,7 @@ mod tests {
                 .expect("construct the failing lookup mapping");
                 let objects =
                     PyCollection::<Object>::__from_obj(failing_lookup.unbind().into_any());
-                let error = get_object_by_name(&objects, py, "broken")
+                let error = super::get_object_by_name(&objects, py, "broken")
                     .expect_err("Python lookup failure must propagate");
                 assert!(
                     matches!(error, BlError::PyError(_)),

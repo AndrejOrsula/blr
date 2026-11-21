@@ -476,7 +476,7 @@ pub trait CurveExt: Sized {
     /// call or an uncertain identity proof is reported as [`BlError::PartialMutation`]. A fence
     /// that blocks before construction, or a wrapper-extraction error, remains the primary error
     /// when exact removal restores the state; removal failures are retained as cleanup context.
-    fn new(access: SessionAccess<'_, '_>, name: &str) -> Result<Self>;
+    fn try_new(access: SessionAccess<'_, '_>, name: &str) -> Result<Self>;
     /// Adds a POLY spline through `points` (each a 3D coordinate; stored as 4D with weight 1.0).
     ///
     /// # Errors
@@ -569,7 +569,7 @@ pub trait CurveExt: Sized {
 }
 
 impl CurveExt for Curve {
-    fn new(access: SessionAccess<'_, '_>, name: &str) -> Result<Self> {
+    fn try_new(access: SessionAccess<'_, '_>, name: &str) -> Result<Self> {
         let py = access.checked_python()?;
         let curves = py
             .import(intern!(py, "bpy"))?
@@ -660,7 +660,7 @@ pub trait TextCurveExt: Sized {
     /// [`BlError::PartialMutation`]. A fence that blocks before construction, or a wrapper-extraction
     /// error, remains the primary error when exact removal restores the state; removal failures are
     /// retained as cleanup context.
-    fn new(access: SessionAccess<'_, '_>, name: &str) -> Result<Self>;
+    fn try_new(access: SessionAccess<'_, '_>, name: &str) -> Result<Self>;
     /// Creates a scene object wrapping this text curve and links it (`obj.type == 'FONT'`).
     ///
     /// # Errors
@@ -674,7 +674,7 @@ pub trait TextCurveExt: Sized {
 }
 
 impl TextCurveExt for TextCurve {
-    fn new(access: SessionAccess<'_, '_>, name: &str) -> Result<Self> {
+    fn try_new(access: SessionAccess<'_, '_>, name: &str) -> Result<Self> {
         let py = access.checked_python()?;
         let curves = py
             .import(intern!(py, "bpy"))?

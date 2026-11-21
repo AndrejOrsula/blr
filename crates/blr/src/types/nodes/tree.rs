@@ -1,5 +1,7 @@
-//! Node-tree ergonomics shared by every tree type: standalone group creation, typed node
-//! creation, socket linking and node lookup. Factories prove exact RNA identity deltas and guard
+//! Node-tree ergonomics shared by every tree type.
+//!
+//! This covers standalone group creation, typed node creation, socket linking and node lookup.
+//! Factories prove exact RNA identity deltas and guard
 //! cleanup before fallible validation, while virtual link endpoints are rejected before Blender
 //! can create dynamic item state. Every dispatched node-tree mutation invalidates outstanding
 //! evaluated-mesh reservations, including an uncertain Blender error; preflight failures do not.
@@ -40,7 +42,20 @@ pub trait NodeTreeNewExt: Sized {
     /// validation failures trigger an exact-identity removal attempt; a failed removal is reported
     /// alongside the error. If the call raises after mutating Blender without returning a handle,
     /// the created group cannot be identified safely and may remain.
-    fn new(access: SessionAccess<'_, '_>, name: &str) -> Result<Self>;
+    fn try_new(access: SessionAccess<'_, '_>, name: &str) -> Result<Self>;
+
+    /// Former name of [`NodeTreeNewExt::try_new`], kept while downstream callers migrate.
+    ///
+    /// # Errors
+    ///
+    /// Same as [`NodeTreeNewExt::try_new`].
+    #[deprecated(
+        since = "0.2.0",
+        note = "renamed to `try_new`, the style guide's name for a constructor that returns `Result`"
+    )]
+    fn new(access: SessionAccess<'_, '_>, name: &str) -> Result<Self> {
+        Self::try_new(access, name)
+    }
 }
 
 fn tree_storage_identity(tree: &Bound<'_, PyAny>) -> Result<(u64, i64)> {
@@ -148,7 +163,7 @@ fn remove_created_tree(
 macro_rules! impl_node_tree_new {
     ($($tree:ty),+ $(,)?) => {$(
         impl NodeTreeNewExt for $tree {
-            fn new(access: SessionAccess<'_, '_>, name: &str) -> Result<Self> {
+            fn try_new(access: SessionAccess<'_, '_>, name: &str) -> Result<Self> {
                 let py = access.checked_python()?;
                 let node_groups = py
                     .import(intern!(py, "bpy"))?
@@ -669,8 +684,8 @@ pub trait NodeTreeExt: NodeTreeMethods {
     ///     let session = BlenderSession::initialize()?;
     ///     let _blend = BlendProject::empty(&session)?;
     ///     session.with_python(|access| {
-    ///         let shader = ShaderNodeTree::new(access, "shader")?;
-    ///         let main = GeometryNodeTree::new(access, "main")?;
+    ///         let shader = ShaderNodeTree::try_new(access, "shader")?;
+    ///         let main = GeometryNodeTree::try_new(access, "main")?;
     ///         // A GeometryNodeGroup requires a &GeometryNodeTree sub-group — passing a
     ///         // &ShaderNodeTree is a compile error.
     ///         let _ = main.add_group::<GeometryNodeGroup>(access, &shader)?;
@@ -689,16 +704,16 @@ pub trait NodeTreeExt: NodeTreeMethods {
     ///     let session = BlenderSession::initialize()?;
     ///     let _blend = BlendProject::empty(&session)?;
     ///     session.with_python(|access| {
-    ///         let geo = GeometryNodeTree::new(access, "geo")?;
-    ///         let geo_sub = GeometryNodeTree::new(access, "geo_sub")?;
+    ///         let geo = GeometryNodeTree::try_new(access, "geo")?;
+    ///         let geo_sub = GeometryNodeTree::try_new(access, "geo_sub")?;
     ///         let _ = geo.add_group::<GeometryNodeGroup>(access, &geo_sub)?;
     ///
-    ///         let shader = ShaderNodeTree::new(access, "shader")?;
-    ///         let shader_sub = ShaderNodeTree::new(access, "shader_sub")?;
+    ///         let shader = ShaderNodeTree::try_new(access, "shader")?;
+    ///         let shader_sub = ShaderNodeTree::try_new(access, "shader_sub")?;
     ///         let _ = shader.add_group::<ShaderNodeGroup>(access, &shader_sub)?;
     ///
-    ///         let comp = CompositorNodeTree::new(access, "comp")?;
-    ///         let comp_sub = CompositorNodeTree::new(access, "comp_sub")?;
+    ///         let comp = CompositorNodeTree::try_new(access, "comp")?;
+    ///         let comp_sub = CompositorNodeTree::try_new(access, "comp_sub")?;
     ///         let _ = comp.add_group::<CompositorNodeGroup>(access, &comp_sub)?;
     ///         Ok(())
     ///     })?;

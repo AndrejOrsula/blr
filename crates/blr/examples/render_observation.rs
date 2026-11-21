@@ -226,7 +226,7 @@ fn run(path: &Path) -> BlResult<()> {
             cycles.setattr(pyo3::intern!(py, "seed"), 7)?;
             cycles.setattr(pyo3::intern!(py, "use_denoising"), false)?;
 
-            let cube = Object::new_mesh_primitive_cube(
+            let cube = Object::try_new_mesh_primitive_cube(
                 access,
                 1.0,
                 PrimitiveUvs::Generate,
@@ -235,10 +235,10 @@ fn run(path: &Path) -> BlResult<()> {
                 [1.0; 3],
             )?;
             cube.bind(py).setattr(pyo3::intern!(py, "pass_index"), 7)?;
-            let camera = Object::new_camera(access, [0.0, -6.0, 0.0], [FRAC_PI_2, 0.0, 0.0])?;
+            let camera = Object::try_new_camera(access, [0.0, -6.0, 0.0], [FRAC_PI_2, 0.0, 0.0])?;
             scene.set_active_camera(access, Some(&camera))?;
             let sun =
-                Object::new_light(access, Light_type::Sun, [-3.0, -4.0, 5.0], [0.5, 0.0, 0.8])?;
+                Object::try_new_light(access, Light_type::Sun, [-3.0, -4.0, 5.0], [0.5, 0.0, 0.8])?;
             let light = sun.light_data(access)?;
             light.set_energy(access, 4.0)?;
 

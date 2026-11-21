@@ -1,3 +1,5 @@
+//! Redacted, bounded rendering of filesystem paths for tracing fields.
+
 use std::borrow::Cow;
 use std::path::Path;
 
@@ -19,27 +21,26 @@ pub(crate) fn redacted_path(path: &Path) -> Cow<'_, str> {
 
 #[cfg(test)]
 mod tests {
-    use super::redacted_path;
     use std::path::Path;
 
     #[test]
     fn redacted_path_records_only_the_file_name() {
         assert_eq!(
-            redacted_path(Path::new("/home/someone/secret-project/scene.blend")),
+            super::redacted_path(Path::new("/home/someone/secret-project/scene.blend")),
             "scene.blend"
         );
         assert_eq!(
-            redacted_path(Path::new("relative/dir/asset.obj")),
+            super::redacted_path(Path::new("relative/dir/asset.obj")),
             "asset.obj"
         );
-        assert_eq!(redacted_path(Path::new("plain.glb")), "plain.glb");
+        assert_eq!(super::redacted_path(Path::new("plain.glb")), "plain.glb");
     }
 
     #[test]
     fn redacted_path_handles_paths_without_a_file_name() {
-        assert_eq!(redacted_path(Path::new("/")), "<unnamed>");
-        assert_eq!(redacted_path(Path::new("")), "<unnamed>");
-        assert_eq!(redacted_path(Path::new("/tmp/..")), "<unnamed>");
+        assert_eq!(super::redacted_path(Path::new("/")), "<unnamed>");
+        assert_eq!(super::redacted_path(Path::new("")), "<unnamed>");
+        assert_eq!(super::redacted_path(Path::new("/tmp/..")), "<unnamed>");
     }
 
     #[cfg(unix)]
@@ -50,6 +51,6 @@ mod tests {
 
         let name = OsStr::from_bytes(b"bad-\xff-name.blend");
         let path = Path::new("/tmp").join(name);
-        assert_eq!(redacted_path(&path), "bad-\u{fffd}-name.blend");
+        assert_eq!(super::redacted_path(&path), "bad-\u{fffd}-name.blend");
     }
 }

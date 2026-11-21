@@ -31,7 +31,7 @@ mod tests {
             let access = session.access(py)?;
 
             // Reusable sub-group: Geometry in/out + a Scale float input driving an extrude.
-            let sub = GeometryNodeTree::new(access, "Sub")?;
+            let sub = GeometryNodeTree::try_new(access, "Sub")?;
             let interface = sub.interface(py)?.expect("node tree interface");
             interface.add_geometry_io(access)?;
             interface.add_input::<NodeSocketFloat>(access, "Scale")?;
@@ -43,7 +43,7 @@ mod tests {
             sub.link(access, &extrude, "Mesh", &sub_out, "Geometry")?;
 
             // Main tree instances the sub-group (type-safe: &GeometryNodeTree required).
-            let main = GeometryNodeTree::new(access, "Main")?;
+            let main = GeometryNodeTree::try_new(access, "Main")?;
             let main_interface = main.interface(py)?.expect("node tree interface");
             main_interface.add_geometry_io(access)?;
             let main_in = main.add_node::<NodeGroupInput>(access)?;
@@ -67,11 +67,11 @@ mod tests {
             main.link(access, &group, "Geometry", &main_out, "Geometry")?;
 
             // Shader group instance: exposes its own interface too.
-            let shader_sub = ShaderNodeTree::new(access, "ShaderSub")?;
+            let shader_sub = ShaderNodeTree::try_new(access, "ShaderSub")?;
             let shader_interface = shader_sub.interface(py)?.expect("node tree interface");
             shader_interface.add_input::<NodeSocketFloat>(access, "Fac")?;
             shader_interface.add_output::<NodeSocketColor>(access, "Color")?;
-            let shader_main = ShaderNodeTree::new(access, "ShaderMain")?;
+            let shader_main = ShaderNodeTree::try_new(access, "ShaderMain")?;
             let shader_group = shader_main.add_group::<ShaderNodeGroup>(access, &shader_sub)?;
             shader_group.input(access, "Fac")?;
             shader_group.output(access, "Color")?;
@@ -94,7 +94,7 @@ mod tests {
             let session = BlenderSession::from_attached(py)?;
             let _blend = BlendProject::empty(&session)?;
             let access = session.access(py)?;
-            let tree = GeometryNodeTree::new(access, "Typed")?;
+            let tree = GeometryNodeTree::try_new(access, "Typed")?;
             let group_in = tree.add_node::<NodeGroupInput>(access)?;
             let group_out = tree.add_node::<NodeGroupOutput>(access)?;
 
@@ -136,7 +136,7 @@ mod tests {
             }
 
             // Applying the same find-or-create edit twice creates one node and then reuses it.
-            let idempotent = GeometryNodeTree::new(access, "Idempotent")?;
+            let idempotent = GeometryNodeTree::try_new(access, "Idempotent")?;
             let ensure_input = || -> BlResult<NodeGroupInput> {
                 match idempotent.try_find_node_of::<NodeGroupInput>(access)? {
                     Some(node) => Ok(node),
@@ -187,7 +187,7 @@ mod tests {
 
             // A removed RNA tree causes Blender's generated getter to fail. Both optional
             // lookup forms must preserve that Python error instead of reporting absence.
-            let removed = GeometryNodeTree::new(access, "RemovedLookupTree")?;
+            let removed = GeometryNodeTree::try_new(access, "RemovedLookupTree")?;
             let node_groups = py.import("bpy")?.getattr("data")?.getattr("node_groups")?;
             node_groups.call_method1("remove", (&removed,))?;
             assert!(
@@ -203,6 +203,33 @@ mod tests {
                     Err(BlError::PyError(_))
                 ),
                 "type lookup preserves the removed tree Python error"
+            );
+            Ok(())
+        })
+    }
+
+    #[test]
+    #[ignore = "requires a live bpy runtime; run with `--ignored` inside the bpy container"]
+    fn deprecated_node_tree_new_creates_the_named_group() -> BlResult<()> {
+        Python::initialize();
+        Python::attach(|py| -> BlResult<()> {
+            let session = BlenderSession::from_attached(py)?;
+            let _blend = BlendProject::empty(&session)?;
+            let access = session.access(py)?;
+
+            #[expect(deprecated, reason = "pins the forwarder kept for migrating callers")]
+            let tree = GeometryNodeTree::new(access, "DeprecatedNew")?;
+            assert_eq!(
+                tree.bind(py).getattr("name")?.extract::<String>()?,
+                "DeprecatedNew",
+                "the forwarder names the group it creates"
+            );
+            let node_groups = py.import("bpy")?.getattr("data")?.getattr("node_groups")?;
+            assert!(
+                node_groups
+                    .call_method1("get", ("DeprecatedNew",))?
+                    .is(tree.bind(py)),
+                "the forwarder adds the group to bpy.data.node_groups"
             );
             Ok(())
         })
@@ -236,11 +263,11 @@ mod tests {
             let session = BlenderSession::from_attached(py)?;
             let _blend = BlendProject::empty(&session)?;
             let access = session.access(py)?;
-            let sub = GeometryNodeTree::new(access, "SocketTyped")?;
+            let sub = GeometryNodeTree::try_new(access, "SocketTyped")?;
             let interface = sub.interface(py)?.expect("node tree interface");
             interface.add_geometry_io(access)?;
             interface.add_input::<NodeSocketFloat>(access, "Scale")?;
-            let main = GeometryNodeTree::new(access, "SocketTypedMain")?;
+            let main = GeometryNodeTree::try_new(access, "SocketTypedMain")?;
             let group = main.add_group::<GeometryNodeGroup>(access, &sub)?;
 
             let inputs = group.inputs(py)?;

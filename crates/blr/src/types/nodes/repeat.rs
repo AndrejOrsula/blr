@@ -23,7 +23,7 @@
 //!     let session = BlenderSession::initialize()?;
 //!     let _blend = BlendProject::empty(&session)?;
 //!     session.with_python(|access| {
-//!         let tree = GeometryNodeTree::new(access, "Repeat")?;
+//!         let tree = GeometryNodeTree::try_new(access, "Repeat")?;
 //!
 //!         // Zone pairing: the input/output node pair defines the repeat zone. The output node is
 //!         // created WITH the default "Geometry" repeat item in a geometry tree.
@@ -54,8 +54,7 @@ use blr_sys::bpy::types::{
 };
 
 // Re-exported (publicly) so callers can name the node/item types via `blr::types::...`.
-use super::items;
-use super::tree;
+use super::{items, tree};
 pub use blr_sys::bpy::types::{GeometryNodeRepeatInput, GeometryNodeRepeatOutput};
 
 /// Repeat-zone creation on geometry, shader, or dynamically typed node trees.

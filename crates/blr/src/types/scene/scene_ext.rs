@@ -822,7 +822,7 @@ impl SceneExt for Scene {
         let py = access.checked_python()?;
         let overrides = PyDict::new(py);
         overrides.set_item(intern!(py, "scene"), self.bind(py))?;
-        let mut guard = TempOverride::new(access, &overrides)?;
+        let mut guard = TempOverride::try_new(access, &overrides)?;
         let primary = (|| {
             let kwargs = PyDict::new(py);
             kwargs.set_item(intern!(py, "write_still"), true)?;
@@ -835,7 +835,7 @@ impl SceneExt for Scene {
         let py = access.checked_python()?;
         let overrides = PyDict::new(py);
         overrides.set_item(intern!(py, "scene"), self.bind(py))?;
-        let mut guard = TempOverride::new(access, &overrides)?;
+        let mut guard = TempOverride::try_new(access, &overrides)?;
         let primary = (|| {
             let kwargs = PyDict::new(py);
             kwargs.set_item(intern!(py, "animation"), true)?;
@@ -1206,7 +1206,7 @@ impl SceneExt for Scene {
         if rigidbody_world_pointer(self, py)?.is_none() {
             let overrides = PyDict::new(py);
             overrides.set_item(intern!(py, "scene"), self.bind(py))?;
-            let mut guard = TempOverride::new(access, &overrides)?;
+            let mut guard = TempOverride::try_new(access, &overrides)?;
             let primary: Result<RigidBodyWorld> = transaction::run(
                 "ensure rigid-body world",
                 |runner| {
@@ -1301,7 +1301,7 @@ mod tests {
     }
 
     fn fake_scene_step(
-        state: &Rc<RefCell<FakeSceneState>>,
+        state: &RefCell<FakeSceneState>,
         name: &'static str,
         mutate: impl FnOnce(&mut FakeSceneState),
     ) -> Result<()> {
@@ -1325,7 +1325,18 @@ mod tests {
             BlError::PrimaryAndCleanup { primary, cleanup } => {
                 has_partial(primary) || has_partial(cleanup)
             }
-            _ => false,
+            BlError::BuilderUninitializedFieldError(_)
+            | BlError::DependencyError(_)
+            | BlError::IoError(_)
+            | BlError::PyError(_)
+            | BlError::TypeError(_)
+            | BlError::ResourceClosed { .. }
+            | BlError::WrongOwner { .. }
+            | BlError::StaleDocument { .. }
+            | BlError::PrimaryAndValidation { .. }
+            | BlError::OperatorOutcome(_)
+            | BlError::OperatorAdapter(_)
+            | BlError::ValueError(_) => false,
         }
     }
 
@@ -1475,7 +1486,7 @@ mod tests {
     }
 
     fn fake_camera_fence(
-        state: &Rc<RefCell<FakeSceneCamera>>,
+        state: &RefCell<FakeSceneCamera>,
         setter: impl FnOnce() -> Result<()>,
     ) -> DispatchOutcome<()> {
         state.borrow_mut().reservation_live = false;
@@ -1487,7 +1498,7 @@ mod tests {
     }
 
     fn fake_camera_readback(
-        state: &Rc<RefCell<FakeSceneCamera>>,
+        state: &RefCell<FakeSceneCamera>,
         expected: Option<usize>,
     ) -> Result<()> {
         let state = state.borrow();
@@ -2083,7 +2094,7 @@ mod tests {
     }
 
     fn fake_rigidbody_step(
-        state: &Rc<RefCell<FakeRigidBodyState>>,
+        state: &RefCell<FakeRigidBodyState>,
         name: &'static str,
         mutate: impl FnOnce(&mut FakeRigidBodyState),
     ) -> Result<()> {

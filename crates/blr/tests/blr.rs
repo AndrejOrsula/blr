@@ -44,7 +44,7 @@ mod tests {
         let session = BlenderSession::from_attached(py)?;
         let access = session.access(py)?;
         let blend = BlendProject::empty(&session)?;
-        let cube = Object::new_mesh_primitive_cube(
+        let cube = Object::try_new_mesh_primitive_cube(
             access,
             2.0,
             PrimitiveUvs::Generate,
@@ -129,7 +129,7 @@ mod tests {
         let access = session.access(py)?;
         let blend = BlendProject::empty(&session)?;
 
-        let _object = Object::new_mesh_primitive_cube(
+        let _object = Object::try_new_mesh_primitive_cube(
             access,
             1.0,
             PrimitiveUvs::Generate,
@@ -149,7 +149,7 @@ mod tests {
         let session = BlenderSession::from_attached(py)?;
         let access = session.access(py)?;
         let blend = BlendProject::empty(&session)?;
-        let _cube = Object::new_mesh_primitive_cube(
+        let _cube = Object::try_new_mesh_primitive_cube(
             access,
             1.0,
             PrimitiveUvs::Generate,

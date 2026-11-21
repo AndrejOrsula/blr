@@ -1,3 +1,5 @@
+//! [`ObjectPhysicsExt`]: enabling, reading and removing physics on an object.
+
 use crate::result::Result;
 use crate::runtime::SessionAccess;
 use blr_sys::bpy::types::{

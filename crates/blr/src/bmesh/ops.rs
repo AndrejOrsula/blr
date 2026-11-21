@@ -1,4 +1,4 @@
-//! bmesh editing operators over `bmesh.ops`.
+//! Editing operators over Blender's `bmesh.ops`.
 //!
 //! These are `impl BMesh` methods kept separate from the core handle/`BmGeom` machinery. The
 //! implementation module exposes only the parent-visible helpers needed by these operators.

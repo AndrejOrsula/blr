@@ -1,3 +1,5 @@
+//! `nalgebra` conversions for Blender's raw array layouts.
+
 use nalgebra::{Matrix4, Quaternion, Rotation3, Unit, UnitQuaternion, Vector3, Vector4};
 
 // ---------------------------------------------------------------------------------------------

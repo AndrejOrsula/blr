@@ -11,7 +11,6 @@ pub(crate) fn is_finite_blender_float(value: f64) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::is_finite_blender_float;
 
     #[test]
     #[expect(
@@ -24,19 +23,19 @@ mod tests {
         let just_below_negative_max = (-max).next_down();
 
         assert!(
-            is_finite_blender_float(max),
+            super::is_finite_blender_float(max),
             "maximum finite blender float must be accepted"
         );
         assert!(
-            is_finite_blender_float(-max),
+            super::is_finite_blender_float(-max),
             "negative maximum finite blender float must be accepted"
         );
         assert!(
-            !is_finite_blender_float(just_above_max),
+            !super::is_finite_blender_float(just_above_max),
             "value above maximum blender float must be rejected"
         );
         assert!(
-            !is_finite_blender_float(just_below_negative_max),
+            !super::is_finite_blender_float(just_below_negative_max),
             "value below negative maximum blender float must be rejected"
         );
         assert!(
@@ -49,23 +48,23 @@ mod tests {
         );
 
         assert!(
-            is_finite_blender_float(0.0),
+            super::is_finite_blender_float(0.0),
             "zero must be accepted as a blender float"
         );
         assert!(
-            is_finite_blender_float(f64::from_bits(1)),
+            super::is_finite_blender_float(f64::from_bits(1)),
             "smallest positive subnormal must be accepted"
         );
         assert!(
-            !is_finite_blender_float(f64::NAN),
+            !super::is_finite_blender_float(f64::NAN),
             "nan must be rejected as a blender float"
         );
         assert!(
-            !is_finite_blender_float(f64::INFINITY),
+            !super::is_finite_blender_float(f64::INFINITY),
             "positive infinity must be rejected as a blender float"
         );
         assert!(
-            !is_finite_blender_float(f64::NEG_INFINITY),
+            !super::is_finite_blender_float(f64::NEG_INFINITY),
             "negative infinity must be rejected as a blender float"
         );
     }

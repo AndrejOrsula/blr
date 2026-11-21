@@ -62,7 +62,7 @@ mod tests {
             let scene = bpy::context::scene(py)?.expect("factory scene");
 
             // A camera is the only scene resource required for a tiny headless render.
-            let camera = Object::new_camera(access, [0.0, 0.0, 5.0], [0.0; 3])?;
+            let camera = Object::try_new_camera(access, [0.0, 0.0, 5.0], [0.0; 3])?;
             scene.set_camera(py, Some(camera.clone_ref(py)))?;
             scene.set_render_resolution(access, 4, 4)?;
             scene.set_render_format(access, ImageFormatSettings_file_format::Png)?;
@@ -185,7 +185,7 @@ mod tests {
             let location = [1.0, -2.0, 3.0];
             let rotation = [0.1, 0.2, -0.3];
 
-            let pointcloud = Object::new_pointcloud(access, location, rotation)?;
+            let pointcloud = Object::try_new_pointcloud(access, location, rotation)?;
             assert_eq!(
                 pointcloud.object_type(access)?,
                 Object_type::Pointcloud,
@@ -203,7 +203,7 @@ mod tests {
             );
             assert_transform(py, &pointcloud, location, rotation)?;
 
-            let text = Object::new_text(access, location, rotation)?;
+            let text = Object::try_new_text(access, location, rotation)?;
             assert_eq!(
                 text.object_type(access)?,
                 Object_type::Font,
@@ -212,7 +212,7 @@ mod tests {
             assert_eq!(data_identifier(py, &text)?, "TextCurve");
             assert_transform(py, &text, location, rotation)?;
 
-            let volume = Object::new_volume(access, location, rotation)?;
+            let volume = Object::try_new_volume(access, location, rotation)?;
             assert_eq!(
                 volume.object_type(access)?,
                 Object_type::Volume,
@@ -255,7 +255,7 @@ mod tests {
 
             // Directly invoke both uncovered constructors. Blender makes each returned layer
             // active, so the context layer also proves that the operator delivered the result.
-            let copied = ViewLayer::new_copy(access)?;
+            let copied = ViewLayer::try_new_copy(access)?;
             let after_copy_pointers = scene
                 .view_layers(py)?
                 .iter(py)?
@@ -284,7 +284,7 @@ mod tests {
                 "COPY context handoff must retain the returned RNA layer"
             );
 
-            let empty = ViewLayer::new_empty(access)?;
+            let empty = ViewLayer::try_new_empty(access)?;
             let after_empty_pointers = scene
                 .view_layers(py)?
                 .iter(py)?

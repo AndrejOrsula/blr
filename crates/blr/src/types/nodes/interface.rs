@@ -114,12 +114,12 @@ fn interface_socket_pointers(interface: &Bound<'_, PyAny>) -> Result<Vec<usize>>
 }
 
 fn socket_membership_delta(before: &[usize], after: &[usize]) -> (Vec<usize>, Vec<usize>) {
-    let added = after
+    let added: Vec<usize> = after
         .iter()
         .copied()
         .filter(|pointer| !before.contains(pointer))
         .collect();
-    let removed = before
+    let removed: Vec<usize> = before
         .iter()
         .copied()
         .filter(|pointer| !after.contains(pointer))
@@ -614,8 +614,8 @@ mod tests {
     }
 
     fn mutate(
-        state: &Rc<RefCell<AttributeState>>,
-        attempt: &Rc<Cell<usize>>,
+        state: &RefCell<AttributeState>,
+        attempt: &Cell<usize>,
         fail_at: usize,
         apply: impl FnOnce(&mut AttributeState),
     ) -> Result<()> {

@@ -90,7 +90,7 @@ pub(crate) fn run_with_checkpoint(
             let scene =
                 procedural_asset::author_geometry(access, &variant, &directory, grid(options))?;
             let object = Object::from_name(access, "ProceduralAsset")?;
-            let tree = GeometryNodeTree::new(access, "ExtrudedGrid")?;
+            let tree = GeometryNodeTree::try_new(access, "ExtrudedGrid")?;
             let interface = tree
                 .group_interface(access)?
                 .ok_or_else(|| procedural_asset::invalid("missing node interface"))?;

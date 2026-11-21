@@ -33,8 +33,7 @@ use crate::bpy;
 use crate::error::BlError;
 use crate::project::BlendProject;
 use crate::result::Result;
-use crate::utils::observability;
-use crate::utils::python_helpers;
+use crate::utils::{observability, python_helpers};
 use blr_sys::bpy::types::{Collection, Material, NodeTree, Object};
 use pyo3::intern;
 use pyo3::prelude::{Bound, FromPyObject, Py, PyAny, Python};
@@ -632,8 +631,10 @@ fn finish_library_context_after_assignment<'py, T>(
         }
         (Err(primary), Err(cleanup)) => {
             let primary = partial_library_error(primary, 0);
-            let cleanup = combine_library_diagnostics([exit, cleanup])
-                .expect("two cleanup diagnostics must combine");
+            let cleanup = BlError::PrimaryAndCleanup {
+                primary: Box::new(exit),
+                cleanup: Box::new(cleanup),
+            };
             python_helpers::finish_with_cleanup(Err(primary), Err(cleanup))
         }
     }
@@ -648,11 +649,10 @@ fn finish_library_post_exit_error(
 ) -> BlError {
     match rollback {
         Ok(()) => primary,
-        Err(cleanup) => python_helpers::finish_with_cleanup::<()>(
-            Err(partial_library_error(primary, completed_steps)),
-            Err(cleanup),
-        )
-        .expect_err("a failed rollback must return an error"),
+        Err(cleanup) => python_helpers::primary_and_cleanup(
+            partial_library_error(primary, completed_steps),
+            cleanup,
+        ),
     }
 }
 
@@ -672,10 +672,7 @@ fn abandon_library_context<T>(
     };
     match body {
         Ok(_value) => classify(invalid),
-        Err(primary) => {
-            python_helpers::finish_with_cleanup::<()>(Err(classify(primary)), Err(invalid))
-                .expect_err("an abandoned load must return an error")
-        }
+        Err(primary) => python_helpers::primary_and_cleanup(classify(primary), invalid),
     }
 }
 
@@ -1052,7 +1049,7 @@ impl BlendProject {
 
 #[cfg(test)]
 mod tests {
-    use super::{LibraryDataSnapshot, finish_library_context, log_library_failure};
+    use super::LibraryDataSnapshot;
     use crate::error::BlError;
     use crate::result::Result;
     use pyo3::intern;
@@ -1063,7 +1060,7 @@ mod tests {
     fn library_failure_trace_omits_path_but_error_keeps_it() {
         let secret_path = "/private/users/alice/assets/missing.blend";
         let error = BlError::ValueError(format!("cannot load `{secret_path}`"));
-        let ((), capture) = test_tracing::with_capture(|| log_library_failure(&error));
+        let ((), capture) = test_tracing::with_capture(|| super::log_library_failure(&error));
         let events = capture.events_named("library load failed");
         let [event] = events.as_slice() else {
             panic!("expected one library failure event: {capture:?}");
@@ -1598,8 +1595,11 @@ data = FakeData()\n",
             let expected = body_error.clone_ref(py);
             let expected_traceback = expected.traceback(py).expect("body traceback");
 
-            let result =
-                finish_library_context(py, &context, Err::<(), _>(BlError::PyError(body_error)));
+            let result = super::finish_library_context(
+                py,
+                &context,
+                Err::<(), _>(BlError::PyError(body_error)),
+            );
             match &result {
                 Err(error) => assert_python_error(py, error, "LookupError", "body failure")?,
                 Ok(()) => panic!("body error must remain the primary result"),
@@ -1633,7 +1633,7 @@ data = FakeData()\n",
         Python::initialize();
         Python::attach(|py| -> Result<()> {
             let context = new_context(py, false, false, false)?;
-            let result = finish_library_context(
+            let result = super::finish_library_context(
                 py,
                 &context,
                 Err::<(), _>(BlError::ValueError("missing name".to_owned())),
@@ -1674,7 +1674,7 @@ data = FakeData()\n",
         Python::initialize();
         Python::attach(|py| -> Result<()> {
             let context = new_context(py, false, false, false)?;
-            let result = finish_library_context(
+            let result = super::finish_library_context(
                 py,
                 &context,
                 Err::<(), _>(BlError::PyError(PyTypeError::new_err("assignment failure"))),
@@ -1712,7 +1712,7 @@ data = FakeData()\n",
         Python::initialize();
         Python::attach(|py| -> Result<()> {
             let context = new_context(py, false, true, false)?;
-            let result = finish_library_context(py, &context, Ok::<_, BlError>(7_u8));
+            let result = super::finish_library_context(py, &context, Ok::<_, BlError>(7_u8));
             match &result {
                 Err(BlError::PartialMutation {
                     operation,
@@ -1747,7 +1747,7 @@ data = FakeData()\n",
         Python::initialize();
         Python::attach(|py| -> Result<()> {
             let context = new_context(py, false, false, true)?;
-            let result = finish_library_context(py, &context, Ok::<_, BlError>(7_u8));
+            let result = super::finish_library_context(py, &context, Ok::<_, BlError>(7_u8));
             assert_eq!(result?, 7);
             assert!(
                 context.getattr(intern!(py, "seen_type"))?.is_none(),
@@ -1771,8 +1771,11 @@ data = FakeData()\n",
         Python::attach(|py| -> Result<()> {
             let context = new_context(py, false, true, false)?;
             let body_error = PyLookupError::new_err("body failure");
-            let result =
-                finish_library_context(py, &context, Err::<(), _>(BlError::PyError(body_error)));
+            let result = super::finish_library_context(
+                py,
+                &context,
+                Err::<(), _>(BlError::PyError(body_error)),
+            );
             match &result {
                 Err(BlError::PrimaryAndCleanup { primary, cleanup }) => {
                     assert_python_error(py, primary, "LookupError", "body failure")?;
@@ -1790,8 +1793,11 @@ data = FakeData()\n",
         Python::attach(|py| -> Result<()> {
             let context = new_context(py, false, false, true)?;
             let body_error = PyLookupError::new_err("body failure");
-            let result =
-                finish_library_context(py, &context, Err::<(), _>(BlError::PyError(body_error)));
+            let result = super::finish_library_context(
+                py,
+                &context,
+                Err::<(), _>(BlError::PyError(body_error)),
+            );
             match &result {
                 Err(BlError::PrimaryAndCleanup { primary, cleanup }) => {
                     assert_python_error(py, primary, "LookupError", "body failure")?;
@@ -1808,7 +1814,7 @@ data = FakeData()\n",
         Python::initialize();
         Python::attach(|py| -> Result<()> {
             let context = new_context(py, true, false, false)?;
-            let result = finish_library_context(
+            let result = super::finish_library_context(
                 py,
                 &context,
                 Err::<(), _>(BlError::ValueError("body failure".to_owned())),
