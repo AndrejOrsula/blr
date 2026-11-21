@@ -166,7 +166,7 @@ fn format_missing_names_diagnostic(
 
     let mut output = DiagnosticWriter::new(MISSING_NAMES_DIAGNOSTIC_MAX_BYTES);
     let attr = text_atom(attr, 256).unwrap_or_else(|| "<omitted>".to_owned());
-    let path = debug_display_atom(&filepath.display(), 2_048);
+    let path = debug_atom(&filepath.display(), 2_048);
     let mut omitted_missing = 0;
     let mut omitted_available = 0;
     let mut names_budget = MISSING_NAMES_DIAGNOSTIC_NAMES_BUDGET;
@@ -248,19 +248,6 @@ fn append_debug_values<V>(
     }
 }
 
-/// Produces one complete debug value or no value; the formatter itself cannot exceed `limit`.
-fn debug_atom(value: &str, limit: usize) -> Option<String> {
-    use std::fmt::Write as _;
-
-    let mut output = DiagnosticWriter::new(limit);
-    write!(&mut output, "{value:?}").expect("bounded diagnostic writer failed");
-    if output.truncated {
-        None
-    } else {
-        Some(output.into_string())
-    }
-}
-
 fn text_atom(value: &str, limit: usize) -> Option<String> {
     let mut output = DiagnosticWriter::new(limit);
     if output.try_push(value).is_err() {
@@ -270,7 +257,8 @@ fn text_atom(value: &str, limit: usize) -> Option<String> {
     }
 }
 
-fn debug_display_atom(value: &impl Debug, limit: usize) -> Option<String> {
+/// Produces one complete debug value or no value; the formatter itself cannot exceed `limit`.
+fn debug_atom(value: &(impl Debug + ?Sized), limit: usize) -> Option<String> {
     use std::fmt::Write as _;
 
     let mut output = DiagnosticWriter::new(limit);
@@ -731,10 +719,6 @@ fn extract_loaded_ids<'py, T>(
 where
     T: for<'a> FromPyObject<'a, 'py>,
 {
-    // `__exit__` committed the load, and rolling it back would touch the invalid runtime.
-    if let Err(invalid) = ensure_live() {
-        return Err(partial_library_error(invalid, 1));
-    }
     data_to
         .getattr(attr)
         .and_then(|value| value.extract::<Vec<T>>())
@@ -757,13 +741,27 @@ fn library_data<'py>(py: Python<'py>, filepath: &Path) -> Result<Bound<'py, PyAn
         .getattr(intern!(py, "data"))?)
 }
 
+/// How a load that reached `__exit__` without an error ended.
+enum LibraryLoadOutcome<T> {
+    /// The loaded datablocks, read from `data_to`.
+    Loaded(Vec<T>),
+    /// A handler inside `__exit__` replaced the document, freeing the loaded IDs with it, so
+    /// nothing was read from `data_to` and nothing was rolled back in the replacement document.
+    DocumentReplaced(BlError),
+}
+
 /// Runs one load through the context manager's `__enter__`, assignment and `__exit__`.
+///
+/// `ensure_document` checks that the project still owns the current document. Blender runs
+/// `blend_import_post` handlers inside `__exit__`, and one that replaces the document frees the
+/// loaded IDs, so after `__exit__` neither the handles nor a rollback may touch it.
 fn run_library_load<'py, T>(
     py: Python<'py>,
     request: &LibraryRequest<'_>,
     link: bool,
     ensure_live: &impl Fn() -> Result<()>,
-) -> Result<Vec<T>>
+    ensure_document: &impl Fn() -> Result<()>,
+) -> Result<LibraryLoadOutcome<T>>
 where
     T: for<'a> FromPyObject<'a, 'py>,
 {
@@ -796,10 +794,18 @@ where
         assignment_attempted.get(),
         || {
             ensure_live()?;
+            ensure_document()?;
             rollback_library_delta(&data, &before, attr)
         },
     )?;
-    extract_loaded_ids(&data, &data_to, &before, attr, ensure_live)
+    // `__exit__` committed the load, and rolling it back would touch the invalid runtime.
+    if let Err(invalid) = ensure_live() {
+        return Err(partial_library_error(invalid, 1));
+    }
+    if let Err(stale) = ensure_document() {
+        return Ok(LibraryLoadOutcome::DocumentReplaced(stale));
+    }
+    extract_loaded_ids(&data, &data_to, &before, attr, ensure_live).map(LibraryLoadOutcome::Loaded)
 }
 
 /// Loads the named datablocks of one kind (`attr` = the `data_from`/`data_to` attribute,
@@ -816,7 +822,8 @@ fn load_ids<'py, T>(
     names: &[&str],
     link: bool,
     ensure_live: impl Fn() -> Result<()>,
-) -> Result<Vec<T>>
+    ensure_document: impl Fn() -> Result<()>,
+) -> Result<LibraryLoadOutcome<T>>
 where
     T: for<'a> FromPyObject<'a, 'py>,
 {
@@ -833,13 +840,15 @@ where
         attr,
         names,
     };
-    let result = run_library_load(py, &request, link, &ensure_live);
+    let result = run_library_load(py, &request, link, &ensure_live, &ensure_document);
 
     // `finish_with_cleanup` owns warnings for cleanup failures. Keep the high-level outcome as
     // context without duplicating that warning.
     match &result {
-        Ok(ids) => tracing::info!(loaded_count = ids.len(), "library load completed"),
-        Err(error) => log_library_failure(error),
+        Ok(LibraryLoadOutcome::Loaded(ids)) => {
+            tracing::info!(loaded_count = ids.len(), "library load completed");
+        }
+        Ok(LibraryLoadOutcome::DocumentReplaced(error)) | Err(error) => log_library_failure(error),
     }
     result
 }
@@ -870,10 +879,23 @@ impl BlendProject {
     {
         let names = requested_names(names);
         let link = load == LibraryLoad::Link;
-        self.session().with_python(|access| {
+        let session = self.session();
+        let outcome = session.with_python(|access| {
             let py = access.checked_python()?;
-            load_ids(py, filepath, attr, &names, link, || access.ensure_live())
-        })
+            load_ids(
+                py,
+                filepath,
+                attr,
+                &names,
+                link,
+                || access.ensure_live(),
+                || session.ensure_current(),
+            )
+        })?;
+        match outcome {
+            LibraryLoadOutcome::Loaded(ids) => Ok(ids),
+            LibraryLoadOutcome::DocumentReplaced(stale) => Err(stale),
+        }
     }
 
     /// Appends (copies local) the named objects from the `.blend` at `filepath`.
@@ -1084,6 +1106,7 @@ mod tests {
     use crate::project::BlendProject;
     use crate::runtime::BlenderSession;
     use crate::utils::{test_child, test_tracing};
+    use blr_sys::bpy::types::Object;
     use pyo3::exceptions::{PyLookupError, PyTypeError};
     use std::cell::{Cell, RefCell};
     use std::collections::{BTreeMap, BTreeSet};
@@ -1112,6 +1135,24 @@ mod tests {
                     let _ = self.modules.del_item(intern!(py, "bpy"));
                 }
             }
+        }
+    }
+
+    /// [`super::load_ids`] for a document that stays current, as the fake `bpy` tests need.
+    fn load_ids_current<'py, T>(
+        py: Python<'py>,
+        filepath: &Path,
+        attr: &str,
+        names: &[&str],
+        link: bool,
+        ensure_live: impl Fn() -> Result<()>,
+    ) -> Result<Vec<T>>
+    where
+        T: for<'a> FromPyObject<'a, 'py>,
+    {
+        match super::load_ids(py, filepath, attr, names, link, ensure_live, || Ok(()))? {
+            super::LibraryLoadOutcome::Loaded(ids) => Ok(ids),
+            super::LibraryLoadOutcome::DocumentReplaced(stale) => Err(stale),
         }
     }
 
@@ -1338,10 +1379,14 @@ data = FakeData()\n",
             let before = snapshot_identity_sets(&data)?;
             let unwind = panic::catch_unwind(AssertUnwindSafe(|| {
                 let names = super::requested_names(&[PanickingName]);
-                let _ =
-                    super::load_ids::<Py<PyAny>>(py, file.path(), "objects", &names, false, || {
-                        Ok(())
-                    });
+                let _ = load_ids_current::<Py<PyAny>>(
+                    py,
+                    file.path(),
+                    "objects",
+                    &names,
+                    false,
+                    || Ok(()),
+                );
             }));
 
             assert!(unwind.is_err(), "custom name conversion must panic");
@@ -1358,7 +1403,7 @@ data = FakeData()\n",
     fn missing_file_preflight_precedes_bpy_access() {
         Python::initialize();
         Python::attach(|py| {
-            let result = super::load_ids::<Py<PyAny>>(
+            let result = load_ids_current::<Py<PyAny>>(
                 py,
                 Path::new("missing-library-preflight.blend"),
                 "objects",
@@ -1385,8 +1430,14 @@ data = FakeData()\n",
             let file = NamedTempFile::new()?;
             let requested = [ChangingName(Cell::new(0))];
             let names = super::requested_names(&requested);
-            let result =
-                super::load_ids::<Py<PyAny>>(py, file.path(), "objects", &names, false, || Ok(()))?;
+            let result = load_ids_current::<Py<PyAny>>(
+                py,
+                file.path(),
+                "objects",
+                &names,
+                false,
+                || Ok(()),
+            )?;
 
             assert_eq!(result.len(), 1);
             assert_eq!(requested[0].0.get(), 1);
@@ -1522,8 +1573,14 @@ data = FakeData()\n",
         let (_fake, data, stats) = install_fake_bpy(py, fail_assignment, fail_exit, fail_remove)?;
         let file = NamedTempFile::new()?;
         let before = snapshot_identity_sets(&data)?;
-        let result =
-            super::load_ids::<Py<PyAny>>(py, file.path(), "objects", &["Wanted"], false, || Ok(()));
+        let result = load_ids_current::<Py<PyAny>>(
+            py,
+            file.path(),
+            "objects",
+            &["Wanted"],
+            false,
+            || Ok(()),
+        );
         check(py, &data, &stats, &before, result)
     }
 
@@ -1841,7 +1898,7 @@ data = FakeData()\n",
         let file = NamedTempFile::new()?;
         let checks = Cell::new(0_usize);
         let result =
-            super::load_ids::<Py<PyAny>>(py, file.path(), "objects", &["Wanted"], false, || {
+            load_ids_current::<Py<PyAny>>(py, file.path(), "objects", &["Wanted"], false, || {
                 checks.set(checks.get() + 1);
                 if checks.get() >= dead_from {
                     Err(BlError::DependencyError("terminal".to_owned()))
@@ -2404,6 +2461,122 @@ bpy.ops = types.SimpleNamespace(wm=types.SimpleNamespace(read_factory_settings=r
                         if message == "file \"missing-reentrant-library.blend\" does not exist"
                 ),
                 "replacement project remains usable after name conversion panic"
+            );
+            Ok(())
+        })
+    }
+
+    /// Makes the fake context's `__exit__` replace the document after committing, as a
+    /// `blend_import_post` handler may, and counts reads of `data_to.objects` after that
+    /// replacement: in Blender those handles belong to the freed document.
+    fn replace_document_inside_exit(py: Python<'_>) -> Result<()> {
+        py.run(
+            c"import sys
+bpy = sys.modules['bpy']
+bpy.stats['replaced'] = False
+bpy.stats['reads_after_replace'] = 0
+original_exit = bpy.FakeContext.__exit__
+def exit_and_replace(self, *args):
+    try:
+        return original_exit(self, *args)
+    finally:
+        bpy.ops.wm.read_factory_settings(use_empty=True)
+        bpy.stats['replaced'] = True
+bpy.FakeContext.__exit__ = exit_and_replace
+def counting_getattribute(self, name):
+    if name == 'objects' and bpy.stats['replaced']:
+        bpy.stats['reads_after_replace'] += 1
+    return object.__getattribute__(self, name)
+bpy.FakeDataTo.__getattribute__ = counting_getattribute
+",
+            None,
+            None,
+        )?;
+        Ok(())
+    }
+
+    /// Runs one append whose `__exit__` replaces the document and returns its result with the
+    /// fake's statistics; `fail_exit` makes that `__exit__` raise after committing.
+    fn append_with_document_replaced_inside_exit(
+        py: Python<'_>,
+        fail_exit: bool,
+    ) -> Result<(Result<Vec<Object>>, Bound<'_, PyDict>)> {
+        let (fake, _data, stats) = install_fake_bpy(py, false, fail_exit, None)?;
+        install_fake_session_api(py)?;
+        let session = BlenderSession::from_attached(py)?;
+        let project = BlendProject::empty(&session)?;
+        replace_document_inside_exit(py)?;
+        let file = NamedTempFile::new()?;
+        let result = project.append_objects(file.path(), &["Wanted"]);
+        assert_eq!(stat::<usize>(&stats, "exit_calls")?, 1);
+        assert!(stat::<bool>(&stats, "replaced")?);
+        drop(fake);
+        Ok((result, stats))
+    }
+
+    #[test]
+    fn document_replaced_inside_exit_is_stale_without_reading_loaded_handles() -> Result<()> {
+        const CHILD: &str = "BLR_LIBRARY_REPLACED_IN_EXIT_CHILD";
+        if env::var_os(CHILD).is_none() {
+            test_child::run_exact_child(
+                "library::tests::document_replaced_inside_exit_is_stale_without_reading_loaded_handles",
+                CHILD,
+                "1",
+            );
+            return Ok(());
+        }
+
+        Python::initialize();
+        Python::attach(|py| -> Result<()> {
+            let (result, stats) = append_with_document_replaced_inside_exit(py, false)?;
+
+            // The replacement freed the loaded IDs: reading `data_to` would dereference them,
+            // and a rollback would run against the replacement document.
+            assert_eq!(stat::<usize>(&stats, "reads_after_replace")?, 0);
+            assert_eq!(
+                stat::<Vec<usize>>(&stats, "remove_calls")?,
+                Vec::<usize>::new()
+            );
+            assert!(
+                matches!(&result, Err(BlError::StaleDocument { .. })),
+                "expected StaleDocument, got {:?}",
+                result.as_ref().map(Vec::len)
+            );
+            Ok(())
+        })
+    }
+
+    #[test]
+    fn document_replaced_inside_failing_exit_skips_rollback() -> Result<()> {
+        const CHILD: &str = "BLR_LIBRARY_REPLACED_IN_FAILING_EXIT_CHILD";
+        if env::var_os(CHILD).is_none() {
+            test_child::run_exact_child(
+                "library::tests::document_replaced_inside_failing_exit_skips_rollback",
+                CHILD,
+                "1",
+            );
+            return Ok(());
+        }
+
+        Python::initialize();
+        Python::attach(|py| -> Result<()> {
+            let (result, stats) = append_with_document_replaced_inside_exit(py, true)?;
+
+            // Rolling back against the replacement document could remove its datablocks.
+            assert_eq!(
+                stat::<Vec<usize>>(&stats, "remove_calls")?,
+                Vec::<usize>::new()
+            );
+            assert_eq!(stat::<usize>(&stats, "reads_after_replace")?, 0);
+            let Err(BlError::PrimaryAndCleanup { cleanup, .. }) = &result else {
+                panic!(
+                    "expected a paired stale-document error, got {:?}",
+                    result.as_ref().map(Vec::len)
+                );
+            };
+            assert!(
+                matches!(cleanup.as_ref(), BlError::StaleDocument { .. }),
+                "the paired cleanup must be the stale document, got {cleanup:?}"
             );
             Ok(())
         })

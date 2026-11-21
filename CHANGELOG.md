@@ -52,6 +52,11 @@ change increments the minor version.
   view-layer observation passes or convert rotation modes, and imports `pyo3` items by name
   instead of through `pyo3::prelude::*`; behavior and the public API are unchanged.
 
+- The README runtime contract states that panic containment is best-effort defense in depth:
+  rollback and cleanup on a caller's panic are attempted under `panic = "unwind"`, but no
+  property depends on them, and code that needs restored state must return an error instead of
+  panicking. Behavior is unchanged.
+
 - Module documentation sits at the top of each module's file as `//!`, private modules without
   one gained a summary, each `use` statement imports from a distinct module, and the
   `CollisionSpec` `stickiness` and `permeability` docs describe the setting instead of restating
@@ -1132,6 +1137,15 @@ worktree, not release benchmarks.
   vocabulary, and typed pairing read-back.
 
 ### Fixed
+
+- A library load whose `__exit__` runs a handler that replaces the document (Blender runs
+  `blend_import_post` handlers there) no longer reads the loaded datablocks or rolls back. Those
+  IDs were freed with the replaced document, so reading `data_to` was a use-after-free: the live
+  test `library_load_with_document_replaced_inside_exit_reports_stale_document` failed 4 of 200
+  local runs (2 with the wrong error, 2 with SIGSEGV), and a rollback ran against the replacement
+  document. The load now rechecks the project's document after `__exit__` and reports
+  `BlError::StaleDocument`, and an `__exit__` failure skips that rollback. Host tests pin both
+  paths.
 
 - Both lockfiles move `rustix` from 1.1.5 to 1.1.6 (through `tempfile`), clearing the unsound
   `xattr` advisory RUSTSEC-2026-0486 that failed the advisory gate.

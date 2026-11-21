@@ -51,3 +51,19 @@ exit (observed 139) before `outer load returned`. The nested return marker is no
 the outer operation does not return normally. See the root README's
 [document loading contract](../../README.md#runtime) for the safe
 facade boundary and attachment recovery after non-crashing external loads.
+
+## Unsupported document replacement inside a library load
+
+This probe documents a third Blender crash boundary. It is not a live-suite quarantine entry.
+Blender runs `blend_import_post` handlers inside `bpy.data.libraries.load(...).__exit__`; a
+handler that reads the home file there frees the document the load is still finishing. On Blender
+5.2.2, two batches of 300 fresh-process runs crashed 3 and 4 times (exit 139, once 134; some after
+`load returned`) and the rest exited 0. Mount it read-only as for the recursive-load probe and run it repeatedly:
+
+```bash
+for i in $(seq 1 300); do "$PYO3_PYTHON" /tmp/library_load_document_replace_crash.py >/dev/null 2>&1; echo $?; done | sort | uniq -c
+```
+
+The live test `library_load_with_document_replaced_inside_exit_reports_stale_document` enters
+this boundary on purpose to pin `blr`'s stale-document result, so it inherits the same rate of
+native crashes; host tests in `crates/blr/src/library.rs` pin that result deterministically.
