@@ -840,6 +840,16 @@ qualification of every accepted Python version; the source and wheel recipes def
 environments. The session never finalizes or resets Python in-process. Start a separate process
 when a fresh Blender runtime is required.
 
+Panics are not part of the error contract. `blr` reports Blender, Python and I/O failures as
+`BlError` and panics only on a violated internal invariant. Its `catch_unwind` boundaries are
+best-effort defense in depth for `panic = "unwind"` builds: when a caller's closure or a dependency
+panics, `blr` tries to finish the remaining rollback and at-most-once cleanup, invalidates the
+runtime and resumes the panic, and it keeps a panic in its own native callbacks from unwinding
+through the Python FFI boundary.
+No property depends on them. A `panic = "abort"` build, or a second panic during the unwind,
+aborts the process before rollback runs, so code that needs restored Blender state must return an
+error instead of panicking, and a process that panicked needs a fresh runtime.
+
 All sessions in one process share runtime liveness and the current document generation. Activation
 installs persistent `load_pre`, `load_post`, and `load_post_fail` handlers. A load transition makes
 existing `BlendProject` handles stale before Blender replaces the document. A safe facade load
@@ -861,7 +871,11 @@ inner document. After the outer operation returns and all raw callbacks settle, 
 the current document to recover. Do not recursively load documents from raw Blender load handlers:
 Blender 5.2 can crash before returning, independently of blr. The
 [pure-bpy reproduction](scripts/quarantine/nested_document_load_crash.py) records this unsupported
-raw boundary; callback tracking cannot prevent Blender's native crash.
+raw boundary; callback tracking cannot prevent Blender's native crash. Likewise, do not replace
+the document from a `blend_import_post` handler: Blender runs it inside a library load's
+`__exit__`, and the [pure-bpy reproduction](scripts/quarantine/library_load_document_replace_crash.py)
+crashes in about 1 run in 100. When the process survives, the library load reports
+`BlError::StaleDocument` without reading the datablocks freed with the replaced document.
 
 Fluid Domain evaluation is also quarantined on the pinned Blender 5.2.2 runtime. The
 [pure-bpy reproduction](scripts/quarantine/mantaflow_fluid_crash.py) reports a missing Mantaflow

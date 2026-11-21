@@ -8,8 +8,10 @@
 //! diagnostic cannot skip the remaining inverses. The first payload resumes once the rollback loop
 //! has finished, and the runtime is terminally invalidated when the outermost plan exits, because
 //! the unwind discards the returned error which would otherwise describe what rollback restored.
-//! This guarantee holds only while unwinding: a `panic = "abort"` build, or a second panic that
-//! escapes a destructor during an unwind, aborts the process before the remaining inverses run.
+//! This containment is best-effort defense in depth (README, Runtime), not a guarantee any
+//! caller may rely on: it applies only while unwinding, and a `panic = "abort"` build, or a second
+//! panic that escapes a destructor during an unwind, aborts the process before the remaining
+//! inverses run.
 
 use crate::error::BlError;
 use crate::result::Result;

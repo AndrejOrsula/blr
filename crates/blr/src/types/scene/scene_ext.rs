@@ -19,6 +19,7 @@ use blr_sys::bpy::types::{
 use blr_sys::{PyObjectBase, PyTypeMarker};
 use pyo3::types::{PyAny, PyAnyMethods, PyDict, PyDictMethods};
 use pyo3::{Bound, Python, intern};
+use std::fmt::Debug;
 use std::path::Path;
 
 fn collection_pointers(collection: &Bound<'_, PyAny>) -> Result<Vec<usize>> {
@@ -160,13 +161,17 @@ where
     }
 }
 
-fn rigidbody_world_pointer(scene: &Scene, py: Python<'_>) -> Result<Option<usize>> {
-    let value = scene.bind(py).getattr(intern!(py, "rigidbody_world"))?;
+/// RNA identity of an optional pointer property value, or `None` when the property is unset.
+fn optional_rna_pointer(value: &Bound<'_, PyAny>) -> Result<Option<usize>> {
     if value.is_none() {
         Ok(None)
     } else {
-        Ok(Some(python_helpers::rna_pointer(value.as_any())?))
+        Ok(Some(python_helpers::rna_pointer(value)?))
     }
+}
+
+fn rigidbody_world_pointer(scene: &Scene, py: Python<'_>) -> Result<Option<usize>> {
+    optional_rna_pointer(&scene.bind(py).getattr(intern!(py, "rigidbody_world"))?)
 }
 
 fn partial(operation: &'static str, completed_steps: usize, source: BlError) -> BlError {
@@ -291,26 +296,12 @@ fn execute_scene_property_writes_with_final_readback<'a>(
     })
 }
 
-fn validate_i64_property(
+/// Accepts a property readback equal to the value just written; otherwise names both values.
+fn validate_property<T: Copy + PartialEq + Debug>(
     operation: &'static str,
     property: &'static str,
-    expected: i64,
-    actual: i64,
-) -> Result<()> {
-    if actual == expected {
-        Ok(())
-    } else {
-        Err(BlError::ValueError(format!(
-            "{operation} {property} readback mismatch: expected {expected}, got {actual}"
-        )))
-    }
-}
-
-fn validate_optional_pointer(
-    operation: &'static str,
-    property: &'static str,
-    expected: Option<usize>,
-    actual: Option<usize>,
+    expected: T,
+    actual: T,
 ) -> Result<()> {
     if actual == expected {
         Ok(())
@@ -382,12 +373,7 @@ fn scene_camera_pointer<S: SceneMethods>(scene: &S, py: Python<'_>) -> Result<Op
 }
 
 fn scene_world_pointer(scene: &Scene, py: Python<'_>) -> Result<Option<usize>> {
-    let value = scene.bind(py).getattr(intern!(py, "world"))?;
-    if value.is_none() {
-        Ok(None)
-    } else {
-        Ok(Some(python_helpers::rna_pointer(value.as_any())?))
-    }
+    optional_rna_pointer(&scene.bind(py).getattr(intern!(py, "world"))?)
 }
 
 fn clear_scene_world(py: Python<'_>, scene: &Scene) -> Result<()> {
@@ -396,14 +382,30 @@ fn clear_scene_world(py: Python<'_>, scene: &Scene) -> Result<()> {
 }
 
 fn scene_compositor_pointer(scene: &Scene, py: Python<'_>) -> Result<Option<usize>> {
-    let value = scene
-        .bind(py)
-        .getattr(intern!(py, "compositing_node_group"))?;
-    if value.is_none() {
-        Ok(None)
-    } else {
-        Ok(Some(python_helpers::rna_pointer(value.as_any())?))
-    }
+    optional_rna_pointer(
+        &scene
+            .bind(py)
+            .getattr(intern!(py, "compositing_node_group"))?,
+    )
+}
+
+/// Runs `bpy.ops.render.render(<flag>=True)` with `scene` overridden in the context.
+fn render_scene(
+    scene: &Scene,
+    access: SessionAccess<'_, '_>,
+    operation: &'static str,
+    flag: &'static str,
+) -> Result<()> {
+    let py = access.checked_python()?;
+    let overrides = PyDict::new(py);
+    overrides.set_item(intern!(py, "scene"), scene.bind(py))?;
+    let mut guard = TempOverride::try_new(access, &overrides)?;
+    let primary = (|| {
+        let kwargs = PyDict::new(py);
+        kwargs.set_item(flag, true)?;
+        bpy::ops_call(py, "render", "render", &kwargs).map(|_| ())
+    })();
+    finish_mutation_with_cleanup(operation, 1, primary, guard.close(access))
 }
 
 fn compositor_node_groups(py: Python<'_>) -> Result<Bound<'_, PyAny>> {
@@ -564,7 +566,7 @@ pub trait SceneExt: Sized {
                         || Ok(apply_scene.set_camera(py, camera.map(|value| value.clone_ref(py)))?),
                         || {
                             let actual = scene_camera_pointer(apply_scene, py)?;
-                            validate_optional_pointer(
+                            validate_property(
                                 "set scene active camera",
                                 "camera",
                                 expected_pointer,
@@ -578,7 +580,7 @@ pub trait SceneExt: Sized {
                         || Ok(rollback_scene.set_camera(py, previous)?),
                         || {
                             let actual = scene_camera_pointer(rollback_scene, py)?;
-                            validate_optional_pointer(
+                            validate_property(
                                 "restore scene active camera",
                                 "camera",
                                 previous_pointer,
@@ -819,29 +821,11 @@ impl SceneExt for Scene {
     }
 
     fn render_still(&self, access: SessionAccess<'_, '_>) -> Result<()> {
-        let py = access.checked_python()?;
-        let overrides = PyDict::new(py);
-        overrides.set_item(intern!(py, "scene"), self.bind(py))?;
-        let mut guard = TempOverride::try_new(access, &overrides)?;
-        let primary = (|| {
-            let kwargs = PyDict::new(py);
-            kwargs.set_item(intern!(py, "write_still"), true)?;
-            bpy::ops_call(py, "render", "render", &kwargs).map(|_| ())
-        })();
-        finish_mutation_with_cleanup("render still", 1, primary, guard.close(access))
+        render_scene(self, access, "render still", "write_still")
     }
 
     fn render_animation(&self, access: SessionAccess<'_, '_>) -> Result<()> {
-        let py = access.checked_python()?;
-        let overrides = PyDict::new(py);
-        overrides.set_item(intern!(py, "scene"), self.bind(py))?;
-        let mut guard = TempOverride::try_new(access, &overrides)?;
-        let primary = (|| {
-            let kwargs = PyDict::new(py);
-            kwargs.set_item(intern!(py, "animation"), true)?;
-            bpy::ops_call(py, "render", "render", &kwargs).map(|_| ())
-        })();
-        finish_mutation_with_cleanup("render animation", 1, primary, guard.close(access))
+        render_scene(self, access, "render animation", "animation")
     }
 
     fn set_render_filepath(&self, access: SessionAccess<'_, '_>, filepath: &Path) -> Result<()> {
@@ -877,7 +861,7 @@ impl SceneExt for Scene {
                 ScenePropertyWrite::new(
                     move || {
                         render.set_resolution_x(py, requested_x)?;
-                        validate_i64_property(
+                        validate_property(
                             "set render resolution",
                             "resolution_x",
                             requested_x,
@@ -886,7 +870,7 @@ impl SceneExt for Scene {
                     },
                     move || {
                         render.set_resolution_x(py, previous_x)?;
-                        validate_i64_property(
+                        validate_property(
                             "restore render resolution",
                             "resolution_x",
                             previous_x,
@@ -897,7 +881,7 @@ impl SceneExt for Scene {
                 ScenePropertyWrite::new(
                     move || {
                         render.set_resolution_y(py, requested_y)?;
-                        validate_i64_property(
+                        validate_property(
                             "set render resolution",
                             "resolution_y",
                             requested_y,
@@ -906,7 +890,7 @@ impl SceneExt for Scene {
                     },
                     move || {
                         render.set_resolution_y(py, previous_y)?;
-                        validate_i64_property(
+                        validate_property(
                             "restore render resolution",
                             "resolution_y",
                             previous_y,
@@ -917,7 +901,7 @@ impl SceneExt for Scene {
                 ScenePropertyWrite::new(
                     move || {
                         render.set_resolution_percentage(py, 100)?;
-                        validate_i64_property(
+                        validate_property(
                             "set render resolution",
                             "resolution_percentage",
                             100,
@@ -926,7 +910,7 @@ impl SceneExt for Scene {
                     },
                     move || {
                         render.set_resolution_percentage(py, previous_percentage)?;
-                        validate_i64_property(
+                        validate_property(
                             "restore render resolution",
                             "resolution_percentage",
                             previous_percentage,
@@ -997,7 +981,7 @@ impl SceneExt for Scene {
         let start_write = ScenePropertyWrite::new(
             move || {
                 self.set_frame_start(py, requested_start)?;
-                validate_i64_property(
+                validate_property(
                     "set frame range",
                     "frame_start",
                     requested_start,
@@ -1006,7 +990,7 @@ impl SceneExt for Scene {
             },
             move || {
                 self.set_frame_start(py, previous_start)?;
-                validate_i64_property(
+                validate_property(
                     "restore frame range",
                     "frame_start",
                     previous_start,
@@ -1017,7 +1001,7 @@ impl SceneExt for Scene {
         let end_write = ScenePropertyWrite::new(
             move || {
                 self.set_frame_end(py, requested_end)?;
-                validate_i64_property(
+                validate_property(
                     "set frame range",
                     "frame_end",
                     requested_end,
@@ -1026,7 +1010,7 @@ impl SceneExt for Scene {
             },
             move || {
                 self.set_frame_end(py, previous_end)?;
-                validate_i64_property(
+                validate_property(
                     "restore frame range",
                     "frame_end",
                     previous_end,
@@ -1140,7 +1124,7 @@ impl SceneExt for Scene {
                 move || {
                     self.set_compositing_node_group(py, Some(tree.clone_ref(py)))?;
                     let actual = scene_compositor_pointer(self, py)?;
-                    validate_optional_pointer(
+                    validate_property(
                         "set scene compositor",
                         "compositing_node_group",
                         Some(expected_pointer),
@@ -1150,7 +1134,7 @@ impl SceneExt for Scene {
                 move || {
                     self.set_compositing_node_group(py, previous)?;
                     let actual = scene_compositor_pointer(self, py)?;
-                    validate_optional_pointer(
+                    validate_property(
                         "restore scene compositor",
                         "compositing_node_group",
                         previous_pointer,
@@ -1373,7 +1357,7 @@ mod tests {
                         "fake scene property {index} failed"
                     )));
                 }
-                validate_i64_property(
+                validate_property(
                     "fake scene properties",
                     match index {
                         0 => "resolution_x",
@@ -1396,7 +1380,7 @@ mod tests {
                 if !state.noop_restore {
                     state.values[index] = previous;
                 }
-                validate_i64_property(
+                validate_property(
                     "restore fake scene properties",
                     match index {
                         0 => "resolution_x",
@@ -1507,7 +1491,7 @@ mod tests {
                 "evaluated reservation remained live at camera readback".to_owned(),
             ));
         }
-        validate_optional_pointer(
+        validate_property(
             "fake scene active camera",
             "camera",
             expected,
@@ -1751,6 +1735,35 @@ mod tests {
             Ok(())
         });
         (result, state)
+    }
+
+    #[test]
+    fn property_readback_accepts_equal_values_and_names_both_on_mismatch() {
+        assert!(
+            validate_property("frame state", "frame_current", 4, 4).is_ok(),
+            "an equal integer readback must pass"
+        );
+        assert!(
+            validate_property("compositor", "node group", Some(9), Some(9)).is_ok(),
+            "an equal pointer readback must pass"
+        );
+        let cases = [
+            (
+                validate_property("frame state", "frame_current", 4, 5),
+                "frame state frame_current readback mismatch: expected 4, got 5",
+            ),
+            (
+                validate_property("compositor", "node group", Some(9), None),
+                "compositor node group readback mismatch: expected Some(9), got None",
+            ),
+        ];
+        for (result, expected) in cases {
+            let error = result.expect_err("a differing readback must fail");
+            assert!(
+                matches!(&error, BlError::ValueError(message) if message == expected),
+                "readback mismatch must report `{expected}`, got {error:?}"
+            );
+        }
     }
 
     #[test]

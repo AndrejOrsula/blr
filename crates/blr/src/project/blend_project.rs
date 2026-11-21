@@ -532,6 +532,11 @@ impl ProjectSession<'_> {
     ) -> Result<R> {
         self.project.with_python(f)
     }
+
+    /// Checks that the project still owns the current document, without touching Python.
+    pub(crate) fn ensure_current(&self) -> Result<()> {
+        self.project.ensure_current()
+    }
 }
 
 #[cfg(test)]
