@@ -223,7 +223,7 @@ mod tests {
             let session = BlenderSession::from_attached(py)?;
             let _blend = BlendProject::empty(&session)?;
             let access = session.access(py)?;
-            let cube = Object::new_mesh_primitive_cube(
+            let cube = Object::try_new_mesh_primitive_cube(
                 access,
                 1.0,
                 PrimitiveUvs::Generate,
@@ -240,7 +240,7 @@ mod tests {
             let node_group_count = node_groups.len()?;
 
             // Typed group build: geometry-first interface + a float parameter.
-            let tree = GeometryNodeTree::new(access, "Extrude")?;
+            let tree = GeometryNodeTree::try_new(access, "Extrude")?;
             assert_eq!(node_groups.len()?, node_group_count + 1);
             let interface = tree.group_interface(access)?.expect("node tree interface");
             let interface_count = interface.items_tree(py)?.len(py)?;
@@ -331,7 +331,7 @@ mod tests {
             let session = BlenderSession::from_attached(py)?;
             let _blend = BlendProject::empty(&session)?;
             let access = session.access(py)?;
-            let tree = GeometryNodeTree::new(access, "Contracts")?;
+            let tree = GeometryNodeTree::try_new(access, "Contracts")?;
 
             // Wrong tree family and unknown bl_idname error at the bpy layer.
             assert!(
@@ -361,7 +361,7 @@ mod tests {
             );
             // Lookup and Rust-to-Python conversion failures are preflight; a dispatched Python
             // assignment invalidates held evaluated-mesh reservations even when Blender rejects it.
-            let cube = Object::new_mesh_primitive_cube(
+            let cube = Object::try_new_mesh_primitive_cube(
                 access,
                 2.0,
                 PrimitiveUvs::Generate,
@@ -423,7 +423,7 @@ mod tests {
 
             // The old evaluated object's slot remains poisoned after dispatch invalidation and
             // its safe failed close. Use a different evaluated object to cover a successful write.
-            let success_cube = Object::new_mesh_primitive_cube(
+            let success_cube = Object::try_new_mesh_primitive_cube(
                 access,
                 2.0,
                 PrimitiveUvs::Generate,
@@ -501,7 +501,7 @@ mod tests {
             );
 
             // Geometry-first guard: non-empty interface rejects add_geometry_io.
-            let tree2 = GeometryNodeTree::new(access, "WrongOrder")?;
+            let tree2 = GeometryNodeTree::try_new(access, "WrongOrder")?;
             tree2
                 .group_interface(access)?
                 .expect("node tree interface")
@@ -518,7 +518,7 @@ mod tests {
             );
 
             // as_nodes wrong-downcast contract.
-            let cube = Object::new_mesh_primitive_cube(
+            let cube = Object::try_new_mesh_primitive_cube(
                 access,
                 1.0,
                 PrimitiveUvs::Generate,
@@ -534,7 +534,7 @@ mod tests {
             );
 
             // Unknown modifier input key is a ValueError with candidates.
-            let geometry_node_tree = GeometryNodeTree::new(access, "ForModifier")?;
+            let geometry_node_tree = GeometryNodeTree::try_new(access, "ForModifier")?;
             geometry_node_tree
                 .group_interface(access)?
                 .expect("node tree interface")
@@ -559,7 +559,7 @@ mod tests {
             let session = BlenderSession::from_attached(py)?;
             let _blend = BlendProject::empty(&session)?;
             let access = session.access(py)?;
-            let cube = Object::new_mesh_primitive_cube(
+            let cube = Object::try_new_mesh_primitive_cube(
                 access,
                 1.0,
                 PrimitiveUvs::Generate,
@@ -568,7 +568,7 @@ mod tests {
                 [1.0, 1.0, 1.0],
             )?;
 
-            let tree = GeometryNodeTree::new(access, "ModifierNameCollision")?;
+            let tree = GeometryNodeTree::try_new(access, "ModifierNameCollision")?;
             let interface = tree.group_interface(access)?.expect("node tree interface");
             interface.add_geometry_io(access)?;
             let inherited_name = interface.add_input::<NodeSocketFloat>(access, "name")?;
@@ -636,7 +636,7 @@ mod tests {
             let session = BlenderSession::from_attached(py)?;
             let _blend = BlendProject::empty(&session)?;
             let access = session.access(py)?;
-            let cube = Object::new_mesh_primitive_cube(
+            let cube = Object::try_new_mesh_primitive_cube(
                 access,
                 1.0,
                 PrimitiveUvs::Generate,
@@ -647,7 +647,7 @@ mod tests {
 
             // Geometry Nodes group: geometry-first + a Float "Density" input; add it as a NODES
             // modifier.
-            let tree = GeometryNodeTree::new(access, "Attr")?;
+            let tree = GeometryNodeTree::try_new(access, "Attr")?;
             let interface = tree.group_interface(access)?.expect("node tree interface");
             interface.add_geometry_io(access)?;
             interface.add_input::<NodeSocketFloat>(access, "Density")?;
@@ -722,7 +722,7 @@ mod tests {
             let session = BlenderSession::from_attached(py)?;
             let _blend = BlendProject::empty(&session)?;
             let access = session.access(py)?;
-            let cube = Object::new_mesh_primitive_cube(
+            let cube = Object::try_new_mesh_primitive_cube(
                 access,
                 1.0,
                 PrimitiveUvs::Generate,
@@ -731,7 +731,7 @@ mod tests {
                 [1.0, 1.0, 1.0],
             )?;
 
-            let tree = GeometryNodeTree::new(access, "ModifierSocketContract")?;
+            let tree = GeometryNodeTree::try_new(access, "ModifierSocketContract")?;
             let interface = tree.group_interface(access)?.expect("node tree interface");
             interface.add_geometry_io(access)?;
             let bool_socket = interface.add_input::<NodeSocketBool>(access, "Enabled")?;
@@ -820,7 +820,7 @@ mod tests {
             let session = BlenderSession::from_attached(py)?;
             let _blend = BlendProject::empty(&session)?;
             let access = session.access(py)?;
-            let cube = Object::new_mesh_primitive_cube(
+            let cube = Object::try_new_mesh_primitive_cube(
                 access,
                 1.0,
                 PrimitiveUvs::Generate,
@@ -831,7 +831,7 @@ mod tests {
 
             // Tree: group_in.Geometry -> Bake -> group_out.Geometry (index-based to avoid guessing
             // the bake node's socket names).
-            let tree = GeometryNodeTree::new(access, "Baked")?;
+            let tree = GeometryNodeTree::try_new(access, "Baked")?;
             let interface = tree.group_interface(access)?.expect("node tree interface");
             interface.add_geometry_io(access)?;
             let group_in = tree.add_node::<NodeGroupInput>(access)?;
@@ -926,7 +926,7 @@ mod tests {
             let session = BlenderSession::from_attached(py)?;
             let _blend = BlendProject::empty(&session)?;
             let access = session.access(py)?;
-            let cube = Object::new_mesh_primitive_cube(
+            let cube = Object::try_new_mesh_primitive_cube(
                 access,
                 1.0,
                 PrimitiveUvs::Generate,
@@ -942,7 +942,7 @@ mod tests {
             scene.set_frame_range(access, 1, 3)?;
 
             // Tree with a Simulation Input/Output zone; geometry routed through it.
-            let tree = GeometryNodeTree::new(access, "Sim")?;
+            let tree = GeometryNodeTree::try_new(access, "Sim")?;
             let interface = tree.group_interface(access)?.expect("node tree interface");
             interface.add_geometry_io(access)?;
             let group_in = tree.add_node::<NodeGroupInput>(access)?;
@@ -1017,7 +1017,7 @@ mod tests {
             let access = session.access(py)?;
 
             // Group preflight failures must not leave a newly-created orphan node behind.
-            let tree = GeometryNodeTree::new(access, "NodeFailureMatrix")?;
+            let tree = GeometryNodeTree::try_new(access, "NodeFailureMatrix")?;
             let interface = tree.group_interface(access)?.expect("node tree interface");
             let before = node_tree_state(py, &tree, &interface)?;
             assert!(
@@ -1030,7 +1030,7 @@ mod tests {
             // unassigned. Forge only the raw wrapper used by this negative test; add_group must
             // still verify the returned node's stable assignment identity and remove its exact
             // newly-created node.
-            let wrong_family = ShaderNodeTree::new(access, "WrongGroupFamily")?;
+            let wrong_family = ShaderNodeTree::try_new(access, "WrongGroupFamily")?;
             let forged_geometry_tree: GeometryNodeTree =
                 <GeometryNodeTree as PyTypeMarker>::__from_obj(
                     wrong_family.__pyo3_obj().clone_ref(py),
@@ -1129,7 +1129,7 @@ foreign_geometry_tree = FakeGeometryTree()
                 "wrong-direction endpoint rejection changed link identity or metadata"
             );
 
-            let foreign_tree = GeometryNodeTree::new(access, "ForeignEndpoint")?;
+            let foreign_tree = GeometryNodeTree::try_new(access, "ForeignEndpoint")?;
             let foreign_math = foreign_tree.add_node::<ShaderNodeMath>(access)?;
             let foreign_output = foreign_math.output(access, "Value")?;
             let before = node_tree_state(py, &tree, &interface)?;
@@ -1177,8 +1177,8 @@ foreign_geometry_tree = FakeGeometryTree()
 
             // A recursive indirect assignment is rejected after the first valid parent->child
             // edge, while leaving the attempted child mutation unchanged.
-            let recursive_parent = GeometryNodeTree::new(access, "RecursiveParent")?;
-            let recursive_sub = GeometryNodeTree::new(access, "RecursiveSub")?;
+            let recursive_parent = GeometryNodeTree::try_new(access, "RecursiveParent")?;
+            let recursive_sub = GeometryNodeTree::try_new(access, "RecursiveSub")?;
             recursive_parent.add_group::<GeometryNodeGroup>(access, &recursive_sub)?;
             let recursive_sub_interface = recursive_sub
                 .group_interface(access)?
@@ -1302,7 +1302,7 @@ foreign_geometry_tree = FakeGeometryTree()
             let session = BlenderSession::from_attached(py)?;
             let _blend = BlendProject::empty(&session)?;
             let access = session.access(py)?;
-            let tree = GeometryNodeTree::new(access, "LinkMetadataRollback")?;
+            let tree = GeometryNodeTree::try_new(access, "LinkMetadataRollback")?;
             let interface = tree.group_interface(access)?.expect("node tree interface");
             interface.add_geometry_io(access)?;
 
@@ -1386,7 +1386,7 @@ foreign_geometry_tree = FakeGeometryTree()
             let session = BlenderSession::from_attached(py)?;
             let _blend = BlendProject::empty(&session)?;
             let access = session.access(py)?;
-            let tree = GeometryNodeTree::new(access, "IfaceAttr")?;
+            let tree = GeometryNodeTree::try_new(access, "IfaceAttr")?;
             let interface = tree.group_interface(access)?.expect("node tree interface");
             interface.add_geometry_io(access)?;
 

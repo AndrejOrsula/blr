@@ -49,7 +49,7 @@ mod tests {
             let session = BlenderSession::from_attached(py)?;
             let _blend = BlendProject::empty(&session)?;
             let access = session.access(py)?;
-            let tree = GeometryNodeTree::new(access, "SimZone")?;
+            let tree = GeometryNodeTree::try_new(access, "SimZone")?;
 
             // Zone pairing + typed round-trip back to the output node.
             let node_count = tree.nodes(py)?.len(py)?;
@@ -136,7 +136,7 @@ mod tests {
             let session = BlenderSession::from_attached(py)?;
             let _blend = BlendProject::empty(&session)?;
             let access = session.access(py)?;
-            let tree = GeometryNodeTree::new(access, "StaleSimulationKeys")?;
+            let tree = GeometryNodeTree::try_new(access, "StaleSimulationKeys")?;
             let (_, simulation_output) = tree.add_simulation_zone(access)?;
 
             let cross_wrapper =
@@ -217,7 +217,7 @@ mod tests {
             let session = BlenderSession::from_attached(py)?;
             let _blend = BlendProject::empty(&session)?;
             let access = session.access(py)?;
-            let cube = Object::new_mesh_primitive_cube(
+            let cube = Object::try_new_mesh_primitive_cube(
                 access,
                 2.0,
                 PrimitiveUvs::Generate,
@@ -230,7 +230,7 @@ mod tests {
             let baseline_depsgraph = bpy::evaluated_depsgraph_get(py)?;
             let baseline_max_z = evaluated_max_z(&cube, access, &baseline_depsgraph)?;
 
-            let tree = GeometryNodeTree::new(access, "SimZoneE2E")?;
+            let tree = GeometryNodeTree::try_new(access, "SimZoneE2E")?;
             let node_tree_interface = tree.interface(py)?.expect("node tree interface");
             node_tree_interface.add_geometry_io(access)?;
             let group_in = tree.add_node::<NodeGroupInput>(access)?;

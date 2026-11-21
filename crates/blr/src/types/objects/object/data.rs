@@ -6,8 +6,8 @@ use blr_sys::bpy::types::{
     Constraint, Constraint_type, Material, Object, ObjectMethods, ShapeKey, VertexGroup,
 };
 use pyo3::intern;
-use pyo3::prelude::*;
-use pyo3::types::PyDict;
+use pyo3::prelude::{Bound, PyAny};
+use pyo3::types::{PyAnyMethods, PyDict, PyDictMethods};
 
 use crate::error::BlError;
 use crate::result::Result;
@@ -248,6 +248,7 @@ pub(super) fn add_material(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use pyo3::prelude::Python;
     use std::ffi::CString;
 
     #[test]

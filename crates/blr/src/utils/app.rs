@@ -40,14 +40,14 @@ pub fn try_autoupdate_app_binary_path(access: SessionAccess<'_, '_>) -> Result<(
 
 #[cfg(test)]
 mod tests {
-    use super::{BLENDER_PROGRAM, locate_binary};
+    use super::BLENDER_PROGRAM;
     use crate::error::BlError;
 
     #[test]
     fn missing_program_reports_a_dependency_error() {
         // A name that cannot exist on `PATH`, so the not-found branch is deterministic without
         // mutating the process environment.
-        let error = locate_binary("blr-nonexistent-binary-probe")
+        let error = super::locate_binary("blr-nonexistent-binary-probe")
             .expect_err("an absent program must not resolve");
         assert!(
             matches!(error, BlError::DependencyError(message) if message.contains("blr-nonexistent-binary-probe")),

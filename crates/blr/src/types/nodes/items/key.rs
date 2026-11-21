@@ -11,8 +11,8 @@ use crate::types::objects::mesh_geometry;
 use crate::utils::transaction::RollbackRunner;
 use crate::utils::{python_helpers, transaction};
 use pyo3::intern;
-use pyo3::prelude::*;
-use pyo3::types::PyString;
+use pyo3::prelude::{Bound, FromPyObject, IntoPyObject, Py, PyAny, PyErr, Python};
+use pyo3::types::{PyAnyMethods, PyString};
 use std::sync::Arc;
 
 /// Opaque, generation-checked identity for one dynamic node item.

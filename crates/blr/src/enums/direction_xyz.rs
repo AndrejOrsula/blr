@@ -123,16 +123,16 @@ impl<'py> IntoPyObject<'py> for &DirectionXYZ {
     }
 }
 
-/// Axis argument for Blender's C++ IO operators (`wm.obj_*`, `wm.ply_*`,
-/// `wm.stl_*`), whose `forward_axis`/`up_axis` enums spell negative axes
-/// `NEGATIVE_X`. Wrapping a [`DirectionXYZ`] in `AxisEnum` selects that
+/// Axis argument for Blender's C++ IO operators (`wm.obj_*`, `wm.ply_*`, `wm.stl_*`).
+///
+/// Their `forward_axis`/`up_axis` enums spell negative axes `NEGATIVE_X`. Wrapping a [`DirectionXYZ`] in `AxisEnum` selects that
 /// spelling at the type level; a bare `DirectionXYZ` emits the `-X` (FBX) form.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct AxisEnum(pub DirectionXYZ);
 
 impl From<DirectionXYZ> for AxisEnum {
-    fn from(d: DirectionXYZ) -> Self {
-        Self(d)
+    fn from(direction: DirectionXYZ) -> Self {
+        Self(direction)
     }
 }
 

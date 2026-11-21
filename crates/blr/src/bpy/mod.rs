@@ -25,10 +25,6 @@ pub use context::evaluated_depsgraph_get;
 
 #[cfg(blr_perf_probe)]
 #[doc(hidden)]
-/// Measurement seam for `BLR-PERF-05`, separating dynamic lookup from operator execution.
-///
-/// Compiled only under `--cfg blr_perf_probe`; its timing helps determine whether resolution
-/// caching could materially affect operator calls.
 pub mod perf_probe;
 
 // Dynamic `bpy.ops` dispatch is owned by the runtime; these paths keep the crate's call sites.

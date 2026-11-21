@@ -1,3 +1,6 @@
+//! The owned [`BMesh`] handle, its element wrappers and [`BmGeom`] operator results, with
+//! identity checks that reject elements from another bmesh.
+
 use crate::error::BlError;
 use crate::result::Result;
 use crate::runtime::SessionAccess;
@@ -5,8 +8,8 @@ use crate::utils::thread_safety;
 use blr_sys::PyObjectBase;
 use blr_sys::bpy::types::Mesh;
 use pyo3::intern;
-use pyo3::prelude::*;
-use pyo3::types::{PyDict, PyList};
+use pyo3::prelude::{Bound, Py, PyAny, PyErr, PyModule, PyResult, Python};
+use pyo3::types::{PyAnyMethods, PyDict, PyDictMethods, PyList};
 use std::any::Any;
 use std::collections::HashSet;
 use std::fmt::{Debug, Formatter};
@@ -72,7 +75,7 @@ fn reserve_bmesh_id(ids: &AtomicU64) -> Result<u64> {
 /// In an embedded `bpy` build the auxiliary C modules (`bmesh`, `mathutils`, ...) are registered in
 /// `sys.modules` only as a side effect of importing `bpy`; an `import bmesh` issued before the first
 /// `import bpy` raises `ModuleNotFoundError`. Every `bmesh` entry point routes through here so the
-/// API is call-order independent — e.g. `BMesh::new` works even as the very first Blender
+/// API is call-order independent — e.g. `BMesh::try_new` works even as the very first Blender
 /// interaction in a process, not only after some unrelated `bpy.data` access has imported `bpy`.
 fn import_bmesh(py: Python<'_>) -> Result<Bound<'_, PyModule>> {
     py.import(intern!(py, "bpy"))?;
@@ -84,8 +87,7 @@ use crate::runtime;
 use crate::types::objects::mesh_geometry;
 use crate::utils::python_helpers;
 use crate::utils::transaction::DispatchOutcome;
-use std::panic;
-use std::{fmt, thread};
+use std::{fmt, panic, thread};
 
 /// Partitions an iterable of bmesh elements into a [`BmGeom`] by element kind, deduping by wrapper
 /// identity (`as_ptr`). Shared by every operator that returns geometry: it collapses each op's
@@ -207,7 +209,7 @@ impl BMesh {
     /// Returns [`BlError::ValueError`] when called off the session's owner thread or when the
     /// process-wide bmesh identity space is exhausted. Python exceptions from importing `bmesh` or
     /// calling `bmesh.new()` are propagated.
-    pub fn new(access: SessionAccess<'_, '_>) -> Result<Self> {
+    pub fn try_new(access: SessionAccess<'_, '_>) -> Result<Self> {
         ensure_access_thread(access)?;
         let id = reserve_bmesh_id(&NEXT_BMESH_ID)?;
         let py = access.checked_python()?;
@@ -416,8 +418,8 @@ impl BMesh {
     /// use blr::{BMesh, BlResult, SessionAccess};
     ///
     /// fn replace_owner(access: SessionAccess<'_, '_>) -> BlResult<()> {
-    ///     BMesh::new(access)?.with(access, |access, scope| {
-    ///         let replacement = BMesh::new(access)?;
+    ///     BMesh::try_new(access)?.with(access, |access, scope| {
+    ///         let replacement = BMesh::try_new(access)?;
     ///         let original = std::mem::replace(&mut **scope, replacement);
     ///         drop(original);
     ///         Ok(())
@@ -429,7 +431,7 @@ impl BMesh {
     /// use blr::{BMesh, BlResult, SessionAccess};
     ///
     /// fn return_owner(access: SessionAccess<'_, '_>) -> BlResult<BMesh> {
-    ///     BMesh::new(access)?.with(access, |_access, scope| Ok(**scope))
+    ///     BMesh::try_new(access)?.with(access, |_access, scope| Ok(**scope))
     /// }
     /// ```
     ///
@@ -437,7 +439,7 @@ impl BMesh {
     /// use blr::{BMesh, BlResult, SessionAccess};
     ///
     /// fn return_borrowed_owner<'a>(access: SessionAccess<'_, '_>) -> BlResult<&'a BMesh> {
-    ///     BMesh::new(access)?.with(access, |_access, scope| Ok(&**scope))
+    ///     BMesh::try_new(access)?.with(access, |_access, scope| Ok(&**scope))
     /// }
     /// ```
     pub fn with<R>(
@@ -1005,10 +1007,7 @@ fn panic_payload_category(payload: &(dyn Any + Send)) -> &'static str {
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        BMesh, Mesh, log_bmesh_cleanup_failure, log_bmesh_cleanup_panic,
-        log_bmesh_operator_failure, reserve_bmesh_id,
-    };
+    use super::{BMesh, Mesh};
     use crate::error::BlError;
     use crate::result::Result;
     use crate::runtime::BlenderSession;
@@ -1052,11 +1051,11 @@ mod tests {
     fn bmesh_identities_fail_closed_instead_of_wrapping() {
         let ids = AtomicU64::new(u64::MAX - 1);
         assert_eq!(
-            reserve_bmesh_id(&ids).expect("available BMesh identity must be reserved"),
+            super::reserve_bmesh_id(&ids).expect("available BMesh identity must be reserved"),
             u64::MAX - 1
         );
         for _ in 0..2 {
-            let error = reserve_bmesh_id(&ids)
+            let error = super::reserve_bmesh_id(&ids)
                 .expect_err("exhausted BMesh identity space must reject reservations");
             assert!(
                 matches!(&error, BlError::ValueError(message)
@@ -1078,9 +1077,9 @@ mod tests {
             let panic_payload = Box::new(format!("cleanup panic at {secret_path}"));
 
             let ((), capture) = test_tracing::with_capture(|| {
-                log_bmesh_operator_failure(&operator_error);
-                log_bmesh_cleanup_failure(&cleanup_error, 9, 4);
-                log_bmesh_cleanup_panic(panic_payload.as_ref(), 9, 4);
+                super::log_bmesh_operator_failure(&operator_error);
+                super::log_bmesh_cleanup_failure(&cleanup_error, 9, 4);
+                super::log_bmesh_cleanup_panic(panic_payload.as_ref(), 9, 4);
             });
             assert_eq!(capture.warn_events().len(), 3);
             let operator = capture.events_named("bmesh operator failed")[0];
@@ -1211,7 +1210,7 @@ mod tests {
 
             // Keep a Python reference after Rust drops BMesh. This makes Blender's deterministic
             // use-after-free guard observable without depending on Python garbage collection.
-            let mut bmesh = BMesh::new(access)?;
+            let mut bmesh = BMesh::try_new(access)?;
             let raw = bmesh
                 .obj
                 .as_ref()
@@ -1281,7 +1280,7 @@ mod tests {
                 assert_eq!(stat(&stats, "free")?, 2);
 
                 stats.set_item("free_error", false)?;
-                let mut closed = BMesh::new(access)?;
+                let mut closed = BMesh::try_new(access)?;
                 let _ = closed.add_vert(access, [0.0, 0.0, 0.0])?;
                 closed.close(access)?;
                 py.import("gc")?.call_method0("collect")?;
@@ -1293,7 +1292,7 @@ mod tests {
                 assert_eq!(stat(&stats, "free")?, 3);
 
                 stats.set_item("free_error", true)?;
-                let mut failed_close = BMesh::new(access)?;
+                let mut failed_close = BMesh::try_new(access)?;
                 let _ = failed_close.add_vert(access, [0.0, 0.0, 0.0])?;
                 assert!(
                     failed_close.close(access).is_err(),
@@ -1348,7 +1347,7 @@ mod tests {
             let stats = install_fake_bmesh(py)?;
             let session = BlenderSession::from_attached(py)?;
             session.with_python(|access| -> Result<()> {
-                let mut bmesh = BMesh::new(access)?;
+                let mut bmesh = BMesh::try_new(access)?;
                 if matches!(
                     scenario.as_ref(),
                     "cleanup-error" | "both-errors" | "panic-cleanup-error"
@@ -1448,7 +1447,7 @@ mod tests {
             let stats = install_fake_bmesh(py)?;
             let session = BlenderSession::from_attached(py)?;
             session.with_python(|access| -> Result<()> {
-                let mut bmesh = BMesh::new(access)?;
+                let mut bmesh = BMesh::try_new(access)?;
                 let _ = bmesh.add_vert(access, [0.0, 0.0, 0.0])?;
 
                 drop(bmesh);
@@ -1482,7 +1481,7 @@ mod tests {
             let stats = install_fake_bmesh_operator_failure(py)?;
             let session = BlenderSession::from_attached(py)?;
             session.with_python(|access| -> Result<()> {
-                let mut bmesh = BMesh::new(access)?;
+                let mut bmesh = BMesh::try_new(access)?;
                 let geom = bmesh.stamp(super::BmGeom {
                     verts: vec![py.None()],
                     ..Default::default()
@@ -1639,7 +1638,7 @@ mod tests {
             session.with_python(|access| -> Result<()> {
                 let mesh_obj = py.import("bpy.types")?.getattr("Mesh")?.call0()?;
                 let mesh = Mesh::from_py_any(mesh_obj)?;
-                let bmesh = BMesh::new(access)?;
+                let bmesh = BMesh::try_new(access)?;
                 let events = PyList::empty(py);
                 if scenario != "lookup" {
                     let globals = PyDict::new(py);
@@ -1780,7 +1779,7 @@ mod tests {
 
             let session = BlenderSession::from_attached(py)?;
             session.with_python(|access| -> Result<()> {
-                let mut bmesh = BMesh::new(access)?;
+                let mut bmesh = BMesh::try_new(access)?;
                 let token = bmesh.add_vert(access, [0.0; 3])?;
                 let geom = bmesh.stamp(super::BmGeom {
                     verts: vec![bmesh.verts[0].clone_ref(py)],
@@ -1842,7 +1841,7 @@ mod tests {
                 drop(bmesh);
                 assert_eq!(stat(&stats, "free")?, 1);
 
-                let mut exhausted = BMesh::new(access)?;
+                let mut exhausted = BMesh::try_new(access)?;
                 exhausted.generation = u64::MAX;
                 let exhausted_token = exhausted.add_vert(access, [0.0; 3])?;
                 let exhausted_geom = exhausted.stamp(super::BmGeom::default());

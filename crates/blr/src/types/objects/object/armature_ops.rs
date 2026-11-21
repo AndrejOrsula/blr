@@ -5,7 +5,7 @@ use std::collections::HashSet;
 use blr_sys::PyObjectBase;
 use blr_sys::bpy::types::{Bone, Object, Object_mode, PoseBone};
 use pyo3::intern;
-use pyo3::prelude::*;
+use pyo3::types::PyAnyMethods;
 
 use crate::error::BlError;
 use crate::result::Result;
@@ -64,7 +64,19 @@ fn mode_entry_may_have_changed(error: &BlError) -> bool {
         // A failed context restore is paired in `cleanup`. Only a mode-set partial mutation
         // retained as the primary error proves that Edit entry crossed the operator boundary.
         BlError::PrimaryAndCleanup { primary, .. } => mode_entry_may_have_changed(primary),
-        _ => false,
+        BlError::BuilderUninitializedFieldError(_)
+        | BlError::DependencyError(_)
+        | BlError::IoError(_)
+        | BlError::PyError(_)
+        | BlError::TypeError(_)
+        | BlError::ResourceClosed { .. }
+        | BlError::WrongOwner { .. }
+        | BlError::StaleDocument { .. }
+        | BlError::PrimaryAndValidation { .. }
+        | BlError::PartialMutation { .. }
+        | BlError::OperatorOutcome(_)
+        | BlError::OperatorAdapter(_)
+        | BlError::ValueError(_) => false,
     }
 }
 
@@ -137,12 +149,10 @@ pub(super) fn pose_bones(object: &Object, access: SessionAccess<'_, '_>) -> Resu
 mod tests {
     use crate::error::BlError;
 
-    use super::with_edit_mode;
-
     #[test]
     fn partial_edit_entry_attempts_object_mode_cleanup() {
         let mut cleanup_calls = 0;
-        let error = with_edit_mode::<()>(
+        let error = super::with_edit_mode::<()>(
             || {
                 Err(BlError::PartialMutation {
                     operation: "object.mode_set",
@@ -174,7 +184,7 @@ mod tests {
 
     #[test]
     fn partial_edit_entry_preserves_cleanup_failure() {
-        let error = with_edit_mode::<()>(
+        let error = super::with_edit_mode::<()>(
             || {
                 Err(BlError::PartialMutation {
                     operation: "object.mode_set",
@@ -214,7 +224,7 @@ mod tests {
     #[test]
     fn pure_edit_entry_failure_does_not_attempt_cleanup() {
         let mut cleanup_calls = 0;
-        let error = with_edit_mode::<()>(
+        let error = super::with_edit_mode::<()>(
             || Err(BlError::ValueError("preflight failed".to_owned())),
             || panic!("bone creation must not run after preflight failure"),
             || {

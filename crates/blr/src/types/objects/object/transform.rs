@@ -101,43 +101,29 @@ fn current_rotation_quaternion(
     py: Python<'_>,
     mode: Object_rotation_mode,
 ) -> PyResult<[f64; 4]> {
-    if mode == Object_rotation_mode::Quaternion {
-        return object.rotation_quaternion(py);
-    }
-
-    let mathutils = py.import("mathutils")?;
-    let quaternion = match mode {
+    let order = match mode {
+        Object_rotation_mode::Quaternion => return object.rotation_quaternion(py),
         Object_rotation_mode::AxisAngle => {
+            let mathutils = py.import("mathutils")?;
             let [angle, x, y, z] = object.rotation_axis_angle(py)?;
-            mathutils
+            return mathutils
                 .getattr(intern!(py, "Quaternion"))?
                 .call1(([x, y, z], angle))?
+                .extract();
         }
-        Object_rotation_mode::Xyz
-        | Object_rotation_mode::Xzy
-        | Object_rotation_mode::Yxz
-        | Object_rotation_mode::Yzx
-        | Object_rotation_mode::Zxy
-        | Object_rotation_mode::Zyx => {
-            let order = match mode {
-                Object_rotation_mode::Xyz => "XYZ",
-                Object_rotation_mode::Xzy => "XZY",
-                Object_rotation_mode::Yxz => "YXZ",
-                Object_rotation_mode::Yzx => "YZX",
-                Object_rotation_mode::Zxy => "ZXY",
-                Object_rotation_mode::Zyx => "ZYX",
-                Object_rotation_mode::Quaternion | Object_rotation_mode::AxisAngle => {
-                    unreachable!()
-                }
-            };
-            mathutils
-                .getattr(intern!(py, "Euler"))?
-                .call1((object.rotation_euler(py)?, order))?
-                .call_method0(intern!(py, "to_quaternion"))?
-        }
-        Object_rotation_mode::Quaternion => unreachable!(),
+        Object_rotation_mode::Xyz => "XYZ",
+        Object_rotation_mode::Xzy => "XZY",
+        Object_rotation_mode::Yxz => "YXZ",
+        Object_rotation_mode::Yzx => "YZX",
+        Object_rotation_mode::Zxy => "ZXY",
+        Object_rotation_mode::Zyx => "ZYX",
     };
-    quaternion.extract()
+    let mathutils = py.import("mathutils")?;
+    mathutils
+        .getattr(intern!(py, "Euler"))?
+        .call1((object.rotation_euler(py)?, order))?
+        .call_method0(intern!(py, "to_quaternion"))?
+        .extract()
 }
 
 pub(super) fn rotate_quaternion(

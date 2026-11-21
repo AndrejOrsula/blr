@@ -70,6 +70,7 @@ impl MeshRecipe {
 
 /// Validation failure while adding a mesh recipe to a scene.
 #[must_use]
+#[non_exhaustive]
 #[derive(Clone, Debug, PartialEq)]
 pub enum RecipeError {
     /// A recipe name is empty.

@@ -18,7 +18,7 @@
 //!     let session = BlenderSession::initialize()?;
 //!     let _blend = BlendProject::empty(&session)?;
 //!     session.with_python(|access| {
-//!         let cube = Object::new_mesh_primitive_cube(
+//!         let cube = Object::try_new_mesh_primitive_cube(
 //!             access,
 //!             1.0,
 //!             PrimitiveUvs::Generate,

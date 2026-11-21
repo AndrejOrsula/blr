@@ -113,8 +113,8 @@ fn smoke_object(py: Python<'_>) -> BlResult<()> {
     use blr::{MeshExt, ObjectExt, ObjectPrimitivesExt};
     let session = BlenderSession::from_attached(py)?;
     let access = session.access(py)?;
-    let mesh_obj = Object::new_mesh(access, [0.0, 0.0, 0.0], [0.0, 0.0, 0.0])?;
-    let cube = Object::new_mesh_primitive_cube(
+    let mesh_obj = Object::try_new_mesh(access, [0.0, 0.0, 0.0], [0.0, 0.0, 0.0])?;
+    let cube = Object::try_new_mesh_primitive_cube(
         access,
         1.0,
         PrimitiveUvs::Generate,
@@ -122,7 +122,7 @@ fn smoke_object(py: Python<'_>) -> BlResult<()> {
         [0.0; 3],
         [1.0; 3],
     )?;
-    let light = Object::new_light(access, Light_type::Point, [0.0; 3], [0.0; 3])?;
+    let light = Object::try_new_light(access, Light_type::Point, [0.0; 3], [0.0; 3])?;
 
     // Transform via the math layer.
     cube.translate(access, [1.0, 2.0, 3.0])?;
@@ -159,7 +159,7 @@ fn object_name_lookup_contract() -> BlResult<()> {
         let session = BlenderSession::from_attached(py)?;
         let _blend = BlendProject::empty(&session)?;
         let access = session.access(py)?;
-        let object = Object::new_mesh(access, [0.0; 3], [0.0; 3])?;
+        let object = Object::try_new_mesh(access, [0.0; 3], [0.0; 3])?;
         object.bind(py).setattr("name", "LookupProbe")?;
 
         assert!(

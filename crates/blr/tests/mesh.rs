@@ -1014,8 +1014,7 @@ def load_linked_mesh(path, name):
 
     #[test]
     #[ignore = "requires a live bpy runtime; run alone inside the bpy container"]
-    fn replace_geometry_preflight_preserves_evaluation_and_success_invalidates_it() -> BlResult<()>
-    {
+    fn set_geometry_preflight_preserves_evaluation_and_success_invalidates_it() -> BlResult<()> {
         let (session, mesh) = setup()?;
         session.with_python(|access| {
             let py = access.raw_python();
@@ -1038,7 +1037,7 @@ def load_linked_mesh(path, name):
             let vertices = [[3.0, 0.0, 0.0]];
             let invalid_edges = [[0, 1]];
             let preflight_error = mesh
-                .replace_geometry(access, &vertices, &invalid_edges, &[])
+                .set_geometry(access, &vertices, &invalid_edges, &[])
                 .expect_err("invalid borrowed geometry must fail before receiver mutation");
             assert!(
                 matches!(
@@ -1055,7 +1054,7 @@ def load_linked_mesh(path, name):
 
             let replacement_vertices = [[2.0, 0.0, 0.0], [3.0, 0.0, 0.0], [2.0, 1.0, 0.0]];
             let replacement_faces = [vec![0, 1, 2]];
-            mesh.replace_geometry(access, &replacement_vertices, &[], &replacement_faces)?;
+            mesh.set_geometry(access, &replacement_vertices, &[], &replacement_faces)?;
             assert_eq!(
                 mesh_counts(&mesh, py)?,
                 (3, 3, 1),
@@ -1086,7 +1085,7 @@ def load_linked_mesh(path, name):
 
     #[test]
     #[ignore = "requires a live bpy runtime; run alone inside the bpy container"]
-    fn replace_geometry_borrows_inputs_and_uses_receiver_name_in_diagnostics() -> BlResult<()> {
+    fn set_geometry_borrows_inputs_and_uses_receiver_name_in_diagnostics() -> BlResult<()> {
         let (session, mesh) = setup()?;
         session.with_python(|access| {
             let py = access.raw_python();
@@ -1097,7 +1096,7 @@ def load_linked_mesh(path, name):
             let edges = vec![[0, 1], [1, 2], [2, 0]];
             let faces = vec![vec![0, 1, 2]];
 
-            mesh.replace_geometry(access, &vertices, &edges, &faces)?;
+            mesh.set_geometry(access, &vertices, &edges, &faces)?;
             assert_eq!(vertices, [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]]);
             assert_eq!(edges, [[0, 1], [1, 2], [2, 0]]);
             assert_eq!(faces, [vec![0, 1, 2]]);
@@ -1110,7 +1109,7 @@ def load_linked_mesh(path, name):
 
             let malformed_faces = [vec![0, 1, 2], vec![0, 1, 2]];
             let error = mesh
-                .replace_geometry(access, &vertices, &[], &malformed_faces)
+                .set_geometry(access, &vertices, &[], &malformed_faces)
                 .expect_err("Blender repair must report partial mutation");
             assert!(matches!(
                 error,
@@ -1138,7 +1137,7 @@ def load_linked_mesh(path, name):
         session.with_python(|access| {
             let py = access.raw_python();
             let parent: Object = link_mesh_object(py, &mesh, "MeshEditParent")?.extract()?;
-            let other = Object::new_mesh(access, [3.0, 0.0, 0.0], [0.0; 3])?;
+            let other = Object::try_new_mesh(access, [3.0, 0.0, 0.0], [0.0; 3])?;
             for selected in bpy::context_manifest::selected_objects(py)? {
                 select_object(py, &selected, false)?;
             }

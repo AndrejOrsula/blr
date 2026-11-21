@@ -3,7 +3,7 @@
 
 use blr::BlError;
 use pyo3::exceptions::{PyRuntimeError, PyValueError};
-use pyo3::prelude::*;
+use pyo3::prelude::{PyErr, Python};
 
 #[test]
 fn python_errors_preserve_runtime_mapping_and_nested_causes() {

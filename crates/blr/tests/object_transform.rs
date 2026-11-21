@@ -66,7 +66,7 @@ mod tests {
             let session = BlenderSession::from_attached(py).expect("session");
             let _blend = BlendProject::empty(&session).expect("factory reset");
             let access = session.access(py).expect("access");
-            let obj = Object::new_mesh(access, [0.0; 3], [0.0; 3]).expect("new mesh object");
+            let obj = Object::try_new_mesh(access, [0.0; 3], [0.0; 3]).expect("new mesh object");
 
             // New objects use XYZ Euler rotation by default — not QUATERNION.
             let initial_mode: String = obj
@@ -124,7 +124,7 @@ mod tests {
             let session = BlenderSession::from_attached(py)?;
             let _blend = BlendProject::empty(&session)?;
             let access = session.access(py)?;
-            let object = Object::new_empty(access, [1.0, 2.0, 3.0], [0.2, -0.3, 0.4])?;
+            let object = Object::try_new_empty(access, [1.0, 2.0, 3.0], [0.2, -0.3, 0.4])?;
             object.set_scale(py, &[2.0, 1.5, 0.75])?;
 
             let initial_location = object.location(py)?;
@@ -190,7 +190,7 @@ mod tests {
             let session = BlenderSession::from_attached(py)?;
             let _blend = BlendProject::empty(&session)?;
             let access = session.access(py)?;
-            let object = Object::new_mesh(access, [0.0; 3], [0.0; 3])?;
+            let object = Object::try_new_mesh(access, [0.0; 3], [0.0; 3])?;
             object.set_scale(py, &[2.0, 1.0, 1.0])?;
             object
                 .bind(py)
@@ -275,7 +275,7 @@ mod tests {
             let session = BlenderSession::from_attached(py)?;
             let _blend = BlendProject::empty(&session)?;
             let access = session.access(py)?;
-            let object = Object::new_mesh(access, [0.0; 3], [0.0; 3])?;
+            let object = Object::try_new_mesh(access, [0.0; 3], [0.0; 3])?;
             object.set_mode(access, Object_mode::Edit)?;
 
             let data = py.import("bpy")?.getattr("data")?;
@@ -294,31 +294,31 @@ mod tests {
                 };
             reject_without_mode_change(
                 "empty NaN location",
-                Object::new_empty(access, [f64::NAN, 0.0, 0.0], [0.0; 3]),
+                Object::try_new_empty(access, [f64::NAN, 0.0, 0.0], [0.0; 3]),
             )?;
             reject_without_mode_change(
                 "camera infinite rotation",
-                Object::new_camera(access, [0.0; 3], [0.0, f64::INFINITY, 0.0]),
+                Object::try_new_camera(access, [0.0; 3], [0.0, f64::INFINITY, 0.0]),
             )?;
             reject_without_mode_change(
                 "light out-of-range location",
-                Object::new_light(access, Light_type::Point, [f64::MAX, 0.0, 0.0], [0.0; 3]),
+                Object::try_new_light(access, Light_type::Point, [f64::MAX, 0.0, 0.0], [0.0; 3]),
             )?;
             reject_without_mode_change(
                 "mesh negative-infinite rotation",
-                Object::new_mesh(access, [0.0; 3], [0.0, f64::NEG_INFINITY, 0.0]),
+                Object::try_new_mesh(access, [0.0; 3], [0.0, f64::NEG_INFINITY, 0.0]),
             )?;
             reject_without_mode_change(
                 "pointcloud out-of-range location",
-                Object::new_pointcloud(access, [-f64::MAX, 0.0, 0.0], [0.0; 3]),
+                Object::try_new_pointcloud(access, [-f64::MAX, 0.0, 0.0], [0.0; 3]),
             )?;
             reject_without_mode_change(
                 "text NaN rotation",
-                Object::new_text(access, [0.0; 3], [0.0, f64::NAN, 0.0]),
+                Object::try_new_text(access, [0.0; 3], [0.0, f64::NAN, 0.0]),
             )?;
             reject_without_mode_change(
                 "volume out-of-range location",
-                Object::new_volume(access, [f64::MAX, 0.0, 0.0], [0.0; 3]),
+                Object::try_new_volume(access, [f64::MAX, 0.0, 0.0], [0.0; 3]),
             )?;
             object.set_mode(access, Object_mode::Object)?;
             Ok(())
@@ -363,8 +363,8 @@ mod tests {
             let mut mismatches = Vec::new();
 
             for mode in ["XZY", "AXIS_ANGLE", "QUATERNION"] {
-                let object = Object::new_empty(access, [0.0; 3], [0.0; 3])?;
-                let expected = Object::new_empty(access, [0.0; 3], [0.0; 3])?;
+                let object = Object::try_new_empty(access, [0.0; 3], [0.0; 3])?;
+                let expected = Object::try_new_empty(access, [0.0; 3], [0.0; 3])?;
                 object
                     .bind(py)
                     .setattr(intern!(py, "rotation_mode"), mode)?;
@@ -424,8 +424,8 @@ mod tests {
             let session = BlenderSession::from_attached(py)?;
             let _blend = BlendProject::empty(&session)?;
             let access = session.access(py)?;
-            let object = Object::new_empty(access, [0.0; 3], [0.0; 3])?;
-            let expected = Object::new_empty(access, [0.0; 3], [0.0; 3])?;
+            let object = Object::try_new_empty(access, [0.0; 3], [0.0; 3])?;
+            let expected = Object::try_new_empty(access, [0.0; 3], [0.0; 3])?;
             let initial = [0.31, -0.47, 0.22];
             let increment = [0.4, 0.7, -0.2];
 
@@ -501,8 +501,8 @@ mod tests {
                 .extract()?;
 
             for mode in ["QUATERNION", "AXIS_ANGLE"] {
-                let object = Object::new_empty(access, [0.0; 3], [0.0; 3])?;
-                let expected = Object::new_empty(access, [0.0; 3], [0.0; 3])?;
+                let object = Object::try_new_empty(access, [0.0; 3], [0.0; 3])?;
+                let expected = Object::try_new_empty(access, [0.0; 3], [0.0; 3])?;
                 object
                     .bind(py)
                     .setattr(intern!(py, "rotation_mode"), mode)?;
@@ -570,9 +570,9 @@ mod tests {
             let session = BlenderSession::from_attached(py)?;
             let _blend = BlendProject::empty(&session)?;
             let access = session.access(py)?;
-            let first_parent = Object::new_empty(access, [5.0, -2.0, 1.0], [0.2, 0.1, -0.3])?;
-            let second_parent = Object::new_empty(access, [-4.0, 3.0, 2.0], [-0.4, 0.3, 0.2])?;
-            let child = Object::new_empty(access, [1.0, 2.0, 3.0], [0.3, -0.2, 0.5])?;
+            let first_parent = Object::try_new_empty(access, [5.0, -2.0, 1.0], [0.2, 0.1, -0.3])?;
+            let second_parent = Object::try_new_empty(access, [-4.0, 3.0, 2.0], [-0.4, 0.3, 0.2])?;
+            let child = Object::try_new_empty(access, [1.0, 2.0, 3.0], [0.3, -0.2, 0.5])?;
             child.set_scale(py, &[1.5, 0.75, 2.0])?;
 
             child.parent_to(access, &first_parent, ParentTransform::KeepWorld)?;
@@ -609,8 +609,8 @@ mod tests {
             let session = BlenderSession::from_attached(py)?;
             let _blend = BlendProject::empty(&session)?;
             let access = session.access(py)?;
-            let parent = Object::new_empty(access, [1.0, 2.0, 3.0], [0.1, -0.2, 0.3])?;
-            let child = Object::new_empty(access, [-2.0, 1.5, 0.5], [-0.3, 0.2, 0.4])?;
+            let parent = Object::try_new_empty(access, [1.0, 2.0, 3.0], [0.1, -0.2, 0.3])?;
+            let child = Object::try_new_empty(access, [-2.0, 1.5, 0.5], [-0.3, 0.2, 0.4])?;
             child.set_scale(py, &[1.5, 0.75, 2.0])?;
             // Evaluate the scene first, so that only the parent's move below is unevaluated and
             // the baseline already contains the child's scale.
@@ -648,8 +648,8 @@ mod tests {
             let session = BlenderSession::from_attached(py)?;
             let _blend = BlendProject::empty(&session)?;
             let access = session.access(py)?;
-            let a = Object::new_empty(access, [0.0; 3], [0.0; 3])?;
-            let a_child = Object::new_empty(access, [1.0; 3], [0.0; 3])?;
+            let a = Object::try_new_empty(access, [0.0; 3], [0.0; 3])?;
+            let a_child = Object::try_new_empty(access, [1.0; 3], [0.0; 3])?;
             a_child.parent_to(access, &a, ParentTransform::KeepWorld)?;
             let a_parent_before = a.parent(py)?;
             let child_parent_before = a_child.parent(py)?;

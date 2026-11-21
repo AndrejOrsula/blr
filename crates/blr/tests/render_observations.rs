@@ -87,7 +87,7 @@ fn selective_observation_decodes_four_passes_and_restores_scene_state() -> BlRes
         cycles.setattr(intern!(py, "samples"), 4)?;
         cycles.setattr(intern!(py, "seed"), 7)?;
         cycles.setattr(intern!(py, "use_denoising"), false)?;
-        let cube = Object::new_mesh_primitive_cube(
+        let cube = Object::try_new_mesh_primitive_cube(
             access,
             1.0,
             PrimitiveUvs::Generate,
@@ -96,7 +96,7 @@ fn selective_observation_decodes_four_passes_and_restores_scene_state() -> BlRes
             [1.0; 3],
         )?;
         cube.bind(py).setattr(intern!(py, "pass_index"), 7)?;
-        let off_axis = Object::new_mesh_primitive_cube(
+        let off_axis = Object::try_new_mesh_primitive_cube(
             access,
             0.8,
             PrimitiveUvs::Generate,
@@ -124,7 +124,7 @@ fn selective_observation_decodes_four_passes_and_restores_scene_state() -> BlRes
             ("location",),
             Some(&keyframe_kwargs),
         )?;
-        let camera = Object::new_camera(access, [0.0, -6.0, 0.0], [FRAC_PI_2, 0.0, 0.0])?;
+        let camera = Object::try_new_camera(access, [0.0, -6.0, 0.0], [FRAC_PI_2, 0.0, 0.0])?;
         scene.set_camera(py, Some(camera))?;
         scene.set_frame(access, 1)?;
         scene.set_frame(access, 3)?;

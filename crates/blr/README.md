@@ -30,7 +30,7 @@ fn main() -> BlResult<()> {
     let project = BlendProject::empty(&session)?;
 
     session.with_python(|access| {
-        Object::new_mesh_primitive(
+        Object::try_new_mesh_primitive(
             access,
             MeshPrimitive::Cube {
                 size: 1.0,

@@ -20,7 +20,7 @@
 //!     let _blend = BlendProject::empty(&session)?;
 //!     session
 //!         .with_python(|access| {
-//!             let cube = Object::new_mesh_primitive_cube(
+//!             let cube = Object::try_new_mesh_primitive_cube(
 //!                 access,
 //!                 1.0,
 //!                 PrimitiveUvs::Generate,
@@ -154,12 +154,11 @@ impl ShapeKeyExt for ShapeKey {
 
 #[cfg(test)]
 mod tests {
-    use super::{validate_positions, write_positions};
     use crate::error::BlError;
     use crate::result;
     use crate::utils::test_tracing;
-    use pyo3::prelude::*;
-    use pyo3::types::PyList;
+    use pyo3::prelude::{PyModule, Python};
+    use pyo3::types::{PyAnyMethods, PyList};
 
     #[test]
     fn failed_dispatched_position_write_is_partial_mutation() -> result::Result<()> {
@@ -179,7 +178,7 @@ mod tests {
             )?;
             let data = module.getattr("Data")?.call0()?;
             let flat = PyList::new(py, [1.0_f32, 2.0, 3.0])?.into_any();
-            let error = write_positions(&data, py, flat)
+            let error = super::write_positions(&data, py, flat)
                 .expect_err("a failed dispatched foreach_set must be reported");
             assert!(
                 matches!(
@@ -201,13 +200,13 @@ mod tests {
     #[test]
     fn shape_key_positions_require_finite_coordinates() {
         assert!(
-            validate_positions(&[[0.0, -1.0, f32::MAX]]).is_ok(),
+            super::validate_positions(&[[0.0, -1.0, f32::MAX]]).is_ok(),
             "finite shape-key coordinates are accepted"
         );
         for value in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
             assert!(
                 matches!(
-                    validate_positions(&[[0.0, value, 1.0]]),
+                    super::validate_positions(&[[0.0, value, 1.0]]),
                     Err(BlError::ValueError(message)) if message.contains("vertex 0, component 1")
                 ),
                 "non-finite shape-key coordinates are rejected"

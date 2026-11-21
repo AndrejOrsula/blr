@@ -347,7 +347,7 @@ pub(crate) fn python_test_lock() -> MutexGuard<'static, ()> {
 
 #[cfg(test)]
 mod tests {
-    use super::{CaptureError, try_with_capture, with_capture};
+    use super::CaptureError;
     use std::sync::mpsc::Sender;
     use std::sync::{Barrier, mpsc};
     use std::thread;
@@ -356,7 +356,7 @@ mod tests {
 
     #[test]
     fn capture_records_span_fields_events_and_nesting() {
-        let ((), log) = with_capture(|| {
+        let ((), log) = super::with_capture(|| {
             let span = tracing::debug_span!("test.span", kind = "unit", count = 2usize);
             let _entered = span.enter();
             tracing::debug!(detail = %"rendered", "inner event");
@@ -379,7 +379,7 @@ mod tests {
 
     #[test]
     fn span_record_updates_keep_the_latest_value_per_key() {
-        let ((), log) = with_capture(|| {
+        let ((), log) = super::with_capture(|| {
             let span = tracing::debug_span!("test.updated", state = "opened", outcome = Empty);
             span.record("state", "running");
             span.record("outcome", "pending");
@@ -395,7 +395,7 @@ mod tests {
 
     #[test]
     fn capture_is_scoped_to_the_closure() {
-        let ((), log) = with_capture(|| {
+        let ((), log) = super::with_capture(|| {
             tracing::info!("inside");
         });
         tracing::info!("outside");
@@ -404,9 +404,9 @@ mod tests {
 
     #[test]
     fn rejected_nested_capture_keeps_the_outer_sink() {
-        let ((), log) = with_capture(|| {
+        let ((), log) = super::with_capture(|| {
             tracing::info!("before nested");
-            let nested = try_with_capture(|| tracing::info!("nested must not record"));
+            let nested = super::try_with_capture(|| tracing::info!("nested must not record"));
             assert!(
                 matches!(nested, Err(CaptureError::Nested)),
                 "nested capture should be rejected"
@@ -416,14 +416,16 @@ mod tests {
         assert_eq!(log.event_messages(), ["before nested", "after nested"]);
 
         // The outer capture still cleared the sink on exit.
-        let ((), log) = with_capture(|| tracing::info!("next capture"));
+        let ((), log) = super::with_capture(|| tracing::info!("next capture"));
         assert_eq!(log.event_messages(), ["next capture"]);
     }
 
     #[test]
     #[should_panic(expected = "captures must not nest on one thread")]
     fn nested_capture_wrapper_preserves_panic_contract() {
-        let _ = with_capture(|| with_capture(|| tracing::info!("nested must not record")));
+        let _ = super::with_capture(|| {
+            super::with_capture(|| tracing::info!("nested must not record"))
+        });
     }
 
     #[test]
@@ -433,14 +435,14 @@ mod tests {
         let barrier = Arc::new(Barrier::new(2));
         let left_barrier = Arc::clone(&barrier);
         let left = thread::spawn(move || {
-            let ((), log) = with_capture(|| {
+            let ((), log) = super::with_capture(|| {
                 left_barrier.wait();
                 tracing::info!("left capture");
             });
             log
         });
         let right = thread::spawn(move || {
-            let ((), log) = with_capture(|| {
+            let ((), log) = super::with_capture(|| {
                 barrier.wait();
                 tracing::info!("right capture");
             });
@@ -468,7 +470,7 @@ mod tests {
 
     impl Drop for PostUnwindProbe {
         fn drop(&mut self) {
-            let capture = try_with_capture(|| tracing::info!("capture after unwind"));
+            let capture = super::try_with_capture(|| tracing::info!("capture after unwind"));
             let _ = self.sender.send(capture);
         }
     }
@@ -483,7 +485,7 @@ mod tests {
                 reason = "the panicking closure makes the result uninhabited; rustc 1.92 reports it \
                           and 1.99+ does not, so no `#[expect]` holds on every gated toolchain"
             )]
-            let _ = with_capture(|| panic!("injected capture panic payload"));
+            let _ = super::with_capture(|| panic!("injected capture panic payload"));
         });
 
         let panic = worker

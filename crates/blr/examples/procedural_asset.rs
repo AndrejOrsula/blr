@@ -236,17 +236,17 @@ pub(crate) fn author_geometry(
 
     let py = access.raw_python();
     let scene = Scene::current(access)?.ok_or_else(|| invalid("empty scene is missing"))?;
-    let asset = Object::new_mesh(access, [0.0; 3], [0.0; 3])?;
+    let asset = Object::try_new_mesh(access, [0.0; 3], [0.0; 3])?;
     asset.set_name(py, "ProceduralAsset")?;
     let mesh: Mesh = asset.bind(py).getattr("data")?.extract()?;
-    mesh.replace_geometry(access, &data.vertices, &[], &data.faces)?;
+    mesh.set_geometry(access, &data.vertices, &[], &data.faces)?;
     mesh.set_uv_map(access, "UVMap", &data.uvs)?;
 
-    let image = Image::new(access, "CheckerSource", 64, 64)?;
+    let image = Image::try_new(access, "CheckerSource", 64, 64)?;
     image.write_pixels(access, &checker_pixels(options.seed))?;
     let texture_path = output.join("checker.png");
     image.save_as(access, &texture_path)?;
-    let material = Material::new(access, "CheckerMaterial")?;
+    let material = Material::try_new(access, "CheckerMaterial")?;
     material.set_pbr(access, [1.0; 4], 0.0, 0.55)?;
     material.set_base_color_image(access, &image)?;
     asset.add_material(access, &material)?;
@@ -271,14 +271,14 @@ pub(crate) fn author_geometry(
         .call_method1("to_track_quat", ("-Z", "Y"))?
         .call_method0("to_euler")?
         .extract()?;
-    let camera = Object::new_camera(access, location, rotation)?;
+    let camera = Object::try_new_camera(access, location, rotation)?;
     camera.set_name(py, "AssetCamera")?;
     let camera_data = camera.camera_data(access)?;
     camera_data.set_lens(py, 50.0)?;
     camera_data.set_sensor(access, 36.0, 24.0)?;
     camera_data.set_clip(access, 0.05, 250.0)?;
     scene.set_active_camera(access, Some(&camera))?;
-    let sun = Object::new_light(access, Light_type::Sun, [0.0; 3], rotation)?;
+    let sun = Object::try_new_light(access, Light_type::Sun, [0.0; 3], rotation)?;
     sun.set_name(py, "AssetSun")?;
     sun.light_data(access)?.set_energy(access, 3.0)?;
     scene

@@ -1,3 +1,6 @@
+//! [`BlendProject`]: creating, opening and saving a `.blend` project, and importing into or
+//! exporting from it.
+
 use crate::bpy;
 use crate::error::BlError;
 use crate::export::{BlendExport, BlendExporter, GltfExporter};
@@ -71,7 +74,6 @@ fn log_lifecycle_result<T>(result: &Result<T>) {
 
 #[cfg(test)]
 mod tracing_tests {
-    use super::log_lifecycle_result;
     use crate::error::BlError;
     use crate::result;
     use crate::utils::test_tracing;
@@ -83,7 +85,7 @@ mod tracing_tests {
             "Filepath '{secret_path}' does not point to a valid file."
         )));
 
-        let ((), capture) = test_tracing::with_capture(|| log_lifecycle_result(&result));
+        let ((), capture) = test_tracing::with_capture(|| super::log_lifecycle_result(&result));
         let events = capture.events_named("project lifecycle operation failed");
         let [event] = events.as_slice() else {
             panic!("expected one project lifecycle failure event: {capture:?}");

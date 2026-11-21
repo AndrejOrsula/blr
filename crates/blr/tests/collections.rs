@@ -29,7 +29,7 @@ mod tests {
             let _blend = BlendProject::empty(&session)?;
 
             // Create + link into the scene.
-            let props = Collection::new(access, "Props")?;
+            let props = Collection::try_new(access, "Props")?;
             props.link_to_scene(access)?;
             let props_lookup = Collection::try_from_name(access, "Props")?;
             assert!(props_lookup.is_some(), "Props should be found by name");
@@ -40,7 +40,7 @@ mod tests {
             );
 
             // Link an object; assert it appears in the collection's objects.
-            let cube = Object::new_mesh_primitive_cube(
+            let cube = Object::try_new_mesh_primitive_cube(
                 access,
                 1.0,
                 PrimitiveUvs::Generate,
@@ -53,7 +53,7 @@ mod tests {
             assert_eq!(n_objects, 1, "expected cube linked into Props");
 
             // Nest a child collection; assert it appears in children.
-            let sub = Collection::new(access, "Sub")?;
+            let sub = Collection::try_new(access, "Sub")?;
             props.link_child(access, &sub)?;
             let n_children = props.bind(py).getattr(intern!(py, "children"))?.len()?;
             assert_eq!(n_children, 1, "expected Sub nested under Props");
@@ -100,7 +100,7 @@ mod tests {
             );
 
             // set_excluded on a collection not in the view layer's tree -> ValueError.
-            let orphan = Collection::new(access, "Orphan")?;
+            let orphan = Collection::try_new(access, "Orphan")?;
             assert!(
                 matches!(
                     orphan.set_excluded(access, &view_layer, true),
@@ -115,7 +115,7 @@ mod tests {
                 .getattr(intern!(py, "data"))?
                 .getattr(intern!(py, "objects"))?;
             let object_count = objects.len()?;
-            let instance = Object::new_collection_instance(access, &props, [3.0, 0.0, 0.0])?;
+            let instance = Object::try_new_collection_instance(access, &props, [3.0, 0.0, 0.0])?;
             assert_eq!(objects.len()?, object_count + 1);
             let instance_type: String =
                 instance.bind(py).getattr(intern!(py, "type"))?.extract()?;
@@ -142,10 +142,10 @@ mod tests {
             let session = BlenderSession::from_attached(py)?;
             let _blend = BlendProject::empty(&session)?;
             let access = session.access(py)?;
-            let collection = Collection::new(access, "ImmediateInstance")?;
+            let collection = Collection::try_new(access, "ImmediateInstance")?;
             collection.link_to_scene(access)?;
 
-            let cube = Object::new_mesh_primitive_cube(
+            let cube = Object::try_new_mesh_primitive_cube(
                 access,
                 1.0,
                 PrimitiveUvs::Generate,
@@ -156,7 +156,8 @@ mod tests {
             let depsgraph = bpy::evaluated_depsgraph_get(py)?;
             let mut held = cube.evaluated_mesh(access, &depsgraph)?;
 
-            let instance = Object::new_collection_instance(access, &collection, [2.0, 0.0, 0.0])?;
+            let instance =
+                Object::try_new_collection_instance(access, &collection, [2.0, 0.0, 0.0])?;
             assert!(
                 matches!(
                     held.positions(access),
@@ -185,9 +186,9 @@ mod tests {
             let session = BlenderSession::from_attached(py)?;
             let access = session.access(py)?;
             let _blend = BlendProject::empty(&session)?;
-            let props = Collection::new(access, "ModeUnlinkProps")?;
+            let props = Collection::try_new(access, "ModeUnlinkProps")?;
             props.link_to_scene(access)?;
-            let receiver = Object::new_mesh_primitive_cube(
+            let receiver = Object::try_new_mesh_primitive_cube(
                 access,
                 1.0,
                 PrimitiveUvs::Generate,
@@ -195,7 +196,7 @@ mod tests {
                 [0.0; 3],
                 [1.0; 3],
             )?;
-            let other = Object::new_mesh_primitive_cube(
+            let other = Object::try_new_mesh_primitive_cube(
                 access,
                 1.0,
                 PrimitiveUvs::Generate,
@@ -252,7 +253,7 @@ mod tests {
             );
 
             other.delete(access)?;
-            let replacement = Object::new_mesh_primitive_cube(
+            let replacement = Object::try_new_mesh_primitive_cube(
                 access,
                 6.0,
                 PrimitiveUvs::Generate,
@@ -277,11 +278,11 @@ mod tests {
             let session = BlenderSession::from_attached(py)?;
             let access = session.access(py)?;
             let _blend = BlendProject::empty(&session)?;
-            let owner = Collection::new(access, "UnlinkOwner")?;
-            let wrong = Collection::new(access, "UnlinkWrong")?;
+            let owner = Collection::try_new(access, "UnlinkOwner")?;
+            let wrong = Collection::try_new(access, "UnlinkWrong")?;
             owner.link_to_scene(access)?;
             wrong.link_to_scene(access)?;
-            let object = Object::new_mesh_primitive_cube(
+            let object = Object::try_new_mesh_primitive_cube(
                 access,
                 1.0,
                 PrimitiveUvs::Generate,
@@ -310,8 +311,8 @@ mod tests {
                 "repeated object unlink must fail"
             );
 
-            let child = Collection::new(access, "UnlinkChild")?;
-            let child_wrong = Collection::new(access, "UnlinkChildWrong")?;
+            let child = Collection::try_new(access, "UnlinkChild")?;
+            let child_wrong = Collection::try_new(access, "UnlinkChildWrong")?;
             owner.link_child(access, &child)?;
             child_wrong.link_to_scene(access)?;
             assert!(
@@ -342,7 +343,7 @@ mod tests {
             let session = BlenderSession::from_attached(py)?;
             let _blend = BlendProject::empty(&session)?;
             let access = session.access(py)?;
-            let receiver = Object::new_mesh_primitive_cube(
+            let receiver = Object::try_new_mesh_primitive_cube(
                 access,
                 1.0,
                 PrimitiveUvs::Generate,
@@ -350,7 +351,7 @@ mod tests {
                 [0.0; 3],
                 [1.0; 3],
             )?;
-            let removed = Object::new_mesh_primitive_cube(
+            let removed = Object::try_new_mesh_primitive_cube(
                 access,
                 1.0,
                 PrimitiveUvs::Generate,
@@ -358,7 +359,7 @@ mod tests {
                 [0.0; 3],
                 [1.0; 3],
             )?;
-            let secondary = Collection::new(access, "CrossReferenceSecondary")?;
+            let secondary = Collection::try_new(access, "CrossReferenceSecondary")?;
             secondary.link_to_scene(access)?;
             secondary.link_object(access, &removed)?;
 
@@ -436,7 +437,7 @@ mod tests {
             let session = BlenderSession::from_attached(py)?;
             let first = BlendProject::empty(&session)?;
             let access = session.access(py)?;
-            let receiver = Object::new_mesh_primitive_cube(
+            let receiver = Object::try_new_mesh_primitive_cube(
                 access,
                 1.0,
                 PrimitiveUvs::Generate,
@@ -453,14 +454,14 @@ mod tests {
             // Edit mode. The load-pre callback must clear the deferred snapshot before Blender
             // destroys its IDs.
             let _reset = BlendProject::empty(&session)?;
-            let fresh_after_reset = Object::new_mesh(access, [0.0; 3], [0.0; 3])?;
+            let fresh_after_reset = Object::try_new_mesh(access, [0.0; 3], [0.0; 3])?;
             fresh_after_reset.set_mode(access, Object_mode::Edit)?;
             fresh_after_reset.set_mode(access, Object_mode::Object)?;
 
             // Repeat the proof across an open transition. A stale pre-open snapshot would reject
             // this fresh receiver before any selection/active mutation.
             let _opened = BlendProject::open(&session, &source)?;
-            let fresh_after_open = Object::new_mesh(access, [0.0; 3], [0.0; 3])?;
+            let fresh_after_open = Object::try_new_mesh(access, [0.0; 3], [0.0; 3])?;
             fresh_after_open.set_mode(access, Object_mode::Edit)?;
             fresh_after_open.set_mode(access, Object_mode::Object)?;
             Ok(())
@@ -478,11 +479,11 @@ mod tests {
 
             // A collection linked under two different parents expands to two independent
             // LayerCollection nodes in the view layer, each with its own `exclude` flag.
-            let a = Collection::new(access, "ParentA")?;
-            let b = Collection::new(access, "ParentB")?;
+            let a = Collection::try_new(access, "ParentA")?;
+            let b = Collection::try_new(access, "ParentB")?;
             a.link_to_scene(access)?;
             b.link_to_scene(access)?;
-            let shared = Collection::new(access, "Shared")?;
+            let shared = Collection::try_new(access, "Shared")?;
             a.link_child(access, &shared)?;
             b.link_child(access, &shared)?;
 
@@ -542,7 +543,7 @@ mod tests {
             let run_case = |exclude_other: bool| -> BlResult<()> {
                 let _blend = BlendProject::empty(&session)?;
                 let access = session.access(py)?;
-                let receiver = Object::new_mesh_primitive_cube(
+                let receiver = Object::try_new_mesh_primitive_cube(
                     access,
                     1.0,
                     PrimitiveUvs::Generate,
@@ -550,7 +551,7 @@ mod tests {
                     [0.0; 3],
                     [1.0; 3],
                 )?;
-                let other = Object::new_mesh_primitive_cube(
+                let other = Object::try_new_mesh_primitive_cube(
                     access,
                     1.0,
                     PrimitiveUvs::Generate,
@@ -558,7 +559,7 @@ mod tests {
                     [0.0; 3],
                     [1.0; 3],
                 )?;
-                let previous_context = Collection::new(
+                let previous_context = Collection::try_new(
                     access,
                     if exclude_other {
                         "ExcludedPreviousContext"
@@ -679,7 +680,7 @@ mod tests {
             let session = BlenderSession::from_attached(py)?;
             let access = session.access(py)?;
             let _blend = BlendProject::empty(&session)?;
-            let props = Collection::new(access, "TypedProps")?;
+            let props = Collection::try_new(access, "TypedProps")?;
             props.link_to_scene(access)?;
 
             let view_layer = bpy::context::view_layer(py)?.ok_or_else(|| {

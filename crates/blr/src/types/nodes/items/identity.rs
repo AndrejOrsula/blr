@@ -9,13 +9,16 @@ use crate::types::objects::mesh_geometry;
 use crate::utils::python_helpers;
 use pyo3::exceptions::{PyIndexError, PyTypeError};
 use pyo3::intern;
-use pyo3::prelude::*;
+use pyo3::prelude::{Bound, Py, PyAny};
+use pyo3::types::PyAnyMethods;
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, Weak};
 
 #[cfg(any(test, blr_perf_probe))]
-use pyo3::types::PyDict;
+use pyo3::prelude::Python;
+#[cfg(any(test, blr_perf_probe))]
+use pyo3::types::{PyDict, PyDictMethods};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ItemKind {
@@ -864,7 +867,7 @@ pub(super) fn validate_item_creation(
 
 #[cfg(test)]
 mod tests {
-    use super::{ItemIdentity, validate_item_creation};
+    use super::ItemIdentity;
 
     #[test]
     fn item_creation_oracle_requires_one_returned_addition_and_no_removals() {
@@ -884,11 +887,12 @@ mod tests {
         };
         let mut after = before.to_vec();
         after.push(created.clone());
-        validate_item_creation(&before, &after, &created).expect("one returned item was added");
+        super::validate_item_creation(&before, &after, &created)
+            .expect("one returned item was added");
         // A factory returning an existing item while adding a different one cannot claim the
         // added item as owned.
         assert!(
-            validate_item_creation(&before, &after, &before[0]).is_err(),
+            super::validate_item_creation(&before, &after, &before[0]).is_err(),
             "factory cannot claim a pre-existing item"
         );
         // Collateral additions and removals invalidate ownership before cleanup registration.
@@ -899,16 +903,16 @@ mod tests {
         let mut with_collateral = after.clone();
         with_collateral.push(collateral);
         assert!(
-            validate_item_creation(&before, &with_collateral, &created).is_err(),
+            super::validate_item_creation(&before, &with_collateral, &created).is_err(),
             "factory rejects collateral additions"
         );
         assert!(
-            validate_item_creation(&before, &[before[0].clone(), created.clone()], &created)
+            super::validate_item_creation(&before, &[before[0].clone(), created.clone()], &created)
                 .is_err(),
             "factory rejects removal of a pre-existing item"
         );
         assert!(
-            validate_item_creation(&before, &before, &created).is_err(),
+            super::validate_item_creation(&before, &before, &created).is_err(),
             "factory rejects a missing addition"
         );
     }

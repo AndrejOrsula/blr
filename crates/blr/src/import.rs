@@ -12,7 +12,7 @@ use crate::result::Result;
 use crate::runtime::{BlenderOperatorExecutor, OperatorExecutor, SessionAccess};
 use crate::{bpy, error};
 use derive_builder::Builder;
-use pyo3::prelude::*;
+use pyo3::prelude::{Bound, Python};
 use pyo3::types::PyDict;
 use std::fmt::Debug;
 use std::path::Path;

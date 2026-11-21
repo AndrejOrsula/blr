@@ -423,7 +423,8 @@ mod tests {
             py.run(code.as_c_str(), Some(&globals), None)?;
 
             for (index, case) in named_primitive_cases().into_iter().enumerate() {
-                let object = Object::new_mesh_primitive(access, case.primitive, case.placement)?;
+                let object =
+                    Object::try_new_mesh_primitive(access, case.primitive, case.placement)?;
                 assert!(
                     object_vertex_count(py, &object)? > 0,
                     "each named primitive creates geometry"
@@ -435,7 +436,7 @@ mod tests {
             assert_eq!(objects.len()?, object_count + 11);
             assert_eq!(meshes.len()?, mesh_count + 11);
 
-            let base = Object::new_mesh_primitive_cube(
+            let base = Object::try_new_mesh_primitive_cube(
                 access,
                 2.0,
                 PrimitiveUvs::Generate,
@@ -471,7 +472,7 @@ mod tests {
             let session = BlenderSession::from_attached(py)?;
             let _blend = BlendProject::empty(&session)?;
             let access = session.access(py)?;
-            let object = Object::new_mesh_primitive_cube(
+            let object = Object::try_new_mesh_primitive_cube(
                 access,
                 2.0,
                 PrimitiveUvs::Generate,
@@ -495,7 +496,7 @@ mod tests {
                 },
                 generate_uvs: true,
             };
-            let error = Object::new_mesh_primitive(
+            let error = Object::try_new_mesh_primitive(
                 access,
                 torus,
                 PrimitivePlacement {
@@ -582,7 +583,7 @@ mod tests {
 
             let uvs = PrimitiveUvs::Generate;
             // Every constructor must produce a mesh object with vertices.
-            let circle = Object::new_mesh_primitive_circle(
+            let circle = Object::try_new_mesh_primitive_circle(
                 access,
                 16,
                 1.0,
@@ -594,7 +595,7 @@ mod tests {
             )?;
             assert!(object_vertex_count(py, &circle)? > 0, "circle has vertices");
 
-            let cone = Object::new_mesh_primitive_cone(
+            let cone = Object::try_new_mesh_primitive_cone(
                 access,
                 16,
                 1.0,
@@ -608,7 +609,7 @@ mod tests {
             )?;
             assert!(object_vertex_count(py, &cone)? > 0, "cone has vertices");
 
-            let cylinder = Object::new_mesh_primitive_cylinder(
+            let cylinder = Object::try_new_mesh_primitive_cylinder(
                 access,
                 16,
                 1.0,
@@ -624,22 +625,22 @@ mod tests {
                 "cylinder has vertices"
             );
 
-            let grid = Object::new_mesh_primitive_grid(access, 4, 4, 2.0, uvs, z, z, one)?;
+            let grid = Object::try_new_mesh_primitive_grid(access, 4, 4, 2.0, uvs, z, z, one)?;
             assert!(object_vertex_count(py, &grid)? > 0, "grid has vertices");
 
-            let ico = Object::new_mesh_primitive_ico_sphere(access, 2, 1.0, uvs, z, z, one)?;
+            let ico = Object::try_new_mesh_primitive_ico_sphere(access, 2, 1.0, uvs, z, z, one)?;
             assert!(
                 object_vertex_count(py, &ico)? > 0,
                 "ico_sphere has vertices"
             );
 
-            let monkey = Object::new_mesh_primitive_monkey(access, 2.0, uvs, z, z, one)?;
+            let monkey = Object::try_new_mesh_primitive_monkey(access, 2.0, uvs, z, z, one)?;
             assert!(object_vertex_count(py, &monkey)? > 0, "monkey has vertices");
 
-            let plane = Object::new_mesh_primitive_plane(access, 2.0, uvs, z, z, one)?;
+            let plane = Object::try_new_mesh_primitive_plane(access, 2.0, uvs, z, z, one)?;
             assert!(object_vertex_count(py, &plane)? > 0, "plane has vertices");
 
-            let torus = Object::new_mesh_primitive_torus(
+            let torus = Object::try_new_mesh_primitive_torus(
                 access,
                 z,
                 z,
@@ -653,7 +654,7 @@ mod tests {
             )?;
             assert!(object_vertex_count(py, &torus)? > 0, "torus has vertices");
 
-            let uv = Object::new_mesh_primitive_uv_sphere(access, 16, 8, 1.0, uvs, z, z, one)?;
+            let uv = Object::try_new_mesh_primitive_uv_sphere(access, 16, 8, 1.0, uvs, z, z, one)?;
             assert!(object_vertex_count(py, &uv)? > 0, "uv_sphere has vertices");
             assert_eq!(objects.len()?, object_count + 9);
             assert_eq!(meshes.len()?, mesh_count + 9);
@@ -678,10 +679,16 @@ mod tests {
 
             // Start from a cube object and append primitives to ITS mesh; each adder must strictly
             // grow the vertex count (the new geometry is committed on the edit-mode exit).
-            let cube =
-                Object::new_mesh_primitive_cube(access, 2.0, PrimitiveUvs::Generate, z, z, one)?;
+            let cube = Object::try_new_mesh_primitive_cube(
+                access,
+                2.0,
+                PrimitiveUvs::Generate,
+                z,
+                z,
+                one,
+            )?;
             let mesh = Mesh::from_active(access)?;
-            let anchor = Object::new_empty(access, [3.0, 0.0, 0.0], z)?;
+            let anchor = Object::try_new_empty(access, [3.0, 0.0, 0.0], z)?;
             select_object(py, &cube, true)?;
             select_object(py, &anchor, true)?;
             anchor.set_active(access)?;
@@ -833,7 +840,8 @@ mod tests {
             let session = BlenderSession::from_attached(py).expect("session");
             let _blend = BlendProject::empty(&session).expect("factory reset");
             let access = session.access(py).expect("access");
-            let object = Object::new_mesh(access, [0.0; 3], [0.0; 3]).expect("empty mesh object");
+            let object =
+                Object::try_new_mesh(access, [0.0; 3], [0.0; 3]).expect("empty mesh object");
             let mesh: Mesh = object
                 .bind(py)
                 .getattr(pyo3::intern!(py, "data"))
@@ -1055,7 +1063,7 @@ mod tests {
             // constructors so this test proves validation precedes that context mutation too.
             mesh.set_edit_mode(access).expect("enter Edit mode");
 
-            let error = Object::new_mesh_primitive_circle(
+            let error = Object::try_new_mesh_primitive_circle(
                 access,
                 2,
                 1.0,
@@ -1085,7 +1093,7 @@ mod tests {
                 mesh_count
             );
 
-            let error = Object::new_mesh_primitive_torus(
+            let error = Object::try_new_mesh_primitive_torus(
                 access,
                 [0.0; 3],
                 [0.0; 3],
@@ -1141,7 +1149,7 @@ mod tests {
             }
             reject_constructor!(
                 "cone",
-                Object::new_mesh_primitive_cone(
+                Object::try_new_mesh_primitive_cone(
                     access,
                     8,
                     -f64::EPSILON,
@@ -1156,7 +1164,7 @@ mod tests {
             );
             reject_constructor!(
                 "cube",
-                Object::new_mesh_primitive_cube(
+                Object::try_new_mesh_primitive_cube(
                     access,
                     f64::NAN,
                     PrimitiveUvs::Skip,
@@ -1167,7 +1175,7 @@ mod tests {
             );
             reject_constructor!(
                 "cylinder",
-                Object::new_mesh_primitive_cylinder(
+                Object::try_new_mesh_primitive_cylinder(
                     access,
                     8,
                     1.0,
@@ -1181,7 +1189,7 @@ mod tests {
             );
             reject_constructor!(
                 "grid",
-                Object::new_mesh_primitive_grid(
+                Object::try_new_mesh_primitive_grid(
                     access,
                     0,
                     4,
@@ -1194,7 +1202,7 @@ mod tests {
             );
             reject_constructor!(
                 "icosphere",
-                Object::new_mesh_primitive_ico_sphere(
+                Object::try_new_mesh_primitive_ico_sphere(
                     access,
                     0,
                     1.0,
@@ -1206,7 +1214,7 @@ mod tests {
             );
             reject_constructor!(
                 "monkey",
-                Object::new_mesh_primitive_monkey(
+                Object::try_new_mesh_primitive_monkey(
                     access,
                     -f64::EPSILON,
                     PrimitiveUvs::Skip,
@@ -1217,7 +1225,7 @@ mod tests {
             );
             reject_constructor!(
                 "plane",
-                Object::new_mesh_primitive_plane(
+                Object::try_new_mesh_primitive_plane(
                     access,
                     1.0,
                     PrimitiveUvs::Skip,
@@ -1228,7 +1236,7 @@ mod tests {
             );
             reject_constructor!(
                 "uv sphere",
-                Object::new_mesh_primitive_uv_sphere(
+                Object::try_new_mesh_primitive_uv_sphere(
                     access,
                     2,
                     8,
@@ -1268,9 +1276,10 @@ mod tests {
             let session = BlenderSession::from_attached(py).expect("session");
             let _blend = BlendProject::empty(&session).expect("factory reset");
             let access = session.access(py).expect("access");
-            let object = Object::new_mesh(access, [0.0; 3], [0.0; 3]).expect("empty mesh object");
+            let object =
+                Object::try_new_mesh(access, [0.0; 3], [0.0; 3]).expect("empty mesh object");
             let anchor =
-                Object::new_empty(access, [3.0, 0.0, 0.0], [0.0; 3]).expect("anchor object");
+                Object::try_new_empty(access, [3.0, 0.0, 0.0], [0.0; 3]).expect("anchor object");
             select_object(py, &object, true).expect("select receiver");
             select_object(py, &anchor, true).expect("select anchor");
             anchor.set_active(access).expect("activate anchor");
@@ -1408,9 +1417,10 @@ mod tests {
             let session = BlenderSession::from_attached(py).expect("session");
             let _blend = BlendProject::empty(&session).expect("factory reset");
             let access = session.access(py).expect("access");
-            let object = Object::new_mesh(access, [0.0; 3], [0.0; 3]).expect("empty mesh object");
+            let object =
+                Object::try_new_mesh(access, [0.0; 3], [0.0; 3]).expect("empty mesh object");
             let anchor =
-                Object::new_empty(access, [3.0, 0.0, 0.0], [0.0; 3]).expect("anchor object");
+                Object::try_new_empty(access, [3.0, 0.0, 0.0], [0.0; 3]).expect("anchor object");
             select_object(py, &object, true).expect("select receiver");
             select_object(py, &anchor, true).expect("select anchor");
             anchor.set_active(access).expect("activate anchor");
@@ -1524,9 +1534,10 @@ mod tests {
             let session = BlenderSession::from_attached(py).expect("session");
             let _blend = BlendProject::empty(&session).expect("factory reset");
             let access = session.access(py).expect("access");
-            let object = Object::new_mesh(access, [0.0; 3], [0.0; 3]).expect("empty mesh object");
+            let object =
+                Object::try_new_mesh(access, [0.0; 3], [0.0; 3]).expect("empty mesh object");
             let anchor =
-                Object::new_empty(access, [3.0, 0.0, 0.0], [0.0; 3]).expect("anchor object");
+                Object::try_new_empty(access, [3.0, 0.0, 0.0], [0.0; 3]).expect("anchor object");
             select_object(py, &object, true).expect("select receiver");
             select_object(py, &anchor, true).expect("select anchor");
             anchor.set_active(access).expect("activate anchor");

@@ -70,7 +70,7 @@ fn particles_round_trip() {
         let access = session
             .access(py)
             .expect("Blender session access should be available");
-        let cube = Object::new_mesh_primitive_cube(
+        let cube = Object::try_new_mesh_primitive_cube(
             access,
             2.0,
             PrimitiveUvs::Generate,
@@ -158,7 +158,7 @@ fn invalid_particle_numbers_fail_before_particle_creation() {
     Python::attach(|py| -> BlResult<()> {
         let session = BlenderSession::from_attached(py)?;
         let access = session.access(py)?;
-        let object = Object::new_empty(access, [0.0; 3], [0.0; 3])?;
+        let object = Object::try_new_empty(access, [0.0; 3], [0.0; 3])?;
 
         let error = object
             .add_particle_system(
@@ -191,7 +191,7 @@ fn particle_removal_rejects_foreign_same_name_system() {
             .access(py)
             .expect("Blender session access should be available");
         let _blend = BlendProject::empty(&session).expect("empty blend project should be created");
-        let receiver = Object::new_mesh_primitive_cube(
+        let receiver = Object::try_new_mesh_primitive_cube(
             access,
             2.0,
             PrimitiveUvs::Generate,
@@ -200,7 +200,7 @@ fn particle_removal_rejects_foreign_same_name_system() {
             [1.0; 3],
         )
         .expect("receiver cube should be created");
-        let foreign = Object::new_mesh_primitive_cube(
+        let foreign = Object::try_new_mesh_primitive_cube(
             access,
             2.0,
             PrimitiveUvs::Generate,
@@ -281,7 +281,7 @@ fn failed_particle_add_cleans_only_the_exact_new_identity() -> BlResult<()> {
         let session = BlenderSession::from_attached(py)?;
         let _blend = BlendProject::empty(&session)?;
         let access = session.access(py)?;
-        let receiver = Object::new_mesh_primitive_cube(
+        let receiver = Object::try_new_mesh_primitive_cube(
             access,
             2.0,
             PrimitiveUvs::Generate,
@@ -289,7 +289,7 @@ fn failed_particle_add_cleans_only_the_exact_new_identity() -> BlResult<()> {
             [0.0; 3],
             [1.0; 3],
         )?;
-        let foreign = Object::new_mesh_primitive_cube(
+        let foreign = Object::try_new_mesh_primitive_cube(
             access,
             2.0,
             PrimitiveUvs::Generate,
@@ -348,7 +348,7 @@ fn failed_particle_remove_restores_active_index() -> BlResult<()> {
         let session = BlenderSession::from_attached(py)?;
         let _blend = BlendProject::empty(&session)?;
         let access = session.access(py)?;
-        let object = Object::new_mesh_primitive_cube(
+        let object = Object::try_new_mesh_primitive_cube(
             access,
             2.0,
             PrimitiveUvs::Generate,
@@ -403,7 +403,7 @@ fn particle_removal_success_preserves_exact_post_state() -> BlResult<()> {
         let session = BlenderSession::from_attached(py)?;
         let _blend = BlendProject::empty(&session)?;
         let access = session.access(py)?;
-        let object = Object::new_mesh(access, [0.0; 3], [0.0; 3])?;
+        let object = Object::try_new_mesh(access, [0.0; 3], [0.0; 3])?;
         let first = object.add_particle_system(access, "First", &ParticleSpec::default())?;
         let second = object.add_particle_system(access, "Second", &ParticleSpec::default())?;
         let second_pointer = common::rna_pointer(second.bind(py).as_any())?;

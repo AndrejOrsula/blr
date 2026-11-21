@@ -35,10 +35,7 @@ fn claim_owner_for(
     owner: &OnceLock<ThreadId>,
     current_thread_id: ThreadId,
 ) -> result::Result<ThreadId> {
-    let _ = owner.set(current_thread_id);
-    let registered_thread_id = *owner
-        .get()
-        .expect("setting the owner initializes the process owner");
+    let registered_thread_id = *owner.get_or_init(|| current_thread_id);
     if registered_thread_id != current_thread_id {
         return Err(BlError::ValueError(
             "Cannot use the Python API of Blender from a thread other than its owner.".to_string(),

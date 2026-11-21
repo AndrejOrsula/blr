@@ -5,7 +5,8 @@
 mod tests {
     // Exercise the public prelude as downstream integration tests commonly import it.
     use blr::prelude::*;
-    use pyo3::prelude::*;
+    use pyo3::prelude::Python;
+    use pyo3::types::PyAnyMethods;
 
     #[test]
     #[ignore = "requires a live bpy interpreter; run in the bpy container"]
@@ -30,7 +31,7 @@ mod tests {
                 .expect("armatures");
             let object_count = objects.len().expect("object count");
             let armature_count = armatures.len().expect("armature count");
-            let cube = Object::new_mesh_primitive_cube(
+            let cube = Object::try_new_mesh_primitive_cube(
                 access,
                 1.0,
                 PrimitiveUvs::Generate,
@@ -43,7 +44,7 @@ mod tests {
             let mut evaluated_mesh = cube
                 .evaluated_mesh(access, &depsgraph)
                 .expect("evaluated mesh");
-            let armature = Object::new_armature(access, [0.0; 3], [0.0; 3]).expect("armature");
+            let armature = Object::try_new_armature(access, [0.0; 3], [0.0; 3]).expect("armature");
             assert!(
                 matches!(
                     evaluated_mesh.positions(access),
@@ -350,7 +351,7 @@ mod tests {
             let session = BlenderSession::from_attached(py).expect("session");
             let _blend = BlendProject::empty(&session).expect("factory reset");
             let access = session.access(py).expect("access");
-            let armature = Object::new_armature(access, [0.0; 3], [0.0; 3]).expect("armature");
+            let armature = Object::try_new_armature(access, [0.0; 3], [0.0; 3]).expect("armature");
 
             armature
                 .add_bones(

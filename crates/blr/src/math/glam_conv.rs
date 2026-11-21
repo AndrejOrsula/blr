@@ -1,3 +1,5 @@
+//! `glam` (f64) conversions, gated behind the `glam` feature.
+
 use glam::{DMat4, DQuat, DVec3, DVec4};
 
 /// `[x, y, z]` -> `DVec3`.

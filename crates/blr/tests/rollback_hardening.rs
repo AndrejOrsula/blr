@@ -19,7 +19,8 @@ mod tests {
     };
     use blr::raw::blr_sys::bpy::types::NodeTreeMethods;
     use blr::types::{GeometryNodeTree, Node, NodeCombineBundle, ViewLayer};
-    use pyo3::prelude::*;
+    use pyo3::prelude::{PyModule, PyResult, Python};
+    use pyo3::types::PyAnyMethods;
 
     /// Restores injected Blender state when dropped, so a failed `?` or assertion still removes
     /// it; `finish` restores eagerly and reports the restoration error.
@@ -97,7 +98,7 @@ def view_layer_add(**kwargs):
             let ops = py.import("bpy")?.getattr("ops")?;
             ops.setattr("scene", &injection)?;
             let injected = Restore::new(|| ops.delattr("scene"));
-            let result = ViewLayer::new(access);
+            let result = ViewLayer::try_new(access);
             injected.finish()?;
 
             let calls: Vec<String> = injection.getattr("calls")?.extract()?;
@@ -131,7 +132,7 @@ def view_layer_add(**kwargs):
             assert_eq!(active_view_layer_pointer(py)?, active_before);
 
             // The un-injected operator still creates exactly one active layer afterwards.
-            let created = ViewLayer::new(access)?;
+            let created = ViewLayer::try_new(access)?;
             assert_eq!(view_layer_pointers(py)?.len(), layers_before.len() + 1);
             assert_eq!(
                 active_view_layer_pointer(py)?,
@@ -150,7 +151,7 @@ def view_layer_add(**kwargs):
             let session = BlenderSession::from_attached(py)?;
             let _blend = BlendProject::empty(&session)?;
             let access = session.access(py)?;
-            let tree = GeometryNodeTree::new(access, "NodeAddressReuse")?;
+            let tree = GeometryNodeTree::try_new(access, "NodeAddressReuse")?;
 
             let original = tree.add_node::<NodeCombineBundle>(access)?;
             original.add_bundle_item(access, SocketItemType::Float, "original")?;
@@ -216,7 +217,7 @@ def view_layer_add(**kwargs):
             let session = BlenderSession::from_attached(py)?;
             let _blend = BlendProject::empty(&session)?;
             let access = session.access(py)?;
-            let tree = GeometryNodeTree::new(access, "NodeFactoryErrors")?;
+            let tree = GeometryNodeTree::try_new(access, "NodeFactoryErrors")?;
             let registration = PyModule::from_code(
                 py,
                 c"import bpy

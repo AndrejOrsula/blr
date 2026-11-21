@@ -243,23 +243,23 @@ impl OperatorAdapterError {
     const MAX_CHAIN: usize = 64;
 
     fn capture(error: &(dyn error::Error + 'static)) -> Self {
-        let mut messages = Vec::new();
-        let mut current = Some(error);
-        while let Some(error) = current {
-            if messages.len() == Self::MAX_CHAIN {
+        let mut source_messages = Vec::new();
+        let mut current = error.source();
+        while let Some(source) = current {
+            if source_messages.len() + 1 == Self::MAX_CHAIN {
                 break;
             }
-            messages.push(error.to_string());
-            current = error.source();
+            source_messages.push(source.to_string());
+            current = source.source();
         }
-        let mut snapshot = None;
-        while let Some(message) = messages.pop() {
-            snapshot = Some(Self {
-                message,
-                source: snapshot.map(Box::new),
-            });
+        let mut source = None;
+        while let Some(message) = source_messages.pop() {
+            source = Some(Box::new(Self { message, source }));
         }
-        snapshot.expect("an adapter error has at least its own message")
+        Self {
+            message: error.to_string(),
+            source,
+        }
     }
 
     /// The adapter error's display text.
@@ -297,7 +297,17 @@ fn push_bl_error_children<'a>(error: &'a BlError, pending: &mut Vec<&'a BlError>
             pending.push(primary.as_ref());
         }
         BlError::PartialMutation { source, .. } => pending.push(source.as_ref()),
-        _ => {}
+        BlError::BuilderUninitializedFieldError(_)
+        | BlError::DependencyError(_)
+        | BlError::IoError(_)
+        | BlError::PyError(_)
+        | BlError::TypeError(_)
+        | BlError::ResourceClosed { .. }
+        | BlError::WrongOwner { .. }
+        | BlError::StaleDocument { .. }
+        | BlError::OperatorOutcome(_)
+        | BlError::OperatorAdapter(_)
+        | BlError::ValueError(_) => {}
     }
 }
 
@@ -424,7 +434,19 @@ impl From<BlError> for PyErr {
     fn from(e: BlError) -> Self {
         match e {
             BlError::PyError(e) => e,
-            other => other.to_py_err(),
+            other @ (BlError::BuilderUninitializedFieldError(_)
+            | BlError::DependencyError(_)
+            | BlError::IoError(_)
+            | BlError::TypeError(_)
+            | BlError::ResourceClosed { .. }
+            | BlError::WrongOwner { .. }
+            | BlError::StaleDocument { .. }
+            | BlError::PrimaryAndCleanup { .. }
+            | BlError::PrimaryAndValidation { .. }
+            | BlError::PartialMutation { .. }
+            | BlError::OperatorOutcome(_)
+            | BlError::OperatorAdapter(_)
+            | BlError::ValueError(_)) => other.to_py_err(),
         }
     }
 }
@@ -434,7 +456,17 @@ fn nested_python_error(error: &BlError) -> Option<&PyErr> {
         BlError::PyError(error) => Some(error),
         BlError::PrimaryAndCleanup { primary, .. } => nested_python_error(primary),
         BlError::PartialMutation { source, .. } => nested_python_error(source),
-        _ => None,
+        BlError::BuilderUninitializedFieldError(_)
+        | BlError::DependencyError(_)
+        | BlError::IoError(_)
+        | BlError::TypeError(_)
+        | BlError::ResourceClosed { .. }
+        | BlError::WrongOwner { .. }
+        | BlError::StaleDocument { .. }
+        | BlError::PrimaryAndValidation { .. }
+        | BlError::OperatorOutcome(_)
+        | BlError::OperatorAdapter(_)
+        | BlError::ValueError(_) => None,
     }
 }
 

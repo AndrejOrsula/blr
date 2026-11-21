@@ -1,9 +1,12 @@
+//! [`NodesModifierExt`]: a Geometry Nodes modifier's group-interface inputs, bakes and simulation
+//! caches.
+
 use blr_sys::PyObjectBase;
 use blr_sys::bpy::types::NodesModifier;
 use pyo3::exceptions::PyAttributeError;
 use pyo3::intern;
-use pyo3::prelude::*;
-use pyo3::types::{PyDict, PyList};
+use pyo3::prelude::{Bound, FromPyObject, IntoPyObject, Py, PyAny, PyErr, Python};
+use pyo3::types::{PyAnyMethods, PyDict, PyDictMethods, PyList};
 
 use crate::bpy;
 use crate::error::BlError;
@@ -1544,7 +1547,7 @@ impl NodesModifierExt for NodesModifier {
         let ids = bake_ids(self, py)?;
         let completed_steps = ids.len();
         let (overrides, session_uid, name) = bake_context(self, py)?;
-        let mut guard = TempOverride::new(access, &overrides)?;
+        let mut guard = TempOverride::try_new(access, &overrides)?;
         let primary = run_checked_uncertain_batch(
             "bake geometry-node modifier",
             ids,
@@ -1571,7 +1574,7 @@ impl NodesModifierExt for NodesModifier {
         let bake_ids = bake_ids(self, py)?;
         validate_bake_id(bake_id, &bake_ids)?;
         let (overrides, session_uid, name) = bake_context(self, py)?;
-        let mut guard = TempOverride::new(access, &overrides)?;
+        let mut guard = TempOverride::try_new(access, &overrides)?;
         let primary =
             run_uncertain_batch("bake single geometry-node entry", [bake_id], |bake_id| {
                 bake_op_single(py, "geometry_node_bake_single", session_uid, &name, bake_id)
@@ -1590,7 +1593,7 @@ impl NodesModifierExt for NodesModifier {
         let ids = bake_ids(self, py)?;
         let completed_steps = ids.len();
         let (overrides, session_uid, name) = bake_context(self, py)?;
-        let mut guard = TempOverride::new(access, &overrides)?;
+        let mut guard = TempOverride::try_new(access, &overrides)?;
         let primary = run_checked_uncertain_batch(
             "delete geometry-node modifier bakes",
             ids,
@@ -1616,7 +1619,7 @@ impl NodesModifierExt for NodesModifier {
     fn bake_simulations(&self, access: SessionAccess<'_, '_>) -> Result<()> {
         let py = access.checked_python()?;
         let (overrides, ..) = bake_context(self, py)?;
-        let mut guard = TempOverride::new(access, &overrides)?;
+        let mut guard = TempOverride::try_new(access, &overrides)?;
         let primary = run_uncertain_batch("bake geometry-node simulations", [()], |()| {
             sim_op(py, "simulation_nodes_cache_bake")
         });
@@ -1631,7 +1634,7 @@ impl NodesModifierExt for NodesModifier {
     fn delete_simulations(&self, access: SessionAccess<'_, '_>) -> Result<()> {
         let py = access.checked_python()?;
         let (overrides, ..) = bake_context(self, py)?;
-        let mut guard = TempOverride::new(access, &overrides)?;
+        let mut guard = TempOverride::try_new(access, &overrides)?;
         let primary = run_uncertain_batch("delete geometry-node simulations", [()], |()| {
             sim_op(py, "simulation_nodes_cache_delete")
         });
@@ -1649,6 +1652,7 @@ mod transaction_tests {
     use super::*;
     use crate::types::objects::mesh_geometry::EvaluatedMeshReservation;
     use crate::utils::test_tracing;
+    use pyo3::prelude::PyModule;
     use std::cell::{Cell, RefCell};
     use std::rc::Rc;
 
@@ -1666,7 +1670,7 @@ mod transaction_tests {
         rollback_order: Vec<&'static str>,
     }
 
-    fn attempted_step(control: &Rc<RefCell<FailureControl>>, apply: impl FnOnce()) -> Result<()> {
+    fn attempted_step(control: &RefCell<FailureControl>, apply: impl FnOnce()) -> Result<()> {
         let attempt = control.borrow().attempt;
         control.borrow_mut().attempt += 1;
         apply();
@@ -1683,7 +1687,19 @@ mod transaction_tests {
                 messages(primary, output);
                 messages(cleanup, output);
             }
-            other => output.push(other.to_string()),
+            other @ (BlError::BuilderUninitializedFieldError(_)
+            | BlError::DependencyError(_)
+            | BlError::IoError(_)
+            | BlError::PyError(_)
+            | BlError::TypeError(_)
+            | BlError::ResourceClosed { .. }
+            | BlError::WrongOwner { .. }
+            | BlError::StaleDocument { .. }
+            | BlError::PrimaryAndValidation { .. }
+            | BlError::PartialMutation { .. }
+            | BlError::OperatorOutcome(_)
+            | BlError::OperatorAdapter(_)
+            | BlError::ValueError(_)) => output.push(other.to_string()),
         }
     }
 

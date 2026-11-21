@@ -519,14 +519,14 @@
       "target": "examples.json",
       "publicHelper": false,
       "size": 16619,
-      "sha256": "c44a4652c9f73fc3eb751e54d78d2a5316cec9445ff81242a29a9249463c4a7d"
+      "sha256": "f131e6d7c056dbb8f3c359acd94163a8d71f6d2300823f4fb2649062ef372f6c"
     },
     {
       "source": "guest:libblr.rlib",
       "target": "libblr.rlib",
       "publicAuthoringLibrary": true,
-      "size": 551292,
-      "sha256": "1ba7d592bf353ba9f63f7ec6865f467b39086f1ac7e8a76833adb73a2befc653"
+      "size": 551312,
+      "sha256": "ab7105a8a353ba340aa48716444edbcceb46e3eb5e8a9bc54acf2f2b5d44ba10"
     },
     {
       "source": "site:gui-capability-worker.js",

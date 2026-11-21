@@ -169,7 +169,9 @@ impl RigidBodySpec {
     }
 }
 
-/// Common rigid-body-constraint settings. The two constrained objects are passed to
+/// Common rigid-body-constraint settings.
+///
+/// The two constrained objects are passed to
 /// [`crate::ObjectPhysicsExt::enable_rigid_body_constraint`] as arguments — the generated
 /// `Object` newtype is not `Clone`, so it is not stored in the spec.
 #[derive(Clone, Debug)]
@@ -735,7 +737,7 @@ fn rigidbody_operator(
         Ok(overrides) => overrides,
         Err(error) => return DispatchOutcome::Blocked(error),
     };
-    let mut guard = match TempOverride::new(access, &overrides) {
+    let mut guard = match TempOverride::try_new(access, &overrides) {
         Ok(guard) => guard,
         Err(error) => return DispatchOutcome::Blocked(error),
     };
@@ -962,7 +964,18 @@ mod tests {
             BlError::PrimaryAndCleanup { primary, cleanup } => {
                 has_partial(primary) || has_partial(cleanup)
             }
-            _ => false,
+            BlError::BuilderUninitializedFieldError(_)
+            | BlError::DependencyError(_)
+            | BlError::IoError(_)
+            | BlError::PyError(_)
+            | BlError::TypeError(_)
+            | BlError::ResourceClosed { .. }
+            | BlError::WrongOwner { .. }
+            | BlError::StaleDocument { .. }
+            | BlError::PrimaryAndValidation { .. }
+            | BlError::OperatorOutcome(_)
+            | BlError::OperatorAdapter(_)
+            | BlError::ValueError(_) => false,
         }
     }
 

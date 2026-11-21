@@ -360,7 +360,7 @@ compatibility paths.
 configurations. Application job/configuration structs can derive those traits while retaining
 the selected format and its settings. Import them from `blr::import` and `blr::export`.
 
-`ObjectPrimitivesExt::new_mesh_primitive` and `MeshPrimitivesExt::add_primitive` take a
+`ObjectPrimitivesExt::try_new_mesh_primitive` and `MeshPrimitivesExt::add_primitive` take a
 `MeshPrimitive` with named shape parameters and a `PrimitivePlacement`. All ten primitive kinds are
 supported. Placement defaults to zero location, zero XYZ Euler rotation and unit scale; these are
 crate convenience defaults. Torus accepts only unit placement scale because its operator has no
@@ -398,7 +398,7 @@ use blr::blr_sys::bpy::types::Mesh;
 use blr::{BMesh, BlResult, SessionAccess};
 
 fn add_vertex(access: SessionAccess<'_, '_>, mesh: &Mesh) -> BlResult<()> {
-    BMesh::new(access)?.with(access, |access, bm| {
+    BMesh::try_new(access)?.with(access, |access, bm| {
         bm.add_vert(access, [0.0, 0.0, 0.0])?;
         bm.to_mesh(access, mesh)
     })
@@ -582,7 +582,7 @@ use blr::{BlResult, Image, Material, SessionAccess};
 fn textured_material(access: SessionAccess<'_, '_>, image: &Image) -> BlResult<Material> {
     use blr::{ImageExt, MaterialExt};
 
-    let material = Material::new(access, "Textured")?;
+    let material = Material::try_new(access, "Textured")?;
     material.set_base_color_image(access, image)?;
     image.pack_into_blend(access)?;
     Ok(material)
@@ -623,7 +623,7 @@ and the original error; values already assigned remain visible, with no atomic r
 
 ### Mesh replacement
 
-`MeshExt::replace_geometry` borrows vertex, edge and face slices and returns `Result<()>`.
+`MeshExt::set_geometry` borrows vertex, edge and face slices and returns `Result<()>`.
 It replaces geometry on the existing mesh datablock; callers retain their input buffers. Pure
 input and receiver checks precede the replacement boundary. Once replacement starts, evaluated
 reservations are invalidated and failures report partial mutation. Diagnostics use the receiver's
@@ -924,7 +924,7 @@ fresh process. Resource cleanup is at most once; an uncertain free is never retr
 preserving both body and cleanup errors when both fail. Close nested guards before returning from
 the callback. Panics continue unwinding with the existing best-effort destructor cleanup; the
 helper does not roll back callback effects or prevent raw handles from escaping. Keep explicit
-`new`/`close` for workflows that need to combine cleanup with their own mutation report.
+`try_new`/`close` for workflows that need to combine cleanup with their own mutation report.
 `bpy_thread_id` and `is_current_thread_bpy_safe` report the reserved process owner and thread
 compatibility, not successful Python or Blender activation.
 
@@ -964,7 +964,7 @@ separate from these machine-inspectable results.
 
 ### Example
 
-Callers may write `use blr::pyo3;` (or `blr::pyo3::prelude::*`) instead of declaring a direct `pyo3` dependency, inheriting the pinned version and the abi3/no-auto-initialize contract automatically.
+Callers may write `use blr::pyo3;` (or named items from `blr::pyo3::prelude`, such as `blr::pyo3::prelude::Python`) instead of declaring a direct `pyo3` dependency, inheriting the pinned version and the abi3/no-auto-initialize contract automatically.
 
 ```rust,no_run
 use blr::export::GltfExporter;
@@ -979,7 +979,7 @@ fn main() -> BlResult<()> {
     session.with_python(|access| {
         let py = access.raw_python();
         // Safe hand-layer operations require the owner-checked session capability.
-        let cube = Object::new_mesh_primitive(
+        let cube = Object::try_new_mesh_primitive(
             access,
             MeshPrimitive::Cube {
                 size: 1.0,
@@ -987,7 +987,7 @@ fn main() -> BlResult<()> {
             },
             PrimitivePlacement::default(),
         )?;
-        let _light = Object::new_light(access, Light_type::Point, [0.0, 0.0, 5.0], [0.0; 3])?;
+        let _light = Object::try_new_light(access, Light_type::Point, [0.0, 0.0, 5.0], [0.0; 3])?;
 
         // Transform through the typed math layer.
         cube.translate(access, [1.0, 2.0, 3.0])?;

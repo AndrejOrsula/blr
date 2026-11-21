@@ -17,7 +17,7 @@ use pyo3::types::{PyAnyMethods, PyDict, PyDictMethods};
 use std::ffi::CString;
 
 fn new_fixture_cube(access: SessionAccess<'_, '_>) -> BlResult<Object> {
-    Object::new_mesh_primitive_cube(
+    Object::try_new_mesh_primitive_cube(
         access,
         2.0,
         PrimitiveUvs::Generate,
@@ -149,7 +149,7 @@ fn force_field_round_trip() {
         let session = BlenderSession::from_attached(py).expect("round-trip operation failed");
         let access = session.access(py).expect("round-trip operation failed");
         let obj =
-            Object::new_empty(access, [0.0; 3], [0.0; 3]).expect("round-trip operation failed");
+            Object::try_new_empty(access, [0.0; 3], [0.0; 3]).expect("round-trip operation failed");
         assert!(
             obj.force_field(access)
                 .expect("round-trip operation failed")
@@ -260,8 +260,8 @@ fn force_field_getter_hides_retained_inactive_settings() {
     Python::attach(|py| {
         let session = BlenderSession::from_attached(py).expect("inactive-field operation failed");
         let access = session.access(py).expect("inactive-field operation failed");
-        let object =
-            Object::new_empty(access, [0.0; 3], [0.0; 3]).expect("inactive-field operation failed");
+        let object = Object::try_new_empty(access, [0.0; 3], [0.0; 3])
+            .expect("inactive-field operation failed");
 
         object
             .set_force_field(access, &ForceFieldSpec::default())
@@ -505,7 +505,7 @@ fn force_field_injected_setter_failure_restores_prior_values() {
     Python::attach(|py| -> BlResult<()> {
         let session = BlenderSession::from_attached(py)?;
         let access = session.access(py)?;
-        let object = Object::new_empty(access, [0.0; 3], [0.0; 3])?;
+        let object = Object::try_new_empty(access, [0.0; 3], [0.0; 3])?;
         let field = object.set_force_field(access, &ForceFieldSpec::default().strength(2.0))?;
         let (rna_type, original_setattr, failure_state) =
             install_failing_strength_setter(py, &field)?;
@@ -942,9 +942,9 @@ fn force_field_preserves_selected_and_active_objects() {
         let access = session
             .access(py)
             .expect("selection fixture operation failed");
-        let receiver = Object::new_empty(access, [0.0; 3], [0.0; 3])
+        let receiver = Object::try_new_empty(access, [0.0; 3], [0.0; 3])
             .expect("selection fixture operation failed");
-        let other = Object::new_empty(access, [2.0, 0.0, 0.0], [0.0; 3])
+        let other = Object::try_new_empty(access, [2.0, 0.0, 0.0], [0.0; 3])
             .expect("selection fixture operation failed");
         let view_layer = bpy::context::view_layer(py)
             .expect("selection fixture operation failed")
@@ -1033,8 +1033,8 @@ fn force_field_operator_failure_preserves_selected_and_active_objects() {
     Python::attach(|py| -> BlResult<()> {
         let session = BlenderSession::from_attached(py)?;
         let access = session.access(py)?;
-        let receiver = Object::new_empty(access, [0.0; 3], [0.0; 3])?;
-        let other = Object::new_empty(access, [2.0, 0.0, 0.0], [0.0; 3])?;
+        let receiver = Object::try_new_empty(access, [0.0; 3], [0.0; 3])?;
+        let other = Object::try_new_empty(access, [2.0, 0.0, 0.0], [0.0; 3])?;
         let view_layer = bpy::context::view_layer(py)?
             .ok_or_else(|| BlError::ValueError("test requires an active view layer".to_owned()))?;
 

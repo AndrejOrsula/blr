@@ -22,7 +22,8 @@ mod tests {
     use blr_sys::bpy::types::ShaderNodeTree;
     use pyo3::exceptions::PyRuntimeError;
     use pyo3::intern;
-    use pyo3::prelude::*;
+    use pyo3::prelude::{PyResult, Python};
+    use pyo3::types::PyAnyMethods;
     use std::path::PathBuf;
 
     /// Seeds a tiny PNG on disk via bpy so the load-from-path material/world methods have a file.
@@ -51,7 +52,7 @@ mod tests {
             let access = session.access(py)?;
             let _blend = BlendProject::empty(&session)?;
 
-            let material = Material::new(access, "Base Color Transaction")?;
+            let material = Material::try_new(access, "Base Color Transaction")?;
             let bsdf = material
                 .shader_node_tree(access)?
                 .find_node_of::<ShaderNodeBsdfPrincipled>(access)?;
@@ -123,7 +124,7 @@ mod tests {
             let access = session.access(py)?;
             let _blend = BlendProject::empty(&session)?;
 
-            let shader = ShaderNodeTree::new(access, "ShaderZones")?;
+            let shader = ShaderNodeTree::try_new(access, "ShaderZones")?;
             let (repeat_input, repeat_output) = shader.add_repeat_zone(access)?;
             assert_eq!(
                 repeat_input.paired_output_node(access)?.name(py)?,
@@ -135,7 +136,7 @@ mod tests {
                 closure_output.name(py)?,
             );
 
-            let geometry = blr::GeometryNodeTree::new(access, "DynamicGeometryZones")?;
+            let geometry = blr::GeometryNodeTree::try_new(access, "DynamicGeometryZones")?;
             let dynamic_geometry =
                 blr::NodeTree::from_py_any(geometry.into_py_any().into_bound(py))?;
             dynamic_geometry.add_repeat_zone(access)?;
@@ -143,7 +144,8 @@ mod tests {
             dynamic_geometry.add_simulation_zone(access)?;
 
             // A dynamic base handle retains runtime checks for Blender-unsupported families.
-            let compositor = blr::CompositorNodeTree::new(access, "UnsupportedCompositorZones")?;
+            let compositor =
+                blr::CompositorNodeTree::try_new(access, "UnsupportedCompositorZones")?;
             let dynamic = blr::NodeTree::from_py_any(compositor.into_py_any().into_bound(py))?;
             let before = dynamic.nodes(py)?.len(py)?;
             assert_zone_input_rejected(
@@ -177,9 +179,9 @@ mod tests {
             let session = BlenderSession::from_attached(py)?;
             let access = session.access(py)?;
             let _blend = BlendProject::empty(&session)?;
-            let material = Material::new(access, "Reservation Invalidation")?;
+            let material = Material::try_new(access, "Reservation Invalidation")?;
 
-            let successful_cube = Object::new_mesh_primitive_cube(
+            let successful_cube = Object::try_new_mesh_primitive_cube(
                 access,
                 2.0,
                 PrimitiveUvs::Generate,
@@ -199,7 +201,7 @@ mod tests {
                 Err(BlError::ValueError(message)) if message.contains("cleanup is unavailable")
             );
 
-            let failed_cube = Object::new_mesh_primitive_cube(
+            let failed_cube = Object::try_new_mesh_primitive_cube(
                 access,
                 2.0,
                 PrimitiveUvs::Generate,
@@ -256,7 +258,7 @@ mod tests {
             let _blend = BlendProject::empty(&session)?;
 
             // Material PBR via the refactored core path.
-            let material = Material::new(access, "M")?;
+            let material = Material::try_new(access, "M")?;
             material.set_pbr(access, [0.8, 0.1, 0.1, 1.0], 0.25, 0.7)?;
             let bsdf = material
                 .shader_node_tree(access)?
@@ -442,7 +444,7 @@ mod tests {
                 .import(intern!(py, "bpy"))?
                 .getattr(intern!(py, "data"))?
                 .getattr(intern!(py, "images"))?;
-            let borrowed = Image::new(access, "Borrowed Shared Base Color", 2, 2)?;
+            let borrowed = Image::try_new(access, "Borrowed Shared Base Color", 2, 2)?;
             let borrowed_ptr: usize = borrowed
                 .bind(py)
                 .call_method0(intern!(py, "as_pointer"))?
@@ -457,7 +459,7 @@ mod tests {
             let image_count = images.len()?;
 
             for name in ["Borrowed Base Color A", "Borrowed Base Color B"] {
-                let material = Material::new(access, name)?;
+                let material = Material::try_new(access, name)?;
                 let tree = material.shader_node_tree(access)?;
                 let nodes_before = tree.nodes(py)?.len(py)?;
                 let links_before = tree.links(py)?.len(py)?;
@@ -479,7 +481,7 @@ mod tests {
                 );
             }
 
-            let failed_material = Material::new(access, "Borrowed Base Color Occupied")?;
+            let failed_material = Material::try_new(access, "Borrowed Base Color Occupied")?;
             let tmp = tempfile::tempdir().expect("temp dir");
             let png = tmp.path().join("occupied.png");
             let png = png.to_str().expect("temp path is UTF-8");
@@ -588,7 +590,7 @@ mod tests {
             seed_png(py, rough_png)?;
 
             // Roughness texture: image loaded as Non-Color data, linked to the Roughness input.
-            let rough_mat = Material::new(access, "Rough")?;
+            let rough_mat = Material::try_new(access, "Rough")?;
             let images = py
                 .import(intern!(py, "bpy"))?
                 .getattr(intern!(py, "data"))?
@@ -611,7 +613,7 @@ mod tests {
             );
 
             // Base-color texture: image keeps its default (color) colorspace.
-            let color_mat = Material::new(access, "Color")?;
+            let color_mat = Material::try_new(access, "Color")?;
             color_mat.set_base_color_texture(access, &PathBuf::from(color_png))?;
             assert_eq!(
                 tex_colorspace(access, &color_mat.shader_node_tree(access)?)?,
@@ -620,7 +622,7 @@ mod tests {
             );
 
             // set_pbr writes Metallic too (not just Roughness).
-            let pbr_mat = Material::new(access, "Pbr")?;
+            let pbr_mat = Material::try_new(access, "Pbr")?;
             pbr_mat.set_pbr(access, [0.8, 0.1, 0.1, 1.0], 0.25, 0.7)?;
             let metallic: f64 = pbr_mat
                 .shader_node_tree(access)?

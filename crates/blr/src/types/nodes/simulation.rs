@@ -20,7 +20,7 @@
 //!     let session = BlenderSession::initialize()?;
 //!     let _blend = BlendProject::empty(&session)?;
 //!     session.with_python(|access| {
-//!         let tree = GeometryNodeTree::new(access, "Simulation")?;
+//!         let tree = GeometryNodeTree::try_new(access, "Simulation")?;
 //!
 //!         // Zone pairing: the input/output node pair defines the simulation zone. The output
 //!         // node is created WITH a default "Geometry" state item, so the zone is geometry-ready.
@@ -53,8 +53,7 @@ use blr_sys::bpy::types::{
 };
 
 // Re-exported (publicly) so callers can name the node/item types via `blr::types::...`.
-use super::items;
-use super::tree;
+use super::{items, tree};
 pub use blr_sys::bpy::types::{
     GeometryNodeSimulationInput, GeometryNodeSimulationOutput, SimulationStateItem_attribute_domain,
 };

@@ -353,7 +353,7 @@ mod tests {
     use exr::meta::attribute::IntegerBounds;
     use exr::prelude::{ImageAttributes, LayerAttributes, SmallVec, f16};
 
-    use super::{Pass, read_pass};
+    use super::Pass;
     use std::env;
 
     fn write_fixture(
@@ -405,7 +405,7 @@ mod tests {
             ],
         );
 
-        let values = read_pass(&path, Pass::Normal, 2, 2, 4).expect("decode normal fixture");
+        let values = super::read_pass(&path, Pass::Normal, 2, 2, 4).expect("decode normal fixture");
         assert_eq!(
             values,
             [
@@ -432,7 +432,7 @@ mod tests {
             ],
         );
         assert_eq!(
-            read_pass(&color_path, Pass::Color, 2, 1, 2).expect("decode color fixture"),
+            super::read_pass(&color_path, Pass::Color, 2, 1, 2).expect("decode color fixture"),
             [1.0, 3.0, 5.0, 7.0, 2.0, 4.0, 6.0, 8.0]
         );
 
@@ -445,7 +445,7 @@ mod tests {
             vec![float_channel("Depth.V", &[9.0, 10.0])],
         );
         assert_eq!(
-            read_pass(&depth_path, Pass::Depth, 2, 1, 2).expect("decode depth fixture"),
+            super::read_pass(&depth_path, Pass::Depth, 2, 1, 2).expect("decode depth fixture"),
             [9.0, 10.0]
         );
 
@@ -458,7 +458,7 @@ mod tests {
             vec![float_channel("Object Index.V", &[11.0, 12.0])],
         );
         assert_eq!(
-            read_pass(&object_index_path, Pass::ObjectIndex, 2, 1, 2)
+            super::read_pass(&object_index_path, Pass::ObjectIndex, 2, 1, 2)
                 .expect("decode object-index fixture"),
             [11.0, 12.0]
         );
@@ -474,7 +474,7 @@ mod tests {
         let wrong_layer = fixture_path(directory.path(), "wrong-layer.exr");
         write_fixture(&wrong_layer, "Other", 2, 2, f32s());
         assert!(
-            read_pass(&wrong_layer, Pass::Depth, 2, 2, 4).is_err(),
+            super::read_pass(&wrong_layer, Pass::Depth, 2, 2, 4).is_err(),
             "wrong layer exr must be rejected"
         );
 
@@ -487,7 +487,7 @@ mod tests {
             vec![float_channel("Depth.Other", &[1.0, 2.0, 3.0, 4.0])],
         );
         assert!(
-            read_pass(&wrong_channel, Pass::Depth, 2, 2, 4).is_err(),
+            super::read_pass(&wrong_channel, Pass::Depth, 2, 2, 4).is_err(),
             "wrong channel exr must be rejected"
         );
 
@@ -500,14 +500,14 @@ mod tests {
             vec![("Depth.V", FlatSamples::F16(vec![f16::from_f32(0.0); 4]))],
         );
         assert!(
-            read_pass(&wrong_storage, Pass::Depth, 2, 2, 4).is_err(),
+            super::read_pass(&wrong_storage, Pass::Depth, 2, 2, 4).is_err(),
             "wrong sample storage exr must be rejected"
         );
 
         let wrong_dimensions = fixture_path(directory.path(), "wrong-dimensions.exr");
         write_fixture(&wrong_dimensions, "Depth", 1, 4, f32s());
         assert!(
-            read_pass(&wrong_dimensions, Pass::Depth, 2, 2, 4).is_err(),
+            super::read_pass(&wrong_dimensions, Pass::Depth, 2, 2, 4).is_err(),
             "wrong dimension exr must be rejected"
         );
 
@@ -523,7 +523,7 @@ mod tests {
             ],
         );
         assert!(
-            read_pass(&extra_channel, Pass::Depth, 2, 2, 4).is_err(),
+            super::read_pass(&extra_channel, Pass::Depth, 2, 2, 4).is_err(),
             "extra channel exr must be rejected"
         );
 
@@ -554,7 +554,7 @@ mod tests {
             .to_file(&extra_layer)
             .expect("write extra-layer fixture");
         assert!(
-            read_pass(&extra_layer, Pass::Depth, 2, 2, 4).is_err(),
+            super::read_pass(&extra_layer, Pass::Depth, 2, 2, 4).is_err(),
             "extra layer exr must be rejected"
         );
     }
@@ -576,22 +576,22 @@ mod tests {
         deep[7] |= 0x08;
         fs::write(&path, deep).expect("write deep EXR fixture");
         assert!(
-            read_pass(&path, Pass::Depth, 2, 2, 4).is_err(),
+            super::read_pass(&path, Pass::Depth, 2, 2, 4).is_err(),
             "deep exr must be rejected"
         );
 
         fs::write(&path, b"truncated EXR").expect("write truncated EXR fixture");
         assert!(
-            read_pass(&path, Pass::Depth, 2, 2, 4).is_err(),
+            super::read_pass(&path, Pass::Depth, 2, 2, 4).is_err(),
             "truncated exr must be rejected"
         );
 
         assert!(
-            read_pass(&path, Pass::Depth, 2, 2, 3).is_err(),
+            super::read_pass(&path, Pass::Depth, 2, 2, 3).is_err(),
             "pixel limit must be enforced"
         );
         assert!(
-            read_pass(&path, Pass::Depth, 0, 2, 4).is_err(),
+            super::read_pass(&path, Pass::Depth, 0, 2, 4).is_err(),
             "zero width must be rejected"
         );
     }
@@ -646,13 +646,13 @@ mod tests {
             return;
         };
         let directory = Path::new(&directory);
-        let color = read_pass(&directory.join("Image.exr"), Pass::Color, 64, 48, 4096)
+        let color = super::read_pass(&directory.join("Image.exr"), Pass::Color, 64, 48, 4096)
             .expect("decode retained color EXR");
-        let depth = read_pass(&directory.join("Depth.exr"), Pass::Depth, 64, 48, 4096)
+        let depth = super::read_pass(&directory.join("Depth.exr"), Pass::Depth, 64, 48, 4096)
             .expect("decode retained depth EXR");
-        let normal = read_pass(&directory.join("Normal.exr"), Pass::Normal, 64, 48, 4096)
+        let normal = super::read_pass(&directory.join("Normal.exr"), Pass::Normal, 64, 48, 4096)
             .expect("decode retained normal EXR");
-        let object = read_pass(
+        let object = super::read_pass(
             &directory.join("Object_Index.exr"),
             Pass::ObjectIndex,
             64,
@@ -706,8 +706,8 @@ mod tests {
         let Ok(path) = env::var("BLR_E08_EXR_MARKER") else {
             return;
         };
-        let image =
-            read_pass(Path::new(&path), Pass::Color, 64, 64, 4096).expect("decode marker EXR");
+        let image = super::read_pass(Path::new(&path), Pass::Color, 64, 64, 4096)
+            .expect("decode marker EXR");
         // The native Blender marker scene projected camera-up to (32, 5) and camera-down
         // to (32, 58) with world_to_camera_view and floor((1-v) * height).
         let camera_up = (5 * 64 + 32) * 4;

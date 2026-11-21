@@ -949,7 +949,7 @@ pub(crate) fn set_force_field(
     transaction::run("enable force field", |runner| {
         let bound = object.bind(py);
         let overrides = python_helpers::single_object_override(py, bound.as_any())?;
-        let mut guard = runner.non_restorable_step(|| TempOverride::new(access, &overrides))?;
+        let mut guard = runner.non_restorable_step(|| TempOverride::try_new(access, &overrides))?;
         transactional::run_first_shared_pd_allocation(
             runner,
             || {

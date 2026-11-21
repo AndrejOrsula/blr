@@ -25,7 +25,7 @@ mod tests {
     }
 
     impl ImageExt for FailingPack {
-        fn new(
+        fn try_new(
             _access: SessionAccess<'_, '_>,
             _name: &str,
             _width: u32,
@@ -79,7 +79,7 @@ mod tests {
             let access = session.access(py).expect("access");
             let _project = BlendProject::empty(&session).expect("factory reset");
 
-            let image = Image::new(access, "PackedGenerated", 2, 2).expect("new image");
+            let image = Image::try_new(access, "PackedGenerated", 2, 2).expect("new image");
             let expected = (0_u8..16)
                 .map(|index| f32::from(index) / 16.0)
                 .collect::<Vec<_>>();

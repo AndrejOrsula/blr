@@ -46,7 +46,7 @@ fn add_projection_target(
     use blr::types::{ObjectExt, ObjectPrimitivesExt};
 
     let access = session.access(py)?;
-    let cube = Object::new_mesh_primitive_cube(
+    let cube = Object::try_new_mesh_primitive_cube(
         access,
         2.0,
         PrimitiveUvs::Generate,
@@ -56,7 +56,7 @@ fn add_projection_target(
     )?;
     cube.bind(py).setattr(intern!(py, "pass_index"), 23)?;
 
-    let camera = Object::new_camera(access, [0.0, -6.0, 0.0], [FRAC_PI_2, 0.0, 0.0])?;
+    let camera = Object::try_new_camera(access, [0.0, -6.0, 0.0], [FRAC_PI_2, 0.0, 0.0])?;
     let camera_data = camera.bind(py).getattr(intern!(py, "data"))?;
     camera_data.setattr(intern!(py, "type"), camera_type)?;
     camera_data.setattr(intern!(py, "shift_x"), 0.13)?;
@@ -194,7 +194,7 @@ fn empty_scene_returns_documented_background_pass_values() -> BlResult<()> {
     Python::attach(|py| -> BlResult<()> {
         let (session, _project, scene) = prepare_cpu_scene(py)?;
         let access = session.access(py)?;
-        let camera = Object::new_camera(access, [0.0, -6.0, 0.0], [FRAC_PI_2, 0.0, 0.0])?;
+        let camera = Object::try_new_camera(access, [0.0, -6.0, 0.0], [FRAC_PI_2, 0.0, 0.0])?;
         scene.set_camera(py, Some(camera))?;
 
         let observation = scene.render_observation(

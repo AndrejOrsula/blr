@@ -41,13 +41,13 @@ fn parse_memory_usage(status: &str) -> Option<MemoryUsage> {
 
 #[cfg(test)]
 mod tests {
-    use super::{MemoryUsage, parse_memory_usage};
+    use super::MemoryUsage;
 
     #[test]
     fn memory_usage_reads_both_resident_fields_in_kibibytes() {
         let status = "Name:\tblr\nVmHWM:\t  2048 kB\nVmRSS:\t  1024 kB\nThreads:\t1\n";
         assert_eq!(
-            parse_memory_usage(status),
+            super::parse_memory_usage(status),
             Some(MemoryUsage {
                 rss_kib: 1024,
                 hwm_kib: 2048,
@@ -58,22 +58,22 @@ mod tests {
     #[test]
     fn memory_usage_is_unavailable_when_a_field_is_missing_or_malformed() {
         assert_eq!(
-            parse_memory_usage("VmRSS:\t1024 kB\n"),
+            super::parse_memory_usage("VmRSS:\t1024 kB\n"),
             None,
             "VmHWM missing"
         );
         assert_eq!(
-            parse_memory_usage("VmHWM:\t2048 kB\n"),
+            super::parse_memory_usage("VmHWM:\t2048 kB\n"),
             None,
             "VmRSS missing"
         );
         assert_eq!(
-            parse_memory_usage("VmRSS:\tmany kB\nVmHWM:\t2048 kB\n"),
+            super::parse_memory_usage("VmRSS:\tmany kB\nVmHWM:\t2048 kB\n"),
             None,
             "a malformed value is absent evidence, not zero"
         );
         assert_eq!(
-            parse_memory_usage("VmRSSX:\t1 kB\nVmHWMX:\t2 kB\n"),
+            super::parse_memory_usage("VmRSSX:\t1 kB\nVmHWMX:\t2 kB\n"),
             None,
             "only the exact field names count"
         );
@@ -119,7 +119,7 @@ pub mod perf07 {
 /// `BLR-PERF-01` — bulk vertex-buffer read-back plumbing and the bulk write path.
 pub mod perf01 {
     use crate::runtime::SessionAccess;
-    use pyo3::prelude::*;
+    use pyo3::prelude::{Bound, PyAny};
 
     use crate::result;
     pub use crate::types::image::perf_probe::{prior_list_write_pixels, production_write_pixels};

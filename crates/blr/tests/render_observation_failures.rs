@@ -92,7 +92,7 @@ fn fixture(py: Python<'_>) -> PyResult<Fixture<'_>> {
         layer.use_pass_object_index(py).expect("index flag"),
     ];
     let camera =
-        Object::new_camera(access, [0.0, -6.0, 0.0], [FRAC_PI_2, 0.0, 0.0]).expect("camera");
+        Object::try_new_camera(access, [0.0, -6.0, 0.0], [FRAC_PI_2, 0.0, 0.0]).expect("camera");
     scene.set_camera(py, Some(camera)).expect("active camera");
     Ok(Fixture {
         session,
@@ -167,7 +167,18 @@ fn has_python_error(error: &BlError, text: &str) -> bool {
             has_python_error(primary, text) || has_python_error(cleanup, text)
         }
         BlError::PartialMutation { source, .. } => has_python_error(source, text),
-        _ => false,
+        BlError::BuilderUninitializedFieldError(_)
+        | BlError::DependencyError(_)
+        | BlError::IoError(_)
+        | BlError::TypeError(_)
+        | BlError::ResourceClosed { .. }
+        | BlError::WrongOwner { .. }
+        | BlError::StaleDocument { .. }
+        | BlError::PrimaryAndValidation { .. }
+        | BlError::OperatorOutcome(_)
+        | BlError::OperatorAdapter(_)
+        | BlError::ValueError(_)
+        | _ => false,
     }
 }
 
@@ -415,7 +426,7 @@ fn pixel_budget_preflight_preserves_held_evaluated_mesh() {
         f.render
             .setattr(intern!(py, "resolution_y"), 32)
             .expect("set height");
-        let cube = Object::new_mesh_primitive_cube(
+        let cube = Object::try_new_mesh_primitive_cube(
             access,
             1.0,
             PrimitiveUvs::Generate,

@@ -32,7 +32,7 @@ mod tests {
     use std::{panic, thread};
 
     fn new_fixture_cube(access: SessionAccess<'_, '_>) -> BlResult<Object> {
-        Object::new_mesh_primitive_cube(
+        Object::try_new_mesh_primitive_cube(
             access,
             2.0,
             PrimitiveUvs::Generate,
@@ -95,7 +95,7 @@ mod tests {
                 invalidated,
                 "a held evaluated mesh must be invalidated by raw depsgraph evaluation"
             );
-            let cube = Object::new_mesh_primitive_cube(
+            let cube = Object::try_new_mesh_primitive_cube(
                 access,
                 2.0,
                 PrimitiveUvs::Generate,
@@ -118,7 +118,7 @@ mod tests {
         x: f64,
         mutate: impl FnOnce() -> BlResult<T>,
     ) -> (BlResult<T>, bool) {
-        let cube = Object::new_mesh_primitive_cube(
+        let cube = Object::try_new_mesh_primitive_cube(
             access,
             2.0,
             PrimitiveUvs::Generate,
@@ -198,7 +198,7 @@ mod tests {
             let session = BlenderSession::from_attached(py).expect("session");
             let _blend = BlendProject::empty(&session).expect("factory reset");
             let access = session.access(py).expect("access");
-            let cube = Object::new_mesh_primitive_cube(
+            let cube = Object::try_new_mesh_primitive_cube(
                 access,
                 2.0,
                 PrimitiveUvs::Generate,
@@ -291,7 +291,8 @@ mod tests {
             let session = BlenderSession::from_attached(py).expect("session");
             let _blend = BlendProject::empty(&session).expect("factory reset");
             let access = session.access(py).expect("access");
-            let empty = Object::new_mesh(access, [0.0; 3], [0.0; 3]).expect("empty mesh object");
+            let empty =
+                Object::try_new_mesh(access, [0.0; 3], [0.0; 3]).expect("empty mesh object");
             let depsgraph = bpy::evaluated_depsgraph_get(py).expect("depsgraph");
             let mut evaluated = empty
                 .evaluated_mesh(access, &depsgraph)
@@ -398,7 +399,7 @@ mod tests {
             let session = BlenderSession::from_attached(py).expect("session");
             let _blend = BlendProject::empty(&session).expect("factory reset");
             let access = session.access(py).expect("access");
-            let empty = Object::new_empty(access, [0.0; 3], [0.0; 3]).expect("empty");
+            let empty = Object::try_new_empty(access, [0.0; 3], [0.0; 3]).expect("empty");
             let depsgraph = bpy::evaluated_depsgraph_get(py).expect("depsgraph");
 
             // Empty objects do not provide mesh geometry. `to_mesh` may fail before returning a
@@ -410,7 +411,7 @@ mod tests {
             );
 
             // A failed unsupported acquisition must not poison unrelated valid mesh evaluation.
-            let cube = Object::new_mesh_primitive_cube(
+            let cube = Object::try_new_mesh_primitive_cube(
                 access,
                 2.0,
                 PrimitiveUvs::Generate,
@@ -435,7 +436,7 @@ mod tests {
             let session = BlenderSession::from_attached(py).expect("session");
             let _blend = BlendProject::empty(&session).expect("factory reset");
             let access = session.access(py).expect("access");
-            let cube = Object::new_mesh_primitive_cube(
+            let cube = Object::try_new_mesh_primitive_cube(
                 access,
                 2.0,
                 PrimitiveUvs::Generate,
@@ -483,7 +484,7 @@ mod tests {
 
             // Create two cubes; Blender auto-names them "Cube" and "Cube.001" — the second name
             // starts with the first, which was the trigger for the old name-substring bug.
-            let cube1 = Object::new_mesh_primitive_cube(
+            let cube1 = Object::try_new_mesh_primitive_cube(
                 access,
                 1.0,
                 PrimitiveUvs::Generate,
@@ -492,7 +493,7 @@ mod tests {
                 [1.0; 3],
             )
             .expect("cube1");
-            let cube2 = Object::new_mesh_primitive_cube(
+            let cube2 = Object::try_new_mesh_primitive_cube(
                 access,
                 1.0,
                 PrimitiveUvs::Generate,
@@ -576,7 +577,8 @@ mod tests {
             let access = session.access(py).expect("access");
 
             // Create an empty mesh object (no geometry yet — 0 vertices).
-            let obj = Object::new_mesh(access, [0.0; 3], [0.0; 3]).expect("new empty mesh object");
+            let obj =
+                Object::try_new_mesh(access, [0.0; 3], [0.0; 3]).expect("new empty mesh object");
             let mesh: Mesh = obj
                 .bind(py)
                 .getattr(pyo3::intern!(py, "data"))
@@ -640,7 +642,8 @@ mod tests {
             let session = BlenderSession::from_attached(py).expect("session");
             let _blend = BlendProject::empty(&session).expect("factory reset");
             let access = session.access(py).expect("access");
-            let object = Object::new_mesh(access, [0.0; 3], [0.0; 3]).expect("empty mesh object");
+            let object =
+                Object::try_new_mesh(access, [0.0; 3], [0.0; 3]).expect("empty mesh object");
             let mesh: Mesh = object
                 .bind(py)
                 .getattr("data")
@@ -694,7 +697,7 @@ mod tests {
             let session = BlenderSession::from_attached(py).expect("session");
             let _blend = BlendProject::empty(&session).expect("factory reset");
             let access = session.access(py).expect("access");
-            let cube = Object::new_mesh_primitive_cube(
+            let cube = Object::try_new_mesh_primitive_cube(
                 access,
                 2.0,
                 PrimitiveUvs::Generate,
@@ -744,7 +747,7 @@ mod tests {
             let session = BlenderSession::from_attached(py).expect("session");
             let _blend = BlendProject::empty(&session).expect("factory reset");
             let access = session.access(py).expect("access");
-            let bmesh_cube = Object::new_mesh_primitive_cube(
+            let bmesh_cube = Object::try_new_mesh_primitive_cube(
                 access,
                 2.0,
                 PrimitiveUvs::Generate,
@@ -759,7 +762,7 @@ mod tests {
                 .expect("cube data")
                 .extract()
                 .expect("mesh data");
-            let frame_cube = Object::new_mesh_primitive_cube(
+            let frame_cube = Object::try_new_mesh_primitive_cube(
                 access,
                 2.0,
                 PrimitiveUvs::Generate,
@@ -768,7 +771,7 @@ mod tests {
                 [1.0; 3],
             )
             .expect("frame route cube");
-            let attribute_cube = Object::new_mesh_primitive_cube(
+            let attribute_cube = Object::try_new_mesh_primitive_cube(
                 access,
                 2.0,
                 PrimitiveUvs::Generate,
@@ -783,7 +786,7 @@ mod tests {
                 .expect("attribute cube data")
                 .extract()
                 .expect("attribute mesh data");
-            let transform_cube = Object::new_mesh_primitive_cube(
+            let transform_cube = Object::try_new_mesh_primitive_cube(
                 access,
                 2.0,
                 PrimitiveUvs::Generate,
@@ -889,7 +892,8 @@ mod tests {
             let session = BlenderSession::from_attached(py).expect("session");
             let _blend = BlendProject::empty(&session).expect("factory reset");
             let access = session.access(py).expect("access");
-            let material = Material::new(access, "PBR Reservation Invalidation").expect("material");
+            let material =
+                Material::try_new(access, "PBR Reservation Invalidation").expect("material");
             let bsdf = material
                 .shader_node_tree(access)
                 .expect("material tree")
@@ -1119,7 +1123,7 @@ mod tests {
             let session = Rc::new(BlenderSession::from_attached(py)?);
             let _blend = BlendProject::empty(&session)?;
             let access = session.access(py)?;
-            let cube = Object::new_mesh_primitive_cube(
+            let cube = Object::try_new_mesh_primitive_cube(
                 access,
                 2.0,
                 PrimitiveUvs::Generate,

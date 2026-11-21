@@ -27,8 +27,7 @@ use crate::result::Result;
 use crate::runtime::SessionAccess;
 use crate::types::nodes;
 use crate::types::objects::mesh_geometry;
-use crate::utils::python_helpers;
-use crate::utils::transaction;
+use crate::utils::{python_helpers, transaction};
 
 const GROUP_ASSIGNMENT_OPERATION: &str = "assign node tree";
 
@@ -528,7 +527,7 @@ mod tests {
     }
 
     fn fake_step(
-        state: &Rc<RefCell<FakeGroupState>>,
+        state: &RefCell<FakeGroupState>,
         action: impl FnOnce(&mut FakeGroupState),
     ) -> Result<()> {
         let mut state = state.borrow_mut();
@@ -583,7 +582,18 @@ mod tests {
             BlError::PrimaryAndCleanup { primary, cleanup } => {
                 contains_partial_mutation(primary) || contains_partial_mutation(cleanup)
             }
-            _ => false,
+            BlError::BuilderUninitializedFieldError(_)
+            | BlError::DependencyError(_)
+            | BlError::IoError(_)
+            | BlError::PyError(_)
+            | BlError::TypeError(_)
+            | BlError::ResourceClosed { .. }
+            | BlError::WrongOwner { .. }
+            | BlError::StaleDocument { .. }
+            | BlError::PrimaryAndValidation { .. }
+            | BlError::OperatorOutcome(_)
+            | BlError::OperatorAdapter(_)
+            | BlError::ValueError(_) => false,
         }
     }
 

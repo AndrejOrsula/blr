@@ -23,7 +23,7 @@
 //!     session
 //!         .with_python(|access| {
 //!             let py = access.raw_python();
-//!             let cube = Object::new_mesh_primitive_cube(
+//!             let cube = Object::try_new_mesh_primitive_cube(
 //!                 access,
 //!                 1.0,
 //!                 PrimitiveUvs::Generate,
@@ -3044,8 +3044,7 @@ mod snapshot_tests {
 #[cfg(test)]
 #[cfg(blr_perf_probe)]
 mod perf_byte_tests {
-    use super::perf_probe;
-    use super::{BlError, Mesh};
+    use super::{BlError, Mesh, perf_probe};
     use crate::result;
     use crate::runtime::BlenderSession;
     use crate::utils::{test_child, test_tracing};

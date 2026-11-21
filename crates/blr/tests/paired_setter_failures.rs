@@ -86,7 +86,7 @@ def injected(self, name, value):
             let _blend = BlendProject::empty(&session).expect("factory reset");
             let access = session.access(py).expect("access");
             let camera_object =
-                Object::new_camera(access, [0.0; 3], [0.0; 3]).expect("camera object");
+                Object::try_new_camera(access, [0.0; 3], [0.0; 3]).expect("camera object");
             let camera = camera_object.camera_data(access).expect("camera data");
 
             let old_clip_end = camera.clip_end(py).expect("clip end");
@@ -146,7 +146,7 @@ def injected(self, name, value):
             let session = BlenderSession::from_attached(py).expect("session");
             let _blend = BlendProject::empty(&session).expect("factory reset");
             let access = session.access(py).expect("access");
-            let armature = Object::new_armature(access, [0.0; 3], [0.0; 3]).expect("armature");
+            let armature = Object::try_new_armature(access, [0.0; 3], [0.0; 3]).expect("armature");
             armature
                 .add_bones(
                     access,
@@ -206,7 +206,8 @@ def injected(self, name, value):
             let _blend = BlendProject::empty(&session).expect("factory reset");
             let access = session.access(py).expect("access");
 
-            let euler_object = Object::new_empty(access, [0.0; 3], [0.0; 3]).expect("Euler object");
+            let euler_object =
+                Object::try_new_empty(access, [0.0; 3], [0.0; 3]).expect("Euler object");
             euler_object
                 .bind(py)
                 .setattr("rotation_mode", "XZY")
@@ -239,7 +240,7 @@ def injected(self, name, value):
             );
 
             let quaternion_object =
-                Object::new_empty(access, [0.0; 3], [0.0; 3]).expect("quaternion object");
+                Object::try_new_empty(access, [0.0; 3], [0.0; 3]).expect("quaternion object");
             let (object_type, original, module) = inject_setattr_failure(
                 py,
                 quaternion_object.bind(py).as_any(),
@@ -287,9 +288,10 @@ def injected(self, name, value):
             let session = BlenderSession::from_attached(py).expect("session");
             let _blend = BlendProject::empty(&session).expect("factory reset");
             let access = session.access(py).expect("access");
-            let parent = Object::new_empty(access, [0.0; 3], [0.0; 3]).expect("parent");
+            let parent = Object::try_new_empty(access, [0.0; 3], [0.0; 3]).expect("parent");
 
-            let first_child = Object::new_empty(access, [0.0; 3], [0.0; 3]).expect("first child");
+            let first_child =
+                Object::try_new_empty(access, [0.0; 3], [0.0; 3]).expect("first child");
             let (object_type, original, module) =
                 inject_setattr_failure(py, first_child.bind(py).as_any(), "parent")
                     .expect("install parent failure");
@@ -323,7 +325,8 @@ def injected(self, name, value):
                 ["parent"]
             );
 
-            let second_child = Object::new_mesh(access, [0.0; 3], [0.0; 3]).expect("second child");
+            let second_child =
+                Object::try_new_mesh(access, [0.0; 3], [0.0; 3]).expect("second child");
             let depsgraph = bpy::evaluated_depsgraph_get(py).expect("depsgraph");
             let mut evaluated = second_child
                 .evaluated_mesh(access, &depsgraph)
@@ -365,7 +368,7 @@ def injected(self, name, value):
             );
 
             let no_restore_child =
-                Object::new_empty(access, [0.0; 3], [0.0; 3]).expect("no-restore child");
+                Object::try_new_empty(access, [0.0; 3], [0.0; 3]).expect("no-restore child");
             let (object_type, original, module) =
                 inject_setattr_failure(py, no_restore_child.bind(py).as_any(), "matrix_world")
                     .expect("install unused matrix failure");

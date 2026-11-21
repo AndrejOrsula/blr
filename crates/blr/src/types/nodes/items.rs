@@ -54,15 +54,9 @@ mod collection;
 mod identity;
 mod item_types;
 mod key;
-/// Measurement seam for `BLR-PERF-06`.
-///
-/// Compiled only under `--cfg blr_perf_probe`, so ordinary builds, the published package, and
-/// every repository gate are byte-identical without it. The probe reaches the real generation map
-/// and the real mutex; it never touches Python, so its cells can run on any thread.
 #[cfg(blr_perf_probe)]
 #[doc(hidden)]
 pub mod perf_probe;
-/// The Python/session ordering oracle is separate from the Python-free map measurement seam.
 #[cfg(blr_perf_probe)]
 #[doc(hidden)]
 pub mod runtime_probe;

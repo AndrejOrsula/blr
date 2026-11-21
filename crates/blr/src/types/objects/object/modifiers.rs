@@ -165,7 +165,17 @@ fn has_partial_mutation(error: &BlError) -> bool {
             primary,
             validation,
         } => has_partial_mutation(primary) || has_partial_mutation(validation),
-        _ => false,
+        BlError::BuilderUninitializedFieldError(_)
+        | BlError::DependencyError(_)
+        | BlError::IoError(_)
+        | BlError::PyError(_)
+        | BlError::TypeError(_)
+        | BlError::ResourceClosed { .. }
+        | BlError::WrongOwner { .. }
+        | BlError::StaleDocument { .. }
+        | BlError::OperatorOutcome(_)
+        | BlError::OperatorAdapter(_)
+        | BlError::ValueError(_) => false,
     }
 }
 
@@ -195,7 +205,7 @@ pub(super) fn add_modifier(
     let before = modifier_pointers(object, py)?;
     let bound = object.bind(py);
     let overrides = python_helpers::single_object_override(py, bound.as_any())?;
-    let mut guard = TempOverride::new(access, &overrides)?;
+    let mut guard = TempOverride::try_new(access, &overrides)?;
     let primary = (|| {
         let kwargs = PyDict::new(py);
         kwargs.set_item(intern!(py, "type"), modifier_type.as_py_name())?;
@@ -347,7 +357,7 @@ pub(super) fn remove_modifier(
     let owner_session_uid = object.session_uid(py)?;
     let bound = object.bind(py);
     let overrides = python_helpers::single_object_override(py, bound.as_any())?;
-    let mut guard = TempOverride::new(access, &overrides)?;
+    let mut guard = TempOverride::try_new(access, &overrides)?;
     let mut owner_present_after = None;
     let primary = (|| {
         let kwargs = PyDict::new(py);

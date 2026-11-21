@@ -194,28 +194,25 @@ fn validate_axis_angle(axis_angle: &[f64; 4]) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        keyframe_transform_with, validate_axis_angle, validate_finite, validate_quaternion,
-    };
     use crate::error::BlError;
     use crate::utils::transaction;
 
     #[test]
     fn transform_preflight_accepts_finite_nonunit_and_identity_values() {
         assert!(
-            validate_finite("location", &[1.0, -2.0, 3.0]).is_ok(),
+            super::validate_finite("location", &[1.0, -2.0, 3.0]).is_ok(),
             "finite location values are accepted"
         );
         assert!(
-            validate_quaternion(&[2.0, 0.0, 0.0, 0.0]).is_ok(),
+            super::validate_quaternion(&[2.0, 0.0, 0.0, 0.0]).is_ok(),
             "nonunit quaternion values are accepted"
         );
         assert!(
-            validate_axis_angle(&[0.0, 0.0, 0.0, 0.0]).is_ok(),
+            super::validate_axis_angle(&[0.0, 0.0, 0.0, 0.0]).is_ok(),
             "zero angle accepts a zero axis"
         );
         assert!(
-            validate_axis_angle(&[1.0, 2.0, 0.0, 0.0]).is_ok(),
+            super::validate_axis_angle(&[1.0, 2.0, 0.0, 0.0]).is_ok(),
             "nonzero angle accepts a nonzero axis"
         );
     }
@@ -225,7 +222,7 @@ mod tests {
         for value in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
             assert!(
                 matches!(
-                    validate_finite("scale", &[1.0, value, 1.0]),
+                    super::validate_finite("scale", &[1.0, value, 1.0]),
                     Err(BlError::ValueError(message)) if message.contains("scale")
                 ),
                 "nonfinite scale components are rejected"
@@ -233,14 +230,14 @@ mod tests {
         }
         assert!(
             matches!(
-                validate_quaternion(&[1.0, f64::NAN, 0.0, 0.0]),
+                super::validate_quaternion(&[1.0, f64::NAN, 0.0, 0.0]),
                 Err(BlError::ValueError(message)) if message.contains("rotation_quaternion")
             ),
             "nonfinite quaternion components are rejected"
         );
         assert!(
             matches!(
-                validate_axis_angle(&[0.0, 0.0, 0.0, f64::INFINITY]),
+                super::validate_axis_angle(&[0.0, 0.0, 0.0, f64::INFINITY]),
                 Err(BlError::ValueError(message)) if message.contains("rotation_axis_angle")
             ),
             "nonfinite axis angle components are rejected"
@@ -251,20 +248,20 @@ mod tests {
     fn transform_preflight_rejects_degenerate_rotation_values() {
         assert!(
             matches!(
-                validate_quaternion(&[0.0; 4]),
+                super::validate_quaternion(&[0.0; 4]),
                 Err(BlError::ValueError(message)) if message.contains("all zero")
             ),
             "all zero quaternion values are rejected"
         );
         assert!(
             matches!(
-                validate_axis_angle(&[0.5, 0.0, 0.0, 0.0]),
+                super::validate_axis_angle(&[0.5, 0.0, 0.0, 0.0]),
                 Err(BlError::ValueError(message)) if message.contains("zero axis")
             ),
             "nonzero angle with zero axis is rejected"
         );
         assert!(
-            validate_axis_angle(&[0.0, 0.0, 0.0, 0.0]).is_ok(),
+            super::validate_axis_angle(&[0.0, 0.0, 0.0, 0.0]).is_ok(),
             "zero angle accepts a zero axis"
         );
     }
@@ -299,7 +296,7 @@ mod tests {
     fn legacy_keyframe_failure_reports_confirmed_calls_and_preserves_cause() {
         let mut attempted = Vec::new();
         let mut mutated = Vec::new();
-        let error = keyframe_transform_with(|data_path| {
+        let error = super::keyframe_transform_with(|data_path| {
             attempted.push(data_path);
             mutated.push(data_path);
             if data_path == "rotation_euler" {

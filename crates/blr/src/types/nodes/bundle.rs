@@ -27,7 +27,7 @@
 //!     let session = BlenderSession::initialize()?;
 //!     let _blend = BlendProject::empty(&session)?;
 //!     session.with_python(|access| {
-//!         let tree = GeometryNodeTree::new(access, "Bundles")?;
+//!         let tree = GeometryNodeTree::try_new(access, "Bundles")?;
 //!         let combine = tree.add_node::<NodeCombineBundle>(access)?;
 //!         let geo = combine.add_bundle_item(access, SocketItemType::Geometry, "geo")?;
 //!         geo.set_structure_type(access, StructureType::Single)?;

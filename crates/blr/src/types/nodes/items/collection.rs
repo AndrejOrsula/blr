@@ -1,14 +1,14 @@
 //! Safe node item collection facade.
 
-use super::identity;
 use super::identity::{CollectionGeneration, CollectionIdentity, NodeLocator};
-use super::{ItemKind, NodeItemKey};
+use super::{ItemKind, NodeItemKey, identity};
 use crate::error::BlError;
 use crate::result::Result;
 use crate::runtime;
 use crate::runtime::SessionAccess;
 use pyo3::intern;
-use pyo3::prelude::*;
+use pyo3::prelude::{Bound, Py, PyAny, Python};
+use pyo3::types::PyAnyMethods;
 use std::sync::Arc;
 
 /// Opaque safe access to one dynamic node-item collection.

@@ -39,7 +39,6 @@ pub use conversions::{
     mat4_to_rows, quat_from_wxyz, quat_to_wxyz, rgb_to_vec3, rgba_to_vec4, vec3_from, vec3_to,
 };
 
-/// `glam` (f64) conversions, gated behind the `glam` feature.
 #[cfg(feature = "glam")]
 #[path = "glam_conv.rs"]
 pub mod glam_conv;
