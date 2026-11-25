@@ -356,7 +356,7 @@ pub(super) fn stale_key_runtime_oracle_impl(py: Python<'_>) -> Result<()> {
         "import sys, types\n",
         "fake_bpy = types.SimpleNamespace()\n",
         "fake_bpy.app = types.SimpleNamespace()\n",
-        "fake_bpy.app.version = (5, 2, 2)\n",
+        "fake_bpy.app.version = (5, 3, 0)\n",
         "fake_bpy.app.handlers = types.SimpleNamespace()\n",
         "fake_bpy.app.handlers.load_pre = []\n",
         "fake_bpy.app.handlers.load_post = []\n",

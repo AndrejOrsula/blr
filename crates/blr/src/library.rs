@@ -2360,7 +2360,7 @@ data = FakeData()\n",
             r"import sys, types
 bpy = sys.modules['bpy']
 bpy.stats['factory_loads'] = 0
-bpy.app = types.SimpleNamespace(version=(5, 2, 2))
+bpy.app = types.SimpleNamespace(version=(5, 3, 0))
 bpy.app.handlers = types.SimpleNamespace(load_pre=[], load_post=[], load_post_fail=[])
 def persistent(callback):
     callback._bpy_persistent = None

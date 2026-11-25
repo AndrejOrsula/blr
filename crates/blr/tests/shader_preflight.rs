@@ -30,7 +30,7 @@ class GuardedWorld:
         counter['lookup'] += 1
         raise RuntimeError('unexpected world node-tree lookup')
 fake_bpy = types.ModuleType('bpy')
-fake_bpy.app = types.SimpleNamespace(version=(5, 2, 2), handlers=types.SimpleNamespace())
+fake_bpy.app = types.SimpleNamespace(version=(5, 3, 0), handlers=types.SimpleNamespace())
 fake_bpy.app.handlers.load_pre = []
 fake_bpy.app.handlers.load_post = []
 fake_bpy.app.handlers.load_post_fail = []

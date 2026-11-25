@@ -1,9 +1,9 @@
-# syntax=docker/dockerfile:1@sha256:ecfaec9ed6d810b56388c508f4121597bfbba70d41a6dfeee4d8cad5f295fc32
+# syntax=docker/dockerfile:1@sha256:572cebbc2b15e6f84c077742952674889cb63cd5e9b80abdffcbe587b6f19183
 # check=skip=FromPlatformFlagConstDisallowed
 # The lock contains only the qualified CPython 3.13 Linux/amd64 wheels.
 # Re-pin its apt snapshot only with the procedure at the top of the root `Dockerfile`.
 # hadolint ignore=DL3029
-FROM --platform=linux/amd64 python:3.13.17-slim-bookworm@sha256:e32be0e55814a08977501ca863271d9bd02443710db8f2afaf8372e2c4508530 AS runtime
+FROM --platform=linux/amd64 python:3.13.18-slim-trixie@sha256:7249d5587b78209a006dc4a3b5340678f84ea729239193aa559962cd8c1fce50 AS runtime
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 
 # Keep Debian signature verification enabled. The fixed snapshot also fixes resolution of
@@ -11,20 +11,20 @@ SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 # Archived snapshot Release files remain signed but their validity windows expire, so bypass
 # only the freshness check for this update while retaining apt's signature verification.
 RUN sed -i \
-      's|http://deb.debian.org/debian-security|https://snapshot.debian.org/archive/debian-security/20261020T213255Z|; s|http://deb.debian.org/debian|https://snapshot.debian.org/archive/debian/20261020T213255Z|' \
+      's|http://deb.debian.org/debian-security|https://snapshot.debian.org/archive/debian-security/20261124T184319Z|; s|http://deb.debian.org/debian|https://snapshot.debian.org/archive/debian/20261124T184319Z|' \
       /etc/apt/sources.list.d/debian.sources \
     && apt-get update -o Acquire::Retries=8 -o Acquire::Check-Valid-Until=false \
       -o Acquire::AllowInsecureRepositories=false \
       -o Acquire::AllowDowngradeToInsecureRepositories=false \
     && apt-get install -o Acquire::Retries=8 --no-install-recommends -y \
-      build-essential=12.9 ca-certificates=20250419~deb12u2 \
-      git=1:2.39.5-0+deb12u3 \
-      libx11-6=2:1.8.4-2+deb12u2 libxxf86vm1=1:1.1.4-1+b2 \
-      libxcursor1=1:1.2.1-1 libxi6=2:1.8-1+b1 \
-      libxrandr2=2:1.5.2-2+b1 libxinerama1=2:1.1.4-3 \
-      libxkbcommon0=1.5.0-1 libwayland-client0=1.21.0-1 \
-      libdecor-0-0=0.1.1-2 libdbus-1-3=1.14.10-1~deb12u1 \
-      libgl1=1.6.0-1 libegl1=1.6.0-1 libsm6=2:1.2.3-1 libice6=2:1.0.10-1 \
+      build-essential=12.12 ca-certificates=20250419+deb13u1 \
+      git=1:2.47.3-0+deb13u1 \
+      libx11-6=2:1.8.12-1 libxxf86vm1=1:1.1.4-1+b4 \
+      libxcursor1=1:1.2.3-1 libxi6=2:1.8.2-1 \
+      libxrandr2=2:1.5.4-1+b3 libxinerama1=2:1.1.4-3+b4 \
+      libxkbcommon0=1.7.0-2 libwayland-client0=1.23.1-3 \
+      libdecor-0-0=0.2.2-2 libdbus-1-3=1.16.2-2 \
+      libgl1=1.7.0-1+b2 libegl1=1.7.0-1+b2 libsm6=2:1.2.6-1 libice6=2:1.1.1-1 \
     && rm -rf /var/lib/apt/lists/*
 # The trust store must not carry `emSign ECC Root CA - G3`, distrusted after eight eMudhra
 # intermediate keys were compromised (LP #2171507, GHSA-6q48-6c7w-9gw2). Every bundled
@@ -65,9 +65,9 @@ ENV CARGO_HOME=/opt/cargo RUSTUP_HOME=/opt/rustup PATH="/opt/cargo/bin:${PATH}"
 RUN python -c 'import hashlib, pathlib, subprocess, sys, tempfile, urllib.request; \
     directory = tempfile.TemporaryDirectory(prefix="blr-rustup-"); \
     path = pathlib.Path(directory.name) / "rustup-init"; \
-    urllib.request.urlretrieve("https://static.rust-lang.org/rustup/archive/1.29.1/x86_64-unknown-linux-gnu/rustup-init", path); \
+    urllib.request.urlretrieve("https://static.rust-lang.org/rustup/archive/1.29.3/x86_64-unknown-linux-gnu/rustup-init", path); \
     actual = hashlib.sha256(path.read_bytes()).hexdigest(); \
-    expected = "dda7234360b7f578ca8b0ddcb80145646fa61a67c1720a5abc7051b35c9fcb71"; \
+    expected = "b1c8cb14e30889e7e2999e6b69e62d9e9b9ffc0f4df8180564d306d9680e6c55"; \
     actual == expected or sys.exit("rustup installer checksum mismatch"); \
     path.chmod(0o755); \
     subprocess.run([str(path), "--no-modify-path", "-y", "--default-toolchain", "1.92.0", "--profile", "default"], check=True); \

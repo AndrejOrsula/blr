@@ -9,7 +9,7 @@
 # from rewriting and spelling hooks. Their source provenance is fixed; authored site files,
 # including local-font.css, remain checked. Keep exclusions hook-local so safety and structural
 # checks still inspect these paths.
-exclude: ^(Cargo\.lock|crates/blr_sys/schema/rna_5_2\.json|crates/blr_sys/generated/blr\.rs)$
+exclude: ^(Cargo\.lock|crates/blr_sys/schema/rna_[0-9]+_[0-9]+\.json|crates/blr_sys/generated/blr\.rs)$
 repos:
   - repo: local
     hooks:

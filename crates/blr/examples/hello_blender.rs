@@ -1,4 +1,4 @@
-//! Minimal application using the configured Blender 5.2 runtime.
+//! Minimal application using the configured Blender 5.3.0 runtime.
 
 use blr::{BlResult, BlendProject, BlenderSession, MeshPrimitive, Object, PrimitivePlacement};
 

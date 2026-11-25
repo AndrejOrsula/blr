@@ -2582,7 +2582,7 @@ mod tests {
 
         Python::initialize();
         Python::attach(|py| {
-            install_fake_bpy(py, (5, 2, 2));
+            install_fake_bpy(py, blr_sys::BLENDER_VERSION);
             // No project attaches the startup document, so its epoch is session-owned. Safe
             // operations on it compare epochs only; project ownership is the project's own check.
             let session = BlenderSession::from_attached(py)?;
@@ -2621,7 +2621,7 @@ mod tests {
 
         Python::initialize();
         Python::attach(|py| {
-            install_fake_bpy(py, (5, 2, 2));
+            install_fake_bpy(py, blr_sys::BLENDER_VERSION);
             py.run(
                 c"import bpy\nclass Context:\n    property_calls = 0\n    exit_calls = 0\n    @property\n    def temp_override(self):\n        self.property_calls += 1\n        context = self\n        class Manager:\n            def __enter__(self):\n                return None\n            def __exit__(self, *exc):\n                context.exit_calls += 1\n                raise RuntimeError('injected fake override exit failure')\n        return lambda *args, **kwargs: Manager()\nbpy.context = Context()\n",
                 None,
@@ -2719,7 +2719,7 @@ mod tests {
 
         Python::initialize();
         Python::attach(|py| {
-            install_fake_bpy(py, (5, 2, 2));
+            install_fake_bpy(py, blr_sys::BLENDER_VERSION);
             let session = BlenderSession::from_attached(py)?;
             let sibling = session.clone();
             let access = session.access(py)?;
@@ -2866,7 +2866,7 @@ mod tests {
         Python::attach(|py| {
             use std::ffi::CString;
 
-            install_fake_bpy(py, (5, 2, 2));
+            install_fake_bpy(py, blr_sys::BLENDER_VERSION);
             let session = BlenderSession::from_attached(py)?;
             let project = BlendProject::empty(&session)?;
             let handlers = py.import("bpy")?.getattr("app")?.getattr("handlers")?;
@@ -3206,7 +3206,7 @@ mod tests {
 
         Python::initialize();
         Python::attach(|py| {
-            install_fake_bpy(py, (5, 2, 2));
+            install_fake_bpy(py, blr_sys::BLENDER_VERSION);
             let session = BlenderSession::from_attached(py)?;
             let project = BlendProject::empty(&session)?;
             let entered = Cell::new(false);
@@ -3256,7 +3256,7 @@ mod tests {
 
         Python::initialize();
         let session = Python::attach(|py| {
-            install_fake_bpy(py, (5, 2, 2));
+            install_fake_bpy(py, blr_sys::BLENDER_VERSION);
             BlenderSession::from_attached(py)
         })
         .expect("fake bpy must activate");
@@ -3386,7 +3386,7 @@ mod tests {
     /// Installs a fake `bpy` in `sys.modules` reporting `version`, with a
     /// `bpy.ops.test.finished` operator. Only for child-process tests: the fake is
     /// process-global and is deliberately not removed.
-    fn install_fake_bpy(py: Python<'_>, version: (u8, u8, u8)) {
+    fn install_fake_bpy(py: Python<'_>, version: (u64, u64, u64)) {
         use std::ffi::CString;
 
         let code = format!(
@@ -3445,7 +3445,7 @@ mod tests {
 
         Python::initialize();
         Python::attach(|py| {
-            install_fake_bpy(py, (5, 2, 2));
+            install_fake_bpy(py, blr_sys::BLENDER_VERSION);
             let first = BlenderSession::from_attached(py)?;
             let _project = BlendProject::empty(&first)?;
             let second = BlenderSession::from_attached(py)?;
@@ -3487,7 +3487,7 @@ mod tests {
 
         Python::initialize();
         Python::attach(|py| {
-            install_fake_bpy(py, (5, 2, 2));
+            install_fake_bpy(py, blr_sys::BLENDER_VERSION);
             py.run(
                 c"import sys, types\n\
 sys.modules['_blr_runtime_handlers'] = types.ModuleType('_blr_runtime_handlers')\n",
@@ -3528,7 +3528,7 @@ sys.modules['_blr_runtime_handlers'] = types.ModuleType('_blr_runtime_handlers')
 
         Python::initialize();
         Python::attach(|py| {
-            install_fake_bpy(py, (5, 2, 2));
+            install_fake_bpy(py, blr_sys::BLENDER_VERSION);
             let globals = PyDict::new(py);
             globals.set_item("mode", mode.as_str())?;
             py.run(
@@ -3643,7 +3643,7 @@ handlers.load_post_fail = HandlerList('fail')
 
         Python::initialize();
         Python::attach(|py| {
-            install_fake_bpy(py, (5, 2, 2));
+            install_fake_bpy(py, blr_sys::BLENDER_VERSION);
             let session = BlenderSession::from_attached(py)?;
             py.run(
                 c"import sys\n\
@@ -3690,7 +3690,7 @@ del registry._blr_load_pre_callback._bpy_persistent\n",
 
         Python::initialize();
         Python::attach(|py| {
-            install_fake_bpy(py, (5, 2, 2));
+            install_fake_bpy(py, blr_sys::BLENDER_VERSION);
             let session = BlenderSession::from_attached(py)?;
             py.run(
                 c"import sys\n\
@@ -3737,7 +3737,7 @@ registry._blr_load_pre_callback._bpy_persistent = True\n",
 
         Python::initialize();
         Python::attach(|py| {
-            install_fake_bpy(py, (5, 2, 2));
+            install_fake_bpy(py, blr_sys::BLENDER_VERSION);
             let session = BlenderSession::from_attached(py)?;
             let _project = BlendProject::empty(&session)?;
             let handlers = py.import("bpy")?.getattr("app")?.getattr("handlers")?;
@@ -3800,7 +3800,7 @@ registry._blr_load_pre_callback._bpy_persistent = True\n",
 
         Python::initialize();
         Python::attach(|py| {
-            install_fake_bpy(py, (5, 2, 2));
+            install_fake_bpy(py, blr_sys::BLENDER_VERSION);
             let session = BlenderSession::from_attached(py)?;
             py.run(
                 c"import bpy
@@ -3856,7 +3856,7 @@ bpy.ops.wm.read_factory_settings = ambiguous_read
 
         Python::initialize();
         Python::attach(|py| {
-            install_fake_bpy(py, (5, 2, 2));
+            install_fake_bpy(py, blr_sys::BLENDER_VERSION);
             // Simulate an embedding-owned load that started before activation. No callback exists
             // yet, so this pre-event cannot be observed by the safe runtime.
             py.run(
@@ -3933,7 +3933,7 @@ bpy.ops.wm.read_factory_settings = ambiguous_read
 
         Python::initialize();
         Python::attach(|py| {
-            install_fake_bpy(py, (5, 2, 2));
+            install_fake_bpy(py, blr_sys::BLENDER_VERSION);
             let session = BlenderSession::from_attached(py).expect("fake bpy must activate");
             let first = BlendProject::empty(&session)
                 .expect("fake factory-settings operation must complete");
@@ -4172,7 +4172,7 @@ bpy.ops.wm.read_factory_settings = op\n",
         Python::attach(|py| {
             use std::ffi::CString;
 
-            install_fake_bpy(py, (5, 2, 2));
+            install_fake_bpy(py, blr_sys::BLENDER_VERSION);
             let session = BlenderSession::from_attached(py)?;
             let mutation = if native_only {
                 "    registry._blr_load_post_callback.__globals__['_blr_native'] = foreign_callback\n"
@@ -4267,9 +4267,9 @@ bpy.ops.wm.read_factory_settings = op\n",
         Python::initialize();
         let ((), log) = test_tracing::with_capture(|| {
             Python::attach(|py| {
-                install_fake_bpy(py, (5, 2, 2));
-                let session =
-                    BlenderSession::from_attached(py).expect("fake bpy 5.2.2 must activate");
+                install_fake_bpy(py, blr_sys::BLENDER_VERSION);
+                let session = BlenderSession::from_attached(py)
+                    .expect("fake bpy matching the generated runtime must activate");
                 session
                     .with_python(|access| {
                         let mut executor = BlenderOperatorExecutor::new(access);
@@ -4364,14 +4364,22 @@ bpy.ops.wm.read_factory_settings = op\n",
             Python::attach(|py| {
                 // The previous patch release is rejected: activation requires the exact version.
                 install_fake_bpy(py, (5, 2, 0));
-                let error =
-                    BlenderSession::from_attached(py).expect_err("fake bpy 5.2.0 must be rejected");
+                let error = BlenderSession::from_attached(py)
+                    .expect_err("fake bpy with a mismatched version must be rejected");
                 assert!(
                     matches!(error, BlError::DependencyError(_)),
                     "version mismatch must surface a dependency error, got {error:?}",
                 );
                 let message = error.to_string();
-                assert!(message.contains(r#"exactly "5.2.2""#), "{message}");
+                assert!(
+                    message.contains(&format!(
+                        r#"exactly "{}.{}.{}""#,
+                        blr_sys::BLENDER_VERSION.0,
+                        blr_sys::BLENDER_VERSION.1,
+                        blr_sys::BLENDER_VERSION.2
+                    )),
+                    "{message}"
+                );
                 assert!(
                     message.contains(r#"current version is "5.2.0""#),
                     "{message}"

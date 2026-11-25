@@ -120,10 +120,14 @@ fn diagnose() -> Report {
             "build.PYO3_PYTHON",
             option_env!("PYO3_PYTHON").unwrap_or("not explicitly set"),
         ),
-        ("required.runtime", "Blender 5.2.2; CPython >=3.10"),
     ] {
         report.fields.push((key, value.to_owned()));
     }
+    let (major, minor, patch) = blr_sys::BLENDER_VERSION;
+    report.fields.push((
+        "required.runtime",
+        format!("Blender {major}.{minor}.{patch}; CPython >=3.10"),
+    ));
     for name in [
         "PYO3_PYTHON",
         "PYTHONHOME",
@@ -215,13 +219,23 @@ mod tests {
         if let Ok(case) = env::var(CASE) {
             Python::initialize();
             Python::attach(|py| {
-                let code = match case.as_str() {
-                    "missing" => c"import sys; sys.modules['bpy'] = None",
-                    "version" => c"import sys, types; bpy = types.ModuleType('bpy'); bpy.app = types.SimpleNamespace(version=(5, 1, 0)); sys.modules['bpy'] = bpy",
-                    "activation" => c"import sys, types; bpy = types.ModuleType('bpy'); bpy.app = types.SimpleNamespace(version=(5, 2, 2)); sys.modules['bpy'] = bpy",
+                match case.as_str() {
+                    "missing" => py
+                        .run(c"import sys; sys.modules['bpy'] = None", None, None)
+                        .expect("install missing bpy fixture"),
+                    "version" => py
+                        .run(c"import sys, types; bpy = types.ModuleType('bpy'); bpy.app = types.SimpleNamespace(version=(5, 1, 0)); sys.modules['bpy'] = bpy", None, None)
+                        .expect("install mismatched bpy fixture"),
+                    "activation" => {
+                        let (major, minor, patch) = blr_sys::BLENDER_VERSION;
+                        let source = std::ffi::CString::new(format!(
+                            "import sys, types; bpy = types.ModuleType('bpy'); bpy.app = types.SimpleNamespace(version=({major}, {minor}, {patch})); sys.modules['bpy'] = bpy"
+                        ))
+                        .expect("version fixture has no NUL bytes");
+                        py.run(&source, None, None).expect("install current bpy fixture");
+                    }
                     _ => panic!("unexpected child case"),
-                };
-                py.run(code, None, None).expect("install isolated fixture");
+                }
             });
             let report = diagnose();
             let output = report.render();

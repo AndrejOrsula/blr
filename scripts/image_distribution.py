@@ -31,8 +31,8 @@ PROCESS_TERMINATE_GRACE_SECONDS = 2.0
 MAX_COMMAND_STDOUT_BYTES = 16 * 1024 * 1024
 MAX_COMMAND_STDERR_BYTES = 64 * 1024
 REGISTRY = "ghcr.io/andrejorsula/blr"
-EXPECTED_PYTHON = {"source": "3.13.13", "wheel": "3.13.17"}
-EXPECTED_BLENDER_BUILD_HASH = "d13f752e3b9c"
+EXPECTED_PYTHON = {"source": "3.13.13", "wheel": "3.13.18"}
+EXPECTED_BLENDER_BUILD_HASH = "02f0899d78e3"
 ALLOWLIST = (
     "Dockerfile",
     ".docker/Dockerfile.wheel",
@@ -958,7 +958,7 @@ def _validate_inventory_records(
     runtime = doc["runtime"]
     if runtime.get("python") != EXPECTED_PYTHON[kind]:
         fail("inventory Python version does not match qualified image")
-    if runtime.get("blender") != [5, 2, 2]:
+    if runtime.get("blender") != [5, 3, 0]:
         fail("inventory Blender version does not match qualified image")
     if runtime.get("blender_build_hash") != EXPECTED_BLENDER_BUILD_HASH:
         fail("inventory Blender build hash does not match qualified image")
@@ -1154,7 +1154,7 @@ def prepare(ns: argparse.Namespace) -> None:
         fail("--image must be sha256 followed by 64 lowercase hexadecimal characters")
     if not SAFE_TAG.fullmatch(ns.release_tag):
         fail("--release-tag must be a safe v-prefixed tag")
-    proposed_tag = f"{ns.release_tag}-blender5.2.2-{ns.kind}"
+    proposed_tag = f"{ns.release_tag}-blender5.3.0-{ns.kind}"
     if not DOCKER_TAG.fullmatch(proposed_tag):
         fail(
             "proposed Docker tag must be at most 128 characters and use Docker tag characters"
@@ -1415,7 +1415,7 @@ def verify(bundle: Path) -> dict[str, Any]:
     proposed_tag = manifest.get("proposed_tag")
     if not isinstance(proposed_tag, str) or not DOCKER_TAG.fullmatch(proposed_tag):
         fail("manifest proposed Docker tag is invalid")
-    if proposed_tag != f"{release_tag}-blender5.2.2-{kind}":
+    if proposed_tag != f"{release_tag}-blender5.3.0-{kind}":
         fail("manifest release tag does not match proposed tag")
     source = manifest.get("source")
     if (
@@ -1495,7 +1495,7 @@ def verify(bundle: Path) -> dict[str, Any]:
     python = runtime.get("python")
     if python != EXPECTED_PYTHON[kind]:
         fail("inventory Python version does not match qualified image")
-    if runtime.get("blender") != [5, 2, 2]:
+    if runtime.get("blender") != [5, 3, 0]:
         fail("inventory Blender version does not match qualified image")
     if runtime.get("blender_build_hash") != EXPECTED_BLENDER_BUILD_HASH:
         fail("inventory Blender build hash does not match qualified image")
@@ -1591,11 +1591,11 @@ def smoke(bundle: Path, timeout: float = DEFAULT_COMMAND_TIMEOUT_SECONDS) -> Non
             fields[key] = value.strip().strip('"')
     expected_python = EXPECTED_PYTHON[manifest["kind"]]
     if (
-        fields.get("bpy.version") != "5.2.2"
+        fields.get("bpy.version") != "5.3.0"
         or not fields.get("python.version", "").startswith(expected_python + " ")
         or fields.get("status") != "healthy"
     ):
-        fail("offline doctor output lacks healthy Blender 5.2.2 evidence")
+        fail("offline doctor output lacks healthy Blender 5.3.0 evidence")
     print(
         json.dumps(
             {

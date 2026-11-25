@@ -160,10 +160,12 @@ jobs:
           set -euo pipefail
           python3 - <<'PY'
           import datetime
+          import hashlib
           import gzip
           import lzma
           import re
           import subprocess
+          import tempfile
           import urllib.request
           from pathlib import Path
 
@@ -178,7 +180,7 @@ jobs:
                   for package, version in re.findall(
                       r"\b(ca-certificates|curl|openssl|python3)=([^\s'\\]+)", content
                   ):
-                      if package == "ca-certificates" and version == "20240203":
+                      if package == "ca-certificates" and version == "20260816":
                           continue  # Deliberate bootstrap from the pinned base release pocket.
                       pins[family].append((package, version, str(path)))
           if not pins["ubuntu"] or not pins["debian"]:
@@ -187,16 +189,21 @@ jobs:
           now = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
           indexes = {
               "ubuntu": (
-                  f"https://snapshot.ubuntu.com/ubuntu/{now}/dists/noble-security/main/"
+                  f"https://snapshot.ubuntu.com/ubuntu/{now}/dists/stonking-security/main/"
                   "binary-amd64/Packages.gz",
                   gzip.decompress,
               ),
               "debian": (
                   f"https://snapshot.debian.org/archive/debian-security/{now}/dists/"
-                  "bookworm-security/main/binary-amd64/Packages.xz",
+                  "trixie-security/main/binary-amd64/Packages.xz",
                   lzma.decompress,
               ),
           }
+
+          def fetch_bytes(url):
+              request = urllib.request.Request(url, headers={"User-Agent": "blr-advisory/1"})
+              with urllib.request.urlopen(request, timeout=90) as response:
+                  return response.read()
 
           def package_versions(raw, decompress):
               text = decompress(raw).decode("utf-8", errors="strict")
@@ -234,22 +241,94 @@ jobs:
                   f"{result.stderr.strip()}"
               )
 
+          def ubuntu_release_baseline():
+              """Read Ubuntu's regular archive only after verifying its signed index."""
+              keyring = Path("/usr/share/keyrings/ubuntu-archive-keyring.gpg")
+              if not keyring.is_file():
+                  raise SystemExit(f"ERROR: Ubuntu archive keyring is missing: {keyring}")
+              release_url = (
+                  f"https://snapshot.ubuntu.com/ubuntu/{now}/dists/stonking/InRelease"
+              )
+              index_path = "main/binary-amd64/Packages.gz"
+              with tempfile.TemporaryDirectory(prefix="blr-ubuntu-release-") as directory:
+                  root = Path(directory)
+                  signed = root / "InRelease"
+                  clear = root / "Release"
+                  signed.write_bytes(fetch_bytes(release_url))
+                  result = subprocess.run(
+                      [
+                          "gpgv",
+                          "--status-fd",
+                          "1",
+                          "--keyring",
+                          str(keyring),
+                          "--output",
+                          str(clear),
+                          str(signed),
+                      ],
+                      check=False,
+                      capture_output=True,
+                      text=True,
+                  )
+                  if result.returncode != 0 or not any(
+                      line.startswith("[GNUPG:] VALIDSIG ")
+                      for line in result.stdout.splitlines()
+                  ):
+                      raise SystemExit(
+                          "ERROR: Ubuntu release InRelease signature verification failed: "
+                          f"{result.stderr.strip()}"
+                      )
+
+                  release = clear.read_text(encoding="utf-8")
+                  in_sha512 = False
+                  expected = None
+                  for line in release.splitlines():
+                      if line == "SHA512:":
+                          in_sha512 = True
+                          continue
+                      if in_sha512 and not line[:1].isspace():
+                          break
+                      if in_sha512:
+                          fields = line.split()
+                          if len(fields) == 3 and fields[2] == index_path:
+                              expected = (fields[0], int(fields[1]))
+                              break
+                  if expected is None:
+                      raise SystemExit(
+                          f"ERROR: signed Ubuntu release lacks SHA512 for {index_path}"
+                      )
+
+                  package_url = (
+                      f"https://snapshot.ubuntu.com/ubuntu/{now}/dists/stonking/{index_path}"
+                  )
+                  raw = fetch_bytes(package_url)
+                  digest, size = expected
+                  if len(raw) != size or hashlib.sha512(raw).hexdigest() != digest:
+                      raise SystemExit(
+                          f"ERROR: Ubuntu release package index fails signed SHA512: {index_path}"
+                      )
+                  return package_versions(raw, gzip.decompress)
+
           versions = {}
           for family, (url, decompress) in indexes.items():
-              request = urllib.request.Request(url, headers={"User-Agent": "blr-advisory/1"})
-              with urllib.request.urlopen(request, timeout=90) as response:
-                  versions[family] = package_versions(response.read(), decompress)
+              versions[family] = package_versions(fetch_bytes(url), decompress)
+          ubuntu_baseline = ubuntu_release_baseline()
 
           for family, package_pins in pins.items():
               for package, pinned, path in package_pins:
                   names = [package]
                   if family == "ubuntu" and package == "openssl":
-                      names.append("libssl3t64")
+                      names.append("libssl4")
                   for name in names:
                       candidates = versions[family].get(name, [])
+                      source = "security snapshot"
+                      if not candidates and family == "ubuntu":
+                          candidates = ubuntu_baseline.get(name, [])
+                          source = "signed Ubuntu release baseline (no security build)"
                       if not candidates:
                           raise SystemExit(
-                              f"ERROR: {family} security snapshot has no amd64/all {name} package"
+                              f"ERROR: {family} has no amd64/all {name} package in the security "
+                              "snapshot or verified release baseline"
                           )
                       if family == "debian":
                           version_pattern = re.compile(
@@ -266,9 +345,9 @@ jobs:
                               newest = candidate
                       if dpkg_version_is(newest, "gt", pinned):
                           raise SystemExit(
-                              f"ERROR: {path} pins {name}={pinned}; security snapshot has {newest}"
+                              f"ERROR: {path} pins {name}={pinned}; {source} has {newest}"
                           )
-                      print(f"{family}: {name} pin {pinned} is current (security {newest})")
+                      print(f"{family}: {name} pin {pinned} is current ({source} {newest})")
           PY
 
   node-security:

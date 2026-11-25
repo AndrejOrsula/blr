@@ -130,12 +130,10 @@ only on Linux. These Cargo link arguments do not propagate through the bridge's 
 `staticlib`: standalone consumers that embed the static Python runtime own the same executable
 link requirements. The Emscripten runtime build unsets this native-only setting.
 
-Native development and Blender 5.2.2 qualification use Rust 1.92. The browser runtime uses a
-separate `wasm32-unknown-emscripten` build with Rust `nightly-2026-10-21` and Emscripten SDK
-6.0.13. That nightly toolchain is specific to the Emscripten runtime build; it does not change
-the crate's native Rust version requirement. Run the browser build from the isolated runtime
-recipe that supplies the matching PyO3 cross configuration,
-Emscripten environment, and pthread/atomic flags.
+Native development and Blender 5.3.0 parity checks use Rust 1.92. For
+`wasm32-unknown-emscripten`, the [runtime recipe](../runtime/README.md) selects the exact Rust
+nightly and Emscripten SDK and supplies PyO3's cross-compilation configuration and pthread/atomic
+flags. The public browser artifacts are pinned to Blender 5.2.2.
 
 Standalone native checks:
 
@@ -145,7 +143,7 @@ cargo clippy --manifest-path web/bridge/Cargo.toml --offline --locked --lib --ex
 cargo run --manifest-path web/bridge/Cargo.toml --offline --locked --example native
 ```
 
-The native example requires Blender 5.2.2's matching embedded Python and reports only native
+The native example requires Blender 5.3.0's matching embedded Python and reports only native
 Blender evidence. A host-only compile does not qualify live Blender behavior or the Emscripten
 binary.
 
@@ -196,7 +194,7 @@ all previously created owned identities. Input errors do not mutate the scene. P
 builds; the browser target uses panic-abort, so the host must discard that worker after an abort.
 
 `examples/native.rs` registers the built-in before PyO3 initializes Python, requires Blender
-5.2.2, checks the unchanged cube probe, exercises all six primitives through headless and GUI
+5.3.0, checks the unchanged cube probe, exercises all six primitives through headless and GUI
 creation and repeated runs, validates actual returned indices/world coordinates, mirrored winding,
 zero-tip cone counts, preflighted
 world bounds, tiny-feature rejection, and cleanup, and checks that invalid inputs and successful calls

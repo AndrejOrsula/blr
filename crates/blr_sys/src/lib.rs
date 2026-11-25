@@ -1,16 +1,16 @@
 //! Raw generated Rust bindings for Blender's Python API (`bpy`).
 //!
 //! These bindings are produced by `pyo3_bindgen` from the pinned Blender RNA schema
-//! (`schema/rna_5_2.json`) and intentionally stay close to the Python API. They are
+//! (`schema/rna_5_3.json`) and intentionally stay close to the Python API. They are
 //! **generated, never hand-edited** — regenerate via the `generate` example. The
 //! higher-level [`blr`](https://crates.io/crates/blr) crate wraps these with idiomatic,
 //! sim/robotics-facing ergonomics (typed math, downcasts, workflow helpers).
 //!
 //! ## Status
 //!
-//! Generated against **Blender 5.2 LTS** (`schema/rna_5_2.json`). The schema contains 1,865
-//! RNA types and 2,491 operators; the packaged artifact deliberately retains the 215-class
-//! closure reached by the hand-written `blr` layer and committed `blr`/`blr_sys` tests, 427
+//! Generated against **Blender 5.3.0** (`schema/rna_5_3.json`). The schema contains 1,917
+//! RNA types and 2,552 operators; the packaged artifact deliberately retains the 215-class
+//! closure reached by the hand-written `blr` layer and committed `blr`/`blr_sys` tests, 428
 //! enums, checked inheritance casts, typed collections, and fixed-size arrays. Operators are
 //! omitted and called dynamically by `blr`. The generated bindings live behind the `python`
 //! feature. Regenerate via the `generate` example — see `generated/README.md`.

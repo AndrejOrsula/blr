@@ -169,10 +169,10 @@ def write_large_inventory(path: Path, kind: str, image_id: str) -> None:
         "image_id": image_id,
         "kind": kind,
         "runtime": {
-            "blender": [5, 2, 2],
-            "blender_version": "5.2.2 LTS",
-            "blender_build_hash": "d13f752e3b9c",
-            "python": "3.13.13" if kind == "source" else "3.13.17",
+            "blender": [5, 3, 0],
+            "blender_version": "5.3.0",
+            "blender_build_hash": "02f0899d78e3",
+            "python": "3.13.13" if kind == "source" else "3.13.18",
             "python_executable": "/opt/blr-python/bin/python",
             "uid": 1000,
             "platform": "Linux x86_64",
@@ -213,10 +213,10 @@ def inventory_fixture(kind: str, image_id: str) -> bytes:
         "image_id": image_id,
         "kind": kind,
         "runtime": {
-            "blender": [5, 2, 2],
-            "blender_version": "5.2.2 LTS",
-            "blender_build_hash": "d13f752e3b9c",
-            "python": "3.13.13" if kind == "source" else "3.13.17",
+            "blender": [5, 3, 0],
+            "blender_version": "5.3.0",
+            "blender_build_hash": "02f0899d78e3",
+            "python": "3.13.13" if kind == "source" else "3.13.18",
             "python_executable": "/opt/blr-python/bin/python",
             "uid": 1000,
             "platform": "Linux x86_64",
@@ -409,7 +409,7 @@ FAKE_DOCKER = textwrap.dedent("""\
         fail('doctor')
         if state.get('hang_doctor'):
             time.sleep(30)
-        print(state.get('doctor_output', 'bpy.version="5.2.2"\\npython.version="3.13.13 (fixture)"\\nstatus=healthy'))
+        print(state.get('doctor_output', 'bpy.version="5.3.0"\\npython.version="3.13.13 (fixture)"\\nstatus=healthy'))
         state['container_present'] = False
         state_path.write_text(json.dumps(state))
     else:
@@ -1306,7 +1306,7 @@ class ImageDistributionFixtures(unittest.TestCase):
                 "kind",
                 lambda doc: (
                     doc.__setitem__("kind", "wheel"),
-                    doc.__setitem__("proposed_tag", "v0.2.0-blender5.2.2-wheel"),
+                    doc.__setitem__("proposed_tag", "v0.2.0-blender5.3.0-wheel"),
                 ),
                 "SHA256SUMS does not match bundle files",
             ),
@@ -1376,7 +1376,7 @@ class ImageDistributionFixtures(unittest.TestCase):
                 lambda doc: (
                     doc.__setitem__("kind", "wheel"),
                     doc.__setitem__(
-                        "proposed_tag", f"{doc['release_tag']}-blender5.2.2-wheel"
+                        "proposed_tag", f"{doc['release_tag']}-blender5.3.0-wheel"
                     ),
                 ),
                 "inventory format or kind does not match bundle",
@@ -1742,12 +1742,12 @@ class ImageDistributionFixtures(unittest.TestCase):
 
         self.state.pop("loaded_id")
         self.state["doctor_output"] = (
-            'bpy.version="5.2.2"\npython.version="3.13.13 (fixture)"\nstatus=unhealthy'
+            'bpy.version="5.3.0"\npython.version="3.13.13 (fixture)"\nstatus=unhealthy'
         )
         self.write_state()
         unhealthy = self.cli("smoke", "--bundle-dir", str(self.output))
         self.assertNotEqual(unhealthy.returncode, 0)
-        self.assertIn("lacks healthy Blender 5.2.2 evidence", unhealthy.stderr)
+        self.assertIn("lacks healthy Blender 5.3.0 evidence", unhealthy.stderr)
 
 
 if __name__ == "__main__":

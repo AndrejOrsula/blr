@@ -1,17 +1,17 @@
 {
   "manifest_version": 1,
-  "blender": "5.2.2",
+  "blender": "5.3.0",
   "schema": {
-    "path": "schema/rna_5_2.json",
-    "sha256": "ab7d8aad8fa9a06e8c8b07eb0c90c14c0d5e42371dcce8a8f8a7f29df87996ae"
+    "path": "schema/rna_5_3.json",
+    "sha256": "4957c836ea52ac0cb35a392a04675aa08fff84f0be470b5718bc54b00f05bbe3"
   },
   "provider": {
     "path": "tools/build_schema_ir.py",
-    "sha256": "4d3565538bbfb42a603833ece9518123c640bacfc220252c11ea2307fa00fe4b"
+    "sha256": "18a964c650d78a56c3ba8b7da9dc101b9f8a2eb2c90e544cf6c7e2bde9193c60"
   },
   "generator": {
     "repository": "https://github.com/AndrejOrsula/pyo3_bindgen",
-    "revision": "8d8df413414f777058859d3ffc9acd36daee3008"
+    "revision": "432ba3022ba7eee1c3d1b2f9a25e47fe167931ad"
   },
   "pyo3_version": "0.30.1",
   "flags": [
@@ -22,13 +22,13 @@
   },
   "output": {
     "path": "generated/blr.rs",
-    "sha256": "2a0f2d1417f398cb18e1d3e91def67629a3c1ca2c5b38c68dabba169d95b4b59",
-    "bytes": 6611613,
+    "sha256": "9ae48f9e3b8f15571e312ab05aed94b38ec4c0830440bc370e02158b1b9b9d3d",
+    "bytes": 6643371,
     "counts": {
       "classes": 215,
-      "enums": 427,
+      "enums": 428,
       "module_anchors": 2,
-      "operators_dropped": 2491
+      "operators_dropped": 2552
     }
   }
 }

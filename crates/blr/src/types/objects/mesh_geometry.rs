@@ -2046,7 +2046,7 @@ mod tests {
             "fake_bpy = types.ModuleType('bpy')\n",
             "fake_bpy.__path__ = []\n",
             "fake_bpy.app = types.SimpleNamespace()\n",
-            "fake_bpy.app.version = (5, 2, 2)\n",
+            "fake_bpy.app.version = (5, 3, 0)\n",
             "fake_bpy.app.handlers = types.SimpleNamespace()\n",
             "fake_bpy.app.handlers.load_pre = []\n",
             "fake_bpy.app.handlers.load_post = []\n",
@@ -3060,7 +3060,7 @@ mod perf_byte_tests {
             r"import array, sys, types
 fake_bpy = types.ModuleType('bpy')
 fake_bpy.app = types.SimpleNamespace()
-fake_bpy.app.version = (5, 2, 2)
+fake_bpy.app.version = (5, 3, 0)
 fake_bpy.app.handlers = types.SimpleNamespace()
 fake_bpy.app.handlers.load_pre = []
 fake_bpy.app.handlers.load_post = []

@@ -318,7 +318,7 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "requires live Blender 5.2; run one test per process in the bpy image"]
+    #[ignore = "requires live Blender 5.3.0; run one test per process in the bpy image"]
     #[expect(
         clippy::too_many_lines,
         reason = "linear live-Blender scenario reads clearest as one sequence"
@@ -456,7 +456,7 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "requires live Blender 5.2; run one test per process in the bpy image"]
+    #[ignore = "requires live Blender 5.3.0; run one test per process in the bpy image"]
     fn scene_world_lookup_propagates_removed_rna_error() -> BlResult<()> {
         Python::initialize();
         Python::attach(|py| -> BlResult<()> {

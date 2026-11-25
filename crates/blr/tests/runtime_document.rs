@@ -15,7 +15,8 @@ fn run_isolated_live_test(test_name: &str, child_variable: &str) {
     }
 
     let output = Command::new(env::current_exe().expect("test binary path"))
-        .args(["--exact", test_name, "--ignored"])
+        // Two harness threads keep Blender's direct stdout from splitting libtest's result line.
+        .args(["--exact", test_name, "--ignored", "--test-threads=2"])
         .env(child_variable, "1")
         .output()
         .expect("run live test in an isolated process");
@@ -48,7 +49,7 @@ fn run_isolated_live_test(test_name: &str, child_variable: &str) {
 }
 
 #[test]
-#[ignore = "requires a live bpy runtime; run in the Blender 5.2 container"]
+#[ignore = "requires a live bpy runtime; run in the Blender 5.3.0 container"]
 fn empty_open_and_failed_load_update_document_epoch() -> BlResult<()> {
     const CHILD: &str = "BLR_RUNTIME_DOCUMENT_SAFE_LOAD_CHILD";
     if env::var_os(CHILD).is_none() {
@@ -117,7 +118,7 @@ fn empty_open_and_failed_load_update_document_epoch() -> BlResult<()> {
 }
 
 #[test]
-#[ignore = "requires a live bpy runtime; run in the Blender 5.2 container"]
+#[ignore = "requires a live bpy runtime; run in the Blender 5.3.0 container"]
 fn raw_load_stales_projects_and_can_be_attached_once() -> BlResult<()> {
     const CHILD: &str = "BLR_RUNTIME_DOCUMENT_RAW_LOAD_CHILD";
     if env::var_os(CHILD).is_none() {
@@ -168,7 +169,7 @@ fn raw_load_stales_projects_and_can_be_attached_once() -> BlResult<()> {
 }
 
 #[test]
-#[ignore = "requires a live bpy runtime; run in the Blender 5.2 container"]
+#[ignore = "requires a live bpy runtime; run in the Blender 5.3.0 container"]
 fn raw_failed_load_invalidates_then_allows_attachment() -> BlResult<()> {
     const CHILD: &str = "BLR_RUNTIME_DOCUMENT_RAW_FAILED_LOAD_CHILD";
     if env::var_os(CHILD).is_none() {
@@ -218,7 +219,7 @@ fn raw_failed_load_invalidates_then_allows_attachment() -> BlResult<()> {
 }
 
 #[test]
-#[ignore = "requires a live bpy runtime; run in the Blender 5.2 container"]
+#[ignore = "requires a live bpy runtime; run in the Blender 5.3.0 container"]
 fn open_never_auto_runs_embedded_scripts() -> BlResult<()> {
     const CHILD: &str = "BLR_RUNTIME_DOCUMENT_NO_AUTORUN_CHILD";
     if env::var_os(CHILD).is_none() {
@@ -280,7 +281,7 @@ text.use_module = True
 }
 
 #[test]
-#[ignore = "requires a live bpy runtime; run in the Blender 5.2 container"]
+#[ignore = "requires a live bpy runtime; run in the Blender 5.3.0 container"]
 fn persistent_handler_marker_change_invalidates_safe_access() -> BlResult<()> {
     const CHILD: &str = "BLR_RUNTIME_DOCUMENT_HANDLER_MARKER_CHILD";
     if env::var_os(CHILD).is_none() {
@@ -337,7 +338,7 @@ registry._blr_load_pre_callback._bpy_persistent = True\n",
 }
 
 #[test]
-#[ignore = "requires a live bpy runtime; run in the Blender 5.2 container"]
+#[ignore = "requires a live bpy runtime; run in the Blender 5.3.0 container"]
 fn replacing_handler_terminally_invalidates_safe_access() -> BlResult<()> {
     const CHILD: &str = "BLR_RUNTIME_DOCUMENT_HANDLER_REPLACEMENT_CHILD";
     if env::var_os(CHILD).is_none() {
@@ -383,7 +384,7 @@ fn replacing_handler_terminally_invalidates_safe_access() -> BlResult<()> {
 }
 
 #[test]
-#[ignore = "requires a live bpy runtime; run in the Blender 5.2 container"]
+#[ignore = "requires a live bpy runtime; run in the Blender 5.3.0 container"]
 fn duplicating_handler_terminally_invalidates_safe_access() -> BlResult<()> {
     const CHILD: &str = "BLR_RUNTIME_DOCUMENT_HANDLER_DUPLICATION_CHILD";
     if env::var_os(CHILD).is_none() {
@@ -429,7 +430,7 @@ fn duplicating_handler_terminally_invalidates_safe_access() -> BlResult<()> {
 }
 
 #[test]
-#[ignore = "requires a live bpy runtime; run in the Blender 5.2 container"]
+#[ignore = "requires a live bpy runtime; run in the Blender 5.3.0 container"]
 fn native_handler_binding_tamper_terminally_invalidates_safe_access() -> BlResult<()> {
     const CHILD: &str = "BLR_RUNTIME_DOCUMENT_NATIVE_BINDING_CHILD";
     if env::var_os(CHILD).is_none() {
@@ -478,7 +479,7 @@ fn native_handler_binding_tamper_terminally_invalidates_safe_access() -> BlResul
 }
 
 #[test]
-#[ignore = "requires a live bpy runtime; run in the Blender 5.2 container"]
+#[ignore = "requires a live bpy runtime; run in the Blender 5.3.0 container"]
 fn extra_load_post_from_persistent_handler_is_ambiguous() -> BlResult<()> {
     const CHILD: &str = "BLR_RUNTIME_DOCUMENT_EXTRA_POST_CHILD";
     if env::var_os(CHILD).is_none() {

@@ -61,6 +61,13 @@ change increments the minor version.
 - The hashed CI environments use pip-audit 2.10.1, pre-commit 4.7.0 and PyYAML 6.0.4.
   The pre-commit lock drops its unused typing-extensions package.
 
+- Native BLR now targets Blender 5.3.0. `Object::try_new_text` uses Blender's renamed `size`
+  parameter to keep the text size at 1.0. In the raw bindings, `BrushMethods` replaces the
+  `use_inverse_smooth_pressure` accessors with `use_smooth_pressure`. `NodeMethods::internal_links`
+  returns Python objects. `WindowMethods::asset_library_status_ping_asset_file_progress` splits
+  the byte count into high and low arguments, and `WindowMethods::popover_begin__internal`
+  takes an additional `auto_keymap` boolean. The generated guide lists the exact signatures.
+
 - The OpenEXR decoder moves to exr 1.74.3. Its dependency tree drops `pulp` and the archived
   `paste` macro crate, removing the need to exempt `paste` from the advisory gate.
 

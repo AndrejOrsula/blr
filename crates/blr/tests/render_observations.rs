@@ -13,7 +13,7 @@ use pyo3::types::{PyAnyMethods, PyDict, PyDictMethods};
 use std::f64::consts::FRAC_PI_2;
 
 #[test]
-#[ignore = "requires Blender 5.2.2 Cycles CPU; run in an isolated native test process"]
+#[ignore = "requires Blender 5.3.0 Cycles CPU; run in an isolated native test process"]
 #[expect(
     clippy::too_many_lines,
     reason = "linear live-Blender oracle configures, renders and checks every pass in one sequence"

@@ -8,7 +8,7 @@ redirected or mismatched provenance.
 
 ## Surface and ownership
 
-The full [RNA dump](../schema/rna_5_2.json) feeds
+The full [RNA dump](../schema/rna_5_3.json) feeds
 [build_schema_ir.py](../tools/build_schema_ir.py), which emits a versioned generic
 `SchemaIr` envelope (`{"schema_version": 1, "schema": {...}}`) for the pinned `pyo3_bindgen` CLI.
 The manually audited `USED_TYPES` set plus ancestors retains the surface used by the hand layer
@@ -21,6 +21,15 @@ It retains `bpy.data` and `bpy.context`, class properties/methods and enums; ope
 hand-layer calls. Nullable pointers use `Option<T>` unless marked `is_never_none`. Enum lowering
 uses the pinned ASCII naming mirror; unsupported non-ASCII identifiers fail closed and `self`
 becomes `VSelf`. Add newly required classes to `USED_TYPES`, then regenerate and verify all targets.
+
+### Blender 5.3.0 API changes
+
+Compared with the previous 5.2.2 schema, the generated surface renames
+`Brush::use_inverse_smooth_pressure` to `use_smooth_pressure`; changes `Node::internal_links` from
+`PyCollection<NodeLink>` to `Vec<Bound<PyAny>>`; replaces the `p_size_written` parameter of
+`Window::asset_library_status_ping_asset_file_progress` with `p_size_written_high` and
+`p_size_written_low`; and adds `p_auto_keymap` to `Window::popover_begin__internal`. These changes
+come from Blender's RNA metadata. The checked-in `blr` hand layer does not call these members.
 
 [INDEX.md](INDEX.md) is derived navigation, checked by `tests/generated_index.rs`. Refresh it
 through its generator after changing binding bytes:

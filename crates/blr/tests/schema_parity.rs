@@ -5,7 +5,7 @@
 //! (`src/bpy/context_manifest.rs`), and the import/export operator identities, argument
 //! sets, defaults, and extension families (`src/import.rs`, `src/export.rs`). These
 //! tests verify each curated entry against the pinned RNA schema
-//! (`crates/blr_sys/schema/rna_5_2.json`, the same artifact that drives codegen), so a
+//! (`crates/blr_sys/schema/rna_5_3.json`, the same artifact that drives codegen), so a
 //! stale entry fails loudly instead of surviving as trust-me data.
 //!
 //! Direction of enforcement (deliberately asymmetric):
@@ -22,7 +22,7 @@
 //! differ from Blender's operator defaults); these tests check validity against the
 //! schema, never equality with Blender's defaults.
 //!
-//! Host-only and unconditional: the evidence is committed data (`rna_5_2.json` plus
+//! Host-only and unconditional: the evidence is committed data (`rna_5_3.json` plus
 //! this crate's sources), parsed via `python3` (stdlib `json`, the same dependency the
 //! `blr_sys` drift tooling shells out to) and `syn` (the `tracing_contract.rs`
 //! tradition). No live Blender and no generator checkout are required.
@@ -63,7 +63,7 @@ use syn::visit::Visit;
 /// deliberate cases here with a reason, or fix the manifest. Empty at the current pin.
 const CONTEXT_RNA_OVERLAP_EXCEPTIONS: &[&str] = &[];
 
-/// Curated importer/exporter types whose `operator()` deliberately errors because Blender 5.2
+/// Curated importer/exporter types whose `operator()` deliberately errors because Blender 5.3.0
 /// removed the format's operator. An `Err` from any other type, or an `Ok` from one of these,
 /// is curation drift and fails the test.
 const EXPECTED_UNSUPPORTED: &[&str] = &["DaeImporter", "X3dImporter", "DaeExporter", "X3dExporter"];
@@ -199,7 +199,9 @@ struct Projection {
 }
 
 fn schema_path() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../blr_sys/schema/rna_5_2.json")
+    let (major, minor, _) = blr_sys::BLENDER_VERSION;
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join(format!("../blr_sys/schema/rna_{major}_{minor}.json"))
 }
 
 /// The interpreter that runs [`PROJECTOR`].
@@ -656,7 +658,7 @@ fn import_export_operators_match_pinned_schema() {
             Err(error) => {
                 violations.push(format!(
                     "{}: operator() unexpectedly errors ({error}); if the format lost its \
-                     Blender 5.2 operator, record it in EXPECTED_UNSUPPORTED",
+                     Blender 5.3.0 operator, record it in EXPECTED_UNSUPPORTED",
                     io.rust_type
                 ));
                 continue;
@@ -798,13 +800,13 @@ fn schema_default_value(arg: &ArgInfo) -> OperatorValue {
 
 /// PLY keeps 24 file-browser arguments in Blender's RNA operator signature, while the importer
 /// implementation curates exactly seven semantic controls. The complete 31-key schema partition,
-/// semantic defaults, wire names, and enum token sets are checked against pinned Blender 5.2 RNA.
+/// semantic defaults, wire names, and enum token sets are checked against pinned Blender 5.3.0 RNA.
 #[test]
 #[expect(
     clippy::too_many_lines,
     reason = "the full 31-key PLY schema partition is checked in one table-driven gate"
 )]
-fn ply_importer_matches_pinned_blender_52_options() {
+fn ply_importer_matches_pinned_blender_53_options() {
     use blr::import::BlendImport;
 
     let projection = projection();
@@ -815,7 +817,7 @@ fn ply_importer_matches_pinned_blender_52_options() {
     let operator = io
         .operator
         .as_ref()
-        .expect("PlyImporter has a Blender 5.2 operator");
+        .expect("PlyImporter has a Blender 5.3.0 operator");
     let dotted = format!("{}.{}", operator.module(), operator.name());
     let schema_args = projection
         .args
@@ -1304,7 +1306,7 @@ fn import_export_extensions_match_pinned_schema() {
 
     for io in curated_io() {
         let Ok(operator) = &io.operator else {
-            continue; // formats without a Blender 5.2 operator carry no schema glob evidence
+            continue; // formats without a Blender 5.3.0 operator carry no schema glob evidence
         };
         let dotted = format!("{}.{}", operator.module(), operator.name());
         let Some(glob) = projection.globs.get(&dotted) else {

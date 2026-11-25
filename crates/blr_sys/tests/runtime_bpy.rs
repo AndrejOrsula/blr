@@ -56,14 +56,20 @@ fn run(py: Python<'_>) -> PyResult<()> {
     let bpy_mod = py.import("bpy")?;
     let app = bpy_mod.getattr("app")?;
     let version_string: String = app.getattr("version_string")?.extract()?;
-    let app_version: (i64, i64, i64) = app.getattr("version")?.extract()?;
+    let app_version: (u64, u64, u64) = app.getattr("version")?.extract()?;
     println!("[cross-check] bpy.app.version_string = {version_string:?}");
     println!("[cross-check] bpy.app.version        = {app_version:?}");
+    let (major, minor, _) = blr_sys::BLENDER_VERSION;
+    let expected_prefix = format!("{major}.{minor}.");
     assert!(
-        version_string.starts_with("5.2"),
-        "expected Blender 5.2.x, got {version_string:?}"
+        version_string.starts_with(&expected_prefix),
+        "expected Blender {major}.{minor}.x, got {version_string:?}"
     );
-    assert_eq!((app_version.0, app_version.1), (5, 2), "Blender 5.2");
+    assert_eq!(
+        app_version,
+        blr_sys::BLENDER_VERSION,
+        "generated bindings version"
+    );
 
     // --- 1. TYPED scalar/array read: `bpy.data` -> `BlendData` newtype, then the
     // generated `BlendData::version` accessor returns a typed `[i64; 3]`. (This is

@@ -14,7 +14,7 @@ fn scene_name(py: Python<'_>) -> BlResult<String> {
 }
 
 #[test]
-#[ignore = "requires a live bpy runtime; run with `--ignored` inside the Blender 5.2 container"]
+#[ignore = "requires a live bpy runtime; run with `--ignored` inside the Blender 5.3.0 container"]
 fn explicit_close_rejects_out_of_order_and_restores_nested_scene_context() -> BlResult<()> {
     Python::initialize();
     Python::attach(|py| {
@@ -60,7 +60,7 @@ fn explicit_close_rejects_out_of_order_and_restores_nested_scene_context() -> Bl
 }
 
 #[test]
-#[ignore = "requires a live bpy runtime; run with `--ignored` inside the Blender 5.2 container"]
+#[ignore = "requires a live bpy runtime; run with `--ignored` inside the Blender 5.3.0 container"]
 fn out_of_order_drop_defers_scene_restoration_until_inner_close() -> BlResult<()> {
     Python::initialize();
     Python::attach(|py| {
@@ -87,7 +87,7 @@ fn out_of_order_drop_defers_scene_restoration_until_inner_close() -> BlResult<()
 }
 
 #[test]
-#[ignore = "requires a live bpy runtime; run with `--ignored` inside the Blender 5.2 container"]
+#[ignore = "requires a live bpy runtime; run with `--ignored` inside the Blender 5.3.0 container"]
 #[expect(
     clippy::too_many_lines,
     reason = "the live regression keeps proxy injection, failed exit, access rejection, and restoration in order"
