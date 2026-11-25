@@ -1,6 +1,6 @@
 {
   "schema": "blr-web-assets-v1",
-  "provenance": "Compiler assets pin oligamiq/rust_wasm v0.2.1-release plus exact decoder bytes. Runtime inputs are separately built and receipt-pinned. Gallery assets are verified against accepted build-provenance.json before packaging.",
+  "provenance": "Compiler assets pin oligamiq/rust_wasm v0.2.1-release plus brotli-dec-wasm v2.3.2 package bytes. Runtime inputs are separately built and receipt-pinned. Gallery assets are verified against accepted build-provenance.json before packaging.",
   "inputs": {
     "runtime": {
       "blender.js": {
@@ -80,13 +80,13 @@
     "compilerManifest": {
       "path": "compiler/cache-manifest.json",
       "size": 670,
-      "sha256": "e5ff1d6050b7181acef21c773a35ed85049354769a2c928548a1022423327494"
+      "sha256": "60e2c0e5973ff2f3401661e01fe1c784a28c85ba211d1bc047d684b1ce46613b"
     },
     "compilerAssets": [
       {
         "path": "compiler/cache-manifest.json",
         "size": 670,
-        "sha256": "e5ff1d6050b7181acef21c773a35ed85049354769a2c928548a1022423327494"
+        "sha256": "60e2c0e5973ff2f3401661e01fe1c784a28c85ba211d1bc047d684b1ce46613b"
       },
       {
         "path": "compiler/assets/rustc_opt.wasm.br",
@@ -100,8 +100,8 @@
       },
       {
         "path": "compiler/brotli-dec-wasm/pkg/brotli_dec_wasm_bg.wasm",
-        "size": 206243,
-        "sha256": "7cb4663fd0b11185b88177d0b3b3048136572faf49e81c4c78dccafe37bb68d7"
+        "size": 208439,
+        "sha256": "79b29cb1790560f0a0f32b4a31d935e2782875e4a367fde23c81d986b327ec3f"
       }
     ]
   },
@@ -120,9 +120,9 @@
     },
     {
       "path": "brotli-dec-wasm/pkg/brotli_dec_wasm_bg.wasm",
-      "url": "https://cdn.jsdelivr.net/npm/brotli-dec-wasm@2.3.0/pkg/brotli_dec_wasm_bg.wasm",
-      "size": 206243,
-      "sha256": "7cb4663fd0b11185b88177d0b3b3048136572faf49e81c4c78dccafe37bb68d7"
+      "url": "https://cdn.jsdelivr.net/npm/brotli-dec-wasm@2.3.2/pkg/brotli_dec_wasm_bg.wasm",
+      "size": 208439,
+      "sha256": "79b29cb1790560f0a0f32b4a31d935e2782875e4a367fde23c81d986b327ec3f"
     }
   ],
   "omitted": {
@@ -215,7 +215,7 @@
       "source": "site:compiler-inputs.js",
       "target": "compiler-inputs.js",
       "size": 28784,
-      "sha256": "f6354fb490f618e7348a5a80d193f40185b80399cb2f7a0b6a8febfe1cc4d11a"
+      "sha256": "b5e64963200b1132ed02dd0ba25540d66e7d84766405ce45588076e8020864fb"
     },
     {
       "source": "notices:compiler-licenses/Apache-2.0.txt",
@@ -226,14 +226,14 @@
     {
       "source": "notices:compiler-licenses/brotli-dec-wasm-LICENSE-Apache",
       "target": "compiler-licenses/brotli-dec-wasm-LICENSE-Apache",
-      "size": 11358,
-      "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
+      "size": 11357,
+      "sha256": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4"
     },
     {
       "source": "notices:compiler-licenses/brotli-dec-wasm-LICENSE-MIT",
       "target": "compiler-licenses/brotli-dec-wasm-LICENSE-MIT",
-      "size": 1056,
-      "sha256": "cedae18dc6e1cc4147d927a03a750a4924b7319932ed826e5dacf24f99b06a4c"
+      "size": 1081,
+      "sha256": "e896322d037d6154296c5b3d1876a90977770704dd74799751f52f27e0483905"
     },
     {
       "source": "notices:compiler-licenses/browser_wasi_shim-LICENSE-APACHE",
@@ -328,8 +328,8 @@
     {
       "source": "notices:compiler-notices.html",
       "target": "compiler-notices.html",
-      "size": 7656,
-      "sha256": "44fd06dc0af73b5a75796ffa00c680a6393d672a8c271ad46709d4cc5cf8739e"
+      "size": 7719,
+      "sha256": "b5d81aad36cb2a81c467023d02ff4d267327e1895eefe16b89026ff19bb71722"
     },
     {
       "source": "site:compiler.js",
@@ -360,27 +360,27 @@
     {
       "source": "site:compiler/brotli-dec-wasm/LICENSE-Apache",
       "target": "compiler/brotli-dec-wasm/LICENSE-Apache",
-      "size": 11358,
-      "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
+      "size": 11357,
+      "sha256": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4"
     },
     {
       "source": "site:compiler/brotli-dec-wasm/LICENSE-MIT",
       "target": "compiler/brotli-dec-wasm/LICENSE-MIT",
-      "size": 1056,
-      "sha256": "cedae18dc6e1cc4147d927a03a750a4924b7319932ed826e5dacf24f99b06a4c"
+      "size": 1081,
+      "sha256": "e896322d037d6154296c5b3d1876a90977770704dd74799751f52f27e0483905"
     },
     {
       "source": "external:compiler",
       "path": "brotli-dec-wasm/pkg/brotli_dec_wasm_bg.wasm",
       "target": "compiler/brotli-dec-wasm/pkg/brotli_dec_wasm_bg.wasm",
-      "size": 206243,
-      "sha256": "7cb4663fd0b11185b88177d0b3b3048136572faf49e81c4c78dccafe37bb68d7"
+      "size": 208439,
+      "sha256": "79b29cb1790560f0a0f32b4a31d935e2782875e4a367fde23c81d986b327ec3f"
     },
     {
       "source": "site:compiler/brotli-dec-wasm/pkg/brotli_dec_wasm.js",
       "target": "compiler/brotli-dec-wasm/pkg/brotli_dec_wasm.js",
-      "size": 18769,
-      "sha256": "5c51006e7bf046974a46f5da4f1dd4c81b2cace9ee93228a2207272bd7cee5f3"
+      "size": 9355,
+      "sha256": "19cf5d13fa62df4ebdf3fcefddeefa54b41fd7cca83be2b553dd5a1e9c81b2d0"
     },
     {
       "source": "site:compiler/browser-wasi-shim/dist/debug.js",
@@ -452,13 +452,13 @@
       "source": "site:compiler/cache-manifest.json",
       "target": "compiler/cache-manifest.json",
       "size": 670,
-      "sha256": "e5ff1d6050b7181acef21c773a35ed85049354769a2c928548a1022423327494"
+      "sha256": "60e2c0e5973ff2f3401661e01fe1c784a28c85ba211d1bc047d684b1ce46613b"
     },
     {
       "source": "site:compiler/decode-worker.js",
       "target": "compiler/decode-worker.js",
-      "size": 3156,
-      "sha256": "846dd54ab67f8679de4a959e891472327bbb03064d4e499843f1a92adc290831"
+      "size": 3168,
+      "sha256": "50616709e3547aa8e75887ded6b250cb86f314bf74cef7bed8881d69811f325f"
     },
     {
       "source": "site:compiler/direct-host/index.js",

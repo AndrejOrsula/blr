@@ -48,6 +48,22 @@ change increments the minor version.
 
 ### Changed
 
+- CI uses Rust 1.100.0, beta 1.101.0-beta.3 and nightly-2026-11-24. The Python 3.13 lanes
+  use patch release 3.13.18. The audit, deny and coverage jobs pin cargo-audit 0.23.0,
+  cargo-deny 0.22.0 and cargo-llvm-cov 0.9.2.
+
+- CI pins the current Rust setup and tool installer actions and the ShellCheck hook. The Docker
+  test build no longer installs a metadata action to label an image it never publishes.
+
+- Browser tooling uses Node 26.13.1, Playwright 1.65.1 and parse5 8.1.1. The compiler loader
+  uses brotli-dec-wasm 2.3.2. The rebuilt guest authoring library has the same SHA-256.
+
+- The hashed CI environments use pip-audit 2.10.1, pre-commit 4.7.0 and PyYAML 6.0.4.
+  The pre-commit lock drops its unused typing-extensions package.
+
+- The OpenEXR decoder moves to exr 1.74.3. Its dependency tree drops `pulp` and the archived
+  `paste` macro crate, removing the need to exempt `paste` from the advisory gate.
+
 - Internal code no longer reaches `expect` or `unreachable!` to pair cleanup errors, dispatch
   view-layer observation passes or convert rotation modes, and imports `pyo3` items by name
   instead of through `pyo3::prelude::*`; behavior and the public API are unchanged.

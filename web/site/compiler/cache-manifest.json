@@ -15,8 +15,8 @@
     },
     {
       "file": "compiler/brotli-dec-wasm/pkg/brotli_dec_wasm_bg.wasm",
-      "bytes": 206243,
-      "sha256": "7cb4663fd0b11185b88177d0b3b3048136572faf49e81c4c78dccafe37bb68d7"
+      "bytes": 208439,
+      "sha256": "79b29cb1790560f0a0f32b4a31d935e2782875e4a367fde23c81d986b327ec3f"
     }
   ]
 }

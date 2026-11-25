@@ -18,11 +18,6 @@ version = 2
 unmaintained = "all"
 unsound = "all"
 yanked = "deny"
-ignore = [
-    # paste is archived with no successor release; it reaches blr only as a proc-macro
-    # through exr -> pulp, so no paste code runs in blr. Lift this entry once pulp drops it.
-    { id = "RUSTSEC-2024-0436", reason = "paste is unmaintained; build-time proc-macro via exr -> pulp, no safe upgrade" },
-]
 
 # Considered when running `cargo deny check licenses`
 # https://embarkstudios.github.io/cargo-deny/checks/licenses/cfg.html

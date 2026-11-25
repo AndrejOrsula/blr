@@ -302,11 +302,11 @@ test('decoder Worker proof binds the complete two-request and two-consumer set',
   const worker = {
     id: 'decoder-worker-1', name: 'blr-pinned-toolchain-decoder|decoder-worker-1', scriptUrl: 'http://local/blr/compiler/decode-worker.js?v=abc', targetUrl: 'http://local/blr/compiler/decode-worker.js?v=abc',
     frameId: 1, documentGeneration: 5, runId: 9, captureStartRequestId: 40, expectedAsset: 'rustc',
-    init: { asset: 'rustc', decoderUrl: record.url, decoderBytes: 206243, decoderSha256: '7cb4663fd0b11185b88177d0b3b3048136572faf49e81c4c78dccafe37bb68d7' },
+    init: { asset: 'rustc', decoderUrl: record.url, decoderBytes: 208439, decoderSha256: '79b29cb1790560f0a0f32b4a31d935e2782875e4a367fde23c81d986b327ec3f' },
     messages: [
-      { phase: 'fetch', asset: 'brotli-decoder', state: 'update', loadedBytes: 206243, totalBytes: 206243 },
-      { phase: 'verify', asset: 'brotli-decoder', state: 'start', loadedBytes: 206243 },
-      { phase: 'verify', asset: 'brotli-decoder', state: 'complete', loadedBytes: 206243 },
+      { phase: 'fetch', asset: 'brotli-decoder', state: 'update', loadedBytes: 208439, totalBytes: 208439 },
+      { phase: 'verify', asset: 'brotli-decoder', state: 'start', loadedBytes: 208439 },
+      { phase: 'verify', asset: 'brotli-decoder', state: 'complete', loadedBytes: 208439 },
       { type: 'ready' }, { phase: 'decode', state: 'complete', asset: 'rustc' }, { type: 'result', byteLength: 1234 },
     ],
   };
@@ -320,7 +320,7 @@ test('decoder Worker proof binds the complete two-request and two-consumer set',
   const secondRecord = { ...record, requestId: 52 };
   const target = { type: 'worker', workerName: worker.name, targetUrl: worker.targetUrl, targetId: 'target-1', requests: [...supportRequests, request] };
   const secondTarget = { type: 'worker', workerName: secondWorker.name, targetUrl: secondWorker.targetUrl, targetId: 'target-2', requests: [...supportRequests, secondRequest] };
-  const input = { requests: [record, secondRecord], workers: [worker, secondWorker], targets: [target, secondTarget], expectedBytes: 206243, expectedSha256: worker.init.decoderSha256 };
+  const input = { requests: [record, secondRecord], workers: [worker, secondWorker], targets: [target, secondTarget], expectedBytes: 208439, expectedSha256: worker.init.decoderSha256 };
   const proof = buildCompletedDecoderWorkerProof(record, input);
   assert.ok(proof);
   const classified = { ...record };
@@ -370,13 +370,13 @@ test('decoder Worker proof binds the complete two-request and two-consumer set',
 test('decoder Worker proof replays the frozen full3 mixed page and CDP terminal projection', () => {
   const url = 'http://127.0.0.1:4173/blr/compiler/brotli-dec-wasm/pkg/brotli_dec_wasm_bg.wasm';
   const scriptUrl = 'http://127.0.0.1:4173/blr/compiler/decode-worker.js?blr_app=e2a62bff4571b535bf49f8c5ef61b635947d79f33e7cf6e17d4d5c5fd7887e4b';
-  const sha256 = '7cb4663fd0b11185b88177d0b3b3048136572faf49e81c4c78dccafe37bb68d7';
+  const sha256 = '79b29cb1790560f0a0f32b4a31d935e2782875e4a367fde23c81d986b327ec3f';
   const aborted = { requestId: 186, url, method: 'GET', resourceType: 'fetch', responseStatus: 200, fromServiceWorker: true, failure: 'net::ERR_ABORTED', settled: true, frameId: 1, documentGeneration: 6, runId: 1, captureStartRequestId: 180 };
   const finished = { ...aborted, requestId: 190, failure: undefined };
   const messages = asset => [
-    { phase: 'fetch', asset: 'brotli-decoder', state: 'update', loadedBytes: 206243, totalBytes: 206243 },
-    { phase: 'verify', asset: 'brotli-decoder', state: 'start', loadedBytes: 206243 },
-    { phase: 'verify', asset: 'brotli-decoder', state: 'complete', loadedBytes: 206243 },
+    { phase: 'fetch', asset: 'brotli-decoder', state: 'update', loadedBytes: 208439, totalBytes: 208439 },
+    { phase: 'verify', asset: 'brotli-decoder', state: 'start', loadedBytes: 208439 },
+    { phase: 'verify', asset: 'brotli-decoder', state: 'complete', loadedBytes: 208439 },
     { type: 'ready' }, { phase: 'decode', state: 'complete', asset },
     { type: 'result', byteLength: asset === 'sysroot' ? 74096640 : 95343874 },
   ];
@@ -384,7 +384,7 @@ test('decoder Worker proof replays the frozen full3 mixed page and CDP terminal 
     { id: 'decoder-worker-8982a2c8-5874-4c57-a839-e820ff44b9d5', name: 'blr-pinned-toolchain-decoder|decoder-worker-8982a2c8-5874-4c57-a839-e820ff44b9d5', expectedAsset: 'sysroot' },
     { id: 'decoder-worker-e9a2cb06-8222-422d-bd3c-cab8df9f2e20', name: 'blr-pinned-toolchain-decoder|decoder-worker-e9a2cb06-8222-422d-bd3c-cab8df9f2e20', expectedAsset: 'rustc' },
   ].map(worker => ({ ...worker, scriptUrl, targetUrl: scriptUrl, frameId: 1, documentGeneration: 6, runId: 1, captureStartRequestId: 180,
-    init: { type: 'init', asset: worker.expectedAsset, decoderUrl: url, decoderBytes: 206243, decoderSha256: sha256 },
+    init: { type: 'init', asset: worker.expectedAsset, decoderUrl: url, decoderBytes: 208439, decoderSha256: sha256 },
     messages: messages(worker.expectedAsset) }));
   const cdpRequest = (requestId, terminal) => ({ requestId, url, method: 'GET', response: { status: 200, fromServiceWorker: true }, terminal });
   const targets = [
@@ -393,7 +393,7 @@ test('decoder Worker proof replays the frozen full3 mixed page and CDP terminal 
     { targetId: 'ED724D27E236CB3818C25543116554E9', type: 'worker', workerName: workers[1].name, targetUrl: scriptUrl,
       requests: [cdpRequest('110.198', { event: 'Network.loadingFinished', encodedDataLength: 0 })] },
   ];
-  const input = { requests: [aborted, finished], workers, targets, expectedBytes: 206243, expectedSha256: sha256 };
+  const input = { requests: [aborted, finished], workers, targets, expectedBytes: 208439, expectedSha256: sha256 };
   const proof = buildCompletedDecoderWorkerProof(aborted, input);
   assert.ok(proof);
   assert.deepEqual(proof.pageRequestStates, [{ requestId: 186, failure: 'net::ERR_ABORTED' }, { requestId: 190, failure: null }]);

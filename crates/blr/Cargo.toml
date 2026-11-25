@@ -32,7 +32,7 @@ exclude = [
 [dependencies]
 blr_sys = { path = "../blr_sys", version = "0.1.0", features = ["python"] }
 derive_builder = { workspace = true }
-exr = { version = "1.74.2", default-features = false }
+exr = { version = "1.74.3", default-features = false }
 glam = { version = "0.33", optional = true }
 nalgebra = { workspace = true }
 pyo3 = { workspace = true }
@@ -43,7 +43,7 @@ tracing = { workspace = true }
 which = { workspace = true }
 
 [dev-dependencies]
-syn = { version = "3", features = ["full", "visit"] }
+syn = { version = "3.0.10", features = ["full", "visit"] }
 
 [features]
 default = []

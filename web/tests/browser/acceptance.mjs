@@ -125,7 +125,7 @@ const report = {
   pageErrors: [], frameEvents: [], workers: [], blockedExternalRequests: [], phases: [], compilerVersions: [], pythonRuns: [], expectedInjectedFailures: [],
   viewports: { desktop: { width: 1365, height: 900 }, mobile: { width: 390, height: 844 } },
   browser: 'pinned Playwright image; headless Chromium; software/browser rendering',
-  browserImage: 'mcr.microsoft.com/playwright@sha256:bdfda2a8fdf48707c5e50a49bd3e06d8d0c759153dc8ee057d8a81c3450bb3e9',
+  browserImage: 'mcr.microsoft.com/playwright@sha256:1507cbfc550a63a6b7396791ca4f00df17beb56342d2447b3f106c306f525579',
   examplesManifest: {
     schema: examplesFile.schema, helperSha256: examplesFile.helperSha256,
     authoringLibrary: { file: authoringLibrary.file, bytes: authoringLibrary.bytes, sha256: authoringLibrary.sha256,

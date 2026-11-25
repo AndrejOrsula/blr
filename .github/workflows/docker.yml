@@ -17,7 +17,7 @@ permissions:
   contents: read
 
 env:
-  PYTHON_VERSION: "3.13.17"
+  PYTHON_VERSION: "3.13.18"
   RUSTC_WRAPPER: ""
   RUSTC_WORKSPACE_WRAPPER: ""
   RUSTFLAGS: ""
@@ -47,14 +47,6 @@ jobs:
 
       # Preserve shared runner toolchains and Docker caches.
 
-      ## Extract metadata (tags, labels) from Git reference and GitHub events for the Docker image
-      - name: Extract metadata
-        id: metadata
-        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
-        with:
-          images: |
-            name=ghcr.io/${{ github.repository }},enable=true
-
       ## The image build IS the live gate: the Dockerfile test stage runs the host suite
       ## and then the quarantine-aware live bpy suite (scripts/run_live_tests.sh,
       ## unfiltered). Public image publication is not enabled.
@@ -68,8 +60,6 @@ jobs:
         with:
           context: .
           push: false
-          tags: ${{ steps.metadata.outputs.tags }}
-          labels: ${{ steps.metadata.outputs.labels }}
 
       ## Distinct live outcome: pass/fail/skip row that
       ## cannot be confused with the host/drift/advisory gates in rust.yml. Per-test

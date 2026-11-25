@@ -19,8 +19,8 @@ self.addEventListener("message", async (event) => {
   try {
     if (message?.type === "init") {
       if (ready || !["rustc", "sysroot"].includes(message.asset)
-        || typeof message.decoderUrl !== "string" || message.decoderBytes !== 206243
-        || message.decoderSha256 !== "7cb4663fd0b11185b88177d0b3b3048136572faf49e81c4c78dccafe37bb68d7") {
+        || typeof message.decoderUrl !== "string" || message.decoderBytes !== 208439
+        || message.decoderSha256 !== "79b29cb1790560f0a0f32b4a31d935e2782875e4a367fde23c81d986b327ec3f") {
         throw new Error("Invalid Brotli decoder initialization request.");
       }
       inputAsset = message.asset;
@@ -48,7 +48,7 @@ self.addEventListener("message", async (event) => {
       }
       report("verify", "complete", "brotli-decoder", bytes.byteLength, message.decoderBytes);
       report("initialize", "start");
-      await initBrotli(await WebAssembly.compile(bytes));
+      await initBrotli({ module: await WebAssembly.compile(bytes) });
       ready = true;
       report("initialize", "complete");
       self.postMessage({ type: "ready" });
