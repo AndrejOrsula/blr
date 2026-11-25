@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-# Brotli 1.0.9 → wasm-sysroot. Needed by FreeType (woff2). Brotli's CMake has no
+# Brotli 1.0.10 → wasm-sysroot. Needed by FreeType (woff2). Brotli's CMake has no
 # usable install target, so configure+build the static libs and stage them by
 # hand (+ pkg-config .pc files so FreeType's BrotliDec detection finds them).
 set -euo pipefail
 source "$(dirname "$0")/dep_common.sh"
-src=$(fetch_extract "https://github.com/google/brotli/archive/refs/tags/v1.0.9.tar.gz" \
-  "brotli-v1.0.9.tar.gz" "brotli-1.0.9")
+src=$(fetch_extract "https://github.com/google/brotli/archive/refs/tags/v1.0.10.tar.gz" \
+  "brotli-v1.0.10.tar.gz" "brotli-1.0.10")
 
 b="$BLD/brotli"; [[ ! -e "$b" ]] || { echo "refusing to overwrite dependency build directory: $b" >&2; exit 2; }
 emcmake cmake -S "$src" -B "$b" -G "Unix Makefiles" -DCMAKE_BUILD_TYPE=Release \
@@ -24,7 +24,7 @@ libdir=\${prefix}/lib
 includedir=\${prefix}/include
 Name: libbrotli${n}
 Description: Brotli ${n}
-Version: 1.0.9
+Version: 1.0.10
 Libs: -L\${libdir} -lbrotli${n}$([ "$n" = common ] || echo " -lbrotlicommon")
 Cflags: -I\${includedir}
 EOF

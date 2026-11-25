@@ -57,8 +57,10 @@ blr_runtime_require_disjoint "$rust_root" rust-root "$em_cache" em-cache
 }
 rustc_version="$("$rust_root/bin/rustc" --version)"
 cargo_version="$("$rust_root/bin/cargo" --version)"
-[[ "$rustc_version" = 'rustc 1.101.0-nightly (19833af72 2026-10-20)' ]] || { printf 'unexpected rustc: %s\n' "$rustc_version" >&2; exit 1; }
-[[ "$cargo_version" = 'cargo 1.101.0-nightly (3960fa69b 2026-10-12)' ]] || { printf 'unexpected cargo: %s\n' "$cargo_version" >&2; exit 1; }
+expected_rustc_version="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["rust"]["rustc_version"])' "$SCRIPT_DIR/pins.json")"
+expected_cargo_version="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["rust"]["cargo_version"])' "$SCRIPT_DIR/pins.json")"
+[[ "$rustc_version" = "rustc $expected_rustc_version" ]] || { printf 'unexpected rustc: %s\n' "$rustc_version" >&2; exit 1; }
+[[ "$cargo_version" = "cargo $expected_cargo_version" ]] || { printf 'unexpected cargo: %s\n' "$cargo_version" >&2; exit 1; }
 export EMSDK_QUIET=1
 # shellcheck source=web/runtime/activate-emsdk.sh
 source "$SCRIPT_DIR/activate-emsdk.sh"

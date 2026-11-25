@@ -9,12 +9,12 @@ from pathlib import Path
 
 DAWN_REQUIRED = [
     "third_party/abseil-cpp",
-    "third_party/directx-shader-compiler/src",
-    "third_party/directx-headers/src",
-    "third_party/glfw3/src",
+    "third_party/dxc",
+    "third_party/dxheaders",
+    "third_party/glfw",
     "third_party/jinja2",
-    "third_party/EGL-Registry/src",
-    "third_party/OpenGL-Registry/src",
+    "third_party/khronos/EGL-Registry",
+    "third_party/khronos/OpenGL-Registry",
     "third_party/libprotobuf-mutator/src",
     "third_party/protobuf",
     "third_party/markupsafe",
@@ -26,7 +26,6 @@ DAWN_REQUIRED = [
     "third_party/vulkan-headers/src",
     "third_party/vulkan-loader/src",
     "third_party/vulkan-utility-libraries/src",
-    "third_party/webgpu-headers/src",
 ]
 DAWN_MINIMAL = [
     "third_party/abseil-cpp",
@@ -67,12 +66,10 @@ def transform_dawn_cmake(text):
     old = """if (EMSCRIPTEN)
     return()
 endif()
-
-# Force ENABLE_RTTI in spirv-tools and glslang."""
+"""
     new = "if (EMSCRIPTEN)\n" + adapter + """    return()
 endif()
-
-# Force ENABLE_RTTI in spirv-tools and glslang."""
+"""
     return one_replace(text, old, new, "Dawn Emscripten SPIRV-Tools block")
 
 

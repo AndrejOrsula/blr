@@ -1,35 +1,35 @@
 {
   "schema": "blr-gui-shader-dependencies-v1",
-  "qualification": "prior 6.0.1 source acquisition and dependency build passed; refreshed 6.0.13 SDK pin awaits dependency rebuild; Blender GUI link/build qualification remains open",
+  "qualification": "candidate upstream source roll for emsdk 7.0.1; 63-archive semantic shader probe passed; Blender GUI link/build qualification remains open",
   "toolchain": {
-    "emsdk_source_commit": "35659964bc2762fffec0d257997fb61475f765b7",
-    "resolved_sdk_commit": "eb132757325583b787fe9414b09afea9442b72ad",
-    "emcc_version": "6.0.13 (e13ee988ce3d87a738dd8f3661d02223308c412a)",
+    "emsdk_source_commit": "a7c808831a666cc903fedb906c171a718cd97341",
+    "resolved_sdk_commit": "9146b21a8350e85c9934cf570f7a6ceb7470623b",
+    "emcc_version": "7.0.1 (ac0578743420bcbe9a4f77d0b6599c25f8d43702)",
     "node_version": "v24.19.0",
     "cmake_version": "3.22.1",
     "generator": "Unix Makefiles"
   },
   "shaderc": {
     "repository": "https://github.com/google/shaderc.git",
-    "revision": "caa54d9779d5605aca4e1a0c0c962a3d8f4aeb31",
-    "version": "v2024.4"
+    "revision": "b64fd42c4a2a9d501c47aca5d3571f7673a5e9cc",
+    "version": "v2026.4"
   },
   "glslang": {
     "repository": "https://github.com/KhronosGroup/glslang.git",
-    "revision": "aa8e19e05f8b30d14b894fb2d94875bb6c8be3c6"
+    "revision": "a57276bf558f5cf94d3a9854ebdf5a2236849a5a"
   },
   "dawn_tint": {
     "repository": "https://dawn.googlesource.com/dawn",
-    "revision": "31e25af254ab572c77054edec4946d2244e184dd"
+    "revision": "01940842b667a7812d0e4ca0ef4367fbec294241"
   },
   "abseil_cpp": {
-    "revision": "dd4432fb02583b7a5b2b4fbf2012f7053e286ce0"
+    "revision": "9d692d669253232c024b20ae19d2ff0b581ee1cd"
   },
   "spirv_headers": {
-    "revision": "ad9184e76a66b1001c29db9b0a3e87f646c64de0"
+    "revision": "01e0577914a75a2569c846778c2f93aa8e6feddd"
   },
   "spirv_tools": {
-    "revision": "ff5c50339cc1e9f34f04cb440a3e5fe89db0161d"
+    "revision": "f932fc23e2f84c8affbca4b2761d1da7dd4e0ccd"
   },
   "archives": {
     "shaderc": 4,
@@ -44,7 +44,7 @@
       "numeric/libabsl_int128.a",
       "strings/libabsl_strings.a",
       "strings/libabsl_strings_internal.a",
-      "types/libabsl_source_location.a"
+      "strings/libabsl_string_view.a"
     ],
     "spirv": 2,
     "total": 63,

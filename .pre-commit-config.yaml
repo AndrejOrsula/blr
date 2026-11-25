@@ -43,18 +43,18 @@ repos:
         # Keep pinned unified-diff context bytes; other hooks still inspect this patch. The private
         # GUI draft patches are bound by size and SHA-256 in their freeze receipts
         # (web/runtime/gui/README.md), so no hook may rewrite their bytes.
-        exclude: ^(web/runtime/patches/blender-5\.2\.2-emscripten-headless\.patch$|web/runtime/gui/private-source/[0-9a-f]{64}/blender-gui-draft\.patch$|web/notices/|web/site/compiler/browser-wasi-shim/|web/site/compiler/notices/|web/site/vendor/|web/site/demo-kit/(theme\.js|tokens\.css)$)
+        exclude: ^(web/runtime/patches/blender-[0-9]+\.[0-9]+\.[0-9]+-emscripten-headless\.patch$|web/runtime/gui/private-source/[0-9a-f]{64}/blender-gui-draft\.patch$|web/notices/|web/site/compiler/browser-wasi-shim/|web/site/compiler/notices/|web/site/vendor/|web/site/demo-kit/(theme\.js|tokens\.css)$)
       - id: fix-byte-order-marker
         exclude: ^(web/notices/|web/site/compiler/browser-wasi-shim/|web/site/compiler/notices/|web/site/vendor/|web/site/demo-kit/(theme\.js|tokens\.css)$)
       - id: mixed-line-ending
-        exclude: ^(web/runtime/patches/blender-5\.2\.2-emscripten-headless\.patch$|web/runtime/gui/private-source/[0-9a-f]{64}/blender-gui-draft\.patch$|web/notices/|web/site/compiler/browser-wasi-shim/|web/site/compiler/notices/|web/site/vendor/|web/site/demo-kit/(theme\.js|tokens\.css)$)
+        exclude: ^(web/runtime/patches/blender-[0-9]+\.[0-9]+\.[0-9]+-emscripten-headless\.patch$|web/runtime/gui/private-source/[0-9a-f]{64}/blender-gui-draft\.patch$|web/notices/|web/site/compiler/browser-wasi-shim/|web/site/compiler/notices/|web/site/vendor/|web/site/demo-kit/(theme\.js|tokens\.css)$)
       - id: name-tests-test
         # These are standalone consistency and Blender qualification CLIs, not pytest modules.
         exclude: ^web/guest/tests/(check_examples|run_native_recipe_parity)\.py$
       - id: requirements-txt-fixer
       - id: sort-simple-yaml
       - id: trailing-whitespace
-        exclude: ^(web/runtime/patches/blender-5\.2\.2-emscripten-headless\.patch$|web/runtime/gui/private-source/[0-9a-f]{64}/blender-gui-draft\.patch$|web/notices/|web/site/compiler/browser-wasi-shim/|web/site/compiler/notices/|web/site/vendor/|web/site/demo-kit/(theme\.js|tokens\.css)$)
+        exclude: ^(web/runtime/patches/blender-[0-9]+\.[0-9]+\.[0-9]+-emscripten-headless\.patch$|web/runtime/gui/private-source/[0-9a-f]{64}/blender-gui-draft\.patch$|web/notices/|web/site/compiler/browser-wasi-shim/|web/site/compiler/notices/|web/site/vendor/|web/site/demo-kit/(theme\.js|tokens\.css)$)
 
   # `beautysh` was removed on 2026-08-18: its last release (6.2.1, 2021) imports `pkg_resources`,
   # which setuptools 83 removed, so the hook had never actually run — it aborted with

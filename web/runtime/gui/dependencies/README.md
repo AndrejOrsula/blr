@@ -1,7 +1,7 @@
 # Unified shaderc and Tint dependency source build
 
 This private recipe builds the browser's GLSL → SPIR-V → WGSL dependency closure. It keeps shaderc
-v2024.4 separate from Dawn/Tint's SPIRV-Tools archives. The older combined shaderc archive must
+v2026.4 separate from Dawn/Tint's SPIRV-Tools archives. The older combined shaderc archive must
 never be linked with Tint's closure: the mixed-version runtime probe linked but failed inside Tint
 with a WebAssembly function-signature mismatch.
 
@@ -14,7 +14,7 @@ building uncombined shaderc/glslang archives. Exact source and toolchain revisio
 investigation as a build output.
 
 The scripts require a new absolute dependency root outside this checkout and an existing exact-pin
-Emscripten 6.0.13 checkout. They do not install or mutate a global toolchain. Before building,
+Emscripten 7.0.1 checkout. They do not install or mutate a global toolchain. Before building,
 `verify_sdk.py` checks the exact headless Emscripten source revision, resolved SDK, activation file,
 compiler tools, and distribution tree hashes without changing them. `acquire.sh` refuses an existing
 root, fetches the six exact source revisions, applies the reviewed source transforms, checks the
@@ -33,7 +33,7 @@ root for another attempt. Scripts reject pre-existing build outputs and do not c
 
 ```sh
 DEPS=/absolute/path/to/new-private-shader-dependencies
-EMSDK=/absolute/path/to/pinned-emsdk-6.0.13
+EMSDK=/absolute/path/to/pinned-emsdk-7.0.1
 web/runtime/gui/dependencies/acquire.sh --dependencies-root "$DEPS"
 web/runtime/gui/dependencies/build.sh --dependencies-root "$DEPS" --emsdk "$EMSDK" --jobs 2
 ```
@@ -50,8 +50,10 @@ web/runtime/gui/dependencies/patch-fixture-test.py \
   --shaderc-source "$DEPS/shaderc-unified/source/shaderc"
 ```
 
-The build uses Unix Makefiles because the recorded environment did not have Ninja. Shaderc builds
-only its uncombined `shaderc` and `shaderc_util` targets, then stages those with glslang's `SPIRV`
+The build uses Unix Makefiles because the recorded environment did not have Ninja. It builds the
+Tint archive targets consumed by the verified closure; it skips Dawn's unrelated `all` target,
+which also builds the Emscripten WebGPU port. Shaderc builds only its uncombined `shaderc` and
+`shaderc_util` targets, then stages those with glslang's `SPIRV`
 and `glslang` archives; it does not run the install target that also emits `shaderc_combined`. The
 nine Abseil archives are an explicit ordered list in `pins.json`, not every incidental archive
 created by the broad Tint build. Tint and shaderc use `-pthread -msimd128 -fno-exceptions -fno-rtti`
@@ -85,10 +87,4 @@ one linker rescan group and contains exactly one Dawn-pinned `libSPIRV-Tools.a` 
 `libSPIRV-Tools-opt.a` pair. The 16 MiB main and 4 MiB pthread stacks, 512 MiB initial memory, 4 GiB
 maximum, memory growth, and Node semantic probe are shader-pipeline evidence only.
 
-A fresh maintained acquisition and dependency build passed with the exact pins and two jobs. The
-Tint, Abseil, and SPIRV-Tools archives built from the Dawn source tree; shaderc and glslang built
-from their pinned source revisions. The generated receipts attest all 63 ordered archives, and the
-GUI archive verifier accepted those real receipts. The same Wasm module compiled GLSL to SPIR-V,
-passed those words to Tint, and emitted the required WGSL compute entry point under Node. The pinned
-Emscripten SDK passed its exact tree check after the build. This qualifies the maintained dependency
-recipe and shader pipeline only.
+Historical v2024.4 / Emscripten 6.x receipts remain evidence only for their recorded inputs. For the current pins, shaderc v2026.4, Dawn/Tint `01940842`, and Emscripten 7.0.1 passed exact source and SDK checks. A one-job build produced the 63-archive closure; the real receipt verifier accepted it, and the Wasm shaderc-to-Tint probe emitted the required WGSL compute entry point under Node. The broader Dawn `all` target also builds an unrelated Emscripten WebGPU port and fails against this SDK/input pair, so the maintained recipe compiles only the archives used by the semantic probe. This qualifies the dependency recipe and shader pipeline only.

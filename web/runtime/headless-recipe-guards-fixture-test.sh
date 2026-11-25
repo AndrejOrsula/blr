@@ -10,6 +10,7 @@ sdk="$tmp/sdk"
 sdk_cache="$sdk/upstream/emscripten/cache"
 bin="$tmp/bin"
 private_em_cache="$tmp/em-cache"
+export BLR_FIXTURE_PINS="$SCRIPT_DIR/pins.json"
 mkdir -p "$sdk/upstream/emscripten" "$sdk_cache" "$bin" "$private_em_cache"
 printf 'fixture-sdk-cache\n' > "$sdk_cache/sentinel"
 cat > "$sdk/emsdk_env.sh" <<'SH'
@@ -33,7 +34,7 @@ set -euo pipefail
   printf 'emcc saw SDK cache: %s\n' "$EM_CACHE" >&2
   exit 1
 }
-printf '%s\n' 'emcc (Emscripten gcc/clang-like replacement + linker emulating GNU ld) 6.0.13 (e13ee988ce3d87a738dd8f3661d02223308c412a)'
+python3 -c 'import json,sys; print("emcc (Emscripten gcc/clang-like replacement + linker emulating GNU ld)", json.load(open(sys.argv[1]))["emscripten"]["emcc_version"])' "$BLR_FIXTURE_PINS"
 SH
 chmod +x "$bin/em-config" "$bin/emcc"
 export BLR_FIXTURE_SDK_CACHE="$sdk_cache"
@@ -247,13 +248,13 @@ mkdir -p "$bridge_sysroot/include/python3.13" "$bridge_sysroot/lib" \
 : > "$bridge_cache/.blr-runtime-cache-v1"
 cat > "$bridge_rust/bin/rustc" <<'SH'
 #!/usr/bin/env bash
-printf '%s\n' 'rustc 1.101.0-nightly (19833af72 2026-10-20)'
+python3 -c 'import json,sys; print("rustc", json.load(open(sys.argv[1]))["rust"]["rustc_version"])' "$BLR_FIXTURE_PINS"
 SH
 cat > "$bridge_rust/bin/cargo" <<'SH'
 #!/usr/bin/env bash
 set -euo pipefail
 if [[ "${1:-}" = --version ]]; then
-  printf '%s\n' 'cargo 1.101.0-nightly (3960fa69b 2026-10-12)'
+  python3 -c 'import json,sys; print("cargo", json.load(open(sys.argv[1]))["rust"]["cargo_version"])' "$BLR_FIXTURE_PINS"
 else
   printf '%s\n' "${EM_CACHE:?}" >> "${BLR_FIXTURE_CARGO_CACHE_LOG:?}"
   if [[ "${1:-}" = build ]]; then

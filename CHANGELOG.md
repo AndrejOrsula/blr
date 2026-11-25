@@ -48,6 +48,14 @@ change increments the minor version.
 
 ### Changed
 
+- The headless WebAssembly recipe targets Blender 5.3.0 with Emscripten 7.0.1 and CPython
+  3.13.18. In headless Chrome, the Rust scene bridge returned a cube and Blender exited cleanly.
+  The recipe accounts for Wasm structure alignment, fixes allocator diagnostics, and includes
+  Blender’s new compositor and project startup modules. OpenEXR now uses upstream OpenJPH 0.33.0 for HTJ2K, replacing the bundled copy
+  and its local workaround. Minizip-ng follows Blender's setting to omit the unused PPMd codec.
+  The GUI shader build uses shaderc v2026.4 and updated Dawn/Tint.
+  The frozen browser editor still requires its recorded Blender 5.2.2 build.
+
 - CI uses Rust 1.100.0, beta 1.101.0-beta.3 and nightly-2026-11-24. The Python 3.13 lanes
   use patch release 3.13.18. The audit, deny and coverage jobs pin cargo-audit 0.23.0,
   cargo-deny 0.22.0 and cargo-llvm-cov 0.9.2.
@@ -60,6 +68,9 @@ change increments the minor version.
 
 - The hashed CI environments use pip-audit 2.10.1, pre-commit 4.7.0 and PyYAML 6.0.4.
   The pre-commit lock drops its unused typing-extensions package.
+
+- The binding generator now uses revision `1591037`, which reproduced the complete Blender
+  5.3.0 binding byte for byte.
 
 - Native BLR now targets Blender 5.3.0. `Object::try_new_text` uses Blender's renamed `size`
   parameter to keep the text size at 1.0. In the raw bindings, `BrushMethods` replaces the

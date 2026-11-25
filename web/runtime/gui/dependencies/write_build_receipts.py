@@ -55,6 +55,17 @@ def git_diff_hash(path):
 
 
 def effective_tint_cmake_flags(cmake_cache, dependencies_root):
+    cache_values = read_tint_cmake_cache(cmake_cache)
+    parsed_flags = {
+        key: shlex.split(cache_values[key])
+        for key in ("CMAKE_C_FLAGS", "CMAKE_CXX_FLAGS")
+    }
+    verify_common_tint_flags(parsed_flags, dependencies_root)
+    verify_tint_cxx_abi(parsed_flags["CMAKE_CXX_FLAGS"])
+    return {key: cache_values[key] for key in ("CMAKE_C_FLAGS", "CMAKE_CXX_FLAGS")}
+
+
+def read_tint_cmake_cache(cmake_cache):
     if not cmake_cache.is_file():
         fail(f"Tint CMake cache is missing: {cmake_cache}")
     cache_values = {}
@@ -62,12 +73,13 @@ def effective_tint_cmake_flags(cmake_cache, dependencies_root):
         key, separator, value = line.partition("=")
         if separator and key.split(":", 1)[0] in ("CMAKE_C_FLAGS", "CMAKE_CXX_FLAGS"):
             cache_values[key.split(":", 1)[0]] = value
-    if not all(key in cache_values for key in ("CMAKE_C_FLAGS", "CMAKE_CXX_FLAGS")):
+    required = ("CMAKE_C_FLAGS", "CMAKE_CXX_FLAGS")
+    if not all(key in cache_values for key in required):
         fail("Tint CMake cache lacks effective C and C++ compiler flags")
-    parsed_flags = {
-        key: shlex.split(cache_values[key])
-        for key in ("CMAKE_C_FLAGS", "CMAKE_CXX_FLAGS")
-    }
+    return cache_values
+
+
+def verify_common_tint_flags(parsed_flags, dependencies_root):
     expected_path_map = (
         f"-ffile-prefix-map={dependencies_root}=/blr-shader-dependencies"
     )
@@ -76,36 +88,33 @@ def effective_tint_cmake_flags(cmake_cache, dependencies_root):
             fail(f"effective Tint {key} lost the shader dependency-root path map")
         if "-pthread" not in flags or "-msimd128" not in flags:
             fail(f"effective Tint {key} changed the pinned Wasm ABI flags")
-    cxx_flags = parsed_flags["CMAKE_CXX_FLAGS"]
+
+
+def verify_tint_cxx_abi(cxx_flags):
+    verify_tint_cxx_capabilities(cxx_flags)
+    verify_final_exception_mode(cxx_flags)
+
+
+def verify_tint_cxx_capabilities(cxx_flags):
     if "-fno-exceptions" not in cxx_flags or "-fno-rtti" not in cxx_flags:
         fail("effective Tint C++ flags changed the pinned no-exceptions/no-RTTI ABI")
+
+
+def verify_final_exception_mode(cxx_flags):
     exception_flags = [
         flag for flag in cxx_flags if flag in ("-fexceptions", "-fno-exceptions")
     ]
     if not exception_flags or exception_flags[-1] != "-fno-exceptions":
         fail("effective Tint C++ flags changed the final exception mode")
-    return {key: cache_values[key] for key in ("CMAKE_C_FLAGS", "CMAKE_CXX_FLAGS")}
 
 
-def main():
-    parser = argparse.ArgumentParser()
-    parser.add_argument("--root", type=Path, required=True)
-    parser.add_argument("--recipe", type=Path, required=True)
-    parser.add_argument("--jobs", type=int, required=True)
-    args = parser.parse_args()
-    root = args.root.resolve(strict=True)
-    recipe = args.recipe.resolve(strict=True)
-    if not 1 <= args.jobs <= 4:
-        fail("jobs must be from 1 through 4")
-    pins = json.loads((recipe / "pins.json").read_text(encoding="utf-8"))
-    acquired = json.loads((root / "acquisition.json").read_text(encoding="utf-8"))
+def verify_source_identity(root, recipe, acquired):
     if acquired.get("schema") != "blr-gui-shader-acquisition-v1":
         fail("missing exact shader-source acquisition receipt")
     patcher = recipe / "patch_sources.py"
     patch_hashes = {patcher.name: sha(patcher)}
     if acquired.get("patch_sha256") != patch_hashes:
         fail("maintained patch bytes differ from the acquisition receipt")
-
     shader_source = root / "shaderc-unified/source/shaderc"
     glslang_source = root / "shaderc-unified/source/glslang"
     dawn_source = root / "tint/deps/src/dawn"
@@ -125,7 +134,10 @@ def main():
     }
     if diffs != acquired.get("source_diff_sha256"):
         fail("patched source tree changed since acquisition")
+    return sources, diffs, patch_hashes
 
+
+def collect_archive_paths(root, recipe, pins):
     shaderc_archives = [
         root / "shaderc-unified/sysroot/lib/libshaderc.a",
         root / "shaderc-unified/sysroot/lib/libshaderc_util.a",
@@ -133,8 +145,7 @@ def main():
         root / "shaderc-unified/sysroot/lib/libglslang.a",
     ]
     tint_build = root / "tint/deps/build/tint"
-    cmake_cache = tint_build / "CMakeCache.txt"
-    effective_cmake_flags = effective_tint_cmake_flags(cmake_cache, root)
+    effective_flags = effective_tint_cmake_flags(tint_build / "CMakeCache.txt", root)
     build_script_sha256 = sha(recipe / "build.sh")
     tint_archives = list_archives(tint_build / "src/tint", "libtint*.a")
     abseil_archives = [
@@ -145,43 +156,107 @@ def main():
         tint_build / "third_party/spirv-tools/source/libSPIRV-Tools.a",
         tint_build / "third_party/spirv-tools/source/opt/libSPIRV-Tools-opt.a",
     ]
-    counts = (
-        len(shaderc_archives),
-        len(tint_archives),
-        len(abseil_archives),
-        len(spirv_archives),
+    return (
+        shaderc_archives,
+        tint_archives,
+        abseil_archives,
+        spirv_archives,
+        effective_flags,
+        build_script_sha256,
     )
+
+
+def validate_archive_closure(groups):
+    validate_archive_counts(groups)
+    all_archives = [path for group in groups for path in group]
+    validate_archive_members(all_archives)
+    return all_archives
+
+
+def validate_archive_counts(groups):
+    counts = tuple(map(len, groups))
     if counts != (4, 48, 9, 2) or sum(counts) != 63:
         fail(f"unexpected unified static archive counts: {counts}")
-    all_archives = shaderc_archives + tint_archives + abseil_archives + spirv_archives
+
+
+def validate_archive_members(all_archives):
     if len(set(all_archives)) != 63 or any(
-        "combined" in p.name.lower() for p in all_archives
+        "combined" in path.name.lower() for path in all_archives
     ):
         fail("archive closure contains duplicates or a combined shaderc archive")
     for path in all_archives:
         if path.is_symlink() or not path.is_file() or path.stat().st_size == 0:
             fail(f"missing, empty, or symlinked archive: {path}")
+    return all_archives
 
+
+def write_archive_manifests(root, all_archives):
     root_relative = [path.relative_to(root).as_posix() for path in all_archives]
     (root / "archive-paths.txt").write_text(
-        "".join(f"{p}\n" for p in root_relative), encoding="utf-8"
+        "".join(f"{relative}\n" for relative in root_relative), encoding="utf-8"
     )
     (root / "archive-sha256.txt").write_text(
         "".join(
-            f"{sha(path)}  {rel}\n" for path, rel in zip(all_archives, root_relative)
+            f"{sha(path)}  {relative}\n"
+            for path, relative in zip(all_archives, root_relative)
         ),
         encoding="utf-8",
     )
-    shader_records = archive_records(
-        shaderc_archives, root, "shaderc", "shaderc-unified"
-    )
-    tint_records = (
-        archive_records(tint_archives, root, "tint", "tint")
-        + archive_records(abseil_archives, root, "abseil", "tint")
-        + archive_records(spirv_archives, root, "spirv", "tint")
-    )
+
+
+def verify_semantic_probe(root, recipe):
+    probe_js = root / "shaderc-unified/shaderc_to_tint.js"
+    probe_wasm = root / "shaderc-unified/shaderc_to_tint.wasm"
+    probe_source = root / "probes/shaderc_to_tint.cc"
+    expected_probe = recipe / "shaderc_to_tint.cc"
+    probe_stdout = root / "logs/shaderc-to-tint-node.stdout"
+    probe_exit = root / "logs/shaderc-to-tint-node.exit"
+    verify_probe_outputs(probe_js, probe_wasm)
+    verify_probe_source(probe_source, expected_probe)
+    verify_probe_result(probe_exit, probe_stdout)
+    return probe_js, probe_wasm
+
+
+def verify_probe_outputs(probe_js, probe_wasm):
+    if (
+        not probe_js.is_file()
+        or not probe_wasm.is_file()
+        or probe_wasm.stat().st_size < 1_000_000
+    ):
+        fail("semantic probe outputs are missing")
+
+
+def verify_probe_source(probe_source, expected_probe):
+    if not probe_source.is_file() or sha(probe_source) != sha(expected_probe):
+        fail("semantic probe source differs from maintained fixture")
+
+
+def verify_probe_result(probe_exit, probe_stdout):
+    if (
+        not probe_exit.is_file()
+        or probe_exit.read_text(encoding="utf-8").strip() != "0"
+    ):
+        fail("Node semantic probe did not record direct exit 0")
+    output = probe_stdout.read_text(encoding="utf-8") if probe_stdout.is_file() else ""
+    if "@compute @workgroup_size(1u, 1u, 1u)" not in output:
+        fail("Node probe stdout does not contain expected WGSL semantics")
+
+
+def build_receipt_payloads(
+    pins,
+    jobs,
+    sources,
+    diffs,
+    patch_hashes,
+    effective_cmake_flags,
+    build_script_sha256,
+    shader_records,
+    tint_records,
+    probe_js,
+    probe_wasm,
+):
     shader_pins = {
-        "shaderc_v2024.4": sources["shaderc"],
+        f"shaderc_{pins['shaderc']['version']}": sources["shaderc"],
         "glslang_dawn_DEPS": sources["glslang"],
         "SPIRV-Headers_dawn_DEPS": sources["spirv_headers"],
         "SPIRV-Tools_dawn_DEPS": sources["spirv_tools"],
@@ -193,33 +268,11 @@ def main():
         "spirv_headers": sources["spirv_headers"],
         "spirv_tools": sources["spirv_tools"],
     }
-    probe_js = root / "shaderc-unified/shaderc_to_tint.js"
-    probe_wasm = root / "shaderc-unified/shaderc_to_tint.wasm"
-    probe_source = root / "probes/shaderc_to_tint.cc"
-    expected_probe = recipe / "shaderc_to_tint.cc"
-    probe_stdout = root / "logs/shaderc-to-tint-node.stdout"
-    probe_exit = root / "logs/shaderc-to-tint-node.exit"
-    if (
-        not probe_js.is_file()
-        or not probe_wasm.is_file()
-        or probe_wasm.stat().st_size < 1_000_000
-    ):
-        fail("semantic probe outputs are missing")
-    if not probe_source.is_file() or sha(probe_source) != sha(expected_probe):
-        fail("semantic probe source differs from maintained fixture")
-    if (
-        not probe_exit.is_file()
-        or probe_exit.read_text(encoding="utf-8").strip() != "0"
-    ):
-        fail("Node semantic probe did not record direct exit 0")
-    output = probe_stdout.read_text(encoding="utf-8") if probe_stdout.is_file() else ""
-    if "@compute @workgroup_size(1u, 1u, 1u)" not in output:
-        fail("Node probe stdout does not contain expected WGSL semantics")
     shader_receipt = {
         "schema": "blr-gui-unified-shaderc-v1",
         "qualification": "this invocation built the exact source pins and passed the Node semantic probe; Blender GUI qualification remains open",
         "source_pins": shader_pins,
-        "toolchain": {"emcc": pins["toolchain"]["emcc_version"], "jobs": args.jobs},
+        "toolchain": {"emcc": pins["toolchain"]["emcc_version"], "jobs": jobs},
         "archive_closure": {
             "count": 63,
             "groups": {"shaderc": 4, "tint": 48, "abseil": 9, "spirv": 2},
@@ -250,7 +303,7 @@ def main():
         "schema": "blr-gui-tint-dependencies-v1",
         "qualification": "this invocation built the exact source pins; Blender GUI qualification remains open",
         "sources": tint_pins,
-        "toolchain": {"emcc": pins["toolchain"]["emcc_version"], "jobs": args.jobs},
+        "toolchain": {"emcc": pins["toolchain"]["emcc_version"], "jobs": jobs},
         "build": {
             "archives": tint_records,
             "archive_counts": {"tint": 48, "abseil": 9, "spirv": 2},
@@ -264,6 +317,10 @@ def main():
         "source_diff_sha256": diffs,
         "patch_sha256": patch_hashes,
     }
+    return shader_receipt, tint_receipt
+
+
+def write_receipts(root, shader_receipt, tint_receipt):
     for path, payload in (
         (root / "shaderc-unified/receipt.json", shader_receipt),
         (root / "tint/receipt.json", tint_receipt),
@@ -272,6 +329,63 @@ def main():
             json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8"
         )
         path.chmod(0o600)
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--root", type=Path, required=True)
+    parser.add_argument("--recipe", type=Path, required=True)
+    parser.add_argument("--jobs", type=int, required=True)
+    args = parser.parse_args()
+    root = args.root.resolve(strict=True)
+    recipe = args.recipe.resolve(strict=True)
+    if not 1 <= args.jobs <= 4:
+        fail("jobs must be from 1 through 4")
+    pins = json.loads((recipe / "pins.json").read_text(encoding="utf-8"))
+    acquired = json.loads((root / "acquisition.json").read_text(encoding="utf-8"))
+    sources, diffs, patch_hashes = verify_source_identity(root, recipe, acquired)
+    (
+        shaderc_archives,
+        tint_archives,
+        abseil_archives,
+        spirv_archives,
+        effective_cmake_flags,
+        build_script_sha256,
+    ) = collect_archive_paths(root, recipe, pins)
+    groups = (shaderc_archives, tint_archives, abseil_archives, spirv_archives)
+    all_archives = validate_archive_closure(groups)
+    write_archive_manifests(root, all_archives)
+    shader_records = archive_records(
+        shaderc_archives, root, "shaderc", "shaderc-unified"
+    )
+    tint_records = (
+        archive_records(tint_archives, root, "tint", "tint")
+        + archive_records(abseil_archives, root, "abseil", "tint")
+        + archive_records(spirv_archives, root, "spirv", "tint")
+    )
+    probe_js, probe_wasm = verify_semantic_probe(root, recipe)
+    shader_records = archive_records(
+        shaderc_archives, root, "shaderc", "shaderc-unified"
+    )
+    tint_records = (
+        archive_records(tint_archives, root, "tint", "tint")
+        + archive_records(abseil_archives, root, "abseil", "tint")
+        + archive_records(spirv_archives, root, "spirv", "tint")
+    )
+    shader_receipt, tint_receipt = build_receipt_payloads(
+        pins,
+        args.jobs,
+        sources,
+        diffs,
+        patch_hashes,
+        effective_cmake_flags,
+        build_script_sha256,
+        shader_records,
+        tint_records,
+        probe_js,
+        probe_wasm,
+    )
+    write_receipts(root, shader_receipt, tint_receipt)
 
 
 if __name__ == "__main__":

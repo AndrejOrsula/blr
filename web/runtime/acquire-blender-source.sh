@@ -79,17 +79,12 @@ if [[ ! -e "$CACHE_ROOT/.blr-runtime-cache-v1" ]]; then
   fi
   : > "$CACHE_ROOT/.blr-runtime-cache-v1"
 fi
+if [[ -d "$REPOSITORY" ]]; then
+  REPOSITORY="$(realpath -e -- "$REPOSITORY")"
+fi
 git init -q "$SOURCE_DIR"
 git -C "$SOURCE_DIR" remote add origin "$REPOSITORY"
-if [[ -d "$REPOSITORY" ]] && git -C "$REPOSITORY" rev-parse --git-dir >/dev/null 2>&1; then
-  source_objects="$(git -C "$REPOSITORY" rev-parse --path-format=absolute --git-path objects)"
-  alternates="$(git -C "$SOURCE_DIR" rev-parse --path-format=absolute --git-path objects/info/alternates)"
-  mkdir -p "$(dirname "$alternates")"
-  printf '%s\n' "$source_objects" > "$alternates"
-  git -C "$SOURCE_DIR" cat-file -e "$PIN^{commit}" || { echo "local source lacks pinned commit $PIN" >&2; exit 1; }
-else
-  git -C "$SOURCE_DIR" fetch --depth=1 origin "$PIN"
-fi
+git -C "$SOURCE_DIR" fetch --no-tags --depth=1 origin "$PIN"
 git -C "$SOURCE_DIR" update-ref refs/remotes/origin/pinned "$PIN"
 GIT_LFS_SKIP_SMUDGE=1 git -C "$SOURCE_DIR" checkout --detach "$PIN"
 ACTUAL_REVISION="$(git -C "$SOURCE_DIR" rev-parse HEAD)"

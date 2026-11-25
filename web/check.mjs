@@ -69,6 +69,7 @@ async function main() {
   run(selectedPython, ['web/runtime/verify-blender-preset-cache-fixture-test.py']);
   run(selectedPython, ['web/runtime/reconfigure-sysroot-cache-fixture-test.py']);
   run(selectedPython, ['web/runtime/verify-dependencies-fixture-test.py']);
+  run(selectedPython, ['web/runtime/host-shader-tool-receipt-fixture-test.py']);
   run(selectedPython, ['web/runtime/stage-runtime-assets-fixture-test.py']);
   run(selectedPython, ['web/runtime/gui/source-content-inventory-fixture-test.py']);
   run(selectedPython, ['web/runtime/gui/source-freeze-fixture-test.py']);

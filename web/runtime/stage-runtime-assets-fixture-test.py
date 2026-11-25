@@ -78,17 +78,40 @@ def rejected_existing(
 
 
 def main() -> None:
+    production_lock = SCRIPT.with_name("runtime-assets.lock.tsv").read_text(
+        encoding="utf-8"
+    )
+    for startup_module in (
+        "5.3/scripts/startup/bl_ui/properties_compositor.py",
+        "5.3/scripts/startup/bl_ui/space_project.py",
+    ):
+        if not any(
+            line.startswith(f"{startup_module}\t")
+            for line in production_lock.splitlines()[1:]
+        ):
+            raise AssertionError(
+                f"required Blender startup module is not locked: {startup_module}"
+            )
+
     with tempfile.TemporaryDirectory(prefix="blr-runtime-assets-fixture-") as raw:
         base = Path(raw).resolve()
         sources = {
-            "5.2/COPYING": ("blender/COPYING", b"copying\n"),
-            "5.2/datafiles/colormanagement/config.ocio": (
+            "5.3/COPYING": ("blender/COPYING", b"copying\n"),
+            "5.3/datafiles/colormanagement/config.ocio": (
                 "blender/release/datafiles/colormanagement/config.ocio",
                 b"ocio\n",
             ),
-            "5.2/scripts/startup/bl_ui/__init__.py": (
+            "5.3/scripts/startup/bl_ui/__init__.py": (
                 "blender/scripts/startup/bl_ui/__init__.py",
                 b"# ui\n",
+            ),
+            "5.3/scripts/startup/bl_ui/properties_compositor.py": (
+                "blender/scripts/startup/bl_ui/properties_compositor.py",
+                b"# compositor UI\n",
+            ),
+            "5.3/scripts/startup/bl_ui/space_project.py": (
+                "blender/scripts/startup/bl_ui/space_project.py",
+                b"# project space UI\n",
             ),
             "lib/python3.13/os.py": ("sysroot/lib/python3.13/os.py", b"# os\n"),
         }
@@ -134,7 +157,7 @@ def main() -> None:
         if result.returncode != 0:
             raise AssertionError(result)
         expected_success = (
-            f"RUNTIME_ASSETS_OK files=4 manifest_sha256={digest(manifest)}"
+            f"RUNTIME_ASSETS_OK files={len(rows)} manifest_sha256={digest(manifest)}"
         )
         if expected_success not in result.stdout:
             raise AssertionError
@@ -200,11 +223,11 @@ def main() -> None:
 
         unmapped = base / "unmapped.tsv"
         unmapped.write_text(
-            lock.read_text(encoding="utf-8") + f"5.2/fonts/x.ttf\t1\t{digest(b'x')}\n",
+            lock.read_text(encoding="utf-8") + f"5.2/COPYING\t1\t{digest(b'x')}\n",
             encoding="utf-8",
         )
         unmapped_pins = base / "unmapped-pins.json"
-        unmapped_rows = sorted([*rows, ("5.2/fonts/x.ttf", 1, digest(b"x"))])
+        unmapped_rows = sorted([*rows, ("5.2/COPYING", 1, digest(b"x"))])
         unmapped_manifest = (
             json.dumps(
                 {
@@ -232,7 +255,7 @@ def main() -> None:
         )
         rejected(
             stage(base, again, unmapped_pins, unmapped),
-            "no mapped source: 5.2/fonts/x.ttf",
+            "no mapped source: 5.2/COPYING",
             again,
         )
 

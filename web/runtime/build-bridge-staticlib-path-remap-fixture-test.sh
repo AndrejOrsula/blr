@@ -18,6 +18,7 @@ mkdir -p "$workspace/web/runtime" "$sysroot/include/python3.13" "$sysroot/lib" \
 cp "$SCRIPT_DIR/build-bridge-staticlib.sh" "$workspace/web/runtime/build-bridge-staticlib.sh"
 cp "$SCRIPT_DIR/path_guard.sh" "$workspace/web/runtime/path_guard.sh"
 cp "$SCRIPT_DIR/activate-emsdk.sh" "$workspace/web/runtime/activate-emsdk.sh"
+printf '%s\n' '{"rust":{"rustc_version":"fixture","cargo_version":"fixture"}}' > "$workspace/web/runtime/pins.json"
 : > "$cache/.blr-runtime-cache-v1"
 : > "$sysroot/include/python3.13/pyconfig.h"
 : > "$sysroot/lib/libpython3.13.a"
@@ -35,13 +36,13 @@ printf '%s\n' "${EM_CACHE:?}"
 SH
 cat > "$rust/bin/rustc" <<'SH'
 #!/usr/bin/env bash
-printf '%s\n' 'rustc 1.101.0-nightly (19833af72 2026-10-20)'
+printf '%s\n' 'rustc fixture'
 SH
 cat > "$rust/bin/cargo" <<'SH'
 #!/usr/bin/env bash
 set -euo pipefail
 if [[ "${1:-}" = --version ]]; then
-  printf '%s\n' 'cargo 1.101.0-nightly (3960fa69b 2026-10-12)'
+  printf '%s\n' 'cargo fixture'
 elif [[ "${1:-}" = build ]]; then
   printf '%s' "${CARGO_ENCODED_RUSTFLAGS:?}" > "${BLR_FIXTURE_ENCODED_FLAGS:?}"
   if [[ ${RUSTFLAGS+x} ]]; then

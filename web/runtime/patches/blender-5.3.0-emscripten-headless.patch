@@ -1,5 +1,5 @@
 diff --git a/build_files/cmake/Modules/FindPythonLibsUnix.cmake b/build_files/cmake/Modules/FindPythonLibsUnix.cmake
-index 3c01d256c09..78752ae2840 100644
+index 3c01d256c0901faffa0333642c69c4097541190f..78752ae284012368726f84ebf3b3fd3fdf28ada2 100644
 --- a/build_files/cmake/Modules/FindPythonLibsUnix.cmake
 +++ b/build_files/cmake/Modules/FindPythonLibsUnix.cmake
 @@ -50,7 +50,11 @@ if(APPLE)
@@ -16,7 +16,7 @@ index 3c01d256c09..78752ae2840 100644
  endif()
  
 diff --git a/build_files/cmake/have_features.cmake b/build_files/cmake/have_features.cmake
-index 02d0377e4c8..2606ec3240b 100644
+index 02d0377e4c8af8813eda267afb3c52560e02b54d..2606ec3240b3f69af70022171f55f06547f12ce8 100644
 --- a/build_files/cmake/have_features.cmake
 +++ b/build_files/cmake/have_features.cmake
 @@ -11,7 +11,12 @@ include(CheckSymbolExists)
@@ -34,16 +34,16 @@ index 02d0377e4c8..2606ec3240b 100644
  # Used for: `source/creator/creator_signals.c`.
  # The function `feenableexcept` is not present non-GLIBC systems,
 diff --git a/build_files/cmake/macros.cmake b/build_files/cmake/macros.cmake
-index fb0085a34df..a8e1f0285fe 100644
+index fe2899ac0869d5374013533bc597103c1ddad8d3..abf21a7afe7a94d70fbfe1562601c72086844a7e 100644
 --- a/build_files/cmake/macros.cmake
 +++ b/build_files/cmake/macros.cmake
-@@ -1173,11 +1173,22 @@ function(glsl_to_c
+@@ -1166,13 +1166,23 @@ function(glsl_to_c
    list(APPEND ${list_to_add} ${file_from})
    set(${list_to_add} ${${list_to_add}} PARENT_SCOPE)
  
 +  if(EMSCRIPTEN)
 +    if(NOT BLENDER_HOST_SHADER_TOOL OR NOT EXISTS "${BLENDER_HOST_SHADER_TOOL}")
-+      message(FATAL_ERROR "Set BLENDER_HOST_SHADER_TOOL to the native 5.2 shader_tool executable")
++      message(FATAL_ERROR "Set BLENDER_HOST_SHADER_TOOL to the native 5.3 shader_tool executable")
 +    endif()
 +    set(_shader_tool "${BLENDER_HOST_SHADER_TOOL}")
 +    set(_shader_tool_dep "${BLENDER_HOST_SHADER_TOOL}")
@@ -55,14 +55,16 @@ index fb0085a34df..a8e1f0285fe 100644
    add_custom_command(
      OUTPUT  ${_file_tmp} ${_file_meta} ${_file_info} ${_file_dep}
      DEPFILE ${_file_dep}
--    COMMAND "$<TARGET_FILE:shader_tool>" ${_file_from} ${_file_tmp} ${_file_meta} ${_file_info} ${_file_dep} ${_inc_list}
+-    COMMAND
+-      "$<TARGET_FILE:shader_tool>"
++    COMMAND "${_shader_tool}"
+       ${_file_from} ${_file_tmp} ${_file_meta} ${_file_info} ${_file_dep} ${_inc_list}
 -    DEPENDS ${_file_from} shader_tool)
-+    COMMAND "${_shader_tool}" ${_file_from} ${_file_tmp} ${_file_meta} ${_file_info} ${_file_dep} ${_inc_list}
 +    DEPENDS ${_file_from} ${_shader_tool_dep})
  
    add_custom_command(
      OUTPUT  ${_file_to}
-@@ -1704,3 +1715,18 @@ macro(optimize_debug_target executable)
+@@ -1703,3 +1713,18 @@ macro(optimize_debug_target executable)
      endif()
    endif()
  endmacro()
@@ -82,7 +84,7 @@ index fb0085a34df..a8e1f0285fe 100644
 +    VERBATIM)
 +endfunction()
 diff --git a/build_files/cmake/platform/dependency_targets.cmake b/build_files/cmake/platform/dependency_targets.cmake
-index f711326cc51..358e97bdc4a 100644
+index 6cd1042836abb60f1b9398994874c5f0a78cbfdc..adca8a6b2ce133e91b97e70d7fb440b449e60b57 100644
 --- a/build_files/cmake/platform/dependency_targets.cmake
 +++ b/build_files/cmake/platform/dependency_targets.cmake
 @@ -141,7 +141,10 @@ target_link_libraries(bf_deps_png INTERFACE ${PNG_LIBRARIES})
@@ -98,10 +100,10 @@ index f711326cc51..358e97bdc4a 100644
  # -----------------------------------------------------------------------------
  # Configure USD
 diff --git a/build_files/cmake/platform/platform_unix.cmake b/build_files/cmake/platform/platform_unix.cmake
-index 4719eb4b87e..4236fe330cc 100644
+index d219f114db8da2c1f919e03e600f7cd5dce5f231..0bafd9d7faf6490a1ded6aa54079508ecef88550 100644
 --- a/build_files/cmake/platform/platform_unix.cmake
 +++ b/build_files/cmake/platform/platform_unix.cmake
-@@ -138,7 +138,10 @@ find_package_wrapper(JPEG REQUIRED)
+@@ -139,7 +139,10 @@ find_package_wrapper(JPEG REQUIRED)
  find_package_wrapper(PNG REQUIRED)
  find_package_wrapper(ZLIB REQUIRED)
  find_package_wrapper(Zstd REQUIRED)
@@ -113,7 +115,7 @@ index 4719eb4b87e..4236fe330cc 100644
  find_package_wrapper(fmt REQUIRED)
  if(DEFINED fmt_DIR)
    # Hide the fmt_DIR from the standard user settings to be consistent with our
-@@ -209,8 +212,13 @@ if(NOT WITH_SYSTEM_FREETYPE)
+@@ -210,8 +213,13 @@ if(NOT WITH_SYSTEM_FREETYPE)
      #   ${BROTLI_LIBRARIES}
      # )
    else()
@@ -129,7 +131,7 @@ index 4719eb4b87e..4236fe330cc 100644
    endif()
    check_freetype_for_brotli()
  endif()
-@@ -600,6 +608,8 @@ add_bundled_libraries(hiprt/lib)
+@@ -632,6 +640,8 @@ add_bundled_libraries(hiprt/lib)
  # OpenSuse needs lutil, ArchLinux not, for now keep, can avoid by using --as-needed
  if(HAIKU)
    list(APPEND PLATFORM_LINKLIBS -lnetwork)
@@ -138,7 +140,7 @@ index 4719eb4b87e..4236fe330cc 100644
  else()
    list(APPEND PLATFORM_LINKLIBS -lutil -lc -lm)
  endif()
-@@ -1038,8 +1048,10 @@ unset(_IS_LINKER_DEFAULT)
+@@ -1096,8 +1106,10 @@ unset(_IS_LINKER_DEFAULT)
  
  # Avoid conflicts with Mesa llvmpipe, Luxrender, and other plug-ins that may
  # use the same libraries as Blender with a different version or build options.
@@ -151,11 +153,25 @@ index 4719eb4b87e..4236fe330cc 100644
  
  # Don't use position independent executable for portable install since file
  # browsers can't properly detect blender as an executable then. Still enabled
+diff --git a/build_files/cmake/wasm_host_tool_shebang.cmake b/build_files/cmake/wasm_host_tool_shebang.cmake
+new file mode 100644
+index 0000000000000000000000000000000000000000..935871444abd596af1b4895cff0d890ac7004760
+--- /dev/null
++++ b/build_files/cmake/wasm_host_tool_shebang.cmake
+@@ -0,0 +1,8 @@
++# Make an emscripten tool's .js node-executable (prepend shebang + chmod +x).
++file(READ "${TOOL_JS}" _content)
++string(SUBSTRING "${_content}" 0 2 _head)
++if(NOT _head STREQUAL "#!")
++  file(WRITE "${TOOL_JS}" "#!/usr/bin/env node\n${_content}")
++endif()
++file(CHMOD "${TOOL_JS}" PERMISSIONS
++  OWNER_READ OWNER_WRITE OWNER_EXECUTE GROUP_READ GROUP_EXECUTE WORLD_READ WORLD_EXECUTE)
 diff --git a/intern/guardedalloc/intern/mallocn_guarded_impl.cc b/intern/guardedalloc/intern/mallocn_guarded_impl.cc
-index 3370edb2065..8d5700d3878 100644
+index 4e751d9d47bfa717ba792746ab4d470462f0796d..99fbeedcc4f39fd653307482a1abe89517d9855c 100644
 --- a/intern/guardedalloc/intern/mallocn_guarded_impl.cc
 +++ b/intern/guardedalloc/intern/mallocn_guarded_impl.cc
-@@ -828,8 +828,13 @@ void MEM_guarded_printmemlist_stats()
+@@ -839,8 +839,13 @@ void MEM_guarded_printmemlist_stats()
  
  #ifdef USE_MALLOC_USABLE_SIZE
      if (membl->alignment == 0) {
@@ -170,7 +186,7 @@ index 3370edb2065..8d5700d3878 100644
  #endif
  
 diff --git a/intern/guardedalloc/intern/mallocn_intern.hh b/intern/guardedalloc/intern/mallocn_intern.hh
-index 5474cf6b069..9b590060a1c 100644
+index 223546477aa3152947db6da1cdcddacb4e1aca74..384d6ec29145666d9ebd96f96b2925209ca1f43f 100644
 --- a/intern/guardedalloc/intern/mallocn_intern.hh
 +++ b/intern/guardedalloc/intern/mallocn_intern.hh
 @@ -35,6 +35,8 @@
@@ -183,10 +199,10 @@ index 5474cf6b069..9b590060a1c 100644
  #  pragma message "We don't know how to use malloc_usable_size on your platform"
  #  undef USE_MALLOC_USABLE_SIZE
 diff --git a/source/blender/blenkernel/BKE_idtype.hh b/source/blender/blenkernel/BKE_idtype.hh
-index 0f134a4c1e5..df18793115e 100644
+index d2bd4db5fe9c444793a671c148db31d43d1702cf..a4fc1e6ade42ad47417afb77d90bc33defd9c365 100644
 --- a/source/blender/blenkernel/BKE_idtype.hh
 +++ b/source/blender/blenkernel/BKE_idtype.hh
-@@ -79,7 +79,7 @@ struct IDCacheKey {
+@@ -80,7 +80,7 @@ struct IDCacheKey {
     * Value uniquely identifying the cache within its ID.
     * Typically the offset of its member in the data-block struct, but can be anything.
     */
@@ -196,22 +212,51 @@ index 0f134a4c1e5..df18793115e 100644
  
  uint BKE_idtype_cache_key_hash(const void *key_v);
 diff --git a/source/blender/blenkernel/CMakeLists.txt b/source/blender/blenkernel/CMakeLists.txt
-index 48c36ac6cc8..601c487bccb 100644
+index aa7fa9d1fe385079eacf61a1f03a244269037f1e..9429902055683910fbc7d7637fbf7280b69c8c28 100644
 --- a/source/blender/blenkernel/CMakeLists.txt
 +++ b/source/blender/blenkernel/CMakeLists.txt
-@@ -765,6 +765,7 @@ if(WITH_GTESTS)
+@@ -790,6 +790,7 @@ if(WITH_GTESTS)
      intern/grease_pencil_test.cc
      intern/idprop_serialize_test.cc
      intern/idprop_test.cc
 +    intern/idtype_test.cc
-     intern/image_partial_update_test.cc
      intern/image_test.cc
      intern/key_test.cc
+     intern/lattice_deform_test.cc
+diff --git a/source/blender/blenkernel/intern/idtype_test.cc b/source/blender/blenkernel/intern/idtype_test.cc
+new file mode 100644
+index 0000000000000000000000000000000000000000..4705a58af5b26bab330f659990a51a94681c98b2
+--- /dev/null
++++ b/source/blender/blenkernel/intern/idtype_test.cc
+@@ -0,0 +1,23 @@
++/* SPDX-FileCopyrightText: 2026 Blender Authors
++ *
++ * SPDX-License-Identifier: GPL-2.0-or-later */
++
++#include "BKE_idtype.hh"
++
++#include "testing/testing.h"
++
++namespace blender::bke::tests {
++
++TEST(idtype, cache_key_identifier_keeps_high_bits)
++{
++  const IDCacheKey low_key = {1, 0};
++  const IDCacheKey matching_low_key = {1, 0};
++  const IDCacheKey high_key = {1, uint64_t(1) << 32};
++
++  /* Hashing intentionally uses the low 32 bits; equality must still distinguish the full key. */
++  EXPECT_EQ(BKE_idtype_cache_key_hash(&low_key), BKE_idtype_cache_key_hash(&high_key));
++  EXPECT_FALSE(BKE_idtype_cache_key_cmp(&low_key, &matching_low_key));
++  EXPECT_TRUE(BKE_idtype_cache_key_cmp(&low_key, &high_key));
++}
++
++}  // namespace blender::bke::tests
 diff --git a/source/blender/blenkernel/intern/image.cc b/source/blender/blenkernel/intern/image.cc
-index ea2f9b02adc..33a406733dd 100644
+index c3cf234395bf3737eafb4c59d7b8d3fd766f333f..fbd4472c7e24e568dfabee01af4c0a42bab3b910 100644
 --- a/source/blender/blenkernel/intern/image.cc
 +++ b/source/blender/blenkernel/intern/image.cc
-@@ -239,7 +239,7 @@ static void image_foreach_cache(ID *id,
+@@ -233,7 +233,7 @@ static void image_foreach_cache(ID *id,
    }
  
    /* Ensure we don't collide with the identifiers used above. */
@@ -220,11 +265,24 @@ index ea2f9b02adc..33a406733dd 100644
  
    key.identifier = runtime_base_id + offsetof(bke::ImageRuntime, cache);
    function_callback(id, &key, reinterpret_cast<void **>(&image->runtime->cache), 0, user_data);
+diff --git a/source/blender/blenkernel/intern/object.cc b/source/blender/blenkernel/intern/object.cc
+index 4a21291d56d24816d9f039957e05fd4ea3a53ae0..46c88c29ac430bb19f21422f86c2853b5f2531a0 100644
+--- a/source/blender/blenkernel/intern/object.cc
++++ b/source/blender/blenkernel/intern/object.cc
+@@ -653,7 +653,7 @@ static void object_foreach_cache(ID *id,
+   IDCacheKey key;
+   key.id_session_uid = id->session_uid;
+ 
+-  constexpr size_t runtime_base_id = size_t(1) << 32u;
++  constexpr uint64_t runtime_base_id = uint64_t(1) << 32u;
+   key.identifier = runtime_base_id + offsetof(bke::ObjectRuntime, sculpt_session);
+   function_callback(
+       id, &key, reinterpret_cast<void **>(&ob->runtime->sculpt_session), 0, user_data);
 diff --git a/source/blender/blenkernel/intern/undo_system.cc b/source/blender/blenkernel/intern/undo_system.cc
-index a94c13ba1ab..c804e24aa42 100644
+index 545e24dec4cdf70ac135803b7c82f795e76fb8ef..31dae744b4936d3a8bcb31b3d0c278ee36b5fae4 100644
 --- a/source/blender/blenkernel/intern/undo_system.cc
 +++ b/source/blender/blenkernel/intern/undo_system.cc
-@@ -102,7 +102,7 @@ static const UndoType *BKE_undosys_type_from_context(bContext *C)
+@@ -102,7 +102,7 @@ const UndoType *BKE_undosys_type_from_context(bContext *C)
  
  #define WITH_NESTED_UNDO_CHECK
  
@@ -234,7 +292,7 @@ index a94c13ba1ab..c804e24aa42 100644
  #  define UNDO_NESTED_ASSERT(state) BLI_assert(g_undo_callback_running == state)
  #  define UNDO_NESTED_CHECK_BEGIN \
 diff --git a/source/blender/blenlib/BLI_resource_scope.hh b/source/blender/blenlib/BLI_resource_scope.hh
-index 4bb472dea20..9be3bb28c75 100644
+index 4bb472dea20f23001165e0175c0d7d8d93489718..9be3bb28c75c851c859c0cf7b2a7281d58058ba0 100644
 --- a/source/blender/blenlib/BLI_resource_scope.hh
 +++ b/source/blender/blenlib/BLI_resource_scope.hh
 @@ -141,7 +141,7 @@ class ResourceScope : NonMovable {
@@ -247,7 +305,7 @@ index 4bb472dea20..9be3bb28c75 100644
  /* -------------------------------------------------------------------- */
  /** \name #ResourceScope Inline Methods
 diff --git a/source/blender/blenlib/intern/expr_pylike_eval.cc b/source/blender/blenlib/intern/expr_pylike_eval.cc
-index 7919ff10a1b..ad64f84ce9d 100644
+index 25b6b3621f685ece3e92e6a2b8731ad582377d6a..781150cd07c8d28607ec930816f12c4cc7e327d7 100644
 --- a/source/blender/blenlib/intern/expr_pylike_eval.cc
 +++ b/source/blender/blenlib/intern/expr_pylike_eval.cc
 @@ -83,6 +83,22 @@ using UnaryOpFunc = double (*)(double);
@@ -454,7 +512,7 @@ index 7919ff10a1b..ad64f84ce9d 100644
          state->ops.resize(state->ops.size() - 2);
          state->stack_ptr -= 2;
 diff --git a/source/blender/blenlib/intern/storage.cc b/source/blender/blenlib/intern/storage.cc
-index 13c4e1bb273..bb73021f1ae 100644
+index 9a848da0c1fd48f3ad8857937564839e72c66359..15125ebee2e29b8e28eb67b8ed7576a232498d4e 100644
 --- a/source/blender/blenlib/intern/storage.cc
 +++ b/source/blender/blenlib/intern/storage.cc
 @@ -142,6 +142,9 @@ double BLI_dir_free_space(const char *dir)
@@ -468,7 +526,7 @@ index 13c4e1bb273..bb73021f1ae 100644
  
  #  ifdef USE_STATFS_STATVFS
 diff --git a/source/blender/blenlib/tests/BLI_expr_pylike_eval_test.cc b/source/blender/blenlib/tests/BLI_expr_pylike_eval_test.cc
-index b66c05e15b5..833c12e2c52 100644
+index d07d5dd66ff179cb5142f5f7035a4a51c2c286e3..9b4623c6853d8f3f6c3abb92070b09c29832ce2c 100644
 --- a/source/blender/blenlib/tests/BLI_expr_pylike_eval_test.cc
 +++ b/source/blender/blenlib/tests/BLI_expr_pylike_eval_test.cc
 @@ -4,7 +4,9 @@
@@ -479,8 +537,8 @@ index b66c05e15b5..833c12e2c52 100644
  #include <cstring>
 +#include <limits>
  
- #include "BLI_expr_pylike_eval.h"
- #include "BLI_math_base.h"
+ #include "BLI_expr_pylike_eval.hh"
+ #include "BLI_math_base_c.hh"
 @@ -334,6 +336,84 @@ TEST_ERROR(DivZero1, "0 / 0", 0.0, EXPR_PYLIKE_MATH_ERROR)
  TEST_ERROR(DivZero2, "1 / 0", 0.0, EXPR_PYLIKE_DIV_BY_ZERO)
  TEST_ERROR(DivZero3, "1 / x", 0.0, EXPR_PYLIKE_DIV_BY_ZERO)
@@ -567,7 +625,7 @@ index b66c05e15b5..833c12e2c52 100644
  TEST_ERROR(SqrtDomain1, "sqrt(-1)", 0.0, EXPR_PYLIKE_MATH_ERROR)
  TEST_ERROR(SqrtDomain2, "sqrt(x)", -1.0, EXPR_PYLIKE_MATH_ERROR)
 diff --git a/source/blender/datatoc/CMakeLists.txt b/source/blender/datatoc/CMakeLists.txt
-index 4e7017ae7d4..0b393fbc20b 100644
+index 4e7017ae7d45f9a76a2ae9945cb8e252483985ff..0b393fbc20b8638105854b202e2efd72284b01e5 100644
 --- a/source/blender/datatoc/CMakeLists.txt
 +++ b/source/blender/datatoc/CMakeLists.txt
 @@ -11,4 +11,5 @@ set(SRC
@@ -576,8 +634,20 @@ index 4e7017ae7d4..0b393fbc20b 100644
  add_executable(datatoc ${SRC})
 +blender_wasm_host_tool(datatoc)  # WASM: run via node at build time
  optimize_debug_target(datatoc)
+diff --git a/source/blender/editors/asset/intern/asset_indexer_remote_listing_v1.cc b/source/blender/editors/asset/intern/asset_indexer_remote_listing_v1.cc
+index 56730f4860a6b99cb6b0f50592a22c5954830824..60c22f50834a0a4869fc1c0bf39619c929e7e8c5 100644
+--- a/source/blender/editors/asset/intern/asset_indexer_remote_listing_v1.cc
++++ b/source/blender/editors/asset/intern/asset_indexer_remote_listing_v1.cc
+@@ -7,6 +7,7 @@
+  */
+ 
+ #include <fmt/format.h>
++#include <charconv>
+ 
+ #include "BLI_assert.hh"
+ #include "BLI_fileops.hh"
 diff --git a/source/blender/makesdna/intern/CMakeLists.txt b/source/blender/makesdna/intern/CMakeLists.txt
-index 24a06391c68..d8bafd1379b 100644
+index 889b236bb4530164daa21e805452db47a134bff5..c5ec96f1d960b64b9898cc87d8b7f5af7fbd3bc4 100644
 --- a/source/blender/makesdna/intern/CMakeLists.txt
 +++ b/source/blender/makesdna/intern/CMakeLists.txt
 @@ -89,6 +89,7 @@ endif()
@@ -589,10 +659,10 @@ index 24a06391c68..d8bafd1379b 100644
  setup_platform_linker_libs(makesdna)
  blender_target_include_dirs(makesdna ${INC})
 diff --git a/source/blender/makesdna/intern/dna_genfile.cc b/source/blender/makesdna/intern/dna_genfile.cc
-index 218de4bbb71..948ffc7de06 100644
+index f65408b8a4461ce6c18f69bffb88f943b6117423..151579a36d305ccede42c748451799d4a1c6b391 100644
 --- a/source/blender/makesdna/intern/dna_genfile.cc
 +++ b/source/blender/makesdna/intern/dna_genfile.cc
-@@ -296,6 +296,50 @@ int DNA_struct_find_index_without_alias(const SDNA *sdna, const char *str)
+@@ -257,6 +257,50 @@ int DNA_struct_find_index_without_alias(const SDNA *sdna, const StringRef str)
    return DNA_struct_find_index_without_alias_ex(sdna, str, &index_last_dummy);
  }
  
@@ -640,26 +710,71 @@ index 218de4bbb71..948ffc7de06 100644
 +  return (align > 1) ? ((offset + align - 1) / align) * align : offset;
 +}
 +
- int DNA_struct_find_with_alias(const SDNA *sdna, const char *str)
+ int DNA_struct_find_with_alias(const SDNA *sdna, const StringRef str)
  {
    uint index_last_dummy = UINT_MAX;
-@@ -1027,6 +1071,7 @@ static int elem_offset_impl(const SDNA *sdna,
+@@ -349,9 +393,11 @@ static const StringRef sdna_data_pointer_read_string(const char *&data,
+ static bool sdna_struct_size_check(const SDNA *sdna,
+                                    const SDNA_Struct *struct_info,
+                                    const int64_t voided_members_size,
++                                   const bool is_current_sdna,
+                                    const char **r_error_message)
+ {
+   int64_t members_size = voided_members_size;
++  int max_alignment = 1;
+   for (const SDNA_StructMember &member : Span(struct_info->members, struct_info->members_num)) {
+     const StringRef member_name = sdna->members[member.member_index];
+     const int64_t array_num = sdna->members_array_num[member.member_index];
+@@ -361,8 +407,16 @@ static bool sdna_struct_size_check(const SDNA *sdna,
+       *r_error_message = "Invalid struct member size in SDNA file";
+       return false;
+     }
++    if (is_current_sdna) {
++      const int alignment = sdna_member_alignment(sdna, &member);
++      max_alignment = std::max(max_alignment, alignment);
++      members_size = sdna_align_up(int(members_size), alignment);
++    }
+     members_size += member_size * array_num;
+   }
++  if (is_current_sdna) {
++    members_size = sdna_align_up(int(members_size), max_alignment);
++  }
+   if (members_size != sdna->types_size[struct_info->type_index]) [[unlikely]] {
+     *r_error_message = "Invalid struct size in SDNA file";
+     return false;
+@@ -652,10 +706,14 @@ static bool init_structDNA(SDNA *sdna, const char **r_error_message)
+   }
+ 
+   /* Reject internally inconsistent DNA before it reaches struct reconstruction. */
++  /* Only the compiled-in schema may have implicit padding from the running ABI. */
++  const bool is_current_sdna = sdna->data == reinterpret_cast<const char *>(DNAstr);
+   for (const SDNA_Struct *struct_info : sdna->structs) {
+     /* The old makesdna counted the wrongly parsed "gravity" float in the struct size. */
+     const int64_t voided_members_size = (struct_info == gravity_fix_struct) ? sizeof(float) : 0;
+-    if (!sdna_struct_size_check(sdna, struct_info, voided_members_size, r_error_message)) {
++    if (!sdna_struct_size_check(
++            sdna, struct_info, voided_members_size, is_current_sdna, r_error_message))
++    {
+       return false;
+     }
+   }
+@@ -1125,6 +1183,7 @@ static int elem_offset_impl(const SDNA *sdna,
      const SDNA_StructMember *member = &old->members[a];
-     const char *otype = types[member->type_index];
-     const char *oname = names[member->member_index];
+     const StringRef otype = types[member->type_index];
+     const StringRef oname = names[member->member_index];
 +    offset = sdna_align_up(offset, sdna_member_alignment(sdna, member));
      if (elem_streq(name, oname)) { /* name equal */
-       if (STREQ(type, otype)) {    /* type equal */
+       if (type == otype) {         /* type equal */
          return offset;
-@@ -1285,6 +1330,7 @@ static const SDNA_StructMember *find_member_with_matching_name(const SDNA *sdna,
+@@ -1387,6 +1446,7 @@ static const SDNA_StructMember *find_member_with_matching_name(const SDNA *sdna,
    for (int a = 0; a < struct_info->members_num; a++) {
      const SDNA_StructMember *member = &struct_info->members[a];
-     const char *member_name = sdna->members[member->member_index];
+     const StringRef member_name = sdna->members[member->member_index];
 +    offset = sdna_align_up(offset, sdna_member_alignment(sdna, member));
      if (elem_streq(name, member_name)) {
        *r_offset = offset;
        return member;
-@@ -1497,6 +1543,8 @@ static ReconstructStep *create_reconstruct_steps_for_struct(const SDNA *oldsdna,
+@@ -1601,6 +1661,8 @@ static ReconstructStep *create_reconstruct_steps_for_struct(const SDNA *oldsdna,
    int new_member_offset = 0;
    for (int new_member_index = 0; new_member_index < new_struct->members_num; new_member_index++) {
      const SDNA_StructMember *new_member = &new_struct->members[new_member_index];
@@ -668,7 +783,7 @@ index 218de4bbb71..948ffc7de06 100644
      init_reconstruct_step_for_member(oldsdna,
                                       newsdna,
                                       compare_flags,
-@@ -1986,9 +2034,13 @@ PointersInDNA::PointersInDNA(const SDNA &sdna) : sdna_(sdna)
+@@ -2052,9 +2114,13 @@ PointersInDNA::PointersInDNA(const SDNA &sdna) : sdna_(sdna)
  
      struct_info.size_in_bytes = 0;
      for (const int member_i : IndexRange(sdna_struct.members_num)) {
@@ -684,7 +799,7 @@ index 218de4bbb71..948ffc7de06 100644
  
      this->gather_pointer_members_recursive(sdna_struct, 0, structs_[struct_i]);
    }
-@@ -2005,6 +2057,8 @@ void PointersInDNA::gather_pointer_members_recursive(const SDNA_Struct &sdna_str
+@@ -2071,6 +2137,8 @@ void PointersInDNA::gather_pointer_members_recursive(const SDNA_Struct &sdna_str
      const eStructMemberCategory member_category = get_struct_member_category(&sdna_, &member);
      const int array_elem_num = sdna_.members_array_num[member.member_index];
  
@@ -692,12 +807,12 @@ index 218de4bbb71..948ffc7de06 100644
 +
      if (member_category == STRUCT_MEMBER_CATEGORY_POINTER) {
        for (int elem_i = 0; elem_i < array_elem_num; elem_i++) {
-         const char *member_name = sdna_.members[member.member_index];
+         const StringRef member_name = sdna_.members[member.member_index];
 diff --git a/source/blender/makesdna/intern/makesdna.cc b/source/blender/makesdna/intern/makesdna.cc
-index 700576fc202..13b279bb448 100644
+index ed91c359b5bf4fb3223d1378bf5165b1162bc4f5..178b18596a90f55f14fc2372d248afd255efe5a5 100644
 --- a/source/blender/makesdna/intern/makesdna.cc
 +++ b/source/blender/makesdna/intern/makesdna.cc
-@@ -100,6 +100,10 @@ struct TypeInfo {
+@@ -101,6 +101,10 @@ struct TypeInfo {
    /* Alignment requirements for 32 and 64 bit platforms. */
    short align_32;
    short align_64;
@@ -708,7 +823,7 @@ index 700576fc202..13b279bb448 100644
    /* Struct or built-in type? */
    bool is_struct;
  };
-@@ -127,6 +131,7 @@ struct TypeTable {
+@@ -128,6 +132,7 @@ struct TypeTable {
                           .size_64 = size,
                           .align_32 = size,
                           .align_64 = size,
@@ -716,7 +831,7 @@ index 700576fc202..13b279bb448 100644
                           .is_struct = false});
    }
  
-@@ -139,6 +144,7 @@ struct TypeTable {
+@@ -140,6 +145,7 @@ struct TypeTable {
                       .size_64 = 0,
                       .align_32 = 0,
                       .align_64 = 0,
@@ -724,7 +839,7 @@ index 700576fc202..13b279bb448 100644
                       .is_struct = true});
    }
  
-@@ -229,6 +235,23 @@ static int member_size_native(const TypeInfo &member_type, const dna::ParsedMemb
+@@ -230,6 +236,23 @@ static int member_size_native(const TypeInfo &member_type, const dna::ParsedMemb
    return member_type.size_native * array_num;
  }
  
@@ -748,7 +863,7 @@ index 700576fc202..13b279bb448 100644
  static bool check_member_alignment(const TypeInfo &struct_info,
                                     const TypeInfo &member_type,
                                     const int len,
-@@ -302,6 +325,7 @@ static int compute_type_size_and_alignment(TypeTable &table,
+@@ -303,6 +326,7 @@ static int compute_type_size_and_alignment(TypeTable &table,
          /* Sizes of the largest field in a struct. */
          int max_align_32 = 0;
          int max_align_64 = 0;
@@ -756,7 +871,7 @@ index 700576fc202..13b279bb448 100644
  
          /* check all members in struct */
          for (const dna::ParsedMember &parsed_member : parsed_struct.members) {
-@@ -351,6 +375,10 @@ static int compute_type_size_and_alignment(TypeTable &table,
+@@ -352,6 +376,10 @@ static int compute_type_size_and_alignment(TypeTable &table,
                dna_error = true;
              }
  
@@ -767,7 +882,7 @@ index 700576fc202..13b279bb448 100644
              size_native += member_size_native(member_type, parsed_member);
              size_32 += 4 * array_num;
              size_64 += 8 * array_num;
-@@ -410,6 +438,10 @@ static int compute_type_size_and_alignment(TypeTable &table,
+@@ -411,6 +439,10 @@ static int compute_type_size_and_alignment(TypeTable &table,
                dna_error = true;
              }
  
@@ -778,7 +893,7 @@ index 700576fc202..13b279bb448 100644
              size_native += member_size_native(member_type, parsed_member);
              size_32 += array_num * member_type.size_32;
              size_64 += array_num * member_type.size_64;
-@@ -435,11 +467,16 @@ static int compute_type_size_and_alignment(TypeTable &table,
+@@ -436,11 +468,16 @@ static int compute_type_size_and_alignment(TypeTable &table,
            BLI_assert(size_32 <= SHRT_MAX);
            BLI_assert(size_64 <= SHRT_MAX);
  
@@ -795,7 +910,7 @@ index 700576fc202..13b279bb448 100644
  
            /* Sanity check 1: alignment should never be 0. */
            BLI_assert(max_align_32);
-@@ -782,6 +819,8 @@ static void write_sdna_verify(FILE *file,
+@@ -783,6 +820,8 @@ static void write_sdna_verify(FILE *file,
      for (const dna::ParsedMember &parsed_member : parsed_struct.members) {
        const TypeInfo &member_type = table.lookup(parsed_member.type_name);
        const StringRef alias_id = DNA_member_id_string_ref(parsed_member.alias_member_name);
@@ -805,10 +920,10 @@ index 700576fc202..13b279bb448 100644
                "BLI_STATIC_ASSERT(offsetof(struct %s, %.*s) == %d, \"DNA member offset "
                "verify\");\n",
 diff --git a/source/blender/makesrna/intern/CMakeLists.txt b/source/blender/makesrna/intern/CMakeLists.txt
-index da7857df8f4..234190dd082 100644
+index f28d3bf2aac333b038c16063e68d0f0f6a0ca5b2..64ac54c5c6320f83a9fa2de7c605618eb6e75a9b 100644
 --- a/source/blender/makesrna/intern/CMakeLists.txt
 +++ b/source/blender/makesrna/intern/CMakeLists.txt
-@@ -401,6 +401,7 @@ endif()
+@@ -404,6 +404,7 @@ endif()
  add_c_and_cxx_flags_custom_test(makesrna)
  
  add_executable(makesrna ${SRC} ${SRC_RNA_INC} ${SRC_DNA_INC})
@@ -817,7 +932,7 @@ index da7857df8f4..234190dd082 100644
  setup_platform_linker_libs(makesrna)
  blender_target_include_dirs(makesrna ${INC})
 diff --git a/source/blender/python/intern/bpy_interface.cc b/source/blender/python/intern/bpy_interface.cc
-index f0cb9f88e79..b5ffa04ad5e 100644
+index 27f35042ba0055836522ea890fd7518b065141ca..534a9f4f263779a87f846d1590270fd45c7bc3e4 100644
 --- a/source/blender/python/intern/bpy_interface.cc
 +++ b/source/blender/python/intern/bpy_interface.cc
 @@ -13,6 +13,8 @@
@@ -829,7 +944,7 @@ index f0cb9f88e79..b5ffa04ad5e 100644
  
  #ifdef WITH_PYTHON_MODULE
  #  include "pylifecycle.h" /* For `Py_Version`. */
-@@ -62,6 +64,10 @@
+@@ -65,6 +67,10 @@
  
  #include "../generic/py_capi_utils.hh"
  
@@ -840,7 +955,7 @@ index f0cb9f88e79..b5ffa04ad5e 100644
  /* `inittab` initialization functions. */
  #include "../bmesh/bmesh_py_api.hh"
  #include "../generic/bl_math_py_api.hh"
-@@ -374,6 +380,16 @@ static void pystatus_exit_on_error(const PyStatus &status)
+@@ -377,6 +383,16 @@ static void pystatus_exit_on_error(const PyStatus &status)
  void BPY_python_start(bContext *C, int argc, const char **argv)
  {
  #ifndef WITH_PYTHON_MODULE
@@ -857,35 +972,14 @@ index f0cb9f88e79..b5ffa04ad5e 100644
    BLI_assert_msg(Py_IsInitialized() == 0, "Python has already been initialized");
  
    /* It's necessary to disable isolation so `user-site-packages` can be used.
-diff --git a/source/blender/python/intern/bpy_props.cc b/source/blender/python/intern/bpy_props.cc
-index 6f39b235356..91955708b54 100644
---- a/source/blender/python/intern/bpy_props.cc
-+++ b/source/blender/python/intern/bpy_props.cc
-@@ -416,7 +416,6 @@ static PyObject *pymeth_StringProperty = nullptr;
- static PyObject *pymeth_EnumProperty = nullptr;
- static PyObject *pymeth_PointerProperty = nullptr;
- static PyObject *pymeth_CollectionProperty = nullptr;
--static PyObject *pymeth_RemoveProperty = nullptr;
- 
- static PyObject *pyrna_struct_as_instance(PointerRNA *ptr)
- {
-@@ -5907,7 +5906,6 @@ PyObject *BPY_rna_props()
-   ASSIGN_STATIC(EnumProperty);
-   ASSIGN_STATIC(PointerProperty);
-   ASSIGN_STATIC(CollectionProperty);
--  ASSIGN_STATIC(RemoveProperty);
- 
-   if (PyType_Ready(&bpy_prop_deferred_Type) < 0) {
-     return nullptr;
 diff --git a/source/creator/CMakeLists.txt b/source/creator/CMakeLists.txt
-index 985b969e727..d8c9252896e 100644
+index 75b66379a9361684d8757462057e9a8a102cf7d0..24e3751bbc30b1099a4846fb73829239446e6fca 100644
 --- a/source/creator/CMakeLists.txt
 +++ b/source/creator/CMakeLists.txt
-@@ -1958,6 +1958,40 @@ endif()
+@@ -2092,6 +2092,39 @@ endif()
+ # Setup link libraries
  
- add_dependencies(blender makesdna)
  target_link_libraries(blender PRIVATE ${LIB})
-+
 +if(EMSCRIPTEN)
 +  set(BLR_BROWSER_PROBE_ARCHIVE "" CACHE FILEPATH "Static blr browser probe archive")
 +  if(NOT EXISTS "${BLR_BROWSER_PROBE_ARCHIVE}")
@@ -922,46 +1016,55 @@ index 985b969e727..d8c9252896e 100644
  unset(LIB)
  
  setup_platform_linker_flags(blender)
-diff --git a/build_files/cmake/wasm_host_tool_shebang.cmake b/build_files/cmake/wasm_host_tool_shebang.cmake
-new file mode 100644
-index 00000000000..935871444ab
---- /dev/null
-+++ b/build_files/cmake/wasm_host_tool_shebang.cmake
-@@ -0,0 +1,8 @@
-+# Make an emscripten tool's .js node-executable (prepend shebang + chmod +x).
-+file(READ "${TOOL_JS}" _content)
-+string(SUBSTRING "${_content}" 0 2 _head)
-+if(NOT _head STREQUAL "#!")
-+  file(WRITE "${TOOL_JS}" "#!/usr/bin/env node\n${_content}")
-+endif()
-+file(CHMOD "${TOOL_JS}" PERMISSIONS
-+  OWNER_READ OWNER_WRITE OWNER_EXECUTE GROUP_READ GROUP_EXECUTE WORLD_READ WORLD_EXECUTE)
-diff --git a/source/blender/blenkernel/intern/idtype_test.cc b/source/blender/blenkernel/intern/idtype_test.cc
-new file mode 100644
-index 00000000000..4705a58af5b
---- /dev/null
-+++ b/source/blender/blenkernel/intern/idtype_test.cc
-@@ -0,0 +1,23 @@
-+/* SPDX-FileCopyrightText: 2026 Blender Authors
-+ *
-+ * SPDX-License-Identifier: GPL-2.0-or-later */
-+
-+#include "BKE_idtype.hh"
-+
-+#include "testing/testing.h"
-+
-+namespace blender::bke::tests {
-+
-+TEST(idtype, cache_key_identifier_keeps_high_bits)
-+{
-+  const IDCacheKey low_key = {1, 0};
-+  const IDCacheKey matching_low_key = {1, 0};
-+  const IDCacheKey high_key = {1, uint64_t(1) << 32};
-+
-+  /* Hashing intentionally uses the low 32 bits; equality must still distinguish the full key. */
-+  EXPECT_EQ(BKE_idtype_cache_key_hash(&low_key), BKE_idtype_cache_key_hash(&high_key));
-+  EXPECT_FALSE(BKE_idtype_cache_key_cmp(&low_key, &matching_low_key));
-+  EXPECT_TRUE(BKE_idtype_cache_key_cmp(&low_key, &high_key));
-+}
-+
-+}  // namespace blender::bke::tests
+diff --git a/intern/guardedalloc/intern/mallocn_lockfree_impl.cc b/intern/guardedalloc/intern/mallocn_lockfree_impl.cc
+index 0d917310..6f82cfa4 100644
+--- a/intern/guardedalloc/intern/mallocn_lockfree_impl.cc
++++ b/intern/guardedalloc/intern/mallocn_lockfree_impl.cc
+@@ -83,7 +83,7 @@ enum {
+ #ifdef __GNUC__
+ __attribute__((format(printf, 1, 0)))
+ #endif
+-static void print_error(const char *message, va_list str_format_args)
++static void vprint_error(const char *message, va_list str_format_args)
+ {
+   char buf[512];
+   vsnprintf(buf, sizeof(buf), message, str_format_args);
+@@ -101,7 +101,7 @@ static void print_error(const char *message, ...)
+ {
+   va_list str_format_args;
+   va_start(str_format_args, message);
+-  print_error(message, str_format_args);
++  vprint_error(message, str_format_args);
+   va_end(str_format_args);
+ }
+ 
+@@ -113,7 +113,7 @@ static void report_error_on_address(const void *vmemh, const char *message, ...)
+   va_list str_format_args;
+ 
+   va_start(str_format_args, message);
+-  print_error(message, str_format_args);
++  vprint_error(message, str_format_args);
+   va_end(str_format_args);
+ 
+   if (vmemh == nullptr) {
+diff --git a/source/blender/blenlib/BLI_concurrent_set.hh b/source/blender/blenlib/BLI_concurrent_set.hh
+index 099abac1..8265fc62 100644
+--- a/source/blender/blenlib/BLI_concurrent_set.hh
++++ b/source/blender/blenlib/BLI_concurrent_set.hh
+@@ -126,11 +126,11 @@ class ConcurrentSet : NonCopyable {
+     }
+   };
+ 
+-  using UsedSet = Set<std::unique_ptr<Key>,
+-                      default_inline_buffer_capacity(sizeof(std::unique_ptr<Key>)),
+-                      DefaultProbingStrategy,
+-                      PtrHash,
+-                      PtrIsEqual>;
++  using UsedSet = RawSet<std::unique_ptr<Key>,
++                         default_inline_buffer_capacity(sizeof(std::unique_ptr<Key>)),
++                         DefaultProbingStrategy,
++                         PtrHash,
++                         PtrIsEqual>;
+ 
+   /* Wrapped in a unique_ptr to allow ConcurrentSet to be moveable. */
+   mutable std::unique_ptr<Mutex> mutex_ = std::make_unique<Mutex>();

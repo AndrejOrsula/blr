@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-# OpenImageIO v3.1.13.1 → wasm-sysroot. Minimal: only PNG/JPEG/OpenEXR readers,
+# OpenImageIO v3.1.16.0 → wasm-sysroot. Minimal: only PNG/JPEG/OpenEXR readers,
 # no tools/tests/python/GL, no optional format libs we didn't cross-compile.
 set -euo pipefail
 source "$(dirname "$0")/dep_common.sh"
 src=$(fetch_extract \
-  "https://github.com/AcademySoftwareFoundation/OpenImageIO/archive/refs/tags/v3.1.13.1.tar.gz" \
-  "OpenImageIO-v3.1.13.1.tar.gz" "OpenImageIO-3.1.13.1")
+  "https://github.com/AcademySoftwareFoundation/OpenImageIO/archive/refs/tags/v3.1.16.0.tar.gz" \
+  "OpenImageIO-v3.1.16.0.tar.gz" "OpenImageIO-3.1.16.0")
 
 # OIIO's platform detection keys on __linux__, which emscripten does not define
 # (it defines __EMSCRIPTEN__). Emscripten's libc is musl-like and provides the

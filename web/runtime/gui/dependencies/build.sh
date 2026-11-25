@@ -83,7 +83,7 @@ dependency_path_remap_flag() {
 }
 TINT_PATH_REMAP_FLAG="$(dependency_path_remap_flag)"
 WASM_C_FLAGS="-O2 -pthread -msimd128 -Wno-error -Wno-deprecated-pragma $TINT_PATH_REMAP_FLAG $EXTRA_INC"
-WASM_CXX_FLAGS="-O2 -pthread -msimd128 -fexceptions -fno-exceptions -fno-rtti -Wno-error -Wno-deprecated-pragma $TINT_PATH_REMAP_FLAG $EXTRA_INC"
+WASM_CXX_FLAGS="-O2 -pthread -msimd128 -fexceptions -fno-exceptions -fno-rtti -Wno-error -Wno-error=counter-extension -Wno-deprecated-pragma $TINT_PATH_REMAP_FLAG $EXTRA_INC"
 NODE_EMULATOR="$NODE"
 
 cmake -S "$DAWN" -B "$TINT_BUILD" -G "Unix Makefiles" \
@@ -114,7 +114,7 @@ GRAMMAR="$SPVH/include/spirv/unified1"
   --extinst=,"$GRAMMAR/extinst.glsl.std.450.grammar.json" \
   --extinst=,"$GRAMMAR/extinst.opencl.std.100.grammar.json" \
   --extinst=CLDEBUG100_,"$GRAMMAR/extinst.opencl.debuginfo.100.grammar.json" \
-  --extinst=SHDEBUG100_,"$GRAMMAR/extinst.nonsemantic.shader.debuginfo.grammar.json" \
+  --extinst=SHDEBUG100_,"$GRAMMAR/extinst.nonsemantic.shader.debuginfo.100.grammar.json" \
   --extinst=,"$GRAMMAR/extinst.spv-amd-shader-explicit-vertex-parameter.grammar.json" \
   --extinst=,"$GRAMMAR/extinst.spv-amd-shader-trinary-minmax.grammar.json" \
   --extinst=,"$GRAMMAR/extinst.spv-amd-gcn-shader.grammar.json" \
@@ -125,8 +125,10 @@ GRAMMAR="$SPVH/include/spirv/unified1"
   --extinst=TOSA_,"$GRAMMAR/extinst.tosa.001000.1.grammar.json" \
   --extinst=,"$GRAMMAR/extinst.arm.motion-engine.100.grammar.json" \
   > "$ROOT/logs/spirv-grammar.log" 2>&1
-cmake --build "$TINT_BUILD" --parallel "$JOBS" > "$ROOT/logs/tint-build-all.log" 2>&1
+# Build only the Tint archives consumed by the verified 63-archive closure.
+# Dawn's all target also compiles its unrelated Emscripten WebGPU port target.
 cmake --build "$TINT_BUILD" --target tint_api tint_lang_spirv_reader tint_lang_wgsl_writer \
+  tint_cmd_common tint_cmd_fuzz_ir_helpers \
   --parallel "$JOBS" > "$ROOT/logs/tint-build-libraries.log" 2>&1
 
 SHADERC_SOURCE="$ROOT/shaderc-unified/source/shaderc"

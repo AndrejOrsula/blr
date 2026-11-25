@@ -1,9 +1,9 @@
 # Exact-pin Blender WebAssembly runtime build
 
 This directory contains the source-build recipe for the headless Blender WebAssembly
-runtime used by `web/bridge`. It targets Blender 5.2.2 at
-`d13f752e3b9c4f8c261cda552b1021f8bcc0382c`, Emscripten 6.0.13, CPython 3.13.17, Rust
-`nightly-2026-10-21`, and Node v24.19.0. The reviewed Blender patch and source/toolchain
+runtime used by `web/bridge`. It targets Blender 5.3.0 at
+`02f0899d78e374b63e7181d9061e1f7ab03419cc`, Emscripten 7.0.1, CPython 3.13.18, Rust
+`nightly-2026-11-24`, and Node v24.19.0. The reviewed Blender patch and source/toolchain
 identities live in `pins.json`, the only place that names the Blender revision, the patch file
 and the CPython version: the headless and GUI scripts read them from it. The dependency archive
 hashes and staged runtime asset lock are checked before configure.
@@ -53,7 +53,7 @@ an explicit owner-thread operation. Ordinary UI mode changes retain the GUI fram
 explicit exit or unrecoverable corruption disposes the runtime.
 
 The Emscripten threading premise passed a minimal actual-Chrome probe recorded on 6.0.1 (the
-current pin is 6.0.13):
+current pin is 7.0.1):
 browser-main-thread `Module.FS.writeFile` plus rename was observed by a `PROXY_TO_PTHREAD` C thread,
 and its file write plus rename was read back on the browser main thread. The probe used `-pthread`,
 `-sPROXY_TO_PTHREAD=1`, and `-sFORCE_FILESYSTEM=1`, with an isolated `EM_CACHE`; it does not
@@ -83,8 +83,8 @@ same `EM_CACHE` environment value; SDK activation may rewrite `EM_CACHE`, so eac
 reselects it and verifies `em-config CACHE` before compiler work. CPython `--native-only` does not
 invoke Emscripten or require this cache. The SDK and its accepted content hashes remain read-only.
 The pinned emsdk and Rust toolchain must already be available at their exact recorded revisions.
-Install the Rust toolchain with `rustup toolchain install nightly-2026-10-21 --profile minimal --component rust-src --component llvm-tools` and set `RUST` to its toolchain directory
-(`$RUSTUP_HOME/toolchains/nightly-2026-10-21-x86_64-unknown-linux-gnu`); adding components that
+Install the Rust toolchain with `rustup toolchain install nightly-2026-11-24 --profile minimal --component rust-src --component llvm-tools` and set `RUST` to its toolchain directory
+(`$RUSTUP_HOME/toolchains/nightly-2026-11-24-x86_64-unknown-linux-gnu`); adding components that
 install only executables, such as `clippy`, `rustfmt` or `miri`, keeps the pins. The `lib/` and
 `lib/rustlib/` tree pins exclude rustup's installation records (`components`, `manifest-*`,
 `multirust-channel-manifest.toml`, `multirust-config.toml`, `rust-installer-version`), which list
@@ -110,13 +110,15 @@ SDK's own cache untouched; the dependency verifier remains the acceptance check.
 
 ```sh
 git clone https://github.com/emscripten-core/emsdk.git "$EMSDK"
-git -C "$EMSDK" checkout 35659964bc2762fffec0d257997fb61475f765b7
-EM_CACHE="$EM_CACHE" "$EMSDK/emsdk" install 6.0.13
-EM_CACHE="$EM_CACHE" "$EMSDK/emsdk" activate 6.0.13
+git -C "$EMSDK" checkout a7c808831a666cc903fedb906c171a718cd97341
+EM_CACHE="$EM_CACHE" "$EMSDK/emsdk" install 7.0.1
+EM_CACHE="$EM_CACHE" "$EMSDK/emsdk" activate 7.0.1
 ```
 
 Acquire and patch a clean Blender checkout. The acquisition script checks the commit, patch bytes, exact tracked diff hash, exact changed-path set, and reverse applicability. The tracked-diff digest is computed from `git diff --binary --full-index HEAD`, so object-name abbreviation settings and the checkout's object inventory cannot change the digest. It hydrates only `release/datafiles/startup.blend`, which Blender CMake requires, and the Git LFS files below `release/datafiles/colormanagement/`, whose four ICC profiles are runtime assets, into the private cache, checks each payload against its pointer and lists them in the receipt; unrelated test LFS objects are not needed.
-Before creating cache output or contacting Git, it validates that the optional receipt is an
+Both local and remote mirrors supply a depth-one checkout so Blender can read the pinned commit
+when it generates build information. Before creating cache output or contacting Git, the script
+validates that the optional receipt is an
 absolute, absent path resolving outside both the checkout and the requested source directory.
 Receipt files inside the permitted external cache remain supported. The local boundary fixture
 can be run with `bash web/runtime/acquire-blender-source-receipt-fixture-test.sh`.
@@ -161,16 +163,19 @@ lexical order before descending, so identical trees hash the same regardless of 
 enumeration order. The digest still verifies every entry's path, type, mode, size, contents or link
 text.
 
-Stage the headless asset root once the patched checkout and the CPython sysroot exist.
-`stage-runtime-assets.py` copies exactly the rows of `runtime-assets.lock.tsv`: `5.2/scripts/`,
-`5.2/datafiles/` and `5.2/COPYING` from the checkout's `scripts/`, `release/datafiles/` and
-`COPYING`, and `lib/python3.13/` from the sysroot. It checks each file's size and SHA-256 against
-the lock and writes the canonical `MANIFEST.json` beside `root/`. It refuses an existing output, a
-lock whose hash differs from `pins.json` and a manifest whose hash differs from the pin, runs the
-dependency verifier's asset check on the staged tree and publishes it with one no-replace rename.
-`$ASSET_ROOT` is the published `root/`, which the headless build reads; GUI asset staging reads the
-output directory with its `MANIFEST.json`. A lock row whose checkout file is still a Git LFS pointer
-fails with a message naming the acquisition script. The source gate runs
+Stage the headless asset root once the patched Blender 5.3.0 checkout and CPython 3.13 sysroot exist.
+`stage-runtime-assets.py` copies exactly the rows of `runtime-assets.lock.tsv`: `5.3/scripts/`,
+`5.3/datafiles/` and `5.3/COPYING` from the checkout's `scripts/`, `release/datafiles/` and
+`COPYING`, and `lib/python3.13/` from the sysroot. The reviewed whitelist retains the selected
+Blender scripts and datafiles, follows the current OCIO ICC profile references (including
+`srgb_rec709_display.icc`), and excludes the removed `_animsys_refactor.py` and unreferenced
+`g26_xyzd65_display.icc`. It checks each source file's size and SHA-256 against the lock and writes
+the canonical `MANIFEST.json` beside `root/`. It refuses an existing output, a lock whose hash
+differs from `pins.json` and a manifest whose hash differs from the pin, runs the dependency
+verifier's asset check on the staged tree and publishes it with one no-replace rename. `$ASSET_ROOT`
+is the published `root/`, which the headless build reads; GUI asset staging reads the output
+directory with its `MANIFEST.json`. A lock row whose checkout file is still a Git LFS pointer fails
+with a message naming the acquisition script. The source gate runs
 `web/runtime/stage-runtime-assets-fixture-test.py`.
 
 ```sh
@@ -179,7 +184,7 @@ web/runtime/stage-runtime-assets.py \
   --output "$CACHE/runtime-assets"
 ```
 
-Build the native shader generator and the Rust bridge archive in private output roots. The bridge build fetches both the locked bridge crates and the locked Rust `library/Cargo.lock` dependencies required by `-Z build-std=std,panic_abort`. It uses a private `CARGO_HOME` and target directory. Use a new `--build-id` after changing production Rust inputs; use `--resume` only for the same explicitly owned incomplete private build.
+Build the native shader generator in the pinned GCC 14.4 environment from the [`bpy-build` stage](../../Dockerfile#L28) of the root Dockerfile. That stage sets `CXX=g++-14`; the producer resolves that command through `PATH` and verifies its canonical path, version and digest. Blender 5.3's shader tool uses C++20 ranges support unavailable in GCC 11, which remains pinned for the native CPython producer. Its receipt also binds the source revision, producer script and pinned executable digest; the consumer checks those fields without requiring GCC 14 to be installed. `web/runtime/host-shader-tool-receipt-fixture-test.py` checks rejection of altered identities and artifact bytes. The bridge build fetches both the locked bridge crates and the locked Rust `library/Cargo.lock` dependencies required by `-Z build-std=std,panic_abort`. It uses a private `CARGO_HOME` and target directory. Use a new `--build-id` after changing production Rust inputs; use `--resume` only for the same explicitly owned incomplete private build.
 
 The bridge recipe supplies its own encoded Rust flags, preserving paths with spaces and replacing
 inherited plain or encoded flags. It remaps workspace, cache and Rust toolchain paths to `/blr`,
@@ -199,9 +204,9 @@ EM_CACHE="$EM_CACHE" web/runtime/build-bridge-staticlib.sh \
 
 `verify-dependencies.sh` verifies the exact Blender patch state, emsdk and LLVM trees, Rust toolchain and rustlib tree (rustup's installation records excluded), CPython build receipt, wasm32 sysroot archives, staged asset bytes and full enumeration, bridge archive and source receipt, and host shader tool receipt. Configure runs this verifier before generating a CMake build tree. The headless preset forces every preset-owned cache option on both new configure and reconfigure; the build gate checks those cached values again before compilation.
 
-Configure's linker flags pass `-sINCOMING_MODULE_JS_API` with exactly the `Module` keys `web/site/runtime-frame.js` supplies, `wasmBinary` among them, which Emscripten 6.0.13 no longer reads by default; `build-blender.sh` checks the cached value and `web/tests/runtime-module-api.test.mjs` keeps the frame and the recipe in step.
+Configure's linker flags pass `-sINCOMING_MODULE_JS_API` with exactly the `Module` keys `web/site/runtime-frame.js` supplies, including `wasmBinary`; `build-blender.sh` checks the cached value and `web/tests/runtime-module-api.test.mjs` keeps the frame and the recipe in step.
 
-Use `--reconfigure` only when refreshing an existing private CMake tree created for the same Blender source checkout; it reruns the verifier first and rejects a tree configured for a different source path. Reconfigure also replaces stale CMake Node emulator entries with the exact verified SDK Node. When the requested sysroot differs from the root the cache records in `CMAKE_PREFIX_PATH` and `CMAKE_FIND_ROOT_PATH`, `reconfigure-sysroot-cache.py` then removes every cache entry whose value names a path under the old root, such as found package directories, archives and compiler or linker flags, so CMake finds them again under the new root; a cache that records no root is rejected. The GUI recipe's `configure-gui.sh --reuse-build-dir` runs the same eviction on its reused build tree before reconfiguring.
+Use `--reconfigure` to refresh a private CMake tree at the same Blender source and SDK paths. CMake retains its original C and C++ compiler paths even when its toolchain file changes. Start a new build tree when moving the SDK. Reconfiguration first verifies the inputs and the source path. It also replaces stale CMake Node emulator entries with the exact verified SDK Node. When the requested sysroot differs from the root the cache records in `CMAKE_PREFIX_PATH` and `CMAKE_FIND_ROOT_PATH`, `reconfigure-sysroot-cache.py` then removes every cache entry whose value names a path under the old root, such as found package directories, archives and compiler or linker flags, so CMake finds them again under the new root; a cache that records no root is rejected. The GUI recipe's `configure-gui.sh --reuse-build-dir` runs the same eviction on its reused build tree before reconfiguring.
 
 Pass an existing writable isolated Emscripten cache with `--em-cache` or set `EM_CACHE`. One must be present before configure activates the SDK; there is no SDK-default fallback. The recipe rejects a missing cache or one that overlaps the SDK cache before SDK activation, avoiding writes to the pinned SDK cache. Configure activates the exact SDK, explicitly selects that SDK's `.emscripten` through `EM_CONFIG`, restores the selected cache, and requires `em-config CACHE` to resolve to it before invoking a compiler or CMake. The strict dependency verifier's compiler probe uses the same selected configuration. Its `emcc --version` probe uses a fresh temporary `EM_CACHE`, leaves Emscripten sanity checks enabled, and removes the temporary cache after success or failure; it leaves the caller environment and pinned SDK cache unchanged. If the system temporary directory is inside the pinned SDK, the verifier stops before running the probe. The selected cache is recorded in CMake metadata and reused by `build-blender.sh`, which reactivates the exact SDK, reselects its `.emscripten`, and repeats the cache assertion. Keep the private cache separate from the SDK's own cache and every other build input; the pinned SDK remains read-only.
 
@@ -241,4 +246,4 @@ Pass `$RUNTIME_INPUT` to `web/build/assemble.mjs` as `--runtime-input`. Assembly
 
 ## Qualification boundary
 
-A passing source build proves the pinned headless Blender executable links the current bridge archive and the verified CPython/sysroot/runtime assets. It does not claim a GUI, rendering, WebGPU, or published runtime. Browser behavior is qualified separately by the web integration and browser handoff checks.
+The headless Blender 5.3.0 build linked the Rust bridge and verified 808 runtime assets and 29 Wasm archives. A local headless Chrome 153 consumer loaded the build with CPython 3.13.18, returned one cube with 8 vertices and 12 triangles, and exited cleanly. The consumer used a copy of the runtime frame with its Blender identity and asset paths set to 5.3. The deployed frame and GUI retain their recorded Blender 5.2.2 artifacts.
