@@ -15,7 +15,7 @@
 //!
 //! # Requirements
 //!
-//! The runtime activation guard requires `CPython` 3.10 or newer and exactly Blender 5.2.2's
+//! The runtime activation guard requires `CPython` 3.10 or newer and exactly Blender 5.3.0's
 //! `bpy` module ([`blr_sys::BLENDER_VERSION`]). This guard does not qualify every accepted Python
 //! version; the repository documents the tested source-built and wheel environments. `pyo3` links
 //! against the selected interpreter; adding the crate does not install Blender.

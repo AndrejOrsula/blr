@@ -211,6 +211,25 @@ mod tests {
             );
             assert_eq!(data_identifier(py, &text)?, "TextCurve");
             assert_transform(py, &text, location, rotation)?;
+            let text_data = text.bind(py).getattr(intern!(py, "data"))?;
+            text_data.setattr(intern!(py, "body"), "BLR")?;
+            py.import(intern!(py, "bpy"))?
+                .getattr(intern!(py, "context"))?
+                .getattr(intern!(py, "view_layer"))?
+                .call_method0(intern!(py, "update"))?;
+            let text_size: f64 = text_data.getattr(intern!(py, "size"))?.extract()?;
+            assert_eq!(
+                text_size, 1.0,
+                "text constructor must retain unit text size"
+            );
+            let dimensions: [f64; 3] = text
+                .bind(py)
+                .getattr(intern!(py, "dimensions"))?
+                .extract()?;
+            assert!(
+                dimensions[0] > 0.0 && dimensions[1] > 0.0,
+                "default text geometry should retain nonzero width and height, got {dimensions:?}"
+            );
 
             let volume = Object::try_new_volume(access, location, rotation)?;
             assert_eq!(

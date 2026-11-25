@@ -572,31 +572,32 @@ fn base_image(dockerfile: &str, context: &str) -> String {
 }
 
 const UBUNTU_IMAGE: &str =
-    "ubuntu:24.04@sha256:68ee22004a9109b44973313b02ff7b1de250f1de0f5ecb628d73f579aaff33ac";
-const UBUNTU_SNAPSHOT: &str = "20261108T000000Z";
+    "ubuntu:26.10@sha256:29ac5e68db830ab61b7d77c1ffdb78c73f0631de88a5d77bf4399868f64f38dd";
+const UBUNTU_SNAPSHOT: &str = "20261124T184909Z";
 /// Both Debian archives of the wheel image. An exact snapshot run rather than a round time: the
-/// CDN had cached `20261021T000000Z` while that run was still importing and served the
-/// `debian-security` index without `ca-certificates` `20250419~deb12u2`.
-const DEBIAN_SNAPSHOT: &str = "20261020T213255Z";
-const BLENDER_COMMIT: &str = "d13f752e3b9c4f8c261cda552b1021f8bcc0382c";
-const BLENDER_LIB_COMMIT: &str = "ecbd06cf6d2a4aa6b00a61ffb479fc81b17aba08";
-const RUSTUP_INIT_SHA256: &str = "dda7234360b7f578ca8b0ddcb80145646fa61a67c1720a5abc7051b35c9fcb71";
+/// CDN had cached `20261124T184319Z` on the current imports; this fixes both trixie archives and
+/// the wheel image pins `ca-certificates` `20250419+deb13u1`.
+const DEBIAN_SNAPSHOT: &str = "20261124T184319Z";
+const BLENDER_COMMIT: &str = "02f0899d78e374b63e7181d9061e1f7ab03419cc";
+const BLENDER_LIB_COMMIT: &str = "e92f1a54a92c774fbeb0cf51c4652bc510d9a50a";
+const RUSTUP_INIT_SHA256: &str = "b1c8cb14e30889e7e2999e6b69e62d9e9b9ffc0f4df8180564d306d9680e6c55";
 const RUSTUP_INIT_URL: &str =
-    "https://static.rust-lang.org/rustup/archive/1.29.1/x86_64-unknown-linux-gnu/rustup-init";
-const DOCKERFILE_FRONTEND: &str = "# syntax=docker/dockerfile:1@sha256:ecfaec9ed6d810b56388c508f4121597bfbba70d41a6dfeee4d8cad5f295fc32";
+    "https://static.rust-lang.org/rustup/archive/1.29.3/x86_64-unknown-linux-gnu/rustup-init";
+const DOCKERFILE_FRONTEND: &str = "# syntax=docker/dockerfile:1@sha256:572cebbc2b15e6f84c077742952674889cb63cd5e9b80abdffcbe587b6f19183";
+const WHEEL_IMAGE: &str = "python:3.13.18-slim-trixie@sha256:7249d5587b78209a006dc4a3b5340678f84ea729239193aa559962cd8c1fce50";
 const APT_KEYRING: &str = "signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg";
 const APT_SNAPSHOT_PREFIX: &str = "https://snapshot.ubuntu.com/ubuntu/";
 
 fn expected_apt_sources() -> [String; 3] {
     [
         format!(
-            "deb [{APT_KEYRING}] {APT_SNAPSHOT_PREFIX}{UBUNTU_SNAPSHOT} noble main restricted universe multiverse"
+            "deb [{APT_KEYRING}] {APT_SNAPSHOT_PREFIX}{UBUNTU_SNAPSHOT} stonking main restricted universe multiverse"
         ),
         format!(
-            "deb [{APT_KEYRING}] {APT_SNAPSHOT_PREFIX}{UBUNTU_SNAPSHOT} noble-updates main restricted universe multiverse"
+            "deb [{APT_KEYRING}] {APT_SNAPSHOT_PREFIX}{UBUNTU_SNAPSHOT} stonking-updates main restricted universe multiverse"
         ),
         format!(
-            "deb [{APT_KEYRING}] {APT_SNAPSHOT_PREFIX}{UBUNTU_SNAPSHOT} noble-security main restricted universe multiverse"
+            "deb [{APT_KEYRING}] {APT_SNAPSHOT_PREFIX}{UBUNTU_SNAPSHOT} stonking-security main restricted universe multiverse"
         ),
     ]
 }
@@ -718,10 +719,10 @@ fn docker_recipe_policy(
                 && command_has(command, "--depth")
                 && command_has(command, "1")
                 && command_has(command, "--branch")
-                && command_has(command, "v5.2.2")
+                && command_has(command, "v5.3.0")
                 && command_has(command, "https://projects.blender.org/blender/blender.git")
         }) else {
-            return Err("recipe lacks the pinned Blender v5.2.2 clone".into());
+            return Err("recipe lacks the pinned Blender v5.3.0 clone".into());
         };
         let Some(source_position) = commands.iter().position(|(_, command)| {
             command_name(command) == Some("test")
@@ -901,8 +902,42 @@ fn wheel_snapshot_ignores_expiry_but_keeps_signature_checks() {
     else {
         return;
     };
-    let commands =
-        run_commands(&docker_instructions(&wheel_text).expect("wheel Dockerfile instructions"));
+    let first_nonempty = wheel_text
+        .lines()
+        .map(str::trim)
+        .find(|line| !line.is_empty());
+    assert_eq!(
+        first_nonempty,
+        Some(DOCKERFILE_FRONTEND),
+        "wheel Dockerfile frontend must be digest pinned"
+    );
+    let instructions = docker_instructions(&wheel_text).expect("wheel Dockerfile instructions");
+    let from_lines: Vec<_> = instructions
+        .iter()
+        .filter(|instruction| instruction.keyword == "FROM")
+        .collect();
+    assert_eq!(from_lines.len(), 2, "wheel Dockerfile stage count");
+    let base_fields: Vec<&str> = from_lines[0].body.split_whitespace().collect();
+    assert!(
+        base_fields.contains(&"--platform=linux/amd64"),
+        "wheel base image must target linux/amd64"
+    );
+    assert!(
+        base_fields.contains(&WHEEL_IMAGE),
+        "wheel base image must retain its exact digest pin"
+    );
+    assert!(
+        base_fields
+            .windows(2)
+            .any(|pair| pair == [WHEEL_IMAGE, "AS"]),
+        "wheel base image must define the runtime stage"
+    );
+    assert_eq!(
+        from_lines[1].body.trim(),
+        "runtime AS test",
+        "wheel test stage must inherit the pinned runtime stage"
+    );
+    let commands = run_commands(&instructions);
     let updates: Vec<_> = commands
         .iter()
         .filter(|(_, command)| {
@@ -1046,7 +1081,7 @@ fn docker_supply_chain_rejects_tag_only_from_fixture() {
     };
     let fixture = source.replace(
         &format!("FROM --platform=linux/amd64 {UBUNTU_IMAGE} AS bpy-build"),
-        "FROM ubuntu:24.04 AS bpy-build",
+        "FROM ubuntu:26.10 AS bpy-build",
     );
     assert_recipe_rejected(&fixture, "tag-only FROM");
 }
@@ -1155,7 +1190,7 @@ fn docker_supply_chain_rejects_shell_decoys_and_unlocked_wrappers() {
         .join("\n");
     write!(
         without_snapshot,
-        "\nRUN echo 'deb [{APT_KEYRING}] {APT_SNAPSHOT_PREFIX}{UBUNTU_SNAPSHOT} noble main \
+        "\nRUN echo 'deb [{APT_KEYRING}] {APT_SNAPSHOT_PREFIX}{UBUNTU_SNAPSHOT} stonking main \
 restricted universe multiverse'"
     )
     .expect("writing to a String cannot fail");
@@ -1234,8 +1269,8 @@ fn docker_toolchain_recipes_stay_in_sync() {
     }
 }
 
-/// SHA-256 of the DER `emSign ECC Root CA - G3` root. Ubuntu (`20260816ubuntu0.24.04.1`,
-/// LP #2171507) and Debian (`20250419~deb12u2`) removed it after eight eMudhra intermediate keys
+/// SHA-256 of the DER `emSign ECC Root CA - G3` root. Ubuntu (`20260816ubuntu0.26.10.2`,
+/// LP #2171507) and Debian (`20250419+deb13u1`) removed it after eight eMudhra intermediate keys
 /// were compromised; certifi did so in 2026.10.18 (GHSA-6q48-6c7w-9gw2).
 const EMSIGN_ECC_G3_SHA256: &str =
     "86a1ecba089c4a8d3bbe2734c612ba341d813e043cf9e8a862cd5c57a36bbe6b";
@@ -1633,10 +1668,10 @@ fn generator_readme_uses_narrow_host_mounts() {
 
     for required in [
         r#"--user "$(id -u):$(id -g)""#,
-        r#"--mount type=bind,src="$WS/external/blender-v5.2",dst=/work/blender-v5.2"#,
+        r#"--mount type=bind,src="$WS/external/blender-v5.3",dst=/work/blender-v5.3"#,
         r#"--mount type=bind,src="$WS/external/build_linux_bpy",dst=/work/build_linux_bpy"#,
         r#"--mount type=bind,src="$WS/blr/crates/blr_sys/tools/dump_rna.py",dst=/work/dump_rna.py,readonly"#,
-        r#"--mount type=bind,src="$WS/external/blender-v5.2",dst=/work/blender-v5.2,readonly"#,
+        r#"--mount type=bind,src="$WS/external/blender-v5.3",dst=/work/blender-v5.3,readonly"#,
         r#"--mount type=bind,src="$WS/external/build_linux_bpy/bin",dst=/work/bpy-bin,readonly"#,
         r#"--mount type=bind,src="$schema_output",dst=/work/output"#,
         "`.dockerignore`",

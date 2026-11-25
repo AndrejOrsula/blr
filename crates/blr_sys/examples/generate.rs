@@ -1,7 +1,7 @@
 //! Generator for `blr_sys`: pinned RNA dump -> generic `SchemaIr` envelope -> `pyo3_bindgen` emit.
 //!
 //! Pipeline:
-//! 1. `python3 tools/build_schema_ir.py schema/rna_5_2.json <tmp>/schema_ir.json` — the
+//! 1. `python3 tools/build_schema_ir.py schema/rna_5_3.json <tmp>/schema_ir.json` — the
 //!    Blender-RNA -> generic-IR translation, emitting the versioned external-IR
 //!    envelope (`{"schema_version": 1, "schema": {...}}`). Lives in blr so
 //!    `pyo3_bindgen` stays Blender-free. The provider validates pinned schema

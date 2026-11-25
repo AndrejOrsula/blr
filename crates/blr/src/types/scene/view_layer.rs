@@ -666,7 +666,7 @@ mod tests {
 fake_bpy = types.ModuleType('bpy')
 fake_bpy.__path__ = []
 fake_bpy.app = types.SimpleNamespace()
-fake_bpy.app.version = (5, 2, 2)
+fake_bpy.app.version = (5, 3, 0)
 fake_bpy.app.handlers = types.SimpleNamespace()
 fake_bpy.app.handlers.load_pre = []
 fake_bpy.app.handlers.load_post = []

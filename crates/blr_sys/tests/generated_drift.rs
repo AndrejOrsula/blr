@@ -1,7 +1,7 @@
 //! Codegen drift gate.
 //!
 //! When `BLR_CHECK_GENERATED` is set, verify the committed `generated/blr.rs` is
-//! byte-identical to a fresh emit from the pinned `schema/rna_5_2.json`. This makes
+//! byte-identical to a fresh emit from the pinned `schema/rna_5_3.json`. This makes
 //! the "drift-checked codegen" convention enforceable from `cargo test` / CI.
 //!
 //! Opt-in (env-gated) because a full emit is slow (~150k lines). Offline-safe: it

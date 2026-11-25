@@ -96,6 +96,44 @@ fn dump_rna_rejects_bad_arguments_before_import_or_output_claim() {
     let _ = fs::remove_dir_all(&fixture);
 }
 
+#[test]
+fn schema_ir_provider_rejects_invalid_cli_arguments_with_stable_errors() {
+    let script = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tools/build_schema_ir.py");
+    let cases: &[(&[&str], &str)] = &[
+        (
+            &["--allow-absent-used-types", "--allow-absent-used-types"],
+            "ValueError: --allow-absent-used-types may be supplied only once",
+        ),
+        (
+            &["--reserved-output", "--reserved-output"],
+            "ValueError: --reserved-output may be supplied only once",
+        ),
+        (
+            &["--not-a-provider-option"],
+            "ValueError: unknown option '--not-a-provider-option'",
+        ),
+        (
+            &["input.json", "output.json", "extra.json"],
+            "ValueError: expected at most an input and output path",
+        ),
+    ];
+
+    for (args, expected_error) in cases {
+        let result = Command::new(python_bin())
+            .arg(&script)
+            .args(args.iter().copied())
+            .output()
+            .expect("spawn schema IR provider with invalid arguments");
+        let stderr = String::from_utf8_lossy(&result.stderr);
+        assert!(!result.status.success(), "provider accepted {args:?}");
+        assert_eq!(
+            stderr.lines().last(),
+            Some(*expected_error),
+            "provider error changed for {args:?}: {stderr}"
+        );
+    }
+}
+
 fn fixture_dir(label: &str) -> PathBuf {
     let nonce = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -115,7 +153,7 @@ fn provenance_fixture_with_output(path: &Path, output_path: &str, classes: &str,
     fs::create_dir_all(path.join("generated")).expect("create fixture generated directory");
     fs::create_dir_all(path.join("schema")).expect("create fixture schema directory");
     fs::create_dir_all(path.join("tools")).expect("create fixture tools directory");
-    fs::write(path.join("schema/rna_5_2.json"), b"fixture").expect("write fixture schema");
+    fs::write(path.join("schema/rna_5_3.json"), b"fixture").expect("write fixture schema");
     fs::write(path.join("tools/build_schema_ir.py"), b"fixture").expect("write fixture provider");
     // Keep the fixture lexically valid so output-bound tests exercise the
     // semantic parser rather than a text/regex shortcut.
@@ -124,8 +162,8 @@ fn provenance_fixture_with_output(path: &Path, output_path: &str, classes: &str,
     let manifest = format!(
         r#"{{
   "manifest_version": 1,
-  "blender": "5.2.2",
-  "schema": {{"path": "schema/rna_5_2.json", "sha256": "{hash}"}},
+  "blender": "5.3.0",
+  "schema": {{"path": "schema/rna_5_3.json", "sha256": "{hash}"}},
   "provider": {{"path": "tools/build_schema_ir.py", "sha256": "{hash}"}},
   "generator": {{"repository": "https://github.com/AndrejOrsula/pyo3_bindgen", "revision": "{revision}"}},
   "pyo3_version": "0.30.1",
@@ -147,22 +185,22 @@ fn schema_count_fixture(path: &Path, types_count: &str) {
     let schema = format!(
         r#"{{
   "blender_version": [5, 2, 2],
-  "blender_version_string": "5.2.2 LTS",
+  "blender_version_string": "5.3.0",
   "types": {{}},
   "operators": {{}},
   "counts": {{"types": {types_count}, "operators": 0, "functions": 0, "functions_on_types": 0, "function_args_total": 0, "operator_args_total": 0, "properties_total": 0, "enum_properties": 0, "typed_pointer_props": 0, "max_inheritance_depth": 0}}
 }}"#
     );
-    fs::write(path.join("schema/rna_5_2.json"), schema).expect("write schema count fixture");
+    fs::write(path.join("schema/rna_5_3.json"), schema).expect("write schema count fixture");
     fs::write(path.join("tools/build_schema_ir.py"), b"fixture").expect("write fixture provider");
     fs::write(path.join("generated/blr.rs"), b"fixture").expect("write fixture output");
-    let schema_hash = provenance::sha256_file(&path.join("schema/rna_5_2.json"));
+    let schema_hash = provenance::sha256_file(&path.join("schema/rna_5_3.json"));
     let provider_hash = provenance::sha256_file(&path.join("tools/build_schema_ir.py"));
     let manifest = format!(
         r#"{{
   "manifest_version": 1,
-  "blender": "5.2.2",
-  "schema": {{"path": "schema/rna_5_2.json", "sha256": "{schema_hash}"}},
+  "blender": "5.3.0",
+  "schema": {{"path": "schema/rna_5_3.json", "sha256": "{schema_hash}"}},
   "provider": {{"path": "tools/build_schema_ir.py", "sha256": "{provider_hash}"}},
   "generator": {{"repository": "https://github.com/AndrejOrsula/pyo3_bindgen", "revision": "{revision}"}},
   "pyo3_version": "0.30.1",
@@ -816,7 +854,7 @@ fn provenance_rejects_corrupt_count_type() {
 fn provenance_rejects_mismatched_generated_count() {
     let fixture = fixture_dir("provenance_count_value");
     provenance_fixture(&fixture, "generated/blr.rs", "1");
-    fs::write(fixture.join("schema/rna_5_2.json"), br#"{"operators":{}}"#)
+    fs::write(fixture.join("schema/rna_5_3.json"), br#"{"operators":{}}"#)
         .expect("write count fixture schema");
     let result =
         provenance::try_load(&fixture).and_then(|provenance| provenance.try_assert_output_bound());
@@ -833,7 +871,7 @@ fn provenance_rejects_generated_operator_leakage() {
     let fixture = fixture_dir("provenance_operator");
     let output = b"pub mod bpy { pub fn data() {} pub fn context() {} pub mod types {} pub mod ops { pub fn leaked() {} } }\n";
     provenance_fixture_with_output(&fixture, "generated/blr.rs", "0", output);
-    fs::write(fixture.join("schema/rna_5_2.json"), br#"{"operators":{}}"#)
+    fs::write(fixture.join("schema/rna_5_3.json"), br#"{"operators":{}}"#)
         .expect("write valid operator-count schema fixture");
     let result =
         provenance::try_load(&fixture).and_then(|provenance| provenance.try_assert_output_bound());
@@ -858,8 +896,8 @@ fn provenance_rejects_path_that_canonicalizes_outside_crate_root() {
         .expect("fixture has a parent")
         .join(format!("blr_sys_provenance_outside_{}", process::id()));
     fs::write(&outside, b"outside").expect("write outside fixture");
-    fs::remove_file(fixture.join("schema/rna_5_2.json")).expect("remove fixture schema");
-    unix::fs::symlink(&outside, fixture.join("schema/rna_5_2.json"))
+    fs::remove_file(fixture.join("schema/rna_5_3.json")).expect("remove fixture schema");
+    unix::fs::symlink(&outside, fixture.join("schema/rna_5_3.json"))
         .expect("link schema outside root");
 
     let result = provenance::try_load(&fixture);
@@ -1340,7 +1378,7 @@ fn generator_rejects_nested_manifest_path() {
     let provenance = Provenance {
         root: root.clone(),
         blender: "5.2.0".to_owned(),
-        schema_path: root.join("schema/rna_5_2.json"),
+        schema_path: root.join("schema/rna_5_3.json"),
         schema_sha256: "0".repeat(64),
         provider_path: root.join("tools/build_schema_ir.py"),
         provider_sha256: "0".repeat(64),

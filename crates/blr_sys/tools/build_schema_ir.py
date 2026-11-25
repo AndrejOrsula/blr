@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """blr RNA -> generic pyo3_bindgen ``SchemaIr`` provider.
 
-``rna_5_2.json`` (Blender-specific) -> a GENERIC ``SchemaIr`` JSON wrapped in
+``rna_5_3.json`` (Blender-specific) -> a GENERIC ``SchemaIr`` JSON wrapped in
 the versioned external-IR envelope
 (``{"schema_version": 1, "schema": {"modules": [...]}}``) consumed by the
 pyo3_bindgen external schema-source seam (``Codegen::modules_from_ir`` / CLI
@@ -28,7 +28,7 @@ the RNA `.bases` chain); ``base_classes`` drives the emitted trait-supertrait
 inheritance hierarchy.
 
 Usage: build_schema_ir.py [--allow-absent-used-types] [--reserved-output]
-                          [rna_5_2.json] [schema_ir.json]
+                          [rna_5_3.json] [schema_ir.json]
 """
 
 import json
@@ -49,28 +49,28 @@ def parse_args(argv):
     exclusive temporary file whose inode is checked after the child exits.
     """
     positional = []
-    allow_absent = False
-    reserved_output = False
+    seen_options = set()
     for argument in argv[1:]:
-        if argument == "--allow-absent-used-types":
-            if allow_absent:
-                raise ValueError("--allow-absent-used-types may be supplied only once")
-            allow_absent = True
-        elif argument == "--reserved-output":
-            if reserved_output:
-                raise ValueError("--reserved-output may be supplied only once")
-            reserved_output = True
+        if argument in ("--allow-absent-used-types", "--reserved-output"):
+            if argument in seen_options:
+                raise ValueError("%s may be supplied only once" % argument)
+            seen_options.add(argument)
         elif argument.startswith("-"):
             raise ValueError("unknown option %r" % argument)
         else:
             positional.append(argument)
     if len(positional) > 2:
         raise ValueError("expected at most an input and output path")
-    src = positional[0] if positional else os.path.join(SCHEMA, "rna_5_2.json")
+    src = positional[0] if positional else os.path.join(SCHEMA, "rna_5_3.json")
     out = (
         positional[1] if len(positional) > 1 else os.path.join(SCHEMA, "schema_ir.json")
     )
-    return src, out, allow_absent, reserved_output
+    return (
+        src,
+        out,
+        "--allow-absent-used-types" in seen_options,
+        "--reserved-output" in seen_options,
+    )
 
 
 src_path, out_path, _allow_absent, _reserved_output = parse_args(sys.argv)
@@ -837,7 +837,7 @@ USED_TYPES = {
 # that is absent from the pinned schema (e.g. an audited type that disappeared
 # upstream mid-re-pin, kept while the hand layer migrates off it). Every entry MUST
 # carry a comment naming the divergence and its removal condition. It is EMPTY
-# because the pinned Blender 5.2.2 schema satisfies every audited entry; do not add
+# because the pinned Blender 5.3.0 schema satisfies every audited entry; do not add
 # to it without recording the reason.
 USED_TYPES_ABSENCE_ALLOWLIST = set()
 

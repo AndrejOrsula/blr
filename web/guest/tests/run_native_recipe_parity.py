@@ -120,9 +120,9 @@ def runtime_identity(python: Path, output: Path, env: dict[str, str]) -> dict[st
         raise RuntimeError(
             f"runtime identity probe emitted no JSON: {error}"
         ) from error
-    if identity["blender_version"] != [5, 2, 2]:
+    if identity["blender_version"] != [5, 3, 0]:
         raise RuntimeError(
-            f"requires Blender 5.2.2; found {identity['blender_version']}"
+            f"requires Blender 5.3.0; found {identity['blender_version']}"
         )
     if Path(identity["python_executable"]) != python.resolve():
         raise RuntimeError(
@@ -139,8 +139,8 @@ def validate_evidence(
         raise RuntimeError(f"{example_id}: missing native parity evidence schema")
     if evidence.get("example_id") != example_id or evidence.get("blender_version") != [
         5,
-        2,
-        2,
+        3,
+        0,
     ]:
         raise RuntimeError(f"{example_id}: evidence identity/version mismatch")
     native = evidence.get("native", {}).get("objects", [])
@@ -241,7 +241,7 @@ def main() -> int:
 
     python_value = os.environ.get("PYO3_PYTHON")
     if not python_value:
-        parser.error("PYO3_PYTHON must name Blender 5.2.2's embedded Python")
+        parser.error("PYO3_PYTHON must name Blender 5.3.0's embedded Python")
     python = Path(python_value)
     if not python.is_file() or not os.access(python, os.X_OK):
         parser.error(f"PYO3_PYTHON is not an executable file: {python}")

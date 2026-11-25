@@ -661,7 +661,7 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "requires a live bpy runtime; run in the Blender 5.2 container"]
+    #[ignore = "requires a live bpy runtime; run in the Blender 5.3.0 container"]
     fn live_empty_open_epoch_and_stale_project() -> Result<()> {
         Python::initialize();
         Python::attach(|py| {

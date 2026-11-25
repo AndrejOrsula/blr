@@ -144,7 +144,7 @@ pub(super) fn try_new_text(
     with_object_transform_preflight("text_add", location, rotation, || {
         context::force_object_mode(access)?;
         let kwargs = transform_kwargs(py, location, rotation)?;
-        kwargs.set_item(intern!(py, "radius"), 1.0_f64)?;
+        kwargs.set_item(intern!(py, "size"), 1.0_f64)?;
         kwargs.set_item(intern!(py, "enter_editmode"), false)?;
         creation::operator_created_object(access, "object", "text_add", &kwargs)
     })

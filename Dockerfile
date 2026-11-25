@@ -1,4 +1,4 @@
-# syntax=docker/dockerfile:1@sha256:ecfaec9ed6d810b56388c508f4121597bfbba70d41a6dfeee4d8cad5f295fc32
+# syntax=docker/dockerfile:1@sha256:572cebbc2b15e6f84c077742952674889cb63cd5e9b80abdffcbe587b6f19183
 # check=skip=FromPlatformFlagConstDisallowed
 # Blender's linux_x64 library is amd64-only; keep the explicit platform pin.
 #
@@ -18,51 +18,51 @@
 #   4. Build every stage. Each final stage fails if the CA bundle still trusts a distrusted root
 #      (the G3 check below), and the images overwrite every `certifi/cacert.pem` with that bundle.
 
-### Stage 1: build the Blender 5.2 `bpy` Python module from source.
+### Stage 1: build the Blender 5.3 `bpy` Python module from source.
 # Compile the module from the same pinned source tag as the RNA schema, independent of
-# external wheel availability. The toolchain (Ubuntu 24.04 + gcc-14 + Blender's
+# external wheel availability. The toolchain (Ubuntu 26.10 + gcc-14 + Blender's
 # authoritative Debian build-dep list) mirrors the proven
 # `crates/blr_sys/tools/Dockerfile.blr` recipe.
 # hadolint ignore=DL3029
-FROM --platform=linux/amd64 ubuntu:24.04@sha256:68ee22004a9109b44973313b02ff7b1de250f1de0f5ecb628d73f579aaff33ac AS bpy-build
+FROM --platform=linux/amd64 ubuntu:26.10@sha256:29ac5e68db830ab61b7d77c1ffdb78c73f0631de88a5d77bf4399868f64f38dd AS bpy-build
 ENV DEBIAN_FRONTEND=noninteractive
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 # The pinned Ubuntu base has no CA bundle. Bootstrap the CA package from the signed HTTP archive's
-# `noble` release pocket, whose versions never change, so only the TLS connection to the fixed
+# `stonking` release pocket, whose versions never change, so only the TLS connection to the fixed
 # HTTPS snapshot relies on it; apt's keyring check protects package integrity. The snapshot then
 # serves every remaining package fetch and upgrades both bootstrap packages to its pinned versions.
 RUN set -eux; \
     test "$(dpkg --print-architecture)" = amd64; \
     rm -f /etc/apt/sources.list /etc/apt/sources.list.d/*.sources; \
     printf '%s\n' \
-      'deb [signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] http://archive.ubuntu.com/ubuntu noble main restricted universe multiverse' \
+      'deb [signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] http://archive.ubuntu.com/ubuntu stonking main restricted universe multiverse' \
       > /etc/apt/sources.list.d/blr-ubuntu-ca-bootstrap.list \
     && apt-get update -o Acquire::Retries=8 -o Acquire::AllowInsecureRepositories=false \
       -o Acquire::AllowDowngradeToInsecureRepositories=false \
     && apt-get install -o Acquire::Retries=8 -y --no-install-recommends \
-      ca-certificates=20240203 \
+      ca-certificates=20260816 \
     && update-ca-certificates \
     && rm -f /etc/apt/sources.list.d/blr-ubuntu-ca-bootstrap.list \
     && printf '%s\n' \
-      'deb [signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] https://snapshot.ubuntu.com/ubuntu/20261108T000000Z noble main restricted universe multiverse' \
-      'deb [signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] https://snapshot.ubuntu.com/ubuntu/20261108T000000Z noble-updates main restricted universe multiverse' \
-      'deb [signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] https://snapshot.ubuntu.com/ubuntu/20261108T000000Z noble-security main restricted universe multiverse' \
+      'deb [signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] https://snapshot.ubuntu.com/ubuntu/20261124T184909Z stonking main restricted universe multiverse' \
+      'deb [signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] https://snapshot.ubuntu.com/ubuntu/20261124T184909Z stonking-updates main restricted universe multiverse' \
+      'deb [signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] https://snapshot.ubuntu.com/ubuntu/20261124T184909Z stonking-security main restricted universe multiverse' \
       > /etc/apt/sources.list.d/blr-ubuntu-snapshot.list \
     && apt-get update -o Acquire::Retries=8 -o Acquire::AllowInsecureRepositories=false \
       -o Acquire::AllowDowngradeToInsecureRepositories=false \
     && apt-get install -o Acquire::Retries=8 -y --no-install-recommends \
-      gcc-14=14.2.0-4ubuntu2~24.04.1 g++-14=14.2.0-4ubuntu2~24.04.1 \
-      build-essential=12.10ubuntu1 cmake=3.28.3-1build7 ninja-build=1.11.1-2 \
-      make=4.3-4.1build2 git=1:2.43.0-1ubuntu7.4 git-lfs=3.4.1-1ubuntu0.4 \
-      python3=3.12.3-0ubuntu2.1 ca-certificates=20260816ubuntu0.24.04.2 \
-      openssl=3.0.13-0ubuntu3.16 \
-      libx11-dev=2:1.8.7-1ubuntu0.1 libxxf86vm-dev=1:1.1.4-1build4 \
-      libxcursor-dev=1:1.2.1-1build1 libxi-dev=2:1.8.1-1build1 \
-      libxrandr-dev=2:1.5.2-2build1 libxinerama-dev=2:1.1.4-3build1 \
-      libxkbcommon-dev=1.6.0-1build1 libwayland-dev=1.22.0-2.1build1 \
-      libdecor-0-dev=0.2.2-1build2 wayland-protocols=1.45-1~ubuntu0.24.04.2 \
-      libdbus-1-dev=1.14.10-4ubuntu4.1 libgl-dev=1.7.0-1build1 \
-      libegl-dev=1.7.0-1build1 libsm6=2:1.2.3-1build3 libice6=2:1.0.10-1build3 \
+      gcc-14=14.4.0-2ubuntu1 g++-14=14.4.0-2ubuntu1 \
+      build-essential=12.12ubuntu5 cmake=4.3.4-1ubuntu1 ninja-build=1.13.2-1 \
+      make=4.4.1-3 git=1:2.55.0-1ubuntu1.1 git-lfs=3.8.0-1 \
+      python3=3.14.7-3 ca-certificates=20260816ubuntu0.26.10.2 \
+      openssl=4.0.3-1ubuntu1 \
+      libx11-dev=2:1.8.13-1 libxxf86vm-dev=1:1.1.4-2 \
+      libxcursor-dev=1:1.2.3-1build1 libxi-dev=2:1.8.2-2 \
+      libxrandr-dev=2:1.5.4-1build1 libxinerama-dev=2:1.1.4-3build2 \
+      libxkbcommon-dev=1.13.1-1 libwayland-dev=1.26.0-1 \
+      libdecor-0-dev=0.2.5-1 wayland-protocols=1.49-1 \
+      libdbus-1-dev=1.16.2-5ubuntu2 libgl-dev=1.7.0-3 \
+      libegl-dev=1.7.0-3 libsm6=2:1.2.6-1build1 libice6=2:1.1.1-1build1 \
     && apt-get clean \
     && rm -rf /var/lib/apt/lists/*
 # The trust store must not carry `emSign ECC Root CA - G3`, distrusted after eight eMudhra
@@ -85,12 +85,12 @@ RUN set -eu; \
 ENV CC=gcc-14 CXX=g++-14
 
 # Pin the Blender source to the tag matching the RNA schema `blr_sys` is generated from
-# (`crates/blr_sys/schema/rna_5_2.json`).
+# (`crates/blr_sys/schema/rna_5_3.json`).
 # Blender source and its post-update linux_x64 library are pinned by commit below.
 WORKDIR /src
-RUN git clone --depth 1 --branch v5.2.2 https://projects.blender.org/blender/blender.git
+RUN git clone --depth 1 --branch v5.3.0 https://projects.blender.org/blender/blender.git
 WORKDIR /src/blender
-RUN test "$(git rev-parse HEAD)" = "d13f752e3b9c4f8c261cda552b1021f8bcc0382c"
+RUN test "$(git rev-parse HEAD)" = "02f0899d78e374b63e7181d9061e1f7ab03419cc"
 # `make update` fetches the precompiled library bundle (which includes Blender's own
 # CPython 3.13) into `lib/linux_x64`; `make bpy` then configures the CMake build with
 # `WITH_PYTHON_MODULE=ON` and produces the importable module tree under
@@ -98,53 +98,53 @@ RUN test "$(git rev-parse HEAD)" = "d13f752e3b9c4f8c261cda552b1021f8bcc0382c"
 # Git LFS 3.4.1 exposes separate object and pointer checks; both are required here.
 # hadolint ignore=DL3003
 RUN make update \
-    && test "$(git -C lib/linux_x64 rev-parse HEAD)" = "ecbd06cf6d2a4aa6b00a61ffb479fc81b17aba08" \
+    && test "$(git -C lib/linux_x64 rev-parse HEAD)" = "e92f1a54a92c774fbeb0cf51c4652bc510d9a50a" \
     && (cd lib/linux_x64 && git lfs fsck --objects --pointers)
 RUN make bpy
 
 ### Stage 2: Rust toolchain + the built `bpy`; compile and run both test suites.
 # hadolint ignore=DL3029
-FROM --platform=linux/amd64 ubuntu:24.04@sha256:68ee22004a9109b44973313b02ff7b1de250f1de0f5ecb628d73f579aaff33ac AS test
+FROM --platform=linux/amd64 ubuntu:26.10@sha256:29ac5e68db830ab61b7d77c1ffdb78c73f0631de88a5d77bf4399868f64f38dd AS test
 ENV DEBIAN_FRONTEND=noninteractive
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 # Build tooling + the runtime shared libraries a headless `bpy` dlopen's (the runtime
-# counterparts of stage 1's `-dev` packages). NOTE: Ubuntu's own `python3` is 3.12 and is
-# deliberately NOT used as the interpreter — Blender 5.2's `bpy` is compiled against its
+# counterparts of stage 1's `-dev` packages). NOTE: Ubuntu's own `python3` is 3.14 and is
+# deliberately NOT used as the interpreter — Blender 5.3's `bpy` is compiled against its
 # bundled CPython 3.13, which is embedded instead (copied from stage 1 below).
 # The pinned Ubuntu base has no CA bundle. Bootstrap the CA package from the signed HTTP archive's
-# `noble` release pocket, whose versions never change, so only the TLS connection to the fixed
+# `stonking` release pocket, whose versions never change, so only the TLS connection to the fixed
 # HTTPS snapshot relies on it; apt's keyring check protects package integrity. The snapshot then
 # serves every remaining package fetch and upgrades both bootstrap packages to its pinned versions.
 RUN set -eux; \
     test "$(dpkg --print-architecture)" = amd64; \
     rm -f /etc/apt/sources.list /etc/apt/sources.list.d/*.sources; \
     printf '%s\n' \
-      'deb [signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] http://archive.ubuntu.com/ubuntu noble main restricted universe multiverse' \
+      'deb [signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] http://archive.ubuntu.com/ubuntu stonking main restricted universe multiverse' \
       > /etc/apt/sources.list.d/blr-ubuntu-ca-bootstrap.list \
     && apt-get update -o Acquire::Retries=8 -o Acquire::AllowInsecureRepositories=false \
       -o Acquire::AllowDowngradeToInsecureRepositories=false \
     && apt-get install -o Acquire::Retries=8 -y --no-install-recommends \
-      ca-certificates=20240203 \
+      ca-certificates=20260816 \
     && update-ca-certificates \
     && rm -f /etc/apt/sources.list.d/blr-ubuntu-ca-bootstrap.list \
     && printf '%s\n' \
-      'deb [signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] https://snapshot.ubuntu.com/ubuntu/20261108T000000Z noble main restricted universe multiverse' \
-      'deb [signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] https://snapshot.ubuntu.com/ubuntu/20261108T000000Z noble-updates main restricted universe multiverse' \
-      'deb [signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] https://snapshot.ubuntu.com/ubuntu/20261108T000000Z noble-security main restricted universe multiverse' \
+      'deb [signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] https://snapshot.ubuntu.com/ubuntu/20261124T184909Z stonking main restricted universe multiverse' \
+      'deb [signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] https://snapshot.ubuntu.com/ubuntu/20261124T184909Z stonking-updates main restricted universe multiverse' \
+      'deb [signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] https://snapshot.ubuntu.com/ubuntu/20261124T184909Z stonking-security main restricted universe multiverse' \
       > /etc/apt/sources.list.d/blr-ubuntu-snapshot.list \
     && apt-get update -o Acquire::Retries=8 -o Acquire::AllowInsecureRepositories=false \
       -o Acquire::AllowDowngradeToInsecureRepositories=false \
     && apt-get install -o Acquire::Retries=8 -y --no-install-recommends \
-      build-essential=12.10ubuntu1 ca-certificates=20260816ubuntu0.24.04.2 \
-      git=1:2.43.0-1ubuntu7.4 \
-      curl=8.5.0-2ubuntu10.16 openssl=3.0.13-0ubuntu3.16 \
-      libx11-6=2:1.8.7-1ubuntu0.1 libxxf86vm1=1:1.1.4-1build4 \
-      libxcursor1=1:1.2.1-1build1 libxi6=2:1.8.1-1build1 \
-      libxrandr2=2:1.5.2-2build1 libxinerama1=2:1.1.4-3build1 \
-      libxkbcommon0=1.6.0-1build1 libwayland-client0=1.22.0-2.1build1 \
-      libdecor-0-0=0.2.2-1build2 libdbus-1-3=1.14.10-4ubuntu4.1 \
-      libgl1=1.7.0-1build1 libegl1=1.7.0-1build1 \
-      libsm6=2:1.2.3-1build3 libice6=2:1.0.10-1build3 \
+      build-essential=12.12ubuntu5 ca-certificates=20260816ubuntu0.26.10.2 \
+      git=1:2.55.0-1ubuntu1.1 \
+      curl=8.20.0-2ubuntu11.1 openssl=4.0.3-1ubuntu1 \
+      libx11-6=2:1.8.13-1 libxxf86vm1=1:1.1.4-2 \
+      libxcursor1=1:1.2.3-1build1 libxi6=2:1.8.2-2 \
+      libxrandr2=2:1.5.4-1build1 libxinerama1=2:1.1.4-3build2 \
+      libxkbcommon0=1.13.1-1 libwayland-client0=1.26.0-1 \
+      libdecor-0-0=0.2.5-1 libdbus-1-3=1.16.2-5ubuntu2 \
+      libgl1=1.7.0-3 libegl1=1.7.0-3 \
+      libsm6=2:1.2.6-1build1 libice6=2:1.1.1-1build1 \
     && apt-get clean \
     && rm -rf /var/lib/apt/lists/*
 # The trust store must not carry `emSign ECC Root CA - G3`, distrusted after eight eMudhra
@@ -176,16 +176,16 @@ RUN set -eux; \
     trap 'rm -rf "${rustup_tmp}"' EXIT; \
     curl --proto "=https" --tlsv1.2 --fail --silent --show-error --location \
       --output "${rustup_tmp}/rustup-init" \
-      "https://static.rust-lang.org/rustup/archive/1.29.1/x86_64-unknown-linux-gnu/rustup-init"; \
+      "https://static.rust-lang.org/rustup/archive/1.29.3/x86_64-unknown-linux-gnu/rustup-init"; \
     printf '%s  %s\n' \
-      "dda7234360b7f578ca8b0ddcb80145646fa61a67c1720a5abc7051b35c9fcb71" \
+      "b1c8cb14e30889e7e2999e6b69e62d9e9b9ffc0f4df8180564d306d9680e6c55" \
       "${rustup_tmp}/rustup-init" | sha256sum --check --status; \
     chmod 0755 "${rustup_tmp}/rustup-init"; \
     "${rustup_tmp}/rustup-init" --no-modify-path -y --default-toolchain "1.92.0" --profile default; \
     rustc --version | grep -F "rustc 1.92.0 "; \
     rm -rf "${rustup_tmp}"; \
     trap - EXIT
-# --- Built Blender 5.2 `bpy` + its bundled CPython 3.13 (both from stage 1) ------------
+# --- Built Blender 5.3 `bpy` + its bundled CPython 3.13 (both from stage 1) ------------
 # These two copy points mirror the repo's known-working `blr-bpy-builder` layout
 # (documented in crates/blr_sys/tools/README.md): the importable package lives at
 # `build_linux_bpy/bin`, and the interpreter it is compiled against lives at

@@ -16,7 +16,7 @@ mod tests {
     };
     use pyo3::intern;
     use pyo3::prelude::{Bound, PyAny, PyModule, Python};
-    use pyo3::types::{PyAnyMethods, PyDict};
+    use pyo3::types::PyAnyMethods;
     use std::collections::HashSet;
 
     #[derive(Debug, Eq, PartialEq)]
@@ -79,13 +79,16 @@ mod tests {
 
     fn mesh_is_present(mesh: &Mesh, py: Python<'_>) -> BlResult<bool> {
         let receiver_pointer = common::rna_pointer(mesh.bind(py).as_any())?;
-        let name: String = mesh.bind(py).getattr(intern!(py, "name"))?.extract()?;
-        let found = py
+        let meshes = py
             .import(intern!(py, "bpy"))?
             .getattr(intern!(py, "data"))?
-            .getattr(intern!(py, "meshes"))?
-            .call_method1(intern!(py, "get"), (name,))?;
-        Ok(!found.is_none() && common::rna_pointer(&found)? == receiver_pointer)
+            .getattr(intern!(py, "meshes"))?;
+        for candidate in meshes.try_iter()? {
+            if common::rna_pointer(&candidate?)? == receiver_pointer {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 
     fn link_mesh_object<'py>(
@@ -553,8 +556,6 @@ mod tests {
     )]
     fn from_data_linked_receiver_rejects_library_override() -> BlResult<()> {
         use blr::raw::blr_sys::bpy::types::IDMethods;
-        use pyo3::types::PyDictMethods;
-
         let session = BlenderSession::initialize()?;
         let project = BlendProject::empty(&session)?;
         let directory = tempfile::tempdir()?;
@@ -585,17 +586,18 @@ mod tests {
         // A fresh document makes the loaded mesh unambiguously library-linked rather than the
         // local source mesh that was just saved.
         let _current_project = BlendProject::empty(&session)?;
-        let linked = session.with_python(|access| {
+        let (linked, overridden) = session.with_python(|access| {
             let py = access.raw_python();
             let loader = PyModule::from_code(
                 py,
                 c"import bpy
 def load_linked_mesh(path, name):
-    with bpy.data.libraries.load(path, link=True) as (data_from, data_to):
+    with bpy.data.libraries.load(path, link=True, create_liboverrides=True) as (data_from, data_to):
         if name not in data_from.meshes:
             raise RuntimeError('linked mesh is absent from source file')
         data_to.meshes = [name]
-    return bpy.data.meshes.get(name)
+    linked = next((mesh for mesh in bpy.data.meshes if mesh.name == name and mesh.library is not None), None)
+    return linked, data_to.meshes[0]
 ",
                 c"mesh_receiver_linked.py",
                 c"mesh_receiver_linked",
@@ -608,7 +610,7 @@ def load_linked_mesh(path, name):
                     })?,
                     "LinkedMesh",
                 ))?
-                .extract::<Mesh>()
+                .extract::<(Mesh, Mesh)>()
                 .map_err(Into::into)
         })?;
         session.with_python(|access| {
@@ -657,16 +659,19 @@ def load_linked_mesh(path, name):
                 mesh_count_before
             );
 
-            // Blender 5.2 replaces the linked mesh with a local library override. The override
-            // keeps the source relationship in `override_library` but reports editable through
-            // ID.is_editable; from_data rejects it before clear_geometry because Blender cannot
-            // guarantee a complete override replacement.
-            let override_kwargs = PyDict::new(py);
-            override_kwargs.set_item(intern!(py, "remap_local_usages"), false)?;
-            let overridden: Mesh = linked
-                .bind(py)
-                .call_method(intern!(py, "override_create"), (), Some(&override_kwargs))?
-                .extract()?;
+            // Blender 5.3 no longer creates a Mesh override through ID.override_create. The
+            // library loader's create_liboverrides path above created a real local override while
+            // retaining the original linked Mesh for the receiver checks above.
+            assert_eq!(
+                common::rna_pointer(
+                    &overridden
+                        .bind(py)
+                        .getattr(intern!(py, "override_library"))?
+                        .getattr(intern!(py, "reference"))?
+                )?,
+                receiver_pointer_before,
+                "created override must refer to the linked receiver"
+            );
             assert!(
                 overridden
                     .bind(py)

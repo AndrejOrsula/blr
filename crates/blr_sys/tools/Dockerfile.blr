@@ -1,9 +1,9 @@
-# syntax=docker/dockerfile:1@sha256:ecfaec9ed6d810b56388c508f4121597bfbba70d41a6dfeee4d8cad5f295fc32
+# syntax=docker/dockerfile:1@sha256:572cebbc2b15e6f84c077742952674889cb63cd5e9b80abdffcbe587b6f19183
 # check=skip=FromPlatformFlagConstDisallowed
 # Blender's linux_x64 library is amd64-only; keep the explicit platform pin.
-# Toolchain container for building Blender 5.2 bpy module (host gcc 11.4 < required 14).
-# Ubuntu 24.04 + gcc-14 + Blender's authoritative Debian build-dep list
-# (from build_files/build_environment/install_linux_packages.py).
+# Toolchain container for building Blender 5.3 bpy module (host gcc 11.4 < required 14).
+# Ubuntu 26.10 + gcc-14 + Blender's authoritative Debian build-dep list
+# (from build_files/linux/install_linux_packages.py).
 #
 # NOTE: The root `Dockerfile`'s `bpy-build` stage mirrors this toolchain (same base
 # image, gcc-14 pin, and package list). The two stay separate on purpose — this file
@@ -14,45 +14,45 @@
 # enforces the shared base/compiler/package subset.
 # Re-pin its apt snapshot only with the procedure at the top of the root `Dockerfile`.
 # hadolint ignore=DL3029
-FROM --platform=linux/amd64 ubuntu:24.04@sha256:68ee22004a9109b44973313b02ff7b1de250f1de0f5ecb628d73f579aaff33ac
+FROM --platform=linux/amd64 ubuntu:26.10@sha256:29ac5e68db830ab61b7d77c1ffdb78c73f0631de88a5d77bf4399868f64f38dd
 ENV DEBIAN_FRONTEND=noninteractive
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 # The pinned Ubuntu base has no CA bundle. Bootstrap the CA package from the signed HTTP archive's
-# `noble` release pocket, whose versions never change, so only the TLS connection to the fixed
+# `stonking` release pocket, whose versions never change, so only the TLS connection to the fixed
 # HTTPS snapshot relies on it; apt's keyring check protects package integrity. The snapshot then
 # serves every remaining package fetch and upgrades both bootstrap packages to its pinned versions.
 RUN set -eux; \
     test "$(dpkg --print-architecture)" = amd64; \
     rm -f /etc/apt/sources.list /etc/apt/sources.list.d/*.sources; \
     printf '%s\n' \
-      'deb [signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] http://archive.ubuntu.com/ubuntu noble main restricted universe multiverse' \
+      'deb [signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] http://archive.ubuntu.com/ubuntu stonking main restricted universe multiverse' \
       > /etc/apt/sources.list.d/blr-ubuntu-ca-bootstrap.list \
     && apt-get update -o Acquire::Retries=8 -o Acquire::AllowInsecureRepositories=false \
       -o Acquire::AllowDowngradeToInsecureRepositories=false \
     && apt-get install -o Acquire::Retries=8 -y --no-install-recommends \
-      ca-certificates=20240203 \
+      ca-certificates=20260816 \
     && update-ca-certificates \
     && rm -f /etc/apt/sources.list.d/blr-ubuntu-ca-bootstrap.list \
     && printf '%s\n' \
-      'deb [signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] https://snapshot.ubuntu.com/ubuntu/20261108T000000Z noble main restricted universe multiverse' \
-      'deb [signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] https://snapshot.ubuntu.com/ubuntu/20261108T000000Z noble-updates main restricted universe multiverse' \
-      'deb [signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] https://snapshot.ubuntu.com/ubuntu/20261108T000000Z noble-security main restricted universe multiverse' \
+      'deb [signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] https://snapshot.ubuntu.com/ubuntu/20261124T184909Z stonking main restricted universe multiverse' \
+      'deb [signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] https://snapshot.ubuntu.com/ubuntu/20261124T184909Z stonking-updates main restricted universe multiverse' \
+      'deb [signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] https://snapshot.ubuntu.com/ubuntu/20261124T184909Z stonking-security main restricted universe multiverse' \
       > /etc/apt/sources.list.d/blr-ubuntu-snapshot.list \
     && apt-get update -o Acquire::Retries=8 -o Acquire::AllowInsecureRepositories=false \
       -o Acquire::AllowDowngradeToInsecureRepositories=false \
     && apt-get install -o Acquire::Retries=8 -y --no-install-recommends \
-      gcc-14=14.2.0-4ubuntu2~24.04.1 g++-14=14.2.0-4ubuntu2~24.04.1 \
-      build-essential=12.10ubuntu1 cmake=3.28.3-1build7 ninja-build=1.11.1-2 \
-      make=4.3-4.1build2 git=1:2.43.0-1ubuntu7.4 git-lfs=3.4.1-1ubuntu0.4 \
-      python3=3.12.3-0ubuntu2.1 ca-certificates=20260816ubuntu0.24.04.2 \
-      openssl=3.0.13-0ubuntu3.16 \
-      libx11-dev=2:1.8.7-1ubuntu0.1 libxxf86vm-dev=1:1.1.4-1build4 \
-      libxcursor-dev=1:1.2.1-1build1 libxi-dev=2:1.8.1-1build1 \
-      libxrandr-dev=2:1.5.2-2build1 libxinerama-dev=2:1.1.4-3build1 \
-      libxkbcommon-dev=1.6.0-1build1 libwayland-dev=1.22.0-2.1build1 \
-      libdecor-0-dev=0.2.2-1build2 wayland-protocols=1.45-1~ubuntu0.24.04.2 \
-      libdbus-1-dev=1.14.10-4ubuntu4.1 libgl-dev=1.7.0-1build1 \
-      libegl-dev=1.7.0-1build1 libsm6=2:1.2.3-1build3 libice6=2:1.0.10-1build3 \
+      gcc-14=14.4.0-2ubuntu1 g++-14=14.4.0-2ubuntu1 \
+      build-essential=12.12ubuntu5 cmake=4.3.4-1ubuntu1 ninja-build=1.13.2-1 \
+      make=4.4.1-3 git=1:2.55.0-1ubuntu1.1 git-lfs=3.8.0-1 \
+      python3=3.14.7-3 ca-certificates=20260816ubuntu0.26.10.2 \
+      openssl=4.0.3-1ubuntu1 \
+      libx11-dev=2:1.8.13-1 libxxf86vm-dev=1:1.1.4-2 \
+      libxcursor-dev=1:1.2.3-1build1 libxi-dev=2:1.8.2-2 \
+      libxrandr-dev=2:1.5.4-1build1 libxinerama-dev=2:1.1.4-3build2 \
+      libxkbcommon-dev=1.13.1-1 libwayland-dev=1.26.0-1 \
+      libdecor-0-dev=0.2.5-1 wayland-protocols=1.49-1 \
+      libdbus-1-dev=1.16.2-5ubuntu2 libgl-dev=1.7.0-3 \
+      libegl-dev=1.7.0-3 libsm6=2:1.2.6-1build1 libice6=2:1.1.1-1build1 \
     && apt-get clean \
     && rm -rf /var/lib/apt/lists/*
 # The trust store must not carry `emSign ECC Root CA - G3`, distrusted after eight eMudhra

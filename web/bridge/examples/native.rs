@@ -63,9 +63,9 @@ fn run_registered_probe(
         .getattr("app")?
         .getattr("version")?
         .extract::<(u32, u32, u32)>()?;
-    if version != (5, 2, 2) {
+    if version != (5, 3, 0) {
         return Err(PyImportError::new_err(format!(
-            "qualified native launcher requires Blender 5.2.2; found {version:?}"
+            "qualified native launcher requires Blender 5.3.0; found {version:?}"
         )));
     }
 

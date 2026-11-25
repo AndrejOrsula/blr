@@ -444,7 +444,7 @@ pub mod bpy {
     #[doc(hidden)]
     pub const PYO3_BINDGEN_MODULE_NAME: &str = "bpy";
     #[doc(hidden)]
-    pub const PYO3_BINDGEN_INPUT_HASH: &str = "fnv1a64:0b88f0f2065beaf7";
+    pub const PYO3_BINDGEN_INPUT_HASH: &str = "fnv1a64:da5c1629bb3c23e6";
     pub fn data(py: ::pyo3::marker::Python<'_>) -> ::pyo3::PyResult<types::BlendData> {
         ::std::result::Result::Ok(
             ::pyo3::types::PyAnyMethods::extract(
@@ -471,7 +471,7 @@ pub mod bpy {
         #[doc(hidden)]
         pub const PYO3_BINDGEN_MODULE_NAME: &str = "bpy.types";
         #[doc(hidden)]
-        pub const PYO3_BINDGEN_INPUT_HASH: &str = "fnv1a64:ae98f7964d93fd87";
+        pub const PYO3_BINDGEN_INPUT_HASH: &str = "fnv1a64:d8575c92d586c5e8";
         /// Python enum mirror for `bpy.types.ActionConstraint_mix_mode`.
         #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
         pub enum ActionConstraint_mix_mode {
@@ -767,6 +767,9 @@ pub mod bpy {
             /// Python enum member `bpy.types.Area_type.PREFERENCES` with value `'PREFERENCES'`.
             #[doc(alias = "PREFERENCES")]
             Preferences,
+            /// Python enum member `bpy.types.Area_type.PROJECT` with value `'PROJECT'`.
+            #[doc(alias = "PROJECT")]
+            Project,
         }
         impl Area_type {
             #[must_use]
@@ -791,6 +794,7 @@ pub mod bpy {
                     Self::FileBrowser => "FILE_BROWSER",
                     Self::Spreadsheet => "SPREADSHEET",
                     Self::Preferences => "PREFERENCES",
+                    Self::Project => "PROJECT",
                 }
             }
             pub fn from_py_name(
@@ -818,6 +822,7 @@ pub mod bpy {
                     "FILE_BROWSER" => ::std::result::Result::Ok(Self::FileBrowser),
                     "SPREADSHEET" => ::std::result::Result::Ok(Self::Spreadsheet),
                     "PREFERENCES" => ::std::result::Result::Ok(Self::Preferences),
+                    "PROJECT" => ::std::result::Result::Ok(Self::Project),
                     _ => {
                         ::std::result::Result::Err(
                             ::pyo3::exceptions::PyValueError::new_err(
@@ -1678,6 +1683,9 @@ pub mod bpy {
             /// Python enum member `bpy.types.AssetShelf_bl_space_type.PREFERENCES` with value `'PREFERENCES'`.
             #[doc(alias = "PREFERENCES")]
             Preferences,
+            /// Python enum member `bpy.types.AssetShelf_bl_space_type.PROJECT` with value `'PROJECT'`.
+            #[doc(alias = "PROJECT")]
+            Project,
         }
         impl AssetShelf_bl_space_type {
             #[must_use]
@@ -1702,6 +1710,7 @@ pub mod bpy {
                     Self::FileBrowser => "FILE_BROWSER",
                     Self::Spreadsheet => "SPREADSHEET",
                     Self::Preferences => "PREFERENCES",
+                    Self::Project => "PROJECT",
                 }
             }
             pub fn from_py_name(
@@ -1729,6 +1738,7 @@ pub mod bpy {
                     "FILE_BROWSER" => ::std::result::Result::Ok(Self::FileBrowser),
                     "SPREADSHEET" => ::std::result::Result::Ok(Self::Spreadsheet),
                     "PREFERENCES" => ::std::result::Result::Ok(Self::Preferences),
+                    "PROJECT" => ::std::result::Result::Ok(Self::Project),
                     _ => {
                         ::std::result::Result::Err(
                             ::pyo3::exceptions::PyValueError::new_err(
@@ -5217,6 +5227,9 @@ pub mod bpy {
             /// Python enum member `bpy.types.Brush_curves_sculpt_brush_type.GROW_SHRINK` with value `'GROW_SHRINK'`.
             #[doc(alias = "GROW_SHRINK")]
             GrowShrink,
+            /// Python enum member `bpy.types.Brush_curves_sculpt_brush_type.CUT` with value `'CUT'`.
+            #[doc(alias = "CUT")]
+            Cut,
             /// Python enum member `bpy.types.Brush_curves_sculpt_brush_type.PINCH` with value `'PINCH'`.
             #[doc(alias = "PINCH")]
             Pinch,
@@ -5241,6 +5254,7 @@ pub mod bpy {
                     Self::Comb => "COMB",
                     Self::SnakeHook => "SNAKE_HOOK",
                     Self::GrowShrink => "GROW_SHRINK",
+                    Self::Cut => "CUT",
                     Self::Pinch => "PINCH",
                     Self::Puff => "PUFF",
                     Self::Smooth => "SMOOTH",
@@ -5258,6 +5272,7 @@ pub mod bpy {
                     "COMB" => ::std::result::Result::Ok(Self::Comb),
                     "SNAKE_HOOK" => ::std::result::Result::Ok(Self::SnakeHook),
                     "GROW_SHRINK" => ::std::result::Result::Ok(Self::GrowShrink),
+                    "CUT" => ::std::result::Result::Ok(Self::Cut),
                     "PINCH" => ::std::result::Result::Ok(Self::Pinch),
                     "PUFF" => ::std::result::Result::Ok(Self::Puff),
                     "SMOOTH" => ::std::result::Result::Ok(Self::Smooth),
@@ -17806,6 +17821,9 @@ pub mod bpy {
             /// Python enum member `bpy.types.GizmoGroup_bl_space_type.PREFERENCES` with value `'PREFERENCES'`.
             #[doc(alias = "PREFERENCES")]
             Preferences,
+            /// Python enum member `bpy.types.GizmoGroup_bl_space_type.PROJECT` with value `'PROJECT'`.
+            #[doc(alias = "PROJECT")]
+            Project,
         }
         impl GizmoGroup_bl_space_type {
             #[must_use]
@@ -17830,6 +17848,7 @@ pub mod bpy {
                     Self::FileBrowser => "FILE_BROWSER",
                     Self::Spreadsheet => "SPREADSHEET",
                     Self::Preferences => "PREFERENCES",
+                    Self::Project => "PROJECT",
                 }
             }
             pub fn from_py_name(
@@ -17857,6 +17876,7 @@ pub mod bpy {
                     "FILE_BROWSER" => ::std::result::Result::Ok(Self::FileBrowser),
                     "SPREADSHEET" => ::std::result::Result::Ok(Self::Spreadsheet),
                     "PREFERENCES" => ::std::result::Result::Ok(Self::Preferences),
+                    "PROJECT" => ::std::result::Result::Ok(Self::Project),
                     _ => {
                         ::std::result::Result::Err(
                             ::pyo3::exceptions::PyValueError::new_err(
@@ -31901,6 +31921,93 @@ pub mod bpy {
                 (*self).into_py_any(py)
             }
         }
+        /// Python enum mirror for `bpy.types.PointCloud_type`.
+        #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+        pub enum PointCloud_type {
+            /// Python enum member `bpy.types.PointCloud_type.POINTS` with value `'POINTS'`.
+            #[doc(alias = "POINTS")]
+            Points,
+            /// Python enum member `bpy.types.PointCloud_type.GAUSSIAN_SPLAT` with value `'GAUSSIAN_SPLAT'`.
+            #[doc(alias = "GAUSSIAN_SPLAT")]
+            GaussianSplat,
+        }
+        impl PointCloud_type {
+            #[must_use]
+            pub fn as_py_name(self) -> &'static ::core::primitive::str {
+                match self {
+                    Self::Points => "POINTS",
+                    Self::GaussianSplat => "GAUSSIAN_SPLAT",
+                }
+            }
+            pub fn from_py_name(
+                name: &::core::primitive::str,
+            ) -> ::pyo3::PyResult<Self> {
+                match name {
+                    "POINTS" => ::std::result::Result::Ok(Self::Points),
+                    "GAUSSIAN_SPLAT" => ::std::result::Result::Ok(Self::GaussianSplat),
+                    _ => {
+                        ::std::result::Result::Err(
+                            ::pyo3::exceptions::PyValueError::new_err(
+                                ::std::format!(
+                                    "unknown Python enum member '{}.{}'",
+                                    "bpy.types.PointCloud_type", name
+                                ),
+                            ),
+                        )
+                    }
+                }
+            }
+            pub fn into_py_any<'py>(
+                self,
+                py: ::pyo3::marker::Python<'py>,
+            ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
+                )
+            }
+        }
+        #[automatically_derived]
+        impl<'py> ::pyo3::FromPyObject<'_, 'py> for PointCloud_type {
+            type Error = ::pyo3::PyErr;
+            fn extract(
+                obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
+            ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
+                let member_name = ::pyo3::types::PyAnyMethods::extract::<
+                    ::std::string::String,
+                >(obj.as_any())?;
+                Self::from_py_name(&member_name)
+            }
+        }
+        #[automatically_derived]
+        impl<'py> ::pyo3::IntoPyObject<'py> for PointCloud_type {
+            type Target = ::pyo3::types::PyAny;
+            type Output = ::pyo3::Bound<'py, ::pyo3::types::PyAny>;
+            type Error = ::pyo3::PyErr;
+            fn into_pyobject(
+                self,
+                py: ::pyo3::marker::Python<'py>,
+            ) -> ::std::result::Result<
+                ::pyo3::Bound<'py, ::pyo3::types::PyAny>,
+                ::pyo3::PyErr,
+            > {
+                self.into_py_any(py)
+            }
+        }
+        #[automatically_derived]
+        impl<'a, 'py> ::pyo3::IntoPyObject<'py> for &'a PointCloud_type {
+            type Target = ::pyo3::types::PyAny;
+            type Output = ::pyo3::Bound<'py, ::pyo3::types::PyAny>;
+            type Error = ::pyo3::PyErr;
+            fn into_pyobject(
+                self,
+                py: ::pyo3::marker::Python<'py>,
+            ) -> ::std::result::Result<
+                ::pyo3::Bound<'py, ::pyo3::types::PyAny>,
+                ::pyo3::PyErr,
+            > {
+                (*self).into_py_any(py)
+            }
+        }
         /// Python enum mirror for `bpy.types.Pose_ik_solver`.
         #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
         pub enum Pose_ik_solver {
@@ -32129,12 +32236,12 @@ pub mod bpy {
             /// Python enum member `bpy.types.Preferences_active_section.ADDONS` with value `'ADDONS'`.
             #[doc(alias = "ADDONS")]
             Addons,
-            /// Python enum member `bpy.types.Preferences_active_section.THEMES` with value `'THEMES'`.
-            #[doc(alias = "THEMES")]
-            Themes,
             /// Python enum member `bpy.types.Preferences_active_section.ASSETS` with value `'ASSETS'`.
             #[doc(alias = "ASSETS")]
             Assets,
+            /// Python enum member `bpy.types.Preferences_active_section.THEMES` with value `'THEMES'`.
+            #[doc(alias = "THEMES")]
+            Themes,
             /// Python enum member `bpy.types.Preferences_active_section.INPUT` with value `'INPUT'`.
             #[doc(alias = "INPUT")]
             Input,
@@ -32171,8 +32278,8 @@ pub mod bpy {
                     Self::Animation => "ANIMATION",
                     Self::Extensions => "EXTENSIONS",
                     Self::Addons => "ADDONS",
-                    Self::Themes => "THEMES",
                     Self::Assets => "ASSETS",
+                    Self::Themes => "THEMES",
                     Self::Input => "INPUT",
                     Self::Navigation => "NAVIGATION",
                     Self::Keymap => "KEYMAP",
@@ -32194,8 +32301,8 @@ pub mod bpy {
                     "ANIMATION" => ::std::result::Result::Ok(Self::Animation),
                     "EXTENSIONS" => ::std::result::Result::Ok(Self::Extensions),
                     "ADDONS" => ::std::result::Result::Ok(Self::Addons),
-                    "THEMES" => ::std::result::Result::Ok(Self::Themes),
                     "ASSETS" => ::std::result::Result::Ok(Self::Assets),
+                    "THEMES" => ::std::result::Result::Ok(Self::Themes),
                     "INPUT" => ::std::result::Result::Ok(Self::Input),
                     "NAVIGATION" => ::std::result::Result::Ok(Self::Navigation),
                     "KEYMAP" => ::std::result::Result::Ok(Self::Keymap),
@@ -39094,6 +39201,9 @@ pub mod bpy {
             /// Python enum member `bpy.types.Space_type.PREFERENCES` with value `'PREFERENCES'`.
             #[doc(alias = "PREFERENCES")]
             Preferences,
+            /// Python enum member `bpy.types.Space_type.PROJECT` with value `'PROJECT'`.
+            #[doc(alias = "PROJECT")]
+            Project,
         }
         impl Space_type {
             #[must_use]
@@ -39118,6 +39228,7 @@ pub mod bpy {
                     Self::FileBrowser => "FILE_BROWSER",
                     Self::Spreadsheet => "SPREADSHEET",
                     Self::Preferences => "PREFERENCES",
+                    Self::Project => "PROJECT",
                 }
             }
             pub fn from_py_name(
@@ -39145,6 +39256,7 @@ pub mod bpy {
                     "FILE_BROWSER" => ::std::result::Result::Ok(Self::FileBrowser),
                     "SPREADSHEET" => ::std::result::Result::Ok(Self::Spreadsheet),
                     "PREFERENCES" => ::std::result::Result::Ok(Self::Preferences),
+                    "PROJECT" => ::std::result::Result::Ok(Self::Project),
                     _ => {
                         ::std::result::Result::Err(
                             ::pyo3::exceptions::PyValueError::new_err(
@@ -42367,6 +42479,9 @@ pub mod bpy {
             /// Python enum member `bpy.types.ToolSettings_snap_elements.GRID` with value `'GRID'`.
             #[doc(alias = "GRID")]
             Grid,
+            /// Python enum member `bpy.types.ToolSettings_snap_elements.ORIGIN` with value `'ORIGIN'`.
+            #[doc(alias = "ORIGIN")]
+            Origin,
             /// Python enum member `bpy.types.ToolSettings_snap_elements.VERTEX` with value `'VERTEX'`.
             #[doc(alias = "VERTEX")]
             Vertex,
@@ -42401,6 +42516,7 @@ pub mod bpy {
                 match self {
                     Self::Increment => "INCREMENT",
                     Self::Grid => "GRID",
+                    Self::Origin => "ORIGIN",
                     Self::Vertex => "VERTEX",
                     Self::Edge => "EDGE",
                     Self::Face => "FACE",
@@ -42418,6 +42534,7 @@ pub mod bpy {
                 match name {
                     "INCREMENT" => ::std::result::Result::Ok(Self::Increment),
                     "GRID" => ::std::result::Result::Ok(Self::Grid),
+                    "ORIGIN" => ::std::result::Result::Ok(Self::Origin),
                     "VERTEX" => ::std::result::Result::Ok(Self::Vertex),
                     "EDGE" => ::std::result::Result::Ok(Self::Edge),
                     "FACE" => ::std::result::Result::Ok(Self::Face),
@@ -42501,6 +42618,9 @@ pub mod bpy {
             /// Python enum member `bpy.types.ToolSettings_snap_elements_base.GRID` with value `'GRID'`.
             #[doc(alias = "GRID")]
             Grid,
+            /// Python enum member `bpy.types.ToolSettings_snap_elements_base.ORIGIN` with value `'ORIGIN'`.
+            #[doc(alias = "ORIGIN")]
+            Origin,
             /// Python enum member `bpy.types.ToolSettings_snap_elements_base.VERTEX` with value `'VERTEX'`.
             #[doc(alias = "VERTEX")]
             Vertex,
@@ -42529,6 +42649,7 @@ pub mod bpy {
                 match self {
                     Self::Increment => "INCREMENT",
                     Self::Grid => "GRID",
+                    Self::Origin => "ORIGIN",
                     Self::Vertex => "VERTEX",
                     Self::Edge => "EDGE",
                     Self::Face => "FACE",
@@ -42544,6 +42665,7 @@ pub mod bpy {
                 match name {
                     "INCREMENT" => ::std::result::Result::Ok(Self::Increment),
                     "GRID" => ::std::result::Result::Ok(Self::Grid),
+                    "ORIGIN" => ::std::result::Result::Ok(Self::Origin),
                     "VERTEX" => ::std::result::Result::Ok(Self::Vertex),
                     "EDGE" => ::std::result::Result::Ok(Self::Edge),
                     "FACE" => ::std::result::Result::Ok(Self::Face),
@@ -46022,6 +46144,9 @@ pub mod bpy {
             /// Python enum member `bpy.types.WindowManager_extension_type.ADDON` with value `'ADDON'`.
             #[doc(alias = "ADDON")]
             Addon,
+            /// Python enum member `bpy.types.WindowManager_extension_type.ASSET_LIBRARY` with value `'ASSET_LIBRARY'`.
+            #[doc(alias = "ASSET_LIBRARY")]
+            AssetLibrary,
             /// Python enum member `bpy.types.WindowManager_extension_type.THEME` with value `'THEME'`.
             #[doc(alias = "THEME")]
             Theme,
@@ -46032,6 +46157,7 @@ pub mod bpy {
                 match self {
                     Self::All => "ALL",
                     Self::Addon => "ADDON",
+                    Self::AssetLibrary => "ASSET_LIBRARY",
                     Self::Theme => "THEME",
                 }
             }
@@ -46041,6 +46167,7 @@ pub mod bpy {
                 match name {
                     "ALL" => ::std::result::Result::Ok(Self::All),
                     "ADDON" => ::std::result::Result::Ok(Self::Addon),
+                    "ASSET_LIBRARY" => ::std::result::Result::Ok(Self::AssetLibrary),
                     "THEME" => ::std::result::Result::Ok(Self::Theme),
                     _ => {
                         ::std::result::Result::Err(
@@ -52833,6 +52960,19 @@ pub mod bpy {
                     )?,
                 )
             }
+            fn project<'py>(
+                &self,
+                py: ::pyo3::marker::Python<'py>,
+            ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyAnyMethods::extract(
+                        &::pyo3::types::PyAnyMethods::getattr(
+                            self.__pyo3_obj().bind(py),
+                            ::pyo3::intern!(py, "project"),
+                        )?,
+                    )?,
+                )
+            }
         }
         #[automatically_derived]
         impl super::super::PyObjectBase for BlendData {
@@ -55908,6 +56048,45 @@ pub mod bpy {
                     )?,
                 )
             }
+            fn curve_hardness<'py>(
+                &self,
+                py: ::pyo3::marker::Python<'py>,
+            ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyAnyMethods::extract(
+                        &::pyo3::types::PyAnyMethods::getattr(
+                            self.__pyo3_obj().bind(py),
+                            ::pyo3::intern!(py, "curve_hardness"),
+                        )?,
+                    )?,
+                )
+            }
+            fn curve_auto_smooth<'py>(
+                &self,
+                py: ::pyo3::marker::Python<'py>,
+            ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyAnyMethods::extract(
+                        &::pyo3::types::PyAnyMethods::getattr(
+                            self.__pyo3_obj().bind(py),
+                            ::pyo3::intern!(py, "curve_auto_smooth"),
+                        )?,
+                    )?,
+                )
+            }
+            fn curve_spacing<'py>(
+                &self,
+                py: ::pyo3::marker::Python<'py>,
+            ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyAnyMethods::extract(
+                        &::pyo3::types::PyAnyMethods::getattr(
+                            self.__pyo3_obj().bind(py),
+                            ::pyo3::intern!(py, "curve_spacing"),
+                        )?,
+                    )?,
+                )
+            }
             fn smooth_stroke_radius(
                 &self,
                 py: ::pyo3::marker::Python<'_>,
@@ -58044,7 +58223,7 @@ pub mod bpy {
                     p_value,
                 )
             }
-            fn use_inverse_smooth_pressure(
+            fn use_smooth_pressure(
                 &self,
                 py: ::pyo3::marker::Python<'_>,
             ) -> ::pyo3::PyResult<::core::primitive::bool> {
@@ -58052,19 +58231,19 @@ pub mod bpy {
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
                             self.__pyo3_obj().bind(py),
-                            ::pyo3::intern!(py, "use_inverse_smooth_pressure"),
+                            ::pyo3::intern!(py, "use_smooth_pressure"),
                         )?,
                     )?,
                 )
             }
-            fn set_use_inverse_smooth_pressure(
+            fn set_use_smooth_pressure(
                 &self,
                 py: ::pyo3::marker::Python<'_>,
                 p_value: ::core::primitive::bool,
             ) -> ::pyo3::PyResult<()> {
                 ::pyo3::types::PyAnyMethods::setattr(
                     self.__pyo3_obj().bind(py),
-                    ::pyo3::intern!(py, "use_inverse_smooth_pressure"),
+                    ::pyo3::intern!(py, "use_smooth_pressure"),
                     p_value,
                 )
             }
@@ -59113,6 +59292,126 @@ pub mod bpy {
                             ::pyo3::intern!(py, "mesh_automasking_settings"),
                         )?,
                     )?,
+                )
+            }
+            fn use_unified_size(
+                &self,
+                py: ::pyo3::marker::Python<'_>,
+            ) -> ::pyo3::PyResult<::core::primitive::bool> {
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyAnyMethods::extract(
+                        &::pyo3::types::PyAnyMethods::getattr(
+                            self.__pyo3_obj().bind(py),
+                            ::pyo3::intern!(py, "use_unified_size"),
+                        )?,
+                    )?,
+                )
+            }
+            fn set_use_unified_size(
+                &self,
+                py: ::pyo3::marker::Python<'_>,
+                p_value: ::core::primitive::bool,
+            ) -> ::pyo3::PyResult<()> {
+                ::pyo3::types::PyAnyMethods::setattr(
+                    self.__pyo3_obj().bind(py),
+                    ::pyo3::intern!(py, "use_unified_size"),
+                    p_value,
+                )
+            }
+            fn use_unified_strength(
+                &self,
+                py: ::pyo3::marker::Python<'_>,
+            ) -> ::pyo3::PyResult<::core::primitive::bool> {
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyAnyMethods::extract(
+                        &::pyo3::types::PyAnyMethods::getattr(
+                            self.__pyo3_obj().bind(py),
+                            ::pyo3::intern!(py, "use_unified_strength"),
+                        )?,
+                    )?,
+                )
+            }
+            fn set_use_unified_strength(
+                &self,
+                py: ::pyo3::marker::Python<'_>,
+                p_value: ::core::primitive::bool,
+            ) -> ::pyo3::PyResult<()> {
+                ::pyo3::types::PyAnyMethods::setattr(
+                    self.__pyo3_obj().bind(py),
+                    ::pyo3::intern!(py, "use_unified_strength"),
+                    p_value,
+                )
+            }
+            fn use_unified_weight(
+                &self,
+                py: ::pyo3::marker::Python<'_>,
+            ) -> ::pyo3::PyResult<::core::primitive::bool> {
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyAnyMethods::extract(
+                        &::pyo3::types::PyAnyMethods::getattr(
+                            self.__pyo3_obj().bind(py),
+                            ::pyo3::intern!(py, "use_unified_weight"),
+                        )?,
+                    )?,
+                )
+            }
+            fn set_use_unified_weight(
+                &self,
+                py: ::pyo3::marker::Python<'_>,
+                p_value: ::core::primitive::bool,
+            ) -> ::pyo3::PyResult<()> {
+                ::pyo3::types::PyAnyMethods::setattr(
+                    self.__pyo3_obj().bind(py),
+                    ::pyo3::intern!(py, "use_unified_weight"),
+                    p_value,
+                )
+            }
+            fn use_unified_color(
+                &self,
+                py: ::pyo3::marker::Python<'_>,
+            ) -> ::pyo3::PyResult<::core::primitive::bool> {
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyAnyMethods::extract(
+                        &::pyo3::types::PyAnyMethods::getattr(
+                            self.__pyo3_obj().bind(py),
+                            ::pyo3::intern!(py, "use_unified_color"),
+                        )?,
+                    )?,
+                )
+            }
+            fn set_use_unified_color(
+                &self,
+                py: ::pyo3::marker::Python<'_>,
+                p_value: ::core::primitive::bool,
+            ) -> ::pyo3::PyResult<()> {
+                ::pyo3::types::PyAnyMethods::setattr(
+                    self.__pyo3_obj().bind(py),
+                    ::pyo3::intern!(py, "use_unified_color"),
+                    p_value,
+                )
+            }
+            fn use_unified_input_samples(
+                &self,
+                py: ::pyo3::marker::Python<'_>,
+            ) -> ::pyo3::PyResult<::core::primitive::bool> {
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyAnyMethods::extract(
+                        &::pyo3::types::PyAnyMethods::getattr(
+                            self.__pyo3_obj().bind(py),
+                            ::pyo3::intern!(py, "use_unified_input_samples"),
+                        )?,
+                    )?,
+                )
+            }
+            fn set_use_unified_input_samples(
+                &self,
+                py: ::pyo3::marker::Python<'_>,
+                p_value: ::core::primitive::bool,
+            ) -> ::pyo3::PyResult<()> {
+                ::pyo3::types::PyAnyMethods::setattr(
+                    self.__pyo3_obj().bind(py),
+                    ::pyo3::intern!(py, "use_unified_input_samples"),
+                    p_value,
                 )
             }
         }
@@ -64069,6 +64368,19 @@ pub mod bpy {
                     )?,
                 )
             }
+            fn importer<'py>(
+                &self,
+                py: ::pyo3::marker::Python<'py>,
+            ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyAnyMethods::extract(
+                        &::pyo3::types::PyAnyMethods::getattr(
+                            self.__pyo3_obj().bind(py),
+                            ::pyo3::intern!(py, "importer"),
+                        )?,
+                    )?,
+                )
+            }
             fn exporters<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
@@ -65851,6 +66163,30 @@ pub mod bpy {
                 ::pyo3::types::PyAnyMethods::setattr(
                     self.__pyo3_obj().bind(py),
                     ::pyo3::intern!(py, "is_strip_modifier"),
+                    p_value,
+                )
+            }
+            fn allow_usage_in_scene_compositor_effect(
+                &self,
+                py: ::pyo3::marker::Python<'_>,
+            ) -> ::pyo3::PyResult<::core::primitive::bool> {
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyAnyMethods::extract(
+                        &::pyo3::types::PyAnyMethods::getattr(
+                            self.__pyo3_obj().bind(py),
+                            ::pyo3::intern!(py, "allow_usage_in_scene_compositor_effect"),
+                        )?,
+                    )?,
+                )
+            }
+            fn set_allow_usage_in_scene_compositor_effect(
+                &self,
+                py: ::pyo3::marker::Python<'_>,
+                p_value: ::core::primitive::bool,
+            ) -> ::pyo3::PyResult<()> {
+                ::pyo3::types::PyAnyMethods::setattr(
+                    self.__pyo3_obj().bind(py),
+                    ::pyo3::intern!(py, "allow_usage_in_scene_compositor_effect"),
                     p_value,
                 )
             }
@@ -87076,6 +87412,19 @@ pub mod bpy {
                     )?,
                 )
             }
+            fn deep_hash(
+                &self,
+                py: ::pyo3::marker::Python<'_>,
+            ) -> ::pyo3::PyResult<::std::string::String> {
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyAnyMethods::extract(
+                        &::pyo3::types::PyAnyMethods::getattr(
+                            self.__pyo3_obj().bind(py),
+                            ::pyo3::intern!(py, "deep_hash"),
+                        )?,
+                    )?,
+                )
+            }
             fn is_evaluated(
                 &self,
                 py: ::pyo3::marker::Python<'_>,
@@ -101316,10 +101665,12 @@ pub mod bpy {
                     )?,
                 )
             }
-            fn internal_links(
+            fn internal_links<'py>(
                 &self,
-                py: ::pyo3::marker::Python<'_>,
-            ) -> ::pyo3::PyResult<super::super::PyCollection<NodeLink>> {
+                py: ::pyo3::marker::Python<'py>,
+            ) -> ::pyo3::PyResult<
+                ::std::vec::Vec<::pyo3::Bound<'py, ::pyo3::types::PyAny>>,
+            > {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -108850,6 +109201,19 @@ pub mod bpy {
                     )?,
                 )
             }
+            fn root_panel<'py>(
+                &self,
+                py: ::pyo3::marker::Python<'py>,
+            ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyAnyMethods::extract(
+                        &::pyo3::types::PyAnyMethods::getattr(
+                            self.__pyo3_obj().bind(py),
+                            ::pyo3::intern!(py, "root_panel"),
+                        )?,
+                    )?,
+                )
+            }
             fn active_index(
                 &self,
                 py: ::pyo3::marker::Python<'_>,
@@ -110071,21 +110435,6 @@ pub mod bpy {
                     )?,
                 )
             }
-            fn panels<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<
-                ::std::vec::Vec<::pyo3::Bound<'py, ::pyo3::types::PyAny>>,
-            > {
-                ::std::result::Result::Ok(
-                    ::pyo3::types::PyAnyMethods::extract(
-                        &::pyo3::types::PyAnyMethods::getattr(
-                            self.__pyo3_obj().bind(py),
-                            ::pyo3::intern!(py, "panels"),
-                        )?,
-                    )?,
-                )
-            }
             fn show_group_selector(
                 &self,
                 py: ::pyo3::marker::Python<'_>,
@@ -110719,6 +111068,31 @@ pub mod bpy {
         /// These methods are defined on the owning Python object wrapper.
         #[doc(alias = "Object")]
         pub trait ObjectMethods: IDMethods {
+            fn convert_rotation_mode<'py>(
+                &self,
+                py: ::pyo3::marker::Python<'py>,
+                p_rotation_mode: &::core::primitive::str,
+                p_bake: ::core::primitive::bool,
+            ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyAnyMethods::extract(
+                        &::pyo3::types::PyAnyMethods::call_method1(
+                            self.__pyo3_obj().bind(py),
+                            ::pyo3::intern!(py, "convert_rotation_mode"),
+                            ::pyo3::types::PyTuple::new(
+                                py,
+                                [
+                                    ::pyo3::IntoPyObjectExt::into_bound_py_any(
+                                        p_rotation_mode,
+                                        py,
+                                    )?,
+                                    ::pyo3::IntoPyObjectExt::into_bound_py_any(p_bake, py)?,
+                                ],
+                            )?,
+                        )?,
+                    )?,
+                )
+            }
             fn select_get(
                 &self,
                 py: ::pyo3::marker::Python<'_>,
@@ -120393,6 +120767,30 @@ pub mod bpy {
                     )?,
                 )
             }
+            fn r#type(
+                &self,
+                py: ::pyo3::marker::Python<'_>,
+            ) -> ::pyo3::PyResult<PointCloud_type> {
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyAnyMethods::extract(
+                        &::pyo3::types::PyAnyMethods::getattr(
+                            self.__pyo3_obj().bind(py),
+                            ::pyo3::intern!(py, "type"),
+                        )?,
+                    )?,
+                )
+            }
+            fn set_type(
+                &self,
+                py: ::pyo3::marker::Python<'_>,
+                p_value: &PointCloud_type,
+            ) -> ::pyo3::PyResult<()> {
+                ::pyo3::types::PyAnyMethods::setattr(
+                    self.__pyo3_obj().bind(py),
+                    ::pyo3::intern!(py, "type"),
+                    p_value,
+                )
+            }
             fn animation_data<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
@@ -121219,6 +121617,31 @@ pub mod bpy {
                                 py,
                                 [
                                     ::pyo3::IntoPyObjectExt::into_bound_py_any(p_do_create, py)?,
+                                ],
+                            )?,
+                        )?,
+                    )?,
+                )
+            }
+            fn convert_rotation_mode<'py>(
+                &self,
+                py: ::pyo3::marker::Python<'py>,
+                p_rotation_mode: &::core::primitive::str,
+                p_bake: ::core::primitive::bool,
+            ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyAnyMethods::extract(
+                        &::pyo3::types::PyAnyMethods::call_method1(
+                            self.__pyo3_obj().bind(py),
+                            ::pyo3::intern!(py, "convert_rotation_mode"),
+                            ::pyo3::types::PyTuple::new(
+                                py,
+                                [
+                                    ::pyo3::IntoPyObjectExt::into_bound_py_any(
+                                        p_rotation_mode,
+                                        py,
+                                    )?,
+                                    ::pyo3::IntoPyObjectExt::into_bound_py_any(p_bake, py)?,
                                 ],
                             )?,
                         )?,
@@ -123230,6 +123653,54 @@ pub mod bpy {
                     p_value,
                 )
             }
+            fn use_project_auto_save(
+                &self,
+                py: ::pyo3::marker::Python<'_>,
+            ) -> ::pyo3::PyResult<::core::primitive::bool> {
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyAnyMethods::extract(
+                        &::pyo3::types::PyAnyMethods::getattr(
+                            self.__pyo3_obj().bind(py),
+                            ::pyo3::intern!(py, "use_project_auto_save"),
+                        )?,
+                    )?,
+                )
+            }
+            fn set_use_project_auto_save(
+                &self,
+                py: ::pyo3::marker::Python<'_>,
+                p_value: ::core::primitive::bool,
+            ) -> ::pyo3::PyResult<()> {
+                ::pyo3::types::PyAnyMethods::setattr(
+                    self.__pyo3_obj().bind(py),
+                    ::pyo3::intern!(py, "use_project_auto_save"),
+                    p_value,
+                )
+            }
+            fn use_project_remember(
+                &self,
+                py: ::pyo3::marker::Python<'_>,
+            ) -> ::pyo3::PyResult<::core::primitive::bool> {
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyAnyMethods::extract(
+                        &::pyo3::types::PyAnyMethods::getattr(
+                            self.__pyo3_obj().bind(py),
+                            ::pyo3::intern!(py, "use_project_remember"),
+                        )?,
+                    )?,
+                )
+            }
+            fn set_use_project_remember(
+                &self,
+                py: ::pyo3::marker::Python<'_>,
+                p_value: ::core::primitive::bool,
+            ) -> ::pyo3::PyResult<()> {
+                ::pyo3::types::PyAnyMethods::setattr(
+                    self.__pyo3_obj().bind(py),
+                    ::pyo3::intern!(py, "use_project_remember"),
+                    p_value,
+                )
+            }
             fn is_dirty(
                 &self,
                 py: ::pyo3::marker::Python<'_>,
@@ -124008,6 +124479,30 @@ pub mod bpy {
                     p_value,
                 )
             }
+            fn search_filter(
+                &self,
+                py: ::pyo3::marker::Python<'_>,
+            ) -> ::pyo3::PyResult<::std::string::String> {
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyAnyMethods::extract(
+                        &::pyo3::types::PyAnyMethods::getattr(
+                            self.__pyo3_obj().bind(py),
+                            ::pyo3::intern!(py, "search_filter"),
+                        )?,
+                    )?,
+                )
+            }
+            fn set_search_filter(
+                &self,
+                py: ::pyo3::marker::Python<'_>,
+                p_value: &::core::primitive::str,
+            ) -> ::pyo3::PyResult<()> {
+                ::pyo3::types::PyAnyMethods::setattr(
+                    self.__pyo3_obj().bind(py),
+                    ::pyo3::intern!(py, "search_filter"),
+                    p_value,
+                )
+            }
         }
         #[automatically_derived]
         impl super::super::PyObjectBase for Region {
@@ -124331,6 +124826,30 @@ pub mod bpy {
                     p_value,
                 )
             }
+            fn use_view_flip_x(
+                &self,
+                py: ::pyo3::marker::Python<'_>,
+            ) -> ::pyo3::PyResult<::core::primitive::bool> {
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyAnyMethods::extract(
+                        &::pyo3::types::PyAnyMethods::getattr(
+                            self.__pyo3_obj().bind(py),
+                            ::pyo3::intern!(py, "use_view_flip_x"),
+                        )?,
+                    )?,
+                )
+            }
+            fn set_use_view_flip_x(
+                &self,
+                py: ::pyo3::marker::Python<'_>,
+                p_value: ::core::primitive::bool,
+            ) -> ::pyo3::PyResult<()> {
+                ::pyo3::types::PyAnyMethods::setattr(
+                    self.__pyo3_obj().bind(py),
+                    ::pyo3::intern!(py, "use_view_flip_x"),
+                    p_value,
+                )
+            }
             fn clip_planes(
                 &self,
                 py: ::pyo3::marker::Python<'_>,
@@ -124473,6 +124992,67 @@ pub mod bpy {
                     self.__pyo3_obj().bind(py),
                     ::pyo3::intern!(py, "view_camera_offset"),
                     p_value,
+                )
+            }
+            fn view_camera_roll(
+                &self,
+                py: ::pyo3::marker::Python<'_>,
+            ) -> ::pyo3::PyResult<::core::primitive::f64> {
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyAnyMethods::extract(
+                        &::pyo3::types::PyAnyMethods::getattr(
+                            self.__pyo3_obj().bind(py),
+                            ::pyo3::intern!(py, "view_camera_roll"),
+                        )?,
+                    )?,
+                )
+            }
+            fn set_view_camera_roll(
+                &self,
+                py: ::pyo3::marker::Python<'_>,
+                p_value: ::core::primitive::f64,
+            ) -> ::pyo3::PyResult<()> {
+                ::pyo3::types::PyAnyMethods::setattr(
+                    self.__pyo3_obj().bind(py),
+                    ::pyo3::intern!(py, "view_camera_roll"),
+                    p_value,
+                )
+            }
+            fn pause_render(
+                &self,
+                py: ::pyo3::marker::Python<'_>,
+            ) -> ::pyo3::PyResult<::core::primitive::bool> {
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyAnyMethods::extract(
+                        &::pyo3::types::PyAnyMethods::getattr(
+                            self.__pyo3_obj().bind(py),
+                            ::pyo3::intern!(py, "pause_render"),
+                        )?,
+                    )?,
+                )
+            }
+            fn set_pause_render(
+                &self,
+                py: ::pyo3::marker::Python<'_>,
+                p_value: ::core::primitive::bool,
+            ) -> ::pyo3::PyResult<()> {
+                ::pyo3::types::PyAnyMethods::setattr(
+                    self.__pyo3_obj().bind(py),
+                    ::pyo3::intern!(py, "pause_render"),
+                    p_value,
+                )
+            }
+            fn support_pause_render(
+                &self,
+                py: ::pyo3::marker::Python<'_>,
+            ) -> ::pyo3::PyResult<::core::primitive::bool> {
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyAnyMethods::extract(
+                        &::pyo3::types::PyAnyMethods::getattr(
+                            self.__pyo3_obj().bind(py),
+                            ::pyo3::intern!(py, "support_pause_render"),
+                        )?,
+                    )?,
                 )
             }
         }
@@ -127139,6 +127719,30 @@ pub mod bpy {
                 ::pyo3::types::PyAnyMethods::setattr(
                     self.__pyo3_obj().bind(py),
                     ::pyo3::intern!(py, "compositor_device"),
+                    p_value,
+                )
+            }
+            fn use_compositor_frames_cache(
+                &self,
+                py: ::pyo3::marker::Python<'_>,
+            ) -> ::pyo3::PyResult<::core::primitive::bool> {
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyAnyMethods::extract(
+                        &::pyo3::types::PyAnyMethods::getattr(
+                            self.__pyo3_obj().bind(py),
+                            ::pyo3::intern!(py, "use_compositor_frames_cache"),
+                        )?,
+                    )?,
+                )
+            }
+            fn set_use_compositor_frames_cache(
+                &self,
+                py: ::pyo3::marker::Python<'_>,
+                p_value: ::core::primitive::bool,
+            ) -> ::pyo3::PyResult<()> {
+                ::pyo3::types::PyAnyMethods::setattr(
+                    self.__pyo3_obj().bind(py),
+                    ::pyo3::intern!(py, "use_compositor_frames_cache"),
                     p_value,
                 )
             }
@@ -130272,6 +130876,30 @@ pub mod bpy {
                     p_value,
                 )
             }
+            fn wrap_timeline_navigation(
+                &self,
+                py: ::pyo3::marker::Python<'_>,
+            ) -> ::pyo3::PyResult<::core::primitive::bool> {
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyAnyMethods::extract(
+                        &::pyo3::types::PyAnyMethods::getattr(
+                            self.__pyo3_obj().bind(py),
+                            ::pyo3::intern!(py, "wrap_timeline_navigation"),
+                        )?,
+                    )?,
+                )
+            }
+            fn set_wrap_timeline_navigation(
+                &self,
+                py: ::pyo3::marker::Python<'_>,
+                p_value: ::core::primitive::bool,
+            ) -> ::pyo3::PyResult<()> {
+                ::pyo3::types::PyAnyMethods::setattr(
+                    self.__pyo3_obj().bind(py),
+                    ::pyo3::intern!(py, "wrap_timeline_navigation"),
+                    p_value,
+                )
+            }
             fn use_stamp_note(
                 &self,
                 py: ::pyo3::marker::Python<'_>,
@@ -130440,6 +131068,21 @@ pub mod bpy {
                     self.__pyo3_obj().bind(py),
                     ::pyo3::intern!(py, "playback_loop_mode"),
                     p_value,
+                )
+            }
+            fn compositor_effects<'py>(
+                &self,
+                py: ::pyo3::marker::Python<'py>,
+            ) -> ::pyo3::PyResult<
+                ::std::vec::Vec<::pyo3::Bound<'py, ::pyo3::types::PyAny>>,
+            > {
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyAnyMethods::extract(
+                        &::pyo3::types::PyAnyMethods::getattr(
+                            self.__pyo3_obj().bind(py),
+                            ::pyo3::intern!(py, "compositor_effects"),
+                        )?,
+                    )?,
                 )
             }
             fn compositing_node_group(
@@ -146623,6 +147266,30 @@ pub mod bpy {
                     p_value,
                 )
             }
+            fn use_transform_data_pivot(
+                &self,
+                py: ::pyo3::marker::Python<'_>,
+            ) -> ::pyo3::PyResult<::core::primitive::bool> {
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyAnyMethods::extract(
+                        &::pyo3::types::PyAnyMethods::getattr(
+                            self.__pyo3_obj().bind(py),
+                            ::pyo3::intern!(py, "use_transform_data_pivot"),
+                        )?,
+                    )?,
+                )
+            }
+            fn set_use_transform_data_pivot(
+                &self,
+                py: ::pyo3::marker::Python<'_>,
+                p_value: ::core::primitive::bool,
+            ) -> ::pyo3::PyResult<()> {
+                ::pyo3::types::PyAnyMethods::setattr(
+                    self.__pyo3_obj().bind(py),
+                    ::pyo3::intern!(py, "use_transform_data_pivot"),
+                    p_value,
+                )
+            }
             fn use_transform_correct_face_attributes(
                 &self,
                 py: ::pyo3::marker::Python<'_>,
@@ -154499,6 +155166,19 @@ pub mod bpy {
                     p_value,
                 )
             }
+            fn global_areas(
+                &self,
+                py: ::pyo3::marker::Python<'_>,
+            ) -> ::pyo3::PyResult<super::super::PyCollection<Area>> {
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyAnyMethods::extract(
+                        &::pyo3::types::PyAnyMethods::getattr(
+                            self.__pyo3_obj().bind(py),
+                            ::pyo3::intern!(py, "global_areas"),
+                        )?,
+                    )?,
+                )
+            }
             fn workspace(
                 &self,
                 py: ::pyo3::marker::Python<'_>,
@@ -155065,6 +155745,7 @@ pub mod bpy {
                 py: ::pyo3::marker::Python<'py>,
                 p_ui_units_x: ::core::primitive::i64,
                 p_from_active_button: ::core::primitive::bool,
+                p_auto_keymap: ::core::primitive::bool,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
@@ -155084,6 +155765,10 @@ pub mod bpy {
                                     )?,
                                     ::pyo3::IntoPyObjectExt::into_bound_py_any(
                                         p_from_active_button,
+                                        py,
+                                    )?,
+                                    ::pyo3::IntoPyObjectExt::into_bound_py_any(
+                                        p_auto_keymap,
                                         py,
                                     )?,
                                 ],
@@ -155347,7 +156032,8 @@ pub mod bpy {
             pub fn asset_library_status_ping_asset_file_progress<'py>(
                 py: ::pyo3::marker::Python<'py>,
                 p_absolute_file_url: &::core::primitive::str,
-                p_size_written: ::core::primitive::i64,
+                p_size_written_high: ::core::primitive::i64,
+                p_size_written_low: ::core::primitive::i64,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
@@ -155368,7 +156054,11 @@ pub mod bpy {
                                         py,
                                     )?,
                                     ::pyo3::IntoPyObjectExt::into_bound_py_any(
-                                        p_size_written,
+                                        p_size_written_high,
+                                        py,
+                                    )?,
+                                    ::pyo3::IntoPyObjectExt::into_bound_py_any(
+                                        p_size_written_low,
                                         py,
                                     )?,
                                 ],
@@ -155644,6 +156334,42 @@ pub mod bpy {
                     )?,
                 )
             }
+            fn try_activate_rna_button<'py>(
+                &self,
+                py: ::pyo3::marker::Python<'py>,
+                p_region: &Region,
+                p_data: impl ::pyo3::IntoPyObject<'py>,
+                p_property: &::core::primitive::str,
+                p_state: &::core::primitive::str,
+                p_warp_cursor_at_button: ::core::primitive::bool,
+                p_index: ::core::primitive::i64,
+            ) -> ::pyo3::PyResult<[::core::primitive::i64; 2]>
+            where
+                Self: ::core::marker::Sized,
+            {
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyAnyMethods::extract(
+                        &::pyo3::types::PyAnyMethods::call_method1(
+                            self.__pyo3_obj().bind(py),
+                            ::pyo3::intern!(py, "try_activate_rna_button"),
+                            ::pyo3::types::PyTuple::new(
+                                py,
+                                [
+                                    ::pyo3::IntoPyObjectExt::into_bound_py_any(p_region, py)?,
+                                    ::pyo3::IntoPyObjectExt::into_bound_py_any(p_data, py)?,
+                                    ::pyo3::IntoPyObjectExt::into_bound_py_any(p_property, py)?,
+                                    ::pyo3::IntoPyObjectExt::into_bound_py_any(p_state, py)?,
+                                    ::pyo3::IntoPyObjectExt::into_bound_py_any(
+                                        p_warp_cursor_at_button,
+                                        py,
+                                    )?,
+                                    ::pyo3::IntoPyObjectExt::into_bound_py_any(p_index, py)?,
+                                ],
+                            )?,
+                        )?,
+                    )?,
+                )
+            }
             fn print_undo_steps<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
@@ -155709,6 +156435,19 @@ pub mod bpy {
                         &::pyo3::types::PyAnyMethods::getattr(
                             self.__pyo3_obj().bind(py),
                             ::pyo3::intern!(py, "keyconfigs"),
+                        )?,
+                    )?,
+                )
+            }
+            fn undo_stack<'py>(
+                &self,
+                py: ::pyo3::marker::Python<'py>,
+            ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyAnyMethods::extract(
+                        &::pyo3::types::PyAnyMethods::getattr(
+                            self.__pyo3_obj().bind(py),
+                            ::pyo3::intern!(py, "undo_stack"),
                         )?,
                     )?,
                 )

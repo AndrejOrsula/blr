@@ -8,10 +8,18 @@ Most users want the higher-level [`blr`](https://github.com/AndrejOrsula/blr) cr
 these bindings in an idiomatic, hand-written layer. Depend on `blr_sys` directly only when
 you need the raw generated surface.
 
-The pinned schema is a full Blender 5.2 RNA dump, but the packaged artifact is deliberately
+The pinned schema is a full Blender 5.3.0 RNA dump, but the packaged artifact is deliberately
 reduced to the closure reached by `blr`'s hand-written layer and committed tests: currently 215
-classes, 427 enums, and no generated operators. `blr` calls operators dynamically. This crate is
-therefore not a complete standalone mirror of every `bpy.types` class or `bpy.ops` function.
+classes, 428 enums, and no generated operators. The dump includes 2,552 operators, which `blr`
+calls dynamically. This crate is therefore not a complete standalone mirror of every
+`bpy.types` class or `bpy.ops` function.
+
+The 5.3.0 schema changes some generated `blr_sys` APIs from the former 5.2.2 schema:
+`Brush::use_inverse_smooth_pressure` is now `use_smooth_pressure`; `Node::internal_links` returns
+`Vec<Bound<PyAny>>` instead of `PyCollection<NodeLink>`; `Window::asset_library_status_ping_asset_file_progress`
+takes `p_size_written_high` and `p_size_written_low`; and `Window::popover_begin__internal` adds
+`p_auto_keymap`. These low-level signatures follow Blender RNA and may change with a Blender
+version update.
 
 ## Features
 

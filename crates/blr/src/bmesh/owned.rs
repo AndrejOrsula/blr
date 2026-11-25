@@ -1142,7 +1142,7 @@ mod tests {
             "    callback._bpy_persistent = None\n",
             "    return callback\n",
             "fake_handlers.persistent = persistent\n",
-            "fake_bpy.app = types.SimpleNamespace(version=(5, 2, 2), handlers=fake_handlers)\n",
+            "fake_bpy.app = types.SimpleNamespace(version=(5, 3, 0), handlers=fake_handlers)\n",
             "fake_bpy.types = fake_types\n",
             "fake_bmesh = types.ModuleType('bmesh')\n",
             "fake_bmesh.new = new\n",

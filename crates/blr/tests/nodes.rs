@@ -715,7 +715,7 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "requires Blender 5.2; run alone in an isolated bpy process"]
+    #[ignore = "requires Blender 5.3.0; run alone in an isolated bpy process"]
     fn modifier_runtime_socket_contract_rejects_unsupported_modes_before_writes() -> BlResult<()> {
         Python::initialize();
         Python::attach(|py| -> BlResult<()> {
@@ -1002,7 +1002,7 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "requires Blender 5.2; run alone in an isolated bpy process"]
+    #[ignore = "requires Blender 5.3.0; run alone in an isolated bpy process"]
     #[expect(
         clippy::too_many_lines,
         reason = "each failing node mutation is checked against the prior tree state in one run"
@@ -1295,7 +1295,7 @@ foreign_geometry_tree = FakeGeometryTree()
     }
 
     #[test]
-    #[ignore = "requires Blender 5.2; run alone in an isolated bpy process"]
+    #[ignore = "requires Blender 5.3.0; run alone in an isolated bpy process"]
     fn link_rollback_restores_existing_link_metadata() -> BlResult<()> {
         Python::initialize();
         Python::attach(|py| -> BlResult<()> {

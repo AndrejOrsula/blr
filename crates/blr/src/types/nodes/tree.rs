@@ -2613,7 +2613,7 @@ fake_types = types.ModuleType('bpy.types')
 fake_types.Node = type('Node', (), {})
 fake_bpy.types = fake_types
 # Rollback retires node-item generations, which needs an active document epoch.
-fake_bpy.app = SimpleNamespace(version=(5, 2, 2))
+fake_bpy.app = SimpleNamespace(version=(5, 3, 0))
 fake_bpy.app.handlers = SimpleNamespace(load_pre=[], load_post=[], load_post_fail=[])
 def persistent(callback):
     callback._bpy_persistent = None
@@ -2902,7 +2902,7 @@ fake_types = types.ModuleType('bpy.types')
 fake_types.Node = type('Node', (), {})
 fake_types.GeometryNodeTree = type('GeometryNodeTree', (), {})
 fake_bpy.types = fake_types
-fake_bpy.app = SimpleNamespace(version=(5, 2, 2))
+fake_bpy.app = SimpleNamespace(version=(5, 3, 0))
 fake_bpy.app.handlers = SimpleNamespace(load_pre=[], load_post=[], load_post_fail=[])
 def persistent(callback):
     callback._bpy_persistent = None
