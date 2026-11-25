@@ -13,7 +13,7 @@ cat >"${fake_deny}" <<'FAKE_DENY'
 #!/usr/bin/env bash
 set -euo pipefail
 if [[ ${1:-} == --version ]]; then
-  echo 'cargo-deny 0.20.2'
+  echo 'cargo-deny 0.22.0'
   exit 0
 fi
 printf '%s\n' "$@" >"${BLR_CHECK_DENY_TEST_LOG:?}"

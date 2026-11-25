@@ -157,7 +157,11 @@ async function currentHarnessInputs(compilerCache) {
   }
   const lock = JSON.parse(await fs.readFile(path.join(repoRoot, playwrightLockPath), "utf8"));
   const playwrightVersion = lock.packages?.["node_modules/playwright"]?.version;
+  const nodeVersion = lock.packages?.[""]?.engines?.node;
   if (typeof playwrightVersion !== "string" || !playwrightVersion) fail("Playwright version is missing from its package lock");
+  if (typeof nodeVersion !== "string" || nodeVersion !== process.versions.node) {
+    fail(`Node version ${process.versions.node} does not match its package lock pin ${nodeVersion || "(missing)"}`);
+  }
   const compilerManifest = JSON.parse(buffers.get("web/site/compiler/cache-manifest.json").toString("utf8"));
   const decoder = compilerManifest.assets?.find((asset) => asset.file === "compiler/brotli-dec-wasm/pkg/brotli_dec_wasm_bg.wasm");
   if (!decoder || !Number.isSafeInteger(decoder.bytes) || !/^[a-f0-9]{64}$/.test(decoder.sha256 || "")) {
@@ -174,7 +178,7 @@ async function currentHarnessInputs(compilerCache) {
     decoderAsset.sha256 = sha256(bytes);
   }
   return {
-    receipt: { files, decoderAsset, playwrightVersion },
+    receipt: { files, decoderAsset, nodeVersion, playwrightVersion },
     buffers,
     playwrightVersion,
   };

@@ -131,6 +131,7 @@ async function fixture(t) {
     harness: {
       files: harnessFiles,
       decoderAsset: { path: decoder.file, size: decoder.bytes, sha256: decoder.sha256 },
+      nodeVersion: process.versions.node,
       playwrightVersion: playwrightLock.packages["node_modules/playwright"].version,
     },
     compilerRawSha256: "a".repeat(64),
@@ -215,6 +216,7 @@ test("committed receipt covers its source and compiler inputs without self input
   const decoder = compilerManifest.assets.find((asset) => asset.file === "compiler/brotli-dec-wasm/pkg/brotli_dec_wasm_bg.wasm");
   assert.deepEqual(receipt.harness.decoderAsset, { path: decoder.file, size: decoder.bytes, sha256: decoder.sha256 });
   const playwrightLock = JSON.parse(await readFile(path.join(repoRoot, playwrightLockPath), "utf8"));
+  assert.equal(receipt.harness.nodeVersion, playwrightLock.packages[""].engines.node);
   assert.equal(receipt.harness.playwrightVersion, playwrightLock.packages["node_modules/playwright"].version);
   const canonical = receipt.inputs.map(({ path: name, size, sha256: digest }) => `${name}\0${size}\0${digest}\n`).join("");
   assert.equal(receipt.sourceDigest, sha256(Buffer.from(canonical, "utf8")));

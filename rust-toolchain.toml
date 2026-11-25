@@ -3,6 +3,6 @@
 # precedence over this file: the MSRV, beta and nightly jobs, `web/check.mjs` (Rust 1.92.0) and the
 # development containers (the image's own 1.92.0) select their compiler that way.
 [toolchain]
-channel = "1.99.1"
+channel = "1.100.0"
 profile = "minimal"
 components = ["clippy", "rustfmt"]

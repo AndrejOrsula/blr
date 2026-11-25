@@ -1754,7 +1754,7 @@ accepted("explicit fail-closed artifact defaults", explicit_defaults)
 SETUP_NODE = "actions/setup-node@3456789abcdef0123456789abcdef0123456789a # v7"
 NODE_CACHE_OFF = "          package-manager-cache: false\n"
 node_workflow = VALID_WORKFLOW + (
-    f"      - uses: {SETUP_NODE}\n        with:\n          node-version: 24.22.1\n"
+    f"      - uses: {SETUP_NODE}\n        with:\n          node-version: 26.13.1\n"
     + NODE_CACHE_OFF
 )
 accepted("setup-node with the npm cache disabled", node_workflow)
@@ -2109,7 +2109,7 @@ rejected(
     "reviewed Rust toolchain action identity",
     "jobs:\n  check:\n    runs-on: ubuntu-24.04\n    steps:\n      - uses: dtolnay/rust-toolchain@0123456789abcdef0123456789abcdef01234567 # stable\n",
     expect=(
-        ".github/workflows/new-bypass.yaml:5: dtolnay/rust-toolchain must use peeled commit b725eda525362e7cf34af9a7243cac1e3f01a7ec, got 0123456789abcdef0123456789abcdef01234567",
+        ".github/workflows/new-bypass.yaml:5: dtolnay/rust-toolchain must use peeled commit 39008827e6b4319a349e9a42dfc90579dd25f1ca, got 0123456789abcdef0123456789abcdef01234567",
     ),
 )
 rejected(
@@ -2431,7 +2431,7 @@ def checker_rejects_deny_path_shadow() -> None:
         fake_deny.write_text(
             "#!/usr/bin/env bash\n"
             "if [[ ${1:-} == --version ]]; then\n"
-            "  echo 'cargo-deny 0.20.2'\n"
+            "  echo 'cargo-deny 0.22.0'\n"
             "else\n"
             "  echo 'advisories ok, bans ok, licenses ok, sources ok'\n"
             "fi\n",

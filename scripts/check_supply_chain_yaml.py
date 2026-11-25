@@ -125,7 +125,7 @@ PEELED_ACTIONS = {
 }
 REVIEWED_ACTIONS = {
     "docker/build-push-action": "c3c9e263c25d99ce0380d002d59b67737d91b0dc",
-    "dtolnay/rust-toolchain": "b725eda525362e7cf34af9a7243cac1e3f01a7ec",
+    "dtolnay/rust-toolchain": "39008827e6b4319a349e9a42dfc90579dd25f1ca",
 }
 
 # Action inputs pinned to their fail-closed value: (value, required). download-artifact v8

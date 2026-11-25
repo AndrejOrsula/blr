@@ -7,7 +7,7 @@ import { spawnSync } from 'node:child_process';
 const webRoot = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(webRoot, '..');
 const bridgeManifest = path.join(webRoot, 'bridge', 'Cargo.toml');
-const expectedNode = '24.22.1';
+const expectedNode = '26.13.1';
 const expectedRust = '1.92.0';
 const selectedPython = process.env.PYO3_PYTHON || 'python3';
 const childEnv = { ...process.env };

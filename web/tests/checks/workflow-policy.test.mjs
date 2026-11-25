@@ -14,7 +14,7 @@ test('web CI stays secretless, guarded, read-only, and non-publishing', async ()
   assert.match(workflow, /^  push:\n    branches:\n      - main\n      - dev\s*$/m);
   assert.doesNotMatch(workflow, /^  workflow_dispatch:/m);
   assert.match(workflow, /^permissions:\n  contents: read\s*$/m);
-  assert.match(workflow, /^  CARGO_DENY_VERSION: "0\.20\.2"\s*$/m);
+  assert.match(workflow, /^  CARGO_DENY_VERSION: "0\.22\.0"\s*$/m);
   const runsOn = workflow.split('\n').filter(line => /^\s*runs-on:/.test(line));
   assert.deepEqual(runsOn, [GUARDED_RUNS_ON, GUARDED_RUNS_ON], 'both jobs use the guarded runner selector');
   assert.match(workflow, /^          persist-credentials: false\s*$/m);

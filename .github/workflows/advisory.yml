@@ -21,10 +21,10 @@ permissions:
   contents: read
 
 env:
-  STABLE_TOOLCHAIN: "1.99.1"
-  CARGO_AUDIT_VERSION: "0.22.2"
-  PYTHON_VERSION: "3.13.17"
-  NODE_VERSION: "24.22.1"
+  STABLE_TOOLCHAIN: "1.100.0"
+  CARGO_AUDIT_VERSION: "0.23.0"
+  PYTHON_VERSION: "3.13.18"
+  NODE_VERSION: "26.13.1"
   CARGO_TERM_COLOR: always
   RUSTC_WRAPPER: ""
   RUSTC_WORKSPACE_WRAPPER: ""
@@ -62,7 +62,7 @@ jobs:
           echo "${CARGO_HOME:-$HOME/.cargo}/bin" >> "$GITHUB_PATH"
           printf 'PATH=%s\n' "${PATH}" >> "$GITHUB_ENV"
           echo "RUSTUP_TOOLCHAIN=$STABLE_TOOLCHAIN" >> "$GITHUB_ENV"
-      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
           toolchain: ${{ env.STABLE_TOOLCHAIN }}
       - name: Verify Rustup proxies
@@ -87,7 +87,7 @@ jobs:
             }
           done
       - name: Install pinned cargo-audit
-        uses: taiki-e/install-action@a4d3f3f761dcd95cce1b72cb61cb6d1963438177 # v2.87.30
+        uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2.90.8
         with:
           tool: cargo-audit@${{ env.CARGO_AUDIT_VERSION }}
           checksum: true
@@ -281,7 +281,7 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: ${{ env.PYTHON_VERSION }}
-      - name: Check for a newer Node 24 security release
+      - name: Check for a newer Node 26 security release
         env:
           NODE_VERSION: ${{ env.NODE_VERSION }}
         run: |
@@ -293,8 +293,8 @@ jobs:
           import urllib.request
 
           pinned_version = os.environ["NODE_VERSION"]
-          if not re.fullmatch(r"24\.\d+\.\d+", pinned_version):
-              raise SystemExit(f"ERROR: invalid Node 24 pin: {pinned_version!r}")
+          if not re.fullmatch(r"26\.\d+\.\d+", pinned_version):
+              raise SystemExit(f"ERROR: invalid Node 26 pin: {pinned_version!r}")
           pinned = tuple(int(part) for part in pinned_version.split("."))
           request = urllib.request.Request(
               "https://nodejs.org/dist/index.json",
@@ -303,13 +303,13 @@ jobs:
           with urllib.request.urlopen(request, timeout=60) as response:
               releases = json.load(response)
           newer = []
-          found_node_24 = False
+          found_node_26 = False
           found_pin = False
           for release in releases:
               version = release.get("version", "")
-              match = re.fullmatch(r"v(24)\.(\d+)\.(\d+)", version)
+              match = re.fullmatch(r"v(26)\.(\d+)\.(\d+)", version)
               if match:
-                  found_node_24 = True
+                  found_node_26 = True
                   if version == f"v{pinned_version}":
                       found_pin = True
               if match and release.get("security") is True:
@@ -318,12 +318,12 @@ jobs:
                       newer.append(version)
           if newer:
               raise SystemExit(
-                  "ERROR: newer Node 24 security release(s) than "
+                  "ERROR: newer Node 26 security release(s) than "
                   f"{pinned_version}: {', '.join(newer)}"
               )
-          if not found_node_24:
-              raise SystemExit("ERROR: Node index has no v24.x.y release")
+          if not found_node_26:
+              raise SystemExit("ERROR: Node index has no v26.x.y release")
           if not found_pin:
               raise SystemExit(f"ERROR: Node index lacks pinned release v{pinned_version}")
-          print(f"Node {pinned_version} is the newest Node 24 security release")
+          print(f"No newer Node 26 security release than {pinned_version}")
           PY

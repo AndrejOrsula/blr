@@ -17,7 +17,7 @@ permissions:
 
 
 env:
-  PYTHON_VERSION: "3.13.17"
+  PYTHON_VERSION: "3.13.18"
   SKIP: cargo-fmt,cargo-update,cargo-clippy,cargo-check,cargo-test,cargo-test-doc,cargo-doc,cargo-deny-check
   RUSTC_WRAPPER: ""
   RUSTC_WORKSPACE_WRAPPER: ""
