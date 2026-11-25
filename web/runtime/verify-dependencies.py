@@ -504,11 +504,15 @@ def verify_receipt(path: Path, schema: str, output: Path, pins: dict) -> dict:
 
 def verify_host_tools(pins: dict) -> None:
     for name, pin in pins["host_tools"].items():
+        if name in {"shader_compiler", "shader_tool"}:
+            # The pinned static shader producer may live in a compiler container. Its receipt
+            # binds the compiler identity; consumers need only verify the receipt and artifact.
+            continue
         path = Path(pin["path"])
         if not path.is_file() or sha256(path) != pin["sha256"]:
             fail(f"pinned host tool mismatch: {name}")
         if (
-            name in {"gxx11", "gcc"}
+            name == "gcc"
             and run(str(path), "--version").splitlines()[0] != pin["version"]
         ):
             fail(f"pinned host compiler version mismatch: {name}")
@@ -520,6 +524,31 @@ def verify_host_tools(pins: dict) -> None:
             resolved_cc = shutil.which("cc")
             if resolved_cc is None or Path(resolved_cc).resolve() != path.resolve():
                 fail("PATH does not select the pinned host C compiler for cc")
+
+
+def verify_host_shader_tool_receipt(
+    receipt_path: Path,
+    tool: Path,
+    source_revision: str,
+    pins: dict,
+    build_script_sha256: str,
+) -> dict:
+    receipt = verify_receipt(receipt_path, "blr-host-shader-tool-v1", tool, pins)
+    if receipt.get("source_revision") != source_revision:
+        fail("host shader receipt Blender source identity mismatch")
+    if receipt.get("build_script_sha256") != build_script_sha256:
+        fail("host shader receipt build script identity mismatch")
+    compiler = pins["host_tools"]["shader_compiler"]
+    if (
+        receipt.get("compiler_path") != compiler["path"]
+        or receipt.get("compiler_version") != compiler["version"]
+        or receipt.get("compiler_sha256") != compiler["sha256"]
+    ):
+        fail("host shader receipt compiler identity mismatch")
+    tool_pin = pins["host_tools"]["shader_tool"]
+    if receipt.get("output", {}).get("sha256") != tool_pin["sha256"]:
+        fail("host shader receipt output identity mismatch")
+    return receipt
 
 
 def main() -> None:
@@ -746,21 +775,13 @@ def main() -> None:
             fail("host shader tool is not executable")
         receipt_path = args.host_shader_receipt
         if receipt_path:
-            receipt = verify_receipt(
-                Path(receipt_path), "blr-host-shader-tool-v1", tool, pins
+            verify_host_shader_tool_receipt(
+                Path(receipt_path),
+                tool,
+                source_pin["revision"],
+                pins,
+                sha256(SCRIPT_DIR / "build-host-shader-tool.sh"),
             )
-            if receipt.get("source_revision") != source_pin["revision"]:
-                fail("host shader receipt Blender source identity mismatch")
-            if receipt.get("build_script_sha256") != sha256(
-                SCRIPT_DIR / "build-host-shader-tool.sh"
-            ):
-                fail("host shader receipt build script identity mismatch")
-            compiler = pins["host_tools"]["gxx11"]
-            if (
-                receipt.get("compiler_sha256") != compiler["sha256"]
-                or receipt.get("compiler_version") != compiler["version"]
-            ):
-                fail("host shader receipt compiler identity mismatch")
             results["host_shader_sha256"] = sha256(tool)
         elif args.rust_staticlib:
             fail("--host-shader-receipt is required with build inputs")

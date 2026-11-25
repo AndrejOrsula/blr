@@ -52,7 +52,11 @@ def main():
         if sha(emsdk / relative) != expected["tool_sha256"][key]:
             fail(f"Emscripten tool differs from exact pin: {relative}")
     for relative in ("upstream", node_dir):
-        actual = TOOLS["tree_sha256"](emsdk / relative, distribution=True)
+        actual = (
+            TOOLS["emsdk_upstream_tree_sha256"](emsdk / relative)
+            if relative == "upstream"
+            else TOOLS["tree_sha256"](emsdk / relative, distribution=True)
+        )
         if (
             actual
             != expected["distribution_tree_sha256"][

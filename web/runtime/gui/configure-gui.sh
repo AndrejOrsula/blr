@@ -205,12 +205,19 @@ expected_emcc="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))
 node_install_path="$(python3 -c 'import json,sys; version=json.load(open(sys.argv[1]))["emscripten"]["node_version"]; print("node/" + version.removeprefix(chr(118)) + "_64bit")' "$TOOLS_DIR/../pins.json")"
 node="$emsdk/$node_install_path/bin/node"
 [[ -x "$node" ]] || { echo 'pinned Emscripten Node is missing' >&2; exit 1; }
-port_version="$(python3 -c 'import runpy,sys; print(runpy.run_path(sys.argv[1])["_VERSION"])' "$emsdk/upstream/emscripten/tools/ports/emdawnwebgpu.py")"
-[[ "$port_version" = v20260423.175430 ]] || { echo "unexpected emdawnwebgpu port pin: $port_version" >&2; exit 1; }
-port_package_sha512="$(python3 -c 'import runpy,sys; print(runpy.run_path(sys.argv[1])["SHA512"])' "$emsdk/upstream/emscripten/tools/ports/emdawnwebgpu.py")"
-[[ "$port_package_sha512" = 42784f70b67197c614322f9fabb0f1dc64228a0de10e88f99941fa9d29bee9ad6683f4651d4eefd5a7a9fbd1f976eb522b190b683219ed1793e9b531c602ffa6 ]] || { echo 'emdawnwebgpu package hash does not match its recorded pin' >&2; exit 1; }
-port_script_sha512="$(python3 -c 'import hashlib,sys; print(hashlib.sha512(open(sys.argv[1],"rb").read()).hexdigest())' "$emsdk/upstream/emscripten/tools/ports/emdawnwebgpu.py")"
-[[ "$port_script_sha512" = de8f5702b7c270bbcc7fbc8a3bc194071fd39ebcbe1bc1221107c70eb193de7b2756f3505e5039bc3addc145afa0c96df6359c7cd6efe916809e3ffcebbe8356 ]] || { echo 'emdawnwebgpu port script differs from the recorded SDK bytes' >&2; exit 1; }
+port_script="$emsdk/upstream/emscripten/tools/ports/emdawnwebgpu.py"
+port_version="$(python3 -c 'import runpy,sys; print(runpy.run_path(sys.argv[1])["_VERSION"])' "$port_script")"
+port_package_sha512="$(python3 -c 'import runpy,sys; print(runpy.run_path(sys.argv[1])["SHA512"])' "$port_script")"
+port_script_sha512="$(python3 -c 'import hashlib,sys; print(hashlib.sha512(open(sys.argv[1],"rb").read()).hexdigest())' "$port_script")"
+python3 - "$TOOLS_DIR/pins.json" "$port_version" "$port_package_sha512" "$port_script_sha512" <<'PYPORT'
+import json
+import sys
+pins = json.load(open(sys.argv[1], encoding="utf-8"))["emscripten"]["emdawnwebgpu"]
+actual = sys.argv[2:]
+expected = [pins["version"], pins["package_sha512"], pins["script_sha512"]]
+if actual != expected:
+    raise SystemExit("emdawnwebgpu version, package digest, or SDK script digest differs from the GUI pins")
+PYPORT
 
 shader_path_remap_flag() {
   local escaped_root="${dependencies_root//\\/\\\\}"

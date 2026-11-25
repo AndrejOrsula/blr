@@ -1,12 +1,54 @@
-# Private Blender 5.2 browser GUI build recipe
+# Private browser GUI build recipe
 
 This is a separate, draft recipe for the long-lived browser editor. The maintained headless
-recipe in `web/runtime/` remains the source of the geometry fallback. The GUI profile is based on
-Blender 5.2.2 at `d13f752e3b9c4f8c261cda552b1021f8bcc0382c`, Emscripten 6.0.13, CPython 3.13.17,
-Rust `nightly-2026-10-21`, Node v24.19.0, shaderc v2024.4 and Dawn/Tint commit
-`31e25af254ab572c77054edec4946d2244e184dd`. The Blender revision, CPython version and the exact
-Emscripten SDK identity come from the headless `../pins.json`, which the GUI scripts read; the GUI
-`pins.json` holds only the GUI-specific port, shader and compression pins.
+recipe in `web/runtime/` remains the source of the geometry fallback.
+
+## Current candidate inputs
+
+The current shared runtime pins target Blender 5.3.0 at
+`02f0899d78e374b63e7181d9061e1f7ab03419cc`, CPython 3.13.18, Emscripten 7.0.1, Rust
+`nightly-2026-11-24`, and Node v24.19.0. The emdawnwebgpu port is `v20261105.214757`; candidate
+shader inputs are shaderc v2026.4 and Dawn/Tint `01940842b667a7812d0e4ca0ef4367fbec294241`.
+The exact toolchain pins come from `../pins.json`; GUI port and compression details are in
+`pins.json`, and shader source identities are in `dependencies/pins.json`. The 63-archive CPU
+shaderc-to-Tint closure and Node semantic smoke passed; this does not establish Blender GUI linking.
+
+There is no GUI source freeze for the Blender 5.3.0 pin. The tracked Blender 5.2.2 freeze does not
+apply to 5.3.0, and the current `blr` bridge enforces exactly Blender 5.3.0. Do not pass the 5.2.2
+freeze or its bridge to the current 5.3.0 recipe. Current SDK and shader evidence covers the tools
+and dependency pipeline only; it does not establish a Blender GUI build or browser qualification.
+
+## Last verified source and build inputs
+
+The last frozen GUI source and recorded build receipts use Blender 5.2.2 at
+`d13f752e3b9c4f8c261cda552b1021f8bcc0382c`, CPython 3.13.17, Emscripten 6.0.13 (emsdk source
+`35659964bc2762fffec0d257997fb61475f765b7`, resolved SDK
+`eb132757325583b787fe9414b09afea9442b72ad`), Rust `nightly-2026-10-21`, and Node v24.19.0.
+Those source and bridge pins accept Blender 5.2.2. Their shader closure used shaderc v2024.4 and
+Dawn/Tint `31e25af254ab572c77054edec4946d2244e184dd`. Frozen package IDs
+`a589741852f6db9303b210c5c904f34d937123b3cd277579b628a347c0c89a06` and
+`6bb1d5ab99dbde2d33f2cfa858bf1f709d526bc64b9ec4edf89c8a1e8a65405a` each have a recorded GUI
+build receipt. These are historical source/build inputs; their patches and receipts remain bound
+to those bytes and versions.
+
+To inspect that earlier recipe and validate the frozen source using tracked files:
+
+```sh
+git worktree add --detach /tmp/blr-gui-522 120acba161db930be55f2a7f31a02cda787c9f2e
+cd /tmp/blr-gui-522
+PACKAGE="$PWD/web/runtime/gui/private-source/a589741852f6db9303b210c5c904f34d937123b3cd277579b628a347c0c89a06"
+python3 web/runtime/gui/verify-source-freeze.py \
+  --draft-receipt "$PACKAGE/source-draft-receipt.json" \
+  --freeze-receipt "$PACKAGE/source-freeze-receipt.json" \
+  --patch "$PACKAGE/blender-gui-draft.patch" \
+  --runtime-manifest "$PACKAGE/MANIFEST.gui.json"
+```
+
+The worktree commit keeps the old Blender 5.2.2 runtime guard, bridge, GUI pins, recipe scripts
+and receipt-bound package together. This command verifies source-package identity; it does not
+recreate the historical external toolchain, dependencies, caches or build outputs, and it does not
+establish browser qualification. The procedure below describes the recipe mechanics. For a new
+source/build, use only pins and a source freeze made for the same Blender revision.
 
 Historical build record: the earlier freeze `private-source/af3d7898266872584359b7f9a7c9f29377830fa7fce8e8ee01f0e9369f06dca7/` passed its maintained cold build with `[100%] Built target blender`; its source inventory, output, receipt and 63 ordered WebGPU archives remain evidence for those exact inputs only. The previous freeze `private-source/c59cde7cd70acd15a6071434a55d406c4e822771babda286456303b2c2a4b74d/` is preserved as failed build history. The current browser revision changes the bridge, runtime assets and GUI source, so neither earlier freeze nor output represents its build inputs. The recipe below documents the repeatable process; regenerate its source, bridge, asset and build receipts for the current revision before use. `prepare-gui-source.py` takes a candidate Blender checkout at the exact base revision and writes a private binary patch, deterministic changed-source inventory, and draft receipt into a new external directory. Pass an external `blr-blender-gui-source-allowlist-v1` JSON file with byte-sorted `paths` for reviewed untracked source files, plus the staged GUI asset manifest. The packager combines tracked changes with deterministic no-index new-file patches, excludes hydrated LFS payload bytes, verifies their OIDs and sizes from the asset manifest, and rejects every unlisted untracked path. The receipt binds the allowlist, asset manifest, and stable source inventory, and explicitly says source freeze and root review are pending. The patch is the complete candidate delta from the pinned Blender `HEAD`, including the maintained headless patch. Apply it once to a clean checkout of that revision; do not apply the headless patch a second time. `acquire-gui-source.sh` fetches that exact base, applies the draft patch, and records acquisition provenance. Preserve both source trees and all failed build trees for review.
 
@@ -41,7 +83,7 @@ compiling generated `#!/usr/bin/env node` recipes. The recipe does not clean or 
 
 The input sequence is:
 
-1. Fetch the selected Blender 5.2 Git LFS assets from the candidate into a new isolated cache.
+1. Fetch the selected Blender Git LFS assets from the candidate into a new isolated cache.
    `stage-gui-assets.py`
    checks each source Git blob or LFS OID and size, validates the existing headless asset manifest,
    checks byte-identical overlaps, copies the current `session_driver.py`, and writes a complete
@@ -130,7 +172,7 @@ Startup selects WebGPU and the staged system datafiles, scripts, and GUI session
 
 The external output directory contains exactly `blender.js`, `blender.wasm`, `blender.wasm.gz`,
 and `runtime-input.json`. The runtime input keeps the established `blr-runtime-input-v1` shape,
-including size and SHA-256 for raw Wasm and a pinned Node v24.19.0/zlib gzip attestation. Gzip uses
+including size and SHA-256 for raw Wasm and a pinned SDK Node/zlib gzip attestation. Gzip uses
 level 9 and `mtime=0`, is recomputed twice for byte equality, and must stay below 100 MiB for the
 artifact branch. The sibling `<output-dir>.build-receipt.json` binds the source draft and
 acquisition receipts, source inventory, current bridge and attestation, staged assets, all ordered

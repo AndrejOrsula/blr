@@ -2,46 +2,46 @@
   "schema": "blr-runtime-source-pins-v1",
   "blender": {
     "repository": "https://projects.blender.org/blender/blender.git",
-    "revision": "d13f752e3b9c4f8c261cda552b1021f8bcc0382c",
-    "version": "5.2.2",
+    "revision": "02f0899d78e374b63e7181d9061e1f7ab03419cc",
+    "version": "5.3.0",
     "patch": {
-      "path": "patches/blender-5.2.2-emscripten-headless.patch",
-      "sha256": "10329d513add03ff91164f628cbe22e5806033901e823bcd3a2f65a7e519f086",
-      "tracked_diff_sha256": "a339373eeed89b31fd998236fc5e5617efbad8c82bfae451660bdc7e57351091"
+      "path": "patches/blender-5.3.0-emscripten-headless.patch",
+      "sha256": "9770810bade1171304acce2bcd4965738bed504d76911dc3903352dad96d946c",
+      "tracked_diff_sha256": "51cd709dd3198a4dfba30a1c681639a2884b939d26cda309236bdd9abf9fc44c"
     }
   },
   "emscripten": {
     "emsdk_repository": "https://github.com/emscripten-core/emsdk.git",
-    "emsdk_tag": "6.0.13",
-    "emsdk_source_commit": "35659964bc2762fffec0d257997fb61475f765b7",
-    "resolved_sdk_commit": "eb132757325583b787fe9414b09afea9442b72ad",
-    "emcc_version": "6.0.13 (e13ee988ce3d87a738dd8f3661d02223308c412a)",
-    "llvm_commit": "83ee07799c341b60965f07892f7bb3d175da05be",
+    "emsdk_tag": "7.0.1",
+    "emsdk_source_commit": "a7c808831a666cc903fedb906c171a718cd97341",
+    "resolved_sdk_commit": "9146b21a8350e85c9934cf570f7a6ceb7470623b",
+    "emcc_version": "7.0.1 (ac0578743420bcbe9a4f77d0b6599c25f8d43702)",
+    "llvm_commit": "61c665e40ec9acac38f3163e22c699969ca2ff39",
     "node_version": "v24.19.0",
     "distribution_tree_sha256": {
-      "upstream": "376d8e0df14e512e81b8bb0d5bd09744507b6f98b29d290ac5699083ed147443",
+      "upstream": "061a925a1fb104c38cfde8ab813c0f68842a00eda47ae7e8100120c23fc60620",
       "node": "e1d9eae430b29e7d0f0805a073a5e83d5331828e69d87d31fa275a25e4ffeaf2"
     },
     "activation_config_sha256": "001c6ae86c1ec65b8a41d0db23c239f7e2348bd5fb68c98fbc628cd86a7c3f65",
     "tool_sha256": {
       "emsdk_driver": "b25a2b0afc1e2c37fda624dddce9d1fc6c06fc15775accda3f8909352632e8b2",
       "emsdk_env": "946b9f4201d86ceeeb8f4ae2deb34e5240d5207e9fd89901f2c1e036c2283dde",
-      "emcc_py": "5ccd3b66c9433389b0338706182197340bfdf241777cc8985821e7d150818e46",
-      "clang": "34e40f7033074b19c6c9ea5f4571097d948b4bb33e5a4c3a51fc6b73815baa1e",
-      "wasm_ld": "99c4b3007de7fec14fd05c4f2aa76761b55e8522c625cb1fb1f4ef201834659b",
+      "emcc_py": "44e21a7d00c1b6ba15b4b904e307d3850557a44aac8c7ece940dfe01fd3ff7c1",
+      "clang": "54c28d7cbf6291b3ac7bd234999d6d80c92a993a9826b8e49105a00a6dfe2357",
+      "wasm_ld": "ad9db1c106a67d336cdb97445585dd869f85a426970f391c2368453849525030",
       "node": "bc17c508ffeed0ec622934f9b7fa72f8e78da65350e63c3eceb56fa688aa5e12"
     }
   },
   "rust": {
-    "toolchain": "nightly-2026-10-21",
-    "rustc_version": "1.101.0-nightly (19833af72 2026-10-20)",
-    "rustc_commit": "19833af7224424e8b53e288097d56b6af43d5bcf",
-    "cargo_version": "1.101.0-nightly (3960fa69b 2026-10-12)",
-    "rustlib_tree_sha256": "5084b94fcb3c607e676aefc589d03d935482678c6515ad47c521a81164ee5045",
-    "rust_lib_tree_sha256": "d9829e65abd89eb9c12975d7b147581d461d62211cd4fa6a75383d3980f6bbed",
+    "toolchain": "nightly-2026-11-24",
+    "rustc_version": "1.102.0-nightly (20fe935d5 2026-11-23)",
+    "rustc_commit": "20fe935d50367c0ff8872c2ebfa050c5c99d9201",
+    "cargo_version": "1.102.0-nightly (ae8f06eb4 2026-11-21)",
+    "rustlib_tree_sha256": "33325d59051da6b3cd13140ada1c1226d20415964bc91f70007e4083c890e7fe",
+    "rust_lib_tree_sha256": "2fc86a0c567a93c80581634c253822a31c60aea1ca975c951b53fea7c0b1be2e",
     "tool_sha256": {
-      "rustc": "75ca8a306a2b6432be10b6fe5074e59655e3440f3555cde69e57a0c52592bd38",
-      "cargo": "35e8d8f0947c257822595f81fd7e9fcfd2a26379e099c2ed3836ad9df4d30d46"
+      "rustc": "ba293ca78f2160e26b6f1f4bef88f7230a2034d4fb1b26e416316449b680f698",
+      "cargo": "3817b5efa1e665e14b153fc7253a10d679f983b8e1ceadf0a34ade71baa172e7"
     },
     "target": "wasm32-unknown-emscripten",
     "build_std": [
@@ -50,38 +50,33 @@
     ]
   },
   "cpython": {
-    "version": "3.13.17",
-    "archive_url": "https://www.python.org/ftp/python/3.13.17/Python-3.13.17.tar.xz",
-    "archive_sha256": "6020bd10aff3bf4821be16f088ebb1591beb7b811dcd8fab1da8f7c22a7b27e7",
-    "source_date_epoch": 1792590500,
+    "version": "3.13.18",
+    "archive_url": "https://www.python.org/ftp/python/3.13.18/Python-3.13.18.tar.xz",
+    "archive_sha256": "abb0102e6d4ae027509bcb82327d9dd85515b44a3ba8ad538cfc5e9847029f68",
+    "source_date_epoch": 1792953083,
     "wasm_target": "wasm32-unknown-emscripten",
     "pointer_width": 32,
     "static": true,
     "pthread_abi": true,
     "system_expat": true,
-    "sysroot_tree_sha256": "0b4ec6a8999e48c4fb80aaeae4173764760bf42faf925bbeceb9109709c5b4fb",
+    "sysroot_tree_sha256": "60ecf00bb1efef826587e90596631ef15c5494267cba84d72503adec5bc85de0",
     "verified_wasm_inputs": {
-      "libpython3.13.a": "249377a0b68c396713360522c5c67fe6c0a6475c77eb8517a91aa7008cf66a3c",
-      "libexpat.a": "4366c3a749fe16382b3458db7e5ef175733afcbde1737e2dfd5f930b9979ed81",
+      "libpython3.13.a": "e49139a2336b5ed45f8c3229848887d9e330f862d580ca5172179e81c898ea3b",
+      "libexpat.a": "57645a777ed30fb3a83adc2822c63d021891d8671d1e797d5aba73e669711d82",
       "pyconfig.h": "ab547c49728722034b0aa1df5b1baddb002d5e4e8f4ae56de98a046e368294ad"
     }
   },
   "runtime_assets": {
     "embed": "--embed-file root@/assets",
-    "manifest_sha256": "60f1c1a7b8b52a94ba92ac4d9c3e3ab3dadd5f72055a2b699fd532e28ff43cd3",
-    "lock_sha256": "4e0636c13cdfd69f56548e0889458e97e378ed082fffedbd795c3fbd58d9dd29"
+    "manifest_sha256": "147348c8a536ae291b2e1f677eaaee380ca5c1ee50dbdb1f66458908913173a0",
+    "lock_sha256": "fb5c01160d72226914bbf9f9ed2767ed94511c280f44d30af4c2253ee33272cf"
   },
-  "dependency_manifest_sha256": "20c72d6fe9c173d9b280e7c504d699c8d8ca50b3ba73e1937de253a670436511",
+  "dependency_manifest_sha256": "f199fd0de59223cb7ae718aacf7581bd4c679c21add62537c9deb529b7a4b4d3",
   "host_tools": {
     "gcc": {
       "path": "/usr/bin/x86_64-linux-gnu-gcc-11",
       "sha256": "821af3c74506283c179ca413bb33e6b528805a4dd8a5c09df125e5ad560a9e89",
       "version": "x86_64-linux-gnu-gcc-11 (Ubuntu 11.4.0-1ubuntu1~22.04.3) 11.4.0"
-    },
-    "gxx11": {
-      "path": "/usr/bin/x86_64-linux-gnu-g++-11",
-      "sha256": "2360901d864cf10bfd6296e261cb2c14053552a80377761ab07146ec9ec9a2c0",
-      "version": "x86_64-linux-gnu-g++-11 (Ubuntu 11.4.0-1ubuntu1~22.04.3) 11.4.0"
     },
     "cmake": {
       "path": "/usr/bin/cmake",
@@ -90,6 +85,14 @@
     "make": {
       "path": "/usr/bin/make",
       "sha256": "92f646030615cd98490a68a94c0aefd87b552be3158b941c02e43b0bfdb576db"
+    },
+    "shader_compiler": {
+      "path": "/usr/bin/g++-14",
+      "sha256": "b3c28f869c85cf7b7301d9152d0437166927c940d508aff7ad3e2014f5c1c264",
+      "version": "g++-14 (Ubuntu 14.4.0-2ubuntu1) 14.4.0"
+    },
+    "shader_tool": {
+      "sha256": "c0e426b0fc02c8e742af77b35892809ccce7e441d13046a8be19a2dc384c087b"
     }
   }
 }

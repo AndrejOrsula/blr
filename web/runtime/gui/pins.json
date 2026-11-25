@@ -8,21 +8,22 @@
   },
   "emscripten": {
     "emdawnwebgpu": {
-      "version": "v20260423.175430",
-      "package_sha512": "42784f70b67197c614322f9fabb0f1dc64228a0de10e88f99941fa9d29bee9ad6683f4651d4eefd5a7a9fbd1f976eb522b190b683219ed1793e9b531c602ffa6",
-      "script_sha512": "de8f5702b7c270bbcc7fbc8a3bc194071fd39ebcbe1bc1221107c70eb193de7b2756f3505e5039bc3addc145afa0c96df6359c7cd6efe916809e3ffcebbe8356"
+      "version": "v20261105.214757",
+      "package_sha512": "ad5cfd55ee87d4b878360a180295e368eca53677c97029e7ab40f6a1b655b41d40579f3290edc9d4ba4d48246367860c893dd475bb0a71dd78c491a0e69a364c",
+      "script_sha512": "3eb7a278fe64b878887307b07488c7c95b888b35e3fb4f5845b5638ad8271a46eb464403fbd453750cc60c4939fe588a5ad927af7b26b5782bee9b0b99a2d39e"
     }
   },
-  "bridge": {"require_current_build_receipt": true},
+  "bridge": {
+    "require_current_build_receipt": true
+  },
   "shader_pipeline": {
-    "shaderc": "caa54d9779d5605aca4e1a0c0c962a3d8f4aeb31",
-    "glslang": "aa8e19e05f8b30d14b894fb2d94875bb6c8be3c6",
-    "spirv_headers": "ad9184e76a66b1001c29db9b0a3e87f646c64de0",
-    "spirv_tools": "ff5c50339cc1e9f34f04cb440a3e5fe89db0161d",
-    "dawn_tint": "31e25af254ab572c77054edec4946d2244e184dd",
+    "pins": "dependencies/pins.json",
     "archive_count": 63,
     "link_group_count": 1,
     "combined_shaderc_archive": false
   },
-  "compression": {"node_version": "v24.19.0", "zlib_level": 9, "mtime": 0}
+  "compression": {
+    "zlib_level": 9,
+    "mtime": 0
+  }
 }

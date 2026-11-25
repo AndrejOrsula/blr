@@ -8,8 +8,8 @@ redirected or mismatched provenance.
 
 ## Surface and ownership
 
-The full [RNA dump](../schema/rna_5_3.json) feeds
-[build_schema_ir.py](../tools/build_schema_ir.py), which emits a versioned generic
+In a source checkout, `../tools/build_schema_ir.py` reads the full `../schema/rna_5_3.json`
+dump and emits a versioned generic
 `SchemaIr` envelope (`{"schema_version": 1, "schema": {...}}`) for the pinned `pyo3_bindgen` CLI.
 The manually audited `USED_TYPES` set plus ancestors retains the surface used by the hand layer
 and tests. Missing entries fail, except for explicitly reviewed entries in the currently empty
@@ -79,4 +79,5 @@ the old destination. A post-replacement directory-sync error can leave new bytes
 proving durability. Same-UID interference after checks is outside the trust boundary.
 
 `../schema/schema_ir.json` and `blr.report.json` are ignored legacy scratch, never evidence.
-Remove scratch after inspection. Schema re-dumps follow [tools/README.md](../tools/README.md).
+Remove scratch after inspection. The source checkout contains schema re-dump instructions in
+`crates/blr_sys/tools/README.md`.

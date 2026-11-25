@@ -32,9 +32,9 @@ SPEC.loader.exec_module(verifier)
 
 # Lock prefix -> (input name, path below that input). Longer prefixes are not nested here.
 SOURCES = (
-    ("5.2/COPYING", "blender-source", "COPYING"),
-    ("5.2/scripts/", "blender-source", "scripts/"),
-    ("5.2/datafiles/", "blender-source", "release/datafiles/"),
+    ("5.3/COPYING", "blender-source", "COPYING"),
+    ("5.3/scripts/", "blender-source", "scripts/"),
+    ("5.3/datafiles/", "blender-source", "release/datafiles/"),
     ("lib/python3.13/", "sysroot", "lib/python3.13/"),
 )
 

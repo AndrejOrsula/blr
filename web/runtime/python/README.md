@@ -6,6 +6,11 @@ values for the exact source, build, sysroot, Emscripten, and selected `EM_CACHE`
 overlays the stage's `assets/` contents into the owned sysroot. This keeps CPython's `include/` and
 `lib/` layout while avoiding private host paths in the installed metadata.
 
+The active input is CPython 3.13.18 from
+`https://www.python.org/ftp/python/3.13.18/Python-3.13.18.tar.xz`, SHA-256
+`abb0102e6d4ae027509bcb82327d9dd85515b44a3ba8ad538cfc5e9847029f68`. Its pinned
+`source_date_epoch` is `1792953083`, the maximum member timestamp in that source archive.
+
 The Emscripten compile flags map those same physical source/build/toolchain roots to stable
 `/build/...`, `/toolchain/emsdk`, and `/toolchain/em-cache` prefixes. Clang and GCC apply the last
 matching `-ffile-prefix-map`, so the caller lists a parent root before the roots nested inside it,

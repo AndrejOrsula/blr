@@ -2,6 +2,7 @@
 """Apply each source transform to pristine files from the exact pinned commits."""
 
 import argparse
+import ast
 import importlib.util
 import json
 import os
@@ -152,6 +153,7 @@ def main():
         copy_head_files(dawn_source, dawn, DAWN_FILES)
         copy_head_files(shaderc_source, shaderc, SHADERC_FILES)
         module.transform_files(dawn, shaderc)
+        module.transform_files(dawn, shaderc)
         combined = "\n".join(
             path.read_text(encoding="utf-8")
             for path in root.rglob("*")
@@ -161,12 +163,28 @@ def main():
             raise SystemExit(
                 "patched fixture embeds an investigation-only absolute path"
             )
+        dawn_cmake = (dawn / "third_party/CMakeLists.txt").read_text()
+        fetch_source = (dawn / "tools/fetch_dawn_dependencies.py").read_text()
+        fetch_start = fetch_source.index("    required_submodules = [\n")
+        fetch_end = fetch_source.index("    ]", fetch_start) + len("    ]")
+        fetched = ast.literal_eval(
+            fetch_source[fetch_start:fetch_end].split("=", 1)[1].strip()
+        )
+        ice_cc = (dawn / "src/tint/utils/ice/ice.cc").read_text()
+        ice_h = (dawn / "src/tint/utils/ice/ice.h").read_text()
         shaderc_third_party = (shaderc / "third_party/CMakeLists.txt").read_text()
         checks = (
-            "add_subdirectory(${DAWN_SPIRV_TOOLS_DIR}"
-            in (dawn / "third_party/CMakeLists.txt").read_text(),
-            "internal_compiler_error_recovery"
-            in (dawn / "src/tint/utils/ice/ice.h").read_text(),
+            fetched == module.DAWN_MINIMAL,
+            dawn_cmake.index("add_subdirectory(${DAWN_SPIRV_TOOLS_DIR}")
+            < dawn_cmake.index("    return()", dawn_cmake.index("if (EMSCRIPTEN)")),
+            dawn_cmake.count(
+                "target_compile_options(SPIRV-Tools-opt PRIVATE -fno-rtti)"
+            )
+            == 1,
+            "std::longjmp(*target, 1);" in ice_cc,
+            ice_cc.index("std::longjmp(*target, 1);")
+            < ice_cc.index("debugger::Break();"),
+            "extern std::jmp_buf* internal_compiler_error_recovery;" in ice_h,
             "SPIRV-Tools-opt STATIC IMPORTED GLOBAL" in shaderc_third_party,
             shaderc_third_party.index(
                 'set(SHADERC_GLSLANG_DIR "${SHADERC_THIRD_PARTY_ROOT_DIR}/glslang"'

@@ -477,7 +477,7 @@ with tempfile.TemporaryDirectory(prefix="blr-runtime-verifier-fixture-") as temp
     (upstream / "emscripten/cache").mkdir(parents=True)
     pristine_with_cache = verifier.emsdk_upstream_tree_sha256(upstream)
     (upstream / "emscripten/cache/sanity.txt").write_text(
-        "6.0.13|/elsewhere/emsdk/upstream/bin", encoding="utf-8"
+        "7.0.1|/elsewhere/emsdk/upstream/bin", encoding="utf-8"
     )
     if verifier.emsdk_upstream_tree_sha256(upstream) != pristine_with_cache:
         raise AssertionError("upstream tree pin counted the SDK cache sanity marker")

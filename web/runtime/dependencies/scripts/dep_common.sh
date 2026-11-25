@@ -100,7 +100,7 @@ fetch_extract() {
     echo "refusing to reuse extracted dependency source: $SRC/$dir; use a fresh cache root" >&2
     return 2
   fi
-  # Verify the same source pins Blender 5.2 records in versions.cmake.
+  # Verify the same source pins Blender records in versions.cmake.
   # Also retain SHA-256 locally for every downloaded archive.
   case "$file" in
     zlib-1.3.1.tar.gz)
@@ -121,8 +121,8 @@ fetch_extract() {
     eigen-8a1083e9bf41b91fdea6546681f806154efdc25a.tar.gz)
       printf '%s  %s\n' cc28a84fdec496c6777596350ea805519bf10f717d21044ae6ba3dd562183a26 "$DL/$file" | sha256sum -c - >&2
       ;;
-    brotli-v1.0.9.tar.gz)
-      printf '%s  %s\n' f9e8d81d0405ba66d181529af42a3354f838c939095ff99930da6aa9cdf6fe46 "$DL/$file" | sha256sum -c - >&2
+    brotli-v1.0.10.tar.gz)
+      printf '%s  %s\n' b517ebdb5266b963d28d6e639b973479874ec72086deb6ee4a2d639e1b13606b "$DL/$file" | sha256sum -c - >&2
       ;;
     freetype-2.13.3.tar.gz)
       printf '%s  %s\n' ac1f0b517f62bd40d50bc995faa5741d "$DL/$file" | md5sum -c - >&2
@@ -136,8 +136,8 @@ fetch_extract() {
     openexr-3.4.10.tar.gz)
       printf '%s  %s\n' 8926ba09c4e4cd21c7a0fa2d2b39fa82 "$DL/$file" | md5sum -c - >&2
       ;;
-    openjph-0.26.3.tar.gz)
-      echo "no Blender versions.cmake archive hash for $file; recording local SHA-256 only" >&2
+    openjph-0.33.0.tar.gz)
+      printf '%s  %s\n' 3437f296ff8531b35558650b0ed7fde45cad39394329eef4064a3d4900cf101f "$DL/$file" | sha256sum -c - >&2
       ;;
     libexpat-R_2_7_5.tar.gz)
       printf '%s  %s\n' aecc4366ab1a5189d8f027c369305c9a "$DL/$file" | md5sum -c - >&2
@@ -148,8 +148,8 @@ fetch_extract() {
     pystring-v1.1.3.tar.gz)
       printf '%s  %s\n' f2c68786b359f5e4e62bed53bc4fb86d "$DL/$file" | md5sum -c - >&2
       ;;
-    minizip-ng-4.0.10.tar.gz)
-      printf '%s  %s\n' 9b4de14db78016419598d0f292fde244 "$DL/$file" | md5sum -c - >&2
+    minizip-ng-4.2.2.tar.gz)
+      printf '%s  %s\n' 18f641a533be10efe89a8429197ff662 "$DL/$file" | md5sum -c - >&2
       ;;
     OpenColorIO-2.5.0.tar.gz)
       printf '%s  %s\n' 41d6b62ac672ed333ebfdcc1108407e0 "$DL/$file" | md5sum -c - >&2
@@ -157,14 +157,14 @@ fetch_extract() {
     robinmap-v1.3.0.tar.gz)
       printf '%s  %s\n' a8424ad3b0affd4c57ed26f0f3d8a29604f0e1f2ef2089f497f614b1c94c7236 "$DL/$file" | sha256sum -c - >&2
       ;;
-    OpenImageIO-v3.1.13.1.tar.gz)
-      printf '%s  %s\n' 9f6f083900680b79ca4a136270103844 "$DL/$file" | md5sum -c - >&2
+    OpenImageIO-v3.1.16.0.tar.gz)
+      printf '%s  %s\n' 34e4f68d174c6768ce1d035d6f2f072f "$DL/$file" | md5sum -c - >&2
       ;;
     tiff-4.7.1.tar.gz)
       printf '%s  %s\n' f1044dd3b4466cc53464210148e08146 "$DL/$file" | md5sum -c - >&2
       ;;
     *)
-      echo "no Blender 5.2 archive pin configured for $file" >&2
+      echo "no Blender source archive pin configured for $file" >&2
       return 2
       ;;
   esac
@@ -175,20 +175,20 @@ fetch_extract() {
     zstd-1.5.7.tar.gz) expected_sha256=eb33e51f49a15e023950cd7825ca74a4a2b43db8354825ac24fc1b7ee09e6fa3 ;;
     fmt-12.1.0.tar.gz) expected_sha256=ea7de4299689e12b6dddd392f9896f08fb0777ac7168897a244a6d6085043fea ;;
     eigen-8a1083e9bf41b91fdea6546681f806154efdc25a.tar.gz) expected_sha256=cc28a84fdec496c6777596350ea805519bf10f717d21044ae6ba3dd562183a26 ;;
-    brotli-v1.0.9.tar.gz) expected_sha256=f9e8d81d0405ba66d181529af42a3354f838c939095ff99930da6aa9cdf6fe46 ;;
+    brotli-v1.0.10.tar.gz) expected_sha256=b517ebdb5266b963d28d6e639b973479874ec72086deb6ee4a2d639e1b13606b ;;
     freetype-2.13.3.tar.gz) expected_sha256=5c3a8e78f7b24c20b25b54ee575d6daa40007a5f4eea2845861c3409b3021747 ;;
     imath-3.2.2.tar.gz) expected_sha256=b4275d83fb95521510e389b8d13af10298ed5bed1c8e13efd961d91b1105e462 ;;
     libdeflate-v1.18.tar.gz) expected_sha256=225d982bcaf553221c76726358d2ea139bb34913180b20823c782cede060affd ;;
-    openjph-0.26.3.tar.gz) expected_sha256=29de006da7f1e8cf0cd7c3ec424cf29103e465052c00b5a5f0ccb7e1f917bb3f ;;
+    openjph-0.33.0.tar.gz) expected_sha256=3437f296ff8531b35558650b0ed7fde45cad39394329eef4064a3d4900cf101f ;;
     openexr-3.4.10.tar.gz) expected_sha256=b61ae2d0fa4872c5f5fc45618f107945df37c0eba4853263091b949c513d3319 ;;
     libexpat-R_2_7_5.tar.gz) expected_sha256=7e23daf05f0ab028570d709ce48d724802baa6e4fbfa4db9b7cee3b72ee2062b ;;
     yaml-cpp-0.8.0.tar.gz) expected_sha256=fbe74bbdcee21d656715688706da3c8becfd946d92cd44705cc6098bb23b3a16 ;;
     pystring-v1.1.3.tar.gz) expected_sha256=358a56e756e701836b69a31c75d3d9d41c34d447cf7b3775bbd5620dcd3203d9 ;;
-    minizip-ng-4.0.10.tar.gz) expected_sha256=c362e35ee973fa7be58cc5e38a4a6c23cc8f7e652555daf4f115a9eb2d3a6be7 ;;
+    minizip-ng-4.2.2.tar.gz) expected_sha256=71af7b9799856d8b03619df3949e9c1be9703f8de0795af71399ba283cb27aac ;;
     OpenColorIO-2.5.0.tar.gz) expected_sha256=124e2bfa8a9071959d6ddbb64ffbf78d3f6fe3c923ae23e96a6bbadde1af55b6 ;;
     robinmap-v1.3.0.tar.gz) expected_sha256=a8424ad3b0affd4c57ed26f0f3d8a29604f0e1f2ef2089f497f614b1c94c7236 ;;
     tiff-4.7.1.tar.gz) expected_sha256=f698d94f3103da8ca7438d84e0344e453fe0ba3b7486e04c5bf7a9a3fabe9b69 ;;
-    OpenImageIO-v3.1.13.1.tar.gz) expected_sha256=0fc59b8e2708ded02d3793b8f3331f037ed49bfcde38158f05ac0e876ebb85b7 ;;
+    OpenImageIO-v3.1.16.0.tar.gz) expected_sha256=5af7221be05bbe69d7ec4eb74b5656c6d15b8d1a332410d6af937b1df48647c0 ;;
     *) echo "no SHA-256 pin configured for $file" >&2; return 2 ;;
   esac
   printf '%s  %s\n' "$expected_sha256" "$DL/$file" | sha256sum -c - >&2
