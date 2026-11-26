@@ -63,7 +63,7 @@ const EDIT_PRIMITIVE_OPERATION: &str = "add mesh primitive in Edit mode";
 /// axis. Blender does not impose this total-vertex limit.
 ///
 /// Blender 5.2 allows `x_subdivisions` and `y_subdivisions` up to `MESH_ADD_VERTS_MAX` each.
-/// `primitive_grid_add` creates `(x_subdivisions + 1) * (y_subdivisions + 1)` vertices; a pinned
+/// `primitive_grid_add` creates `(x_subdivisions + 1) * (y_subdivisions + 1)` vertices. A pinned
 /// runtime check confirmed that x=3 and y=4 creates 20. The largest pair Blender accepts requests
 /// about 10^14 vertices. This crate caps one grid at 2^20 vertices (for example, 1023 x 1023).
 /// Grids near Blender's own 10,000,000-vertex per-primitive limit still complete on Blender 5.2,

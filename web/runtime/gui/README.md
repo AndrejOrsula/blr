@@ -51,7 +51,7 @@ rejects unlisted untracked paths and records LFS OIDs/sizes, not payloads. The p
 headless patch. Apply once to a clean base. `acquire-gui-source.sh` fetches that base, applies the delta
 and records provenance. Keep candidate, acquired and failed-build trees for review.
 
-This alone creates `blr-runtime-gui-source-freeze-v1`, binding base revision, patch size/hash, allowlist, asset manifest, inventory and draft-receipt hashes. Acquisition/configure verify each binding. Changed inputs need a new package and freeze. The fixed status is `source frozen for build verification; browser qualification separate`. It confirms the source freeze, not the build, browser pixels, editing or export. Keep the draft receipt.
+This alone creates `blr-runtime-gui-source-freeze-v1`, binding base revision, patch size/hash, allowlist, asset manifest, inventory and draft-receipt hashes. Acquisition/configure verify each binding. Changed inputs need a new package and freeze. The fixed status is `source frozen for build verification; browser qualification separate`. Keep the draft receipt. Building, rendering, editing and export each need separate verification.
 
 Retain patch, inventory, allowlist, additions manifest and receipts under
 `private-source/<freeze-id>/`, named by the lowercase SHA-256 of `source-freeze-receipt.json`. Keep

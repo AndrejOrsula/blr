@@ -1,5 +1,5 @@
 //! Shared helpers for the top-level `crates/blr/tests/*.rs` integration-test crates.
-//! Each test opts in with `mod common;`; this directory is not a separate Cargo test target.
+//! Integration tests import this directory with `mod common;`.
 #![allow(
     dead_code,
     reason = "each integration-test crate compiles this module and uses only the helpers it needs"

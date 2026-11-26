@@ -178,7 +178,7 @@ export function missingSelectors(queries, html) {
   return missing;
 }
 
-// Check the pinned isolation bootstrap on the page; its fallback selector does not match the
+// Check the pinned isolation bootstrap on the page. Its fallback selector does not match the
 // runtime frame's `src="isolation.js"`.
 const CONTRACTS = [
   ['app.js', ['index.html']],

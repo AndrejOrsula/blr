@@ -151,8 +151,8 @@ and resolver 3.
   `run_bpy_code`, `run_bpy_script` and operator dispatch execute trusted code, not policy filters.
 - `rustix` 1.1.6 clears advisory RUSTSEC-2026-0486. The OpenEXR decoder tree drops archived
   `paste`.
-- Shortened setup guides, example help and playground messages. Shared test fixtures cover Blender
-  rollback and browser output limits.
+- Shortened guides and example help. The playground reports empty results and keeps previous GLB
+  previews available after cancellation. Shared fixtures cover Blender rollback and browser output limits.
 
 ## blr_sys [0.1.0] - unreleased
 

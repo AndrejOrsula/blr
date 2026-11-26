@@ -55,10 +55,10 @@ means refused precondition or subset. `acceptance-exit.txt` records driver statu
 trap runs, final launcher status. Malformed PNG or GLB captures fail. The pure oracle tests
 (`oracles.test.mjs`) run in `web/check.mjs`; acceptance phases require a physical NVIDIA GPU.
 
-Captures use raw CDP `Page.captureScreenshot` clips. Real mouse input gives Blender focus; frame
+Captures use raw CDP `Page.captureScreenshot` clips. Real mouse input gives Blender focus. Frame
 screenshots and evaluation do not return while Blender runs. Inspect editor, tower, edited tower,
 duplicates, document-load, device-loss, and recovery captures with the report. Evidence qualifies
-only that GPU, driver, Chrome build, and display. The race uses visible controls; orbit checks for a
+only that GPU, driver, Chrome build, and display. The race uses visible controls. Orbit checks for a
 changed frame.
 
 Replay an observation and verify the cone oracle rejects missing native error, changed identity or

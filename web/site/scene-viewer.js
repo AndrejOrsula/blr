@@ -338,7 +338,7 @@ export function createScenePreview(host, { loadViewer = () => import(new URL("./
         element.style.flex = "1 1 auto";
         element.addEventListener("load", () => {
           if (!disposed && token === generation) {
-            status.textContent = `Scene preview ready. ${summary.objects} objects, ${summary.triangles} triangles. Neutral lighting; contact shadows.`;
+            status.textContent = `Scene preview ready. ${summary.objects} objects, ${summary.triangles} triangles. Neutral lighting with contact shadows.`;
             settlePending("ready");
           }
         }, { once: true });

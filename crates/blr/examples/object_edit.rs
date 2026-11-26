@@ -1,7 +1,7 @@
 //! Inspect and edit one cube's local transform through `BlendProject`.
 //!
-//! Edits require a matching session, document epoch, and expected local transform. Values are
-//! local, not world-space or evaluated; edits are not atomic.
+//! Edits require a matching session, document epoch, and expected local transform. Each edit uses raw local channels.
+//! World-space and evaluated values are unavailable. An edit can fail partway through.
 
 use blr::error::BlError;
 use blr::project::{

@@ -970,7 +970,7 @@ fn read_polygon_indices(
 /// Helpers for measuring `BLR-PERF-02`.
 ///
 /// Compiled only under `--cfg blr_perf_probe`. The production and bulk polygon readers live here
-/// for direct comparison. Both return polygon indices with validated loop ranges; adopting the
+/// for direct comparison. Both return polygon indices with validated loop ranges. Adopting the
 /// bulk reader requires a single call-site change.
 #[cfg(blr_perf_probe)]
 #[doc(hidden)]

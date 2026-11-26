@@ -17,7 +17,7 @@ use std::process::ExitCode;
 
 const HELP: &str = "Usage: render_observation --output NEW_FILE\n\
 Capture one fixed 64x48 Cycles CPU render as JSON.\n\
-Pixels are top-origin, row-major. Color is scene-linear premultiplied RGBA; depth is\n\
+Pixels are top-origin, row-major. Color is scene-linear premultiplied RGBA. Depth is\n\
 positive camera-axis distance in scene units (background 1e10); normals are world XYZ;\n\
 object indices are exact integers, where zero means background or unassigned.\n\
 The parent directory must exist. Existing output files are rejected before rendering and are\n\

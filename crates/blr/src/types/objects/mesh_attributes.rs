@@ -2,7 +2,7 @@
 //!
 //! Blender meshes store named attributes for vertices, edges, faces and corners. Geometry nodes
 //! and shaders can read values such as floats, integers, booleans, vectors, colors and UVs by name.
-//! [`MeshAttributeExt`] creates attributes and writes value slices; the generated
+//! [`MeshAttributeExt`] creates attributes and writes value slices. The generated
 //! [`MeshMethods`](blr_sys::bpy::types::MeshMethods) accessors provide corresponding reads.
 //!
 //! The methods create attributes through `mesh.attributes.new`, `mesh.color_attributes.new` or

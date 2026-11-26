@@ -1,4 +1,4 @@
-//! Render eight CPU views of the asset and save the animated scene.
+//! Render eight PNGs of the asymmetric asset on the CPU and save the keyed camera poses.
 
 #[expect(
     dead_code,

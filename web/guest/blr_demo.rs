@@ -2,7 +2,7 @@
     dead_code,
     reason = "each program that includes this helper with `mod blr_demo;` uses a different part"
 )]
-//! Standard-library-only builder for browser scene commands; not the native `blr` crate.
+//! Build browser scene commands with the Rust standard library.
 //!
 //! The host rechecks limits before applying recipes in Blender.
 
