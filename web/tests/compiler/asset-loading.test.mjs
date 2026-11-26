@@ -2,39 +2,34 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { readBoundedJson, readBoundedResponse, runWithAssetLoadBounds } from "../../site/compiler/asset-loading.js";
 
+function streamedResponse(chunks, { close = true, cancel } = {}) {
+  return new Response(new ReadableStream({
+    start(controller) {
+      for (const chunk of chunks) controller.enqueue(chunk);
+      if (close) controller.close();
+    },
+    cancel,
+  }));
+}
+
 test("bounded response reader rejects an oversized stream and cancels its reader", async () => {
   let cancelled = false;
-  const body = new ReadableStream({
-    start(controller) {
-      controller.enqueue(new Uint8Array(4));
-      controller.enqueue(new Uint8Array(4));
-    },
+  const response = streamedResponse([new Uint8Array(4), new Uint8Array(4)], {
+    close: false,
     cancel() { cancelled = true; },
   });
-  await assert.rejects(readBoundedResponse(new Response(body), { limit: 6, label: "decoder" }), /decoder exceeds 6 bytes/);
+  await assert.rejects(readBoundedResponse(response, { limit: 6, label: "decoder" }), /decoder exceeds 6 bytes/);
   assert.equal(cancelled, true);
 });
 
 test("bounded response reader collects chunks up to the exact cap", async () => {
-  const response = new Response(new ReadableStream({
-    start(controller) {
-      controller.enqueue(Uint8Array.of(1, 2));
-      controller.enqueue(Uint8Array.of(3));
-      controller.close();
-    },
-  }));
+  const response = streamedResponse([Uint8Array.of(1, 2), Uint8Array.of(3)]);
   assert.deepEqual(await readBoundedResponse(response, { limit: 3, label: "asset" }), Uint8Array.of(1, 2, 3));
 });
 
 test("bounded response progress reports response-body chunks without guessing completion", async () => {
   const events = [];
-  const response = new Response(new ReadableStream({
-    start(controller) {
-      controller.enqueue(Uint8Array.of(1, 2));
-      controller.enqueue(Uint8Array.of(3, 4));
-      controller.close();
-    },
-  }));
+  const response = streamedResponse([Uint8Array.of(1, 2), Uint8Array.of(3, 4)]);
   await readBoundedResponse(response, {
     limit: 4,
     label: "asset",
@@ -66,9 +61,7 @@ test("JSON parse failures terminate verification and throwing observers stay adv
 test("abort during a streamed update emits one terminal cancellation and no stale updates", async () => {
   const controller = new AbortController();
   const events = [];
-  const pending = readBoundedResponse(new Response(new ReadableStream({
-    start(stream) { stream.enqueue(Uint8Array.of(1)); },
-  })), {
+  const pending = readBoundedResponse(streamedResponse([Uint8Array.of(1)], { close: false }), {
     limit: 10,
     label: "asset",
     signal: controller.signal,

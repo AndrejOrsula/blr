@@ -1,14 +1,13 @@
-//! Attribute-authoring ergonomics for the generated [`Mesh`] newtype.
+//! Create mesh attributes and write their values from Rust.
 //!
-//! Blender meshes carry *named attributes* — per-vertex/-edge/-face/-corner data (floats,
-//! integers, booleans, vectors, colors, UVs) that geometry-nodes and shaders read by name.
-//! [`MeshAttributeExt`] lets callers create those attributes and bulk-write their values from
-//! Rust slices, the authoring counterpart to the read access the generated
-//! [`MeshMethods`](blr_sys::bpy::types::MeshMethods) accessors already provide.
+//! Blender meshes store named attributes for vertices, edges, faces and corners. Geometry nodes
+//! and shaders can read values such as floats, integers, booleans, vectors, colors and UVs by name.
+//! [`MeshAttributeExt`] creates attributes and writes value slices; the generated
+//! [`MeshMethods`](blr_sys::bpy::types::MeshMethods) accessors provide corresponding reads.
 //!
-//! Creation goes through `mesh.attributes.new` / `mesh.color_attributes.new` / `mesh.uv_layers.new`
-//! and values are written with `foreach_set` — a non-RNA Python method — so the whole module uses
-//! raw pyo3 on the bound mesh (the idiom in [`crate::CollectionExt`]).
+//! The methods create attributes through `mesh.attributes.new`, `mesh.color_attributes.new` or
+//! `mesh.uv_layers.new`, then write values with Python's non-RNA `foreach_set` method. They use raw
+//! `PyO3` on the bound mesh, as [`crate::CollectionExt`] does.
 //!
 //! # Example
 //!

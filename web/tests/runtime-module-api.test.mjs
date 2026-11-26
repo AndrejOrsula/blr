@@ -4,8 +4,8 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 
-// Emscripten reads only the Module keys named by -sINCOMING_MODULE_JS_API and silently ignores the
-// rest; 6.0.13 dropped wasmBinary from the default list, so each frame's keys are pinned exactly.
+// Emscripten ignores Module keys absent from -sINCOMING_MODULE_JS_API; 6.0.13 removed wasmBinary
+// from the defaults, so each frame pins its accepted keys.
 const webRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const read = (relative) => readFile(path.join(webRoot, relative), 'utf8');
 

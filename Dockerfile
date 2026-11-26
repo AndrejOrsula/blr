@@ -1,36 +1,24 @@
 # syntax=docker/dockerfile:1@sha256:572cebbc2b15e6f84c077742952674889cb63cd5e9b80abdffcbe587b6f19183
 # check=skip=FromPlatformFlagConstDisallowed
-# Blender's linux_x64 library is amd64-only; keep the explicit platform pin.
+# Blender's `linux_x64` library is amd64-only.
 #
-# Re-pinning the apt snapshots. The Ubuntu snapshot date and its exact apt versions are shared by
-# this file and `crates/blr_sys/tools/Dockerfile.blr`; the Debian snapshot and its versions live in
-# `.docker/Dockerfile.wheel`; `crates/blr/tests/tooling_contract.rs` pins all of them
-# (`UBUNTU_SNAPSHOT`, `DEBIAN_SNAPSHOT` and the package strings). Dependabot moves only the base
-# image digests, so a security upload reaches the images only through the advisory
-# `snapshot-security` job, which fails when a newer `-security` pocket supersedes a pinned
-# version. To adopt one:
-#   1. Pick a snapshot that serves the fixed versions in every pocket the stages use; prefer an
-#      exact import time over a round one, since the CDN can serve a run that is still importing.
-#   2. Move the date and every superseded exact pin together in all three Dockerfiles, resolving
-#      each stage's full pinned set with `apt-get install -s` at that snapshot.
-#   3. Update the constants and package strings in `tooling_contract.rs`; run
-#      `cargo test -p blr --test tooling_contract`.
-#   4. Build every stage. Each final stage fails if the CA bundle still trusts a distrusted root
-#      (the G3 check below), and the images overwrite every `certifi/cacert.pem` with that bundle.
+# Snapshot dates and exact apt pins are shared with `crates/blr_sys/tools/Dockerfile.blr` and
+# `.docker/Dockerfile.wheel`; `tooling_contract.rs` records all three. Dependabot updates only image
+# digests; `snapshot-security` detects superseded security packages. To re-pin, choose an exact
+# import time, resolve every stage's full package set across all three recipes, update the contract,
+# run its test, and build every stage. Each final image checks its CA bundle and replaces Python's
+# certifi bundles with it.
 
 ### Stage 1: build the Blender 5.3 `bpy` Python module from source.
-# Compile the module from the same pinned source tag as the RNA schema, independent of
-# external wheel availability. The toolchain (Ubuntu 26.10 + gcc-14 + Blender's
-# authoritative Debian build-dep list) mirrors the proven
-# `crates/blr_sys/tools/Dockerfile.blr` recipe.
+# Build `bpy` from the RNA schema's pinned source tag, independent of wheel availability. Ubuntu
+# 26.10, gcc-14 and Blender's Debian build-dep list match the proven `Dockerfile.blr` recipe.
 # hadolint ignore=DL3029
 FROM --platform=linux/amd64 ubuntu:26.10@sha256:29ac5e68db830ab61b7d77c1ffdb78c73f0631de88a5d77bf4399868f64f38dd AS bpy-build
 ENV DEBIAN_FRONTEND=noninteractive
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
-# The pinned Ubuntu base has no CA bundle. Bootstrap the CA package from the signed HTTP archive's
-# `stonking` release pocket, whose versions never change, so only the TLS connection to the fixed
-# HTTPS snapshot relies on it; apt's keyring check protects package integrity. The snapshot then
-# serves every remaining package fetch and upgrades both bootstrap packages to its pinned versions.
+# The base has no CA bundle. Bootstrap it from the signed HTTP archive's immutable `stonking`
+# pocket; apt's keyring protects the package. The HTTPS snapshot serves later fetches and upgrades
+# the bootstrap package to its pinned version.
 RUN set -eux; \
     test "$(dpkg --print-architecture)" = amd64; \
     rm -f /etc/apt/sources.list /etc/apt/sources.list.d/*.sources; \
@@ -65,9 +53,9 @@ RUN set -eux; \
       libegl-dev=1.7.0-3 libsm6=2:1.2.6-1build1 libice6=2:1.1.1-1build1 \
     && apt-get clean \
     && rm -rf /var/lib/apt/lists/*
-# The trust store must not carry `emSign ECC Root CA - G3`, distrusted after eight eMudhra
-# intermediate keys were compromised (LP #2171507, GHSA-6q48-6c7w-9gw2). Every bundled
-# certificate is checked by its SHA-256 fingerprint and subject.
+# The trust store must not carry `emSign ECC Root CA - G3`, distrusted after the eMudhra
+# compromise (LP #2171507, GHSA-6q48-6c7w-9gw2); reject it by
+# fingerprint and subject.
 RUN set -eu; \
     certs="$(mktemp -d)"; \
     csplit --quiet --elide-empty-files --prefix="${certs}/" --suffix-format='%03d.pem' \
@@ -84,18 +72,13 @@ RUN set -eu; \
     rm -rf "${certs}"
 ENV CC=gcc-14 CXX=g++-14
 
-# Pin the Blender source to the tag matching the RNA schema `blr_sys` is generated from
-# (`crates/blr_sys/schema/rna_5_3.json`).
-# Blender source and its post-update linux_x64 library are pinned by commit below.
+# Pin Blender to the tag matching `blr_sys`'s RNA schema; commits below pin source and `linux_x64`.
 WORKDIR /src
 RUN git clone --depth 1 --branch v5.3.0 https://projects.blender.org/blender/blender.git
 WORKDIR /src/blender
 RUN test "$(git rev-parse HEAD)" = "02f0899d78e374b63e7181d9061e1f7ab03419cc"
-# `make update` fetches the precompiled library bundle (which includes Blender's own
-# CPython 3.13) into `lib/linux_x64`; `make bpy` then configures the CMake build with
-# `WITH_PYTHON_MODULE=ON` and produces the importable module tree under
-# `../build_linux_bpy/bin`.
-# Git LFS 3.4.1 exposes separate object and pointer checks; both are required here.
+# `make update` fetches the library bundle, including CPython 3.13; `make bpy` creates the module
+# under `../build_linux_bpy/bin`. Git LFS 3.4.1 requires both object and pointer checks.
 # hadolint ignore=DL3003
 RUN make update \
     && test "$(git -C lib/linux_x64 rev-parse HEAD)" = "e92f1a54a92c774fbeb0cf51c4652bc510d9a50a" \
@@ -107,14 +90,11 @@ RUN make bpy
 FROM --platform=linux/amd64 ubuntu:26.10@sha256:29ac5e68db830ab61b7d77c1ffdb78c73f0631de88a5d77bf4399868f64f38dd AS test
 ENV DEBIAN_FRONTEND=noninteractive
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
-# Build tooling + the runtime shared libraries a headless `bpy` dlopen's (the runtime
-# counterparts of stage 1's `-dev` packages). NOTE: Ubuntu's own `python3` is 3.14 and is
-# deliberately NOT used as the interpreter — Blender 5.3's `bpy` is compiled against its
-# bundled CPython 3.13, which is embedded instead (copied from stage 1 below).
+# Install build tools and the shared libraries loaded by headless `bpy`. Use Blender's bundled
+# CPython 3.13, not Ubuntu's 3.14.
 # The pinned Ubuntu base has no CA bundle. Bootstrap the CA package from the signed HTTP archive's
-# `stonking` release pocket, whose versions never change, so only the TLS connection to the fixed
-# HTTPS snapshot relies on it; apt's keyring check protects package integrity. The snapshot then
-# serves every remaining package fetch and upgrades both bootstrap packages to its pinned versions.
+# `stonking` release pocket; apt's keyring verifies it. The HTTPS snapshot serves later fetches and
+# upgrades the bootstrap package to its pinned version.
 RUN set -eux; \
     test "$(dpkg --print-architecture)" = amd64; \
     rm -f /etc/apt/sources.list /etc/apt/sources.list.d/*.sources; \
@@ -147,9 +127,9 @@ RUN set -eux; \
       libsm6=2:1.2.6-1build1 libice6=2:1.1.1-1build1 \
     && apt-get clean \
     && rm -rf /var/lib/apt/lists/*
-# The trust store must not carry `emSign ECC Root CA - G3`, distrusted after eight eMudhra
-# intermediate keys were compromised (LP #2171507, GHSA-6q48-6c7w-9gw2). Every bundled
-# certificate is checked by its SHA-256 fingerprint and subject.
+# The trust store must not carry `emSign ECC Root CA - G3`, distrusted after the eMudhra
+# compromise (LP #2171507, GHSA-6q48-6c7w-9gw2); reject it by
+# fingerprint and subject.
 RUN set -eu; \
     certs="$(mktemp -d)"; \
     csplit --quiet --elide-empty-files --prefix="${certs}/" --suffix-format='%03d.pem' \
@@ -165,10 +145,8 @@ RUN set -eu; \
       || { echo 'CA bundle still trusts emSign ECC Root CA - G3' >&2; exit 1; }; \
     rm -rf "${certs}"
 
-# Rust toolchain pinned to the workspace MSRV. Keep the toolchain in a non-root-readable
-# shared prefix so the final image can run its tests as the fixed `blr` user. Download
-# the installer to a temporary directory, verify its release checksum, then execute the
-# verified artifact.
+# Install the workspace MSRV in a shared prefix readable by the final `blr` user; verify the
+# downloaded installer checksum before execution.
 ENV CARGO_HOME="/opt/cargo" RUSTUP_HOME="/opt/rustup" PATH="/opt/cargo/bin:${PATH}"
 RUN set -eux; \
     mkdir -p "${CARGO_HOME}" "${RUSTUP_HOME}"; \
@@ -185,17 +163,13 @@ RUN set -eux; \
     rustc --version | grep -F "rustc 1.92.0 "; \
     rm -rf "${rustup_tmp}"; \
     trap - EXIT
-# --- Built Blender 5.3 `bpy` + its bundled CPython 3.13 (both from stage 1) ------------
-# These two copy points mirror the repo's known-working `blr-bpy-builder` layout
-# (documented in crates/blr_sys/tools/README.md): the importable package lives at
-# `build_linux_bpy/bin`, and the interpreter it is compiled against lives at
-# `<blender>/lib/linux_x64/python`. If a future Blender build changes this layout, these
-# are the two lines to adjust.
+# --- Blender 5.3 `bpy` and bundled CPython 3.13 from stage 1 ---------------------------
+# These paths match the qualified `blr-bpy-builder` layout documented in
+# `crates/blr_sys/tools/README.md`.
 COPY --from=bpy-build /src/build_linux_bpy/bin /opt/bpy
 COPY --from=bpy-build /src/blender/lib/linux_x64/python /opt/python
-# Python's certifi bundles, pip's vendored copy included, are trust stores of their own, and
-# Blender's bundled certifi 2025.4.26 still trusts `emSign ECC Root CA - G3`. Replace each with
-# the system bundle checked above.
+# Python's certifi bundles, including pip's vendored copy, are trust stores of their own. Replace
+# them with the checked system bundle because they still trust the distrusted G3 root.
 RUN set -eu; \
     bundles="$(find /opt/python -path '*/certifi/cacert.pem' -type f)"; \
     test -n "${bundles}"; \
@@ -204,20 +178,13 @@ RUN set -eu; \
       cmp -s /etc/ssl/certs/ca-certificates.crt "${bundle}"; \
     done
 
-# Embedding contract (see crates/blr_sys/build.rs and crates/blr/build.rs): `blr` builds pyo3 as
-# `abi3-py310` without `auto-initialize`, so it can host Blender's bundled CPython 3.13
-# (3.13 >= 3.10). Blender ships a *static*, relocated `libpython3.13.a` whose baked-in
-# `sysconfig` paths are stale, so the build scripts point the linker at the real archive
-# directory (`BLR_SYS_PYLIB_DIR`). `BLR_SYS_EMBED_NOPIE=1` emits `-no-pie`/`--export-dynamic`
-# via `cargo:rustc-link-arg` (the All form — covering each crate's `--lib` unit-test harness
-# AND its integration tests), which Cargo does NOT propagate to dependents — so BOTH crates
-# carry a build script: `crates/blr_sys/build.rs` for its own tests (e.g. `runtime_bpy`) and
-# `crates/blr/build.rs` for `blr`'s test binaries, so every test executable links non-PIE against
-# the non-PIC static `libpython3.13.a` (R_X86_64_32 relocations). NOTE: the full from-source
-# Blender build and the embedded live suite are first exercised by this CI image; if pyo3
-# cannot auto-configure from the relocated interpreter, supply a hand-written
-# `PYO3_CONFIG_FILE`, and if the built `bpy`/interpreter layout differs from the two COPY
-# lines above, adjust those paths.
+# Embedding contract (`crates/{blr_sys,blr}/build.rs`): `abi3-py310` hosts Blender's CPython 3.13
+# without `auto-initialize`. Its relocated static `libpython3.13.a` has stale `sysconfig` paths,
+# so `BLR_SYS_PYLIB_DIR` selects the archive. The non-PIC archive needs non-PIE executables and
+# `--export-dynamic` for Python C-extension symbols. Cargo link args do not propagate to
+# dependents, so both crates configure their own unit and integration test binaries. If pyo3
+# cannot configure the relocated interpreter, provide `PYO3_CONFIG_FILE`; adjust the COPY paths
+# if Blender's qualified layout changes.
 ENV PYO3_PYTHON="/opt/python/bin/python3.13" \
     PYTHONHOME="/opt/python" \
     PYTHONPATH="/opt/bpy" \
@@ -225,26 +192,19 @@ ENV PYO3_PYTHON="/opt/python/bin/python3.13" \
     BLR_SYS_PYLIB_DIR="/opt/python/lib" \
     BLR_SYS_EMBED_NOPIE="1" \
     RUSTFLAGS="-L native=/opt/python/lib" \
-    # Debug info for the 6.5 MB generated crate dominates the target directory and has cost a
-    # hosted CI runner its remaining disk (`ld terminated with signal 7 [Bus error]`, Docker
-    # workflow run 30690882618). Nothing in the image debugs Rust; the suites only need to run.
+    # Generated crate debug info exhausted hosted-runner disk (workflow 30690882618); tests do
+    # not need Rust debug symbols.
     CARGO_PROFILE_DEV_DEBUG="0" \
     CARGO_PROFILE_TEST_DEBUG="0"
 
-## The image's default account is deliberately non-root. The defaults retain the
-## conventional 1000:1000 identity, while devcontainer builds can supply the host
-## UID/GID so a read/write workspace bind remains owned by the invoking developer.
+## Run as non-root. Default to 1000:1000; devcontainers can pass host IDs so workspace binds stay
+## owned by the developer.
 ARG BLR_UID=1000
 ARG BLR_GID=1000
-# Keep the workspace writable through its blr group while sticky ownership protects
-# the root-created metadata proof from deletion or replacement by the image user.
+# The shared group keeps the workspace writable; the sticky bit protects the root-owned metadata
+# proof from replacement by the image user.
 #
-# SC3010 ("In POSIX sh, [[ ]] is undefined") is a false positive here: this stage
-# sets SHELL to /bin/bash above, so `[[ ]]` and `=~` are the shell that actually
-# runs. hadolint does not carry the SHELL directive into its shellcheck dialect,
-# so it lints the line as `sh`. Suppressed rather than rewritten -- turning a
-# working bash regex guard into POSIX would be changing correct code to satisfy a
-# check that is wrong about which shell it is reading.
+# hadolint treats this Bash stage as POSIX sh despite `SHELL` above; keep the Bash regex guard.
 # hadolint ignore=SC3010
 RUN set -eux; \
     [[ "${BLR_UID}" =~ ^[1-9][0-9]*$ ]]; \
@@ -280,31 +240,24 @@ RUN set -eux; \
     chown -R "${BLR_UID}:${BLR_GID}" /opt/cargo /opt/rustup
 ENV HOME="/home/blr"
 WORKDIR /workspace
-# Copy only build inputs. Repository metadata, wrappers, and the Dockerfile itself
-# stay outside the image even if a future context rule accidentally broadens.
+# Copy build inputs only; repository metadata stays outside the image.
 COPY --chown=${BLR_UID}:${BLR_GID} Cargo.toml Cargo.lock README.md /workspace/
 COPY --chown=${BLR_UID}:${BLR_GID} crates /workspace/crates
 COPY --chown=${BLR_UID}:${BLR_GID} scripts/run_live_tests.sh scripts/collect_live_tests.sh scripts/live_quarantine.lib.sh scripts/live_runner.lib.sh scripts/live_quarantine.txt scripts/live_test_baseline.txt scripts/live_runner_fixture_test.sh scripts/perf_samples.py /workspace/scripts/
 COPY --chown=${BLR_UID}:${BLR_GID} scripts/quarantine/mantaflow_fluid_crash.py /workspace/scripts/quarantine/
-# This marker is a positive, non-ambient proof that the preceding COPY came from the
-# Docker build context. It is deliberately root-owned and read-only to the image user.
+# Root-owned, read-only marker proves the preceding COPY came from the Docker build context.
 RUN printf '%s\n' 'blr repository metadata excluded marker v1' > /workspace/.blr-repository-meta-excluded \
     && chown root:root /workspace/.blr-repository-meta-excluded \
     && chmod 0444 /workspace/.blr-repository-meta-excluded
-# DL3066 ("Non-numeric user-id may not be resolvable by host system") is
-# deliberate. This image creates `blr` with a build-arg UID/GID precisely so a
-# devcontainer can supply the host's ids and keep a bind mount owned by the
-# invoking developer; naming the user is what makes that indirection work, and
-# hardcoding a number here would defeat the ARGs above.
+# `DL3066` is intentional: devcontainers pass host IDs through the build args to preserve
+# bind-mount ownership.
 # hadolint ignore=DL3066
 USER blr
 
-# Pure-Rust suite: everything that does not need a live `bpy` (runtime tests are
-# `#[ignore]`d). Exercises all features across the workspace.
+# Run non-live tests across all workspace targets and features.
 RUN cargo test --locked --workspace --all-targets --all-features
 
-# Live suite: the `#[ignore]`d tests, one process per test (bpy is thread-bound; see the
-# script header). Any failing test aborts the build.
+# Run ignored live tests in separate processes because `bpy` is thread-bound.
 RUN bash scripts/run_live_tests.sh
 
 CMD ["bash"]

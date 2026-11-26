@@ -1,10 +1,9 @@
-//! Ergonomics for the generated [`crate::types::Object`] newtype.
+//! Operations for the generated [`crate::types::Object`] newtype.
 //!
-//! The per-subtype object newtypes and the `Object` -> subtype downcasts are provided by
-//! `blr_sys` (generic `PyObjectBase::downcast::<T>()`). The hand layer keeps only the workflow
-//! ergonomics that survive the migration, rebased onto `blr_sys` + the [`crate::math`] layer and
-//! standardized on `f64`. Operators are omitted from the reduced generated surface, so calls go
-//! through `bpy::ops_call` with keyword dictionaries.
+//! `blr_sys` provides the object subtypes and generic downcasts through
+//! `PyObjectBase::downcast::<T>()`. This module adds object workflows using `blr_sys` and
+//! [`crate::math`], with numeric inputs standardized on `f64`. Since operators are absent from the
+//! generated API, these calls use `bpy::ops_call` with keyword dictionaries.
 mod animation;
 mod armature_ops;
 mod context;

@@ -1,7 +1,6 @@
 #!/usr/bin/env node
-// Compares the demo-kit manifest recorded in the assets lock with a published copy. This is the
-// report-only consumer check of the portfolio's contract; `web/check.mjs` stays offline and only
-// proves the vendored files against the recorded manifest.
+// Compare the locked demo-kit contract with its published manifest. `web/check.mjs` stays offline
+// and verifies vendored files against the lock.
 //   node web/build/demo-kit-manifest.mjs --lock web/assets.lock.json --fetch
 //   node web/build/demo-kit-manifest.mjs --lock web/assets.lock.json --manifest FILE
 import { createReadStream } from 'node:fs';
@@ -10,7 +9,7 @@ import path from 'node:path';
 import { comparePublishedDemoKitManifest, validateDemoKitRecord } from './demo-kit.mjs';
 
 const USAGE = 'usage: node web/build/demo-kit-manifest.mjs --lock FILE (--fetch | --manifest FILE)\n';
-// The contract manifest is a few hundred bytes; a larger body is not that contract, so stop reading.
+// Reject oversized responses; the contract manifest is only a few hundred bytes.
 const MAX_MANIFEST_BYTES = 64 * 1024;
 
 function parse(argv) {

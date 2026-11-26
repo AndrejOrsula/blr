@@ -10,13 +10,12 @@ const TABLE = 64;
 const SCRATCH = 512;
 const OUT = 32;
 
-// Stands in for the compiler worker: it reports a ready tool, then issues the scripted WASI calls
-// through the host's real RPC handler, exactly as the worker's synchronous imports would.
+// Simulate a ready compiler worker issuing WASI calls through the real RPC handler.
 function installFakeWorker(t, script) {
   const previous = { Worker: globalThis.Worker, crossOriginIsolated: globalThis.crossOriginIsolated, log: console.log };
   const workers = [];
   globalThis.crossOriginIsolated = true;
-  // The host constructs the shim without options, which enables its "wasi:" path logging.
+  // No shim options enables its "wasi:" path logging.
   console.log = (...items) => { if (items[2] !== "wasi:") previous.log(...items); };
   globalThis.Worker = class FakeWorker {
     listeners = new Map();
@@ -57,7 +56,7 @@ function guestApi(memory, call) {
     new Uint8Array(memory.buffer).set(bytes, SCRATCH + index * 256);
     return [SCRATCH + index * 256, bytes.byteLength];
   });
-  // Lays out `mebibytes` iovecs of 1 MiB that all point at one guest buffer, plus `extra` bytes.
+  // Point `mebibytes` 1 MiB iovecs at one guest buffer, plus `extra` bytes.
   const iovecs = (mebibytes, extra) => {
     const lengths = [...Array(mebibytes).fill(MIB), ...(extra ? [extra] : [])];
     lengths.forEach((length, index) => {
@@ -112,12 +111,12 @@ test("a per-path file limit bounds writes, resizes, renames and links while the 
     record("shrink", guest.setSize(output, 0), wasiDefs.ERRNO_SUCCESS);
     record("write up to the limit", guest.write(output, 16), wasiDefs.ERRNO_SUCCESS);
     record("write one byte past the limit", guest.write(output, 0, 1), wasiDefs.ERRNO_FBIG);
-    // Other files keep the host's general per-file limit.
+    // Other files retain the general per-file limit.
     const other = guest.open("target/other.bin");
     record("unlimited sibling grows past the module limit", guest.write(other, 17), wasiDefs.ERRNO_SUCCESS);
     record("rename an oversized file onto the output", guest.rename("target/other.bin", "target/main.wasm"), wasiDefs.ERRNO_FBIG);
     record("link an oversized file onto the output", guest.link("target/other.bin", "target/main.wasm"), wasiDefs.ERRNO_FBIG);
-    // The limit follows the file currently at the path, also through a descriptor opened elsewhere.
+    // Enforce the limit on the file currently at the path, including through another descriptor.
     const staged = guest.open("target/staged.tmp");
     record("write a small staged file", guest.write(staged, 1), wasiDefs.ERRNO_SUCCESS);
     record("rename the staged file onto the output", guest.rename("target/staged.tmp", "target/main.wasm"), wasiDefs.ERRNO_SUCCESS);
@@ -144,7 +143,7 @@ test("a per-path file limit covers positional writes, preallocation and unnormal
     record("preallocation past the limit", guest.allocate(output, MODULE_LIMIT, 1), wasiDefs.ERRNO_FBIG);
     record("preallocation to the limit", guest.allocate(output, 0, MODULE_LIMIT), wasiDefs.ERRNO_SUCCESS);
     record("shrink", guest.setSize(output, 0), wasiDefs.ERRNO_SUCCESS);
-    // Descriptors opened through a directory descriptor or an unnormalised path reach the same file.
+    // Directory-relative and unnormalised paths must reach the same file.
     const target = guest.open("target", { directory: true });
     const dotted = guest.open("./main.wasm", { dir: target });
     const climbed = guest.open("target/x/../main.wasm");
@@ -159,12 +158,12 @@ test("a per-path file limit covers positional writes, preallocation and unnormal
     record("rename onto target//main.wasm", guest.rename("./big.bin", "target//main.wasm"), wasiDefs.ERRNO_FBIG);
     record("link onto ./main.wasm", guest.link("big.bin", "./main.wasm", { toDir: target }), wasiDefs.ERRNO_FBIG);
     record("link onto x/../main.wasm", guest.link("big.bin", "target/x/../main.wasm"), wasiDefs.ERRNO_FBIG);
-    // A directory moved over the output's parent must not carry an oversized output with it.
+    // Moving a directory over the output parent must not bypass the size limit.
     record("create a staging directory", guest.mkdir("stage"), wasiDefs.ERRNO_SUCCESS);
     record("stage an oversized output", guest.rename("big.bin", "stage/main.wasm"), wasiDefs.ERRNO_SUCCESS);
     record("move the output directory away", guest.rename("target", "old"), wasiDefs.ERRNO_SUCCESS);
     record("move the staging directory over the output's parent", guest.rename("stage", "target"), wasiDefs.ERRNO_FBIG);
-    // A descriptor for a directory that was later moved into place resolves where the shim puts files.
+    // A moved directory descriptor resolves paths where the shim writes files.
     record("create a build directory", guest.mkdir("build"), wasiDefs.ERRNO_SUCCESS);
     const build = guest.open("build", { directory: true });
     record("move the empty build directory into place", guest.rename("build", "target"), wasiDefs.ERRNO_SUCCESS);
@@ -184,7 +183,7 @@ test("a linker-style staged output renames onto the limited path only when it fi
   const errors = [];
   installFakeWorker(t, (guest) => {
     const record = (label, actual, expected) => { if (actual !== expected) errors.push(`${label}: errno ${actual}, expected ${expected}`); };
-    // LLVM's FileOutputBuffer sizes a "<output>.tmp%%%%%%%" sibling, fills it and renames it into place.
+    // LLVM sizes a "<output>.tmp%%%%%%%" sibling, fills it, then renames it into place.
     const oversized = guest.open("target/main.wasm.tmp0000001");
     record("size an oversized staged output", guest.setSize(oversized, MODULE_LIMIT + 1), wasiDefs.ERRNO_SUCCESS);
     record("rename the oversized staged output", guest.rename("target/main.wasm.tmp0000001", "target/main.wasm"), wasiDefs.ERRNO_FBIG);

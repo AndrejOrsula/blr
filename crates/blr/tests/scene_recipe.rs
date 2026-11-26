@@ -372,6 +372,20 @@ mod tests {
         ))
     }
 
+    fn recipe_with_valid_seed_cube() -> SceneRecipe {
+        let mut recipe = SceneRecipe::new();
+        recipe
+            .add(MeshRecipe::new(
+                "would-have-been-created",
+                MeshPrimitive::Cube {
+                    size: 1.0,
+                    calc_uvs: true,
+                },
+            ))
+            .expect("valid first recipe");
+        recipe
+    }
+
     fn assert_components_close<const N: usize>(
         actual: [f64; N],
         expected: [f64; N],
@@ -517,16 +531,7 @@ mod tests {
             let _project = BlendProject::empty(&session)?;
             let access = session.access(py)?;
             let before = collection_counts(py)?;
-            let mut recipe = SceneRecipe::new();
-            recipe
-                .add(MeshRecipe::new(
-                    "would-have-been-created",
-                    MeshPrimitive::Cube {
-                        size: 1.0,
-                        calc_uvs: true,
-                    },
-                ))
-                .expect("valid first recipe");
+            let mut recipe = recipe_with_valid_seed_cube();
             recipe
                 .add(MeshRecipe::new(
                     "invalid-later-primitive",
@@ -555,16 +560,7 @@ mod tests {
             let _project = BlendProject::empty(&session)?;
             let access = session.access(py)?;
             let before = collection_counts(py)?;
-            let mut recipe = SceneRecipe::new();
-            recipe
-                .add(MeshRecipe::new(
-                    "would-have-been-created",
-                    MeshPrimitive::Cube {
-                        size: 1.0,
-                        calc_uvs: true,
-                    },
-                ))
-                .expect("valid first recipe");
+            let mut recipe = recipe_with_valid_seed_cube();
             // Each count is inside Blender's own `1..=10_000_000` property range, but the grid
             // would have (524_288 + 1) * (1 + 1) = 1,048,578 vertices, just above the budget.
             recipe

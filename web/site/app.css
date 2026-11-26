@@ -24,18 +24,9 @@ a:focus-visible, button:focus-visible, input:focus-visible, select:focus-visible
 .wordmark-light { color: var(--demo-muted); font-weight: 450; letter-spacing: 0; }
 .demo-home { font-size: 12px; font-weight: 600; }
 .topbar-actions { display: flex; align-items: center; gap: 12px; }
-.intro { min-height: 100px; display: flex; align-items: center; justify-content: space-between; gap: 24px; padding-block: 15px; }
-.intro-copy { min-width: 0; }
-.eyebrow { margin: 0 0 6px; color: var(--demo-muted); font-size: 12px; font-weight: 700; letter-spacing: .12em; text-transform: uppercase; }
-.status-dot { display: inline-block; width: 7px; height: 7px; margin: 0 7px 1px 0; border-radius: 50%; background: var(--demo-accent); }
+.intro { min-height: 100px; display: flex; flex-direction: column; align-items: flex-start; justify-content: center; gap: 5px; padding-block: 15px; }
 .intro h1 { margin: 0; color: var(--demo-text-strong); font-size: clamp(25px, 3vw, 34px); line-height: 1.13; letter-spacing: -.045em; font-weight: 650; }
 .lede { max-width: 460px; margin: 0; color: var(--demo-muted); font-size: 12px; line-height: 1.55; }
-.intro-detail { min-width: 0; max-width: 460px; display: grid; gap: 9px; }
-.pipeline { display: flex; flex-wrap: wrap; align-items: center; gap: 5px 0; margin: 0; padding: 0; list-style: none; }
-.pipeline li { display: flex; align-items: center; min-width: 0; }
-.pipeline li + li::before { margin: 0 6px; color: var(--demo-accent); font-size: 12px; content: "→"; content: "→" / ""; }
-.pipeline-step { padding: 3px 7px; border: 1px solid var(--demo-border); border-radius: var(--demo-radius-control); background: var(--demo-surface); color: var(--demo-text-strong); font-size: 11px; font-weight: 600; line-height: 1.3; white-space: nowrap; }
-.pipeline-step code { font: 11px var(--demo-mono); }
 .playground { padding-bottom: 18px; }
 .section-head { min-height: 35px; display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 8px; }
 h2 { margin: 0; color: var(--demo-text-strong); font-size: 18px; letter-spacing: -.025em; font-weight: 650; }
@@ -118,7 +109,6 @@ kbd { padding: 1px 4px; border: 1px solid var(--demo-border); border-radius: 3px
 .blender-gui-host:fullscreen iframe { min-height: 100vh; }
 .run-panel { margin-top: 10px; padding: 12px 14px; border: 1px solid var(--demo-border); border-radius: var(--demo-radius); background: var(--demo-surface); }
 .run-panel-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
-.run-panel-head .eyebrow { color: var(--demo-accent); }
 .run-panel-head h3 { font-size: 12px; }
 .phase { color: var(--demo-muted); font-size: 12px; }
 .phase[data-state="error"], .run-stages li[data-state="error"] { color: var(--demo-accent); }
@@ -162,14 +152,9 @@ footer { min-height: 54px; display: flex; align-items: center; justify-content: 
   .wordmark-light { font-size: 12px; }
   .demo-home { font-size: 11px; }
   .topbar-actions { gap: 8px; }
-  .intro { display: block; padding-block: 10px 8px; }
+  .intro { min-height: 0; padding-block: 10px 8px; }
   .intro h1 { font-size: clamp(25px, 7.2vw, 32px); }
-  .lede { margin-top: 6px; font-size: 11px; }
-  .lede-rust { display: none; }
-  .intro-detail { gap: 6px; }
-  .pipeline li + li::before { margin: 0 3px; }
-  .pipeline-step, .pipeline-step code { font-size: 11px; }
-  .pipeline-step { padding-inline: 4px; }
+  .lede { font-size: 11px; }
   .section-head { min-height: 31px; align-items: center; }
   h2 { font-size: 16px; }
   .runtime-tag { font-size: 11px; white-space: nowrap; }
@@ -187,7 +172,6 @@ footer { min-height: 54px; display: flex; align-items: center; justify-content: 
   .line-numbers { padding-right: 7px; }
   .editor-shell #source-highlight, .editor-shell textarea { padding-inline: 10px; }
   .editor-help { padding-inline: 10px; font-size: 11px; }
-  .eyebrow { font-size: 11px; letter-spacing: .08em; }
   .editor-actions { flex-wrap: wrap; gap: 5px; padding: 7px 8px 2px; }
   .button-primary, .button-secondary, .button-quiet { min-height: 34px; padding-inline: 7px; font-size: 12px; white-space: nowrap; }
   .editor-actions #reset-button { margin-left: 0; }
@@ -213,7 +197,6 @@ footer { min-height: 54px; display: flex; align-items: center; justify-content: 
   .loading-progress span { grid-column: 2; grid-row: 1; }
   .about-links { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
   footer { font-size: 11px; }
-  footer > span { max-width: 150px; text-align: center; }
 }
 @media (prefers-reduced-motion: reduce) {
   :root { scroll-behavior: auto; }

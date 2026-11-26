@@ -1,10 +1,9 @@
-//! Ergonomics for the generated [`Light`] data-block newtype.
+//! Energy and subtype accessors for the generated [`Light`] data-block newtype.
 //!
-//! `color` and `specular_factor` are single generated setters on [`LightMethods`] (re-exported
-//! here); this trait only adds `set_energy`, which the generated base trait lacks because `energy`
-//! is declared on each light *subtype* (point/sun/spot/area) rather than the shared base. Obtain a
-//! [`Light`] from a light object via
-//! [`ObjectExt::light_data`](super::object::ObjectExt::light_data).
+//! The generated [`LightMethods`] trait (re-exported here) provides setters such as `color` and
+//! `specular_factor`. This trait adds `set_energy`, since Blender defines `energy` on each light
+//! subtype (point, sun, spot and area), not on the shared base. Obtain a [`Light`] from a light
+//! object with [`ObjectExt::light_data`](super::object::ObjectExt::light_data).
 use crate::result::Result;
 use crate::runtime::SessionAccess;
 use blr_sys::PyObjectBase;

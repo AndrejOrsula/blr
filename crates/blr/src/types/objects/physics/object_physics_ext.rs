@@ -104,46 +104,38 @@ pub trait ObjectPhysicsExt {
     /// post-call probe, or a constraint that is still present afterwards (including when the object
     /// had none) is returned as [`crate::BlError::PartialMutation`].
     fn remove_rigid_body_constraint(&self, access: SessionAccess<'_, '_>) -> Result<()>;
-    /// Enables a force field on this object and applies `spec`.
+    /// Enables a force field and applies `spec`. Blender allocates the shared `Object.pd` settings
+    /// through `forcefield_toggle` only when they do not exist; an inactive retained field is
+    /// reconfigured in place so its prior role and settings can be restored. The receiver-scoped
+    /// `TempOverride` preserves selection and active-object state when cleanup succeeds. Failed
+    /// override cleanup is reported, without claiming context restoration.
     ///
-    /// Calls `bpy.ops.object.forcefield_toggle` (via a `TempOverride`) only when Blender has not
-    /// allocated the shared `Object.pd` settings yet. A retained, inactive field is reactivated
-    /// through its existing settings so a failed reconfiguration can restore its prior role and
-    /// values. The receiver-scoped override leaves the caller's selected and active objects
-    /// unchanged when its `TempOverride` cleanup succeeds. If Blender's `__exit__` cleanup fails,
-    /// that cleanup error is returned or preserved alongside the primary error, and context
-    /// restoration is not claimed. Every dispatched allocation failure is a
-    /// [`crate::BlError::PartialMutation`], because the operator may have changed Blender state
-    /// before returning. If `pd` appears, or a later step fails, the returned error is likewise
-    /// partial because Blender retains `Object.pd` after the role is cleared. A transition that
-    /// could remove a pre-existing `Surface` modifier is rejected before mutation. Existing
-    /// settings, including a texture pointer and empty-display type, are restored on a failed
-    /// reconfiguration where Blender permits restoration. A `Surface` shape creates a Blender
-    /// `Surface` modifier, which the facade renames `Surface (blr)` (Blender's default name is
-    /// `Surface`); the facade records that exact modifier's address and name by document
-    /// epoch and object `session_uid`, so clear/change may remove only a modifier this facade
-    /// created. Foreign or ambiguous `Surface` modifiers are rejected before mutation, and the
-    /// ownership record is invalidated on document, object deletion, and safe modifier removal.
-    /// Direct generated or Python writes to field settings or modifier collections bypass this
-    /// record; after such a raw mutation, re-enter only after a document transition and fresh
-    /// attachment/recovery, or keep the affected object in the raw tier. A `Surface` modifier
-    /// added after a raw removal that reuses the removed modifier's address is still rejected
-    /// when its name differs, including Blender's default name; one deliberately given the
-    /// reserved name at the same address cannot be told apart and is outside the safe guarantee.
+    /// Dispatch may mutate Blender before returning, and `Object.pd` remains attached even when
+    /// the field is cleared, so allocation or later failures are partial mutations. Failed
+    /// reconfiguration restores prior settings where possible, including texture and display
+    /// type. A `Surface` shape creates a `Surface` modifier renamed `Surface (blr)`; its address and
+    /// name are recorded with the document epoch and object `session_uid`. Clear/change removes
+    /// only that recorded modifier. Foreign or ambiguous `Surface` modifiers are rejected before
+    /// mutation, and the record is invalidated on document transition, object deletion, or safe
+    /// modifier removal.
     ///
-    /// `ForceFieldSpec` with [`crate::types::FieldSettings_type::None`] is rejected before mutation; use
-    /// [`ObjectPhysicsExt::clear_force_field`] to disable an existing field.
+    /// Direct Python or generated writes bypass the ownership record. After raw changes, use a
+    /// document transition and fresh attachment/recovery before re-entering the safe API, or keep
+    /// the object in the raw tier. Address reuse is rejected when the replacement modifier's name
+    /// differs, including Blender's default name. A replacement at the same address deliberately
+    /// named `Surface (blr)` is indistinguishable and outside the guarantee.
+    ///
+    /// [`crate::types::FieldSettings_type::None`] is rejected; use
+    /// [`ObjectPhysicsExt::clear_force_field`] to disable a field.
     ///
     /// # Errors
     ///
-    /// Returns [`crate::BlError::ValueError`] when `spec` fails [`ForceFieldSpec::validate`] or the
-    /// transition could remove a foreign or ambiguous `Surface` modifier,
-    /// [`crate::BlError::StaleDocument`] when no document is ready for the `Surface` ownership
-    /// record, and [`crate::BlError::PyError`] when inspecting the current field or modifiers
-    /// fails. Once Blender state is changed, a failed operator, override exit, allocation probe, or
-    /// setting write is returned as [`crate::BlError::PartialMutation`], and the prior field
-    /// settings and `Surface` modifiers are restored where Blender permits; a failed restore is
-    /// reported as [`crate::BlError::PrimaryAndCleanup`].
+    /// Returns [`crate::BlError::ValueError`] for invalid specs or a transition that could remove a
+    /// foreign or ambiguous `Surface` modifier, [`crate::BlError::StaleDocument`] when the
+    /// ownership record has no current document, and [`crate::BlError::PyError`] when inspection
+    /// fails. After mutation, operator, override-exit, allocation-probe, or setting-write failures
+    /// return [`crate::BlError::PartialMutation`] after restoring prior settings and owned modifiers
+    /// where possible. Restore failures return [`crate::BlError::PrimaryAndCleanup`].
     fn set_force_field(
         &self,
         access: SessionAccess<'_, '_>,

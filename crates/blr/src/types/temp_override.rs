@@ -623,19 +623,16 @@ fn drain_deferred_drop(poisoner: &ContextPoisoner) -> Result<()> {
     }
 }
 
-/// A thread-affine context override which must be closed explicitly.
+/// Thread-affine context override. Use [`Self::close`] to report cleanup errors.
 ///
-/// `TempOverride` registers its Python context manager with an owner-thread stack until
-/// [`Self::close`] is called. The close is idempotent and claims the top stack entry before
-/// invoking Python, so a failing `__exit__` is not retried by a later close or by `Drop`. An
-/// explicit close which is out of order returns an error without consuming the guard. An
-/// out-of-order `Drop` defers its manager until inner guards close. Cleanup uncertainty terminally
-/// invalidates the process runtime because Blender cannot certify that its native context stack
-/// was restored. `Drop` is only a best-effort fallback because Rust cannot return a cleanup error
-/// from a destructor.
+/// Overrides close in last-in, first-out order. Explicit close is idempotent and claims its stack
+/// entry before calling Python, so a failed `__exit__` is not retried. An out-of-order close leaves
+/// the guard intact; out-of-order drop defers cleanup until inner guards close. Cleanup uncertainty
+/// invalidates the runtime because Blender's native context may not have been restored. Drop is a
+/// best-effort fallback whose errors cannot be returned.
 ///
-/// The type is deliberately neither [`Send`] nor [`Sync`]. It must be created and closed through
-/// the [`SessionAccess`] for the owning Blender thread.
+/// This type is neither [`Send`] nor [`Sync`]. Create and close it through [`SessionAccess`] on the
+/// owning Blender thread.
 ///
 /// ```compile_fail
 /// use blr::TempOverride;

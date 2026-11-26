@@ -13,12 +13,9 @@ homepage.workspace = true
 documentation = "https://docs.rs/blr"
 rust-version.workspace = true
 version = "0.2.0"
-# Repository gates, not consumer tests. They assert the state of the workflows, the Dockerfile and
-# tooling scripts, the pinned RNA schema next door, and the workspace manifest — none of which
-# exists in a published crate. `schema_parity` and `tracing_contract` would fail outright there
-# (they read `../blr_sys/schema/rna_5_3.json` and `../../Cargo.toml`), and the other two would only
-# skip. They keep running unconditionally inside the repository; packaging simply does not ship
-# them.
+# These repository contracts inspect workflows, Docker/tooling files, the RNA schema and workspace
+# manifest. They cannot run from the published crate; keep them active in-repository but exclude
+# them from the package.
 exclude = [
     "examples/perf_probe.rs",
     "tests/ci_contract.rs",
@@ -47,8 +44,8 @@ syn = { version = "3.0.10", features = ["full", "visit"] }
 
 [features]
 default = []
-# Compatibility marker: `blr_sys/python` is unconditionally enabled by the dependency above.
-# Keep accepting existing `--features python` commands without pretending Python is optional.
+# Compatibility marker: the dependency above always enables `blr_sys/python`; retain the existing
+# `--features python` command without implying Python is optional.
 python = []
 glam = ["dep:glam"]
 
@@ -58,7 +55,7 @@ path = "src/lib.rs"
 crate-type = ["rlib"]
 
 [package.metadata.docs.rs]
-# Build docs with every feature (notably `glam`) so the optional math conversions appear.
+# Include optional `glam` conversions in docs.rs output.
 all-features = true
 rustdoc-args = ["--cfg", "docsrs"]
 

@@ -1,16 +1,11 @@
-//! Low-level bindings for the Python module of Blender ([`bpy`](https://docs.blender.org/api/latest/)).
+//! Low-level access to Blender's Python module ([`bpy`](https://docs.blender.org/api/latest/)).
 //!
-//! `bpy.data` and the retained `bpy.types` closure are provided by the generated [`blr_sys`]
-//! crate. Operators are intentionally not generated; the runtime-owned dispatch behind
-//! [`crate::runtime::BlenderOperatorExecutor`] calls `bpy.ops` dynamically with keyword
-//! dictionaries. `app`, `context`, and `utils` remain hand-written, and `context`
-//! additionally carries a Blender-specific dynamic-member manifest ([`context_manifest`]) for
-//! members absent from the RNA `Context` type.
+//! Generated [`blr_sys`] bindings provide `bpy.data` and `bpy.types`. Runtime dispatch calls
+//! `bpy.ops` dynamically; `app`, `context`, and `utils` are hand-written. `context` also includes
+//! a manifest ([`context_manifest`]) for Blender members absent from the RNA type.
 //!
-//! This module does not re-export the generated `bpy.types` newtypes and property traits. Name
-//! them through the explicit escape hatch, for example
-//! `blr::raw::blr_sys::bpy::types::IDMethods`, or through the hand-layer re-exports in
-//! [`crate::types`] and [`crate::prelude`].
+//! Use [`crate::raw`] for generated types and traits; see [`crate::types`] and [`crate::prelude`]
+//! for the hand-layer API.
 
 pub mod app;
 pub mod context;

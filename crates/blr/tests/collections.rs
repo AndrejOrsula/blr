@@ -28,7 +28,6 @@ mod tests {
             let access = session.access(py)?;
             let _blend = BlendProject::empty(&session)?;
 
-            // Create + link into the scene.
             let props = Collection::try_new(access, "Props")?;
             props.link_to_scene(access)?;
             let props_lookup = Collection::try_from_name(access, "Props")?;
@@ -39,7 +38,6 @@ mod tests {
                 "missing collection lookup should return None"
             );
 
-            // Link an object; assert it appears in the collection's objects.
             let cube = Object::try_new_mesh_primitive_cube(
                 access,
                 1.0,
@@ -52,13 +50,11 @@ mod tests {
             let n_objects = props.bind(py).getattr(intern!(py, "objects"))?.len()?;
             assert_eq!(n_objects, 1, "expected cube linked into Props");
 
-            // Nest a child collection; assert it appears in children.
             let sub = Collection::try_new(access, "Sub")?;
             props.link_child(access, &sub)?;
             let n_children = props.bind(py).getattr(intern!(py, "children"))?.len()?;
             assert_eq!(n_children, 1, "expected Sub nested under Props");
 
-            // Unlink round-trips.
             props.unlink_object(access, &cube)?;
             assert_eq!(
                 props.bind(py).getattr(intern!(py, "objects"))?.len()?,

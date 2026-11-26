@@ -1,23 +1,7 @@
 #!/usr/bin/env bash
 #
-# Run the `#[ignore]`d live `bpy` integration suite, ONE test per process.
-#
-# Why one process per test: an embedded `bpy` binds to a single OS thread for its
-# whole lifetime, but Rust's libtest hands every `#[test]` a *fresh* thread. A
-# multi-test binary executed under a single `cargo test -- --ignored` process
-# therefore cannot pass once bpy has been initialised on the first test's thread.
-# So every ignored test is invoked in its own `cargo test` process (a binary that
-# holds a single ignored test simply runs one process).
-#
-# Test binaries are DISCOVERED from `crates/blr/tests/*.rs` — there is deliberately no
-# hardcoded allow-list, so a newly added test file is covered automatically. A
-# binary with no ignored tests (pure unit/smoke files) is reported with a visible
-# note. To make "no ignored tests" unambiguous (vs. a binary that failed to
-# compile and enumerated nothing), all test binaries are compiled up front; a
-# compile failure aborts the whole run before enumeration. The run fails closed
-# when no ignored test is runnable, and the unfiltered gate enforces the versioned
-# lower bound in `scripts/live_test_baseline.txt`.
-#
+# Collect failures from the live `bpy` suite. See `run_live_tests.sh` for the
+# shared process-isolation, discovery, compile-first and quarantine rules.
 # Non-aborting triage variant: `run_live_tests.sh` stays the fail-fast gate; this
 # script collects every failure instead of aborting on the first one, so a full
 # triage pass can be done from one run. Its LIVE SUMMARY block reports per-test
@@ -29,11 +13,6 @@
 # BLR_LIVE_TEST_JOBS concurrent single-test processes (default 1). A test that exceeds
 # the deadline is recorded as a deadline failure and triage continues with the next
 # test; the run still exits with the first failure's raw status.
-#
-# Quarantine: binaries listed in scripts/live_quarantine.txt (upstream-broken tests
-# with a documented reason + reproduction) are skipped with a visible note; a stale
-# quarantine entry is a HARD error (see scripts/live_quarantine.lib.sh).
-#
 # Usage: collect_live_tests.sh [--only <test_binary>]...
 #   --only  restrict the run to the named test binaries (bounded triage; the full
 #           unfiltered run remains the reference triage pass).
@@ -80,7 +59,6 @@ DISCOVERED_COUNT=0
 RUNNABLE_COUNT=0
 QUARANTINED_COUNT=0
 
-# Return 0 when $1 is covered by the --only filter (or no filter is active).
 selected() {
   [[ ${#ONLY[@]} -eq 0 ]] && return 0
   local o
@@ -95,7 +73,6 @@ PASSED=()
 QUARANTINED=()
 FIRST_FAILURE_STATUS=0
 TIMINGS=() # "<seconds> <pkg>::<bin>::<test> <peak_rss>" rows for the timing table
-# Per-binary category aggregation (insertion-ordered via BIN_ORDER).
 declare -A BIN_SEEN=() BIN_PASS=() BIN_FAIL=() BIN_SECS=() BIN_DISCOVERED=() BIN_QUARANTINED=() BIN_STATUS=()
 BIN_ORDER=()
 
@@ -120,7 +97,6 @@ record_failure() {
   fi
 }
 
-# Called by scripts/live_runner.lib.sh for every finished test, in completion order.
 blr_live_on_result() {
   local pkg="$1" bin="$2" name="$3" test_status="$4" outcome="$5" dt="$6" rss="$7"
   local key="${pkg}::${bin}" label="${pkg}::${bin}::${name}" next_secs timing_status
@@ -167,7 +143,6 @@ blr_live_on_result() {
   TIMINGS+=("${dt} ${label} ${rss}")
 }
 
-# Run every ignored test in test binary $2 of package $1, one process per test.
 run_bin() {
   local pkg="$1" bin="$2" quarantined="${3:-false}" key="$1::$2"
   # `lib` selects the package unit-test target (ignored live tests under src/);

@@ -180,8 +180,8 @@ async function setupApp({ outcome = "load", webgl = true, compile, runtime, scen
 test("the app waits for viewer readiness and reports the loaded preview", async () => {
   const { document, app } = await setupApp({ outcome: "load" });
   await app.run();
-  assert.equal(document.querySelector("#preview-badge").textContent, "Preview ready");
-  assert.equal(document.querySelector("#phase").textContent, "Complete");
+  assert.match(document.querySelector("#preview-badge").textContent, /ready/i);
+  assert.equal(document.querySelector("#phase").dataset.state, "ready");
   assert.equal(document.querySelector("#orbit-left").disabled, false);
   assert.equal(document.querySelector("#download-scene").disabled, false);
 });
@@ -189,8 +189,8 @@ test("the app waits for viewer readiness and reports the loaded preview", async 
 test("late viewer failure updates app status and leaves the GLB download enabled", async () => {
   const { document, app } = await setupApp({ outcome: "error" });
   await app.run();
-  assert.equal(document.querySelector("#preview-badge").textContent, "Mesh ready · viewer unavailable");
-  assert.equal(document.querySelector("#phase").textContent, "Complete · download available");
+  assert.match(document.querySelector("#preview-badge").textContent, /viewer unavailable/i);
+  assert.equal(document.querySelector("#phase").dataset.state, "ready");
   assert.equal(document.querySelector("#stage-preview").dataset.state, "complete");
   assert.equal(document.querySelector("#orbit-left").disabled, true);
   assert.equal(document.querySelector("#download-scene").disabled, false);
@@ -199,12 +199,13 @@ test("late viewer failure updates app status and leaves the GLB download enabled
 test("WebGL fallback and empty scenes complete without claiming an interactive preview", async () => {
   const fallback = await setupApp({ webgl: false });
   await fallback.app.run();
-  assert.equal(fallback.document.querySelector("#preview-badge").textContent, "Mesh ready · viewer unavailable");
+  assert.match(fallback.document.querySelector("#preview-badge").textContent, /viewer unavailable/i);
   assert.equal(fallback.document.querySelector("#download-scene").disabled, false);
 
   const empty = await setupApp({ scene: { schema: "blr-scene-v1", objects: [] } });
   await empty.app.run();
-  assert.equal(empty.document.querySelector("#preview-badge").textContent, "Empty scene · run complete");
+  assert.match(empty.document.querySelector("#preview-badge").textContent, /empty scene/i);
+  assert.equal(empty.document.querySelector("#phase").dataset.state, "ready");
   assert.equal(empty.document.querySelector("#stat-objects").textContent, "0");
   assert.equal(empty.document.querySelector("#download-scene").disabled, true);
 });
@@ -223,7 +224,7 @@ test("cancel clears a pending generation and ignores its late load event", async
   staleViewer.dispatch("load");
   assert.deepEqual(metrics(document), frozen);
   for (const value of frozen) assert.match(value, duration);
-  assert.equal(document.querySelector("#phase").textContent, "Canceled");
+  assert.match(document.querySelector("#phase").textContent, /cancel/i);
   assert.equal(document.querySelector("#preview-badge").textContent, "Waiting for a run");
   assert.equal(document.querySelector("#download-scene").disabled, true);
 });
@@ -384,7 +385,7 @@ test("byte metrics show the run's guest Wasm, scene-command and GLB sizes", asyn
       stdout: `BLR_SCENE_COMMANDS ${commands}`, guestBoundary: globalThis.__uiBoundary };
   } });
   await app.run();
-  assert.equal(document.querySelector("#phase").textContent, "Complete");
+  assert.equal(document.querySelector("#phase").dataset.state, "ready");
   // Scene-command bytes are the UTF-8 length of the validated JSON, not its UTF-16 length.
   assert.equal(new TextEncoder().encode(commands).byteLength, commands.length + 1);
   assert.deepEqual(sizes(document), ["1.5 KiB", `${commands.length + 1} B`, glbSize()]);
@@ -398,7 +399,7 @@ test("byte metrics show the run's guest Wasm, scene-command and GLB sizes", asyn
   language.value = "python";
   language.dispatch("change");
   await app.run();
-  assert.equal(document.querySelector("#phase").textContent, "Complete");
+  assert.equal(document.querySelector("#phase").dataset.state, "ready");
   assert.deepEqual(sizes(document), ["—", "—", glbSize()], "Python runs have no guest module or scene commands");
 });
 
@@ -444,7 +445,7 @@ test("byte metrics reset per run, freeze, and stay empty for values a run never 
 
   globalThis.__uiRuntime = async () => ({ scene: { schema: "blr-scene-v1", objects: [] } });
   await app.run();
-  assert.equal(document.querySelector("#phase").textContent, "Complete · empty scene");
+  assert.equal(document.querySelector("#phase").dataset.state, "ready");
   assert.equal(sizes(document)[2], "—", "an empty scene has no GLB");
 });
 

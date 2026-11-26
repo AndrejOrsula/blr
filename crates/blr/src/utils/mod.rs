@@ -1,7 +1,5 @@
-//! Various safety and boilerplate-related utilities.
-//!
-//! `error`, `result` and `thread_safety` are defined in the crate-private foundation layer below
-//! the runtime and are re-exported here at their public paths.
+//! Runtime utilities. `error`, `result`, and `thread_safety` are defined in the private
+//! foundation layer and re-exported here at their public paths.
 
 pub mod app;
 pub(crate) mod macros;

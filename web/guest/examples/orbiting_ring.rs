@@ -2,11 +2,6 @@ use std::f64::consts::TAU;
 
 use blr::domain::{MeshPrimitive, MeshRecipe, RecipeError, SceneRecipe, TorusRadii};
 
-/// Builds a [`SceneRecipe`] with a central star, tilted orbit ring, and eight moons.
-///
-/// # Errors
-///
-/// Returns a [`RecipeError`] if adding a scene mesh fails.
 pub fn scene() -> Result<SceneRecipe, RecipeError> {
     let mut scene = SceneRecipe::new();
     scene

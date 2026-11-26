@@ -1,4 +1,4 @@
-//! Capture a fixed Cycles CPU scene and write a small owned-buffer/calibration report.
+//! Save CPU render buffers and camera calibration data as JSON.
 
 use blr::Scene;
 use blr::observation::{ObservationPasses, RenderObservation, RenderObservationOptions};
@@ -16,8 +16,8 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 const HELP: &str = "Usage: render_observation --output NEW_FILE\n\
-Writes one JSON artifact from a fixed 64x48 Cycles CPU render.\n\
-Buffers use top-origin row-major pixels: color is scene-linear premultiplied RGBA; depth is\n\
+Capture one fixed 64x48 Cycles CPU render as JSON.\n\
+Pixels are top-origin, row-major. Color is scene-linear premultiplied RGBA; depth is\n\
 positive camera-axis distance in scene units (background 1e10); normals are world XYZ;\n\
 object indices are exact integers, where zero means background or unassigned.\n\
 The parent directory must exist. Existing output files are rejected before rendering and are\n\

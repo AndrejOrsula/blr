@@ -56,7 +56,6 @@ use blr_sys::bpy::types::{
     ShaderNodeTree,
 };
 
-// Re-exported (publicly) so callers can name the node/item types via `blr::types::...`.
 use super::{items, tree};
 pub use blr_sys::bpy::types::{
     GeometryNodeClosureToList, NodeClosureInput, NodeClosureOutput, NodeEvaluateClosure,

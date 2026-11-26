@@ -28,15 +28,9 @@ pub struct ExportRequest {
     pub request: OperatorRequest,
 }
 
-/// Common interface for all Blender export formats.
-///
-/// Each concrete exporter implements this trait, which is then used by [`BlendExporter`] and
-/// [`crate::BlendProject`] to dispatch to the correct Blender operator.
-///
-/// Custom 0.2 implementations provide a typed [`OperatorId`] from [`operator`](Self::operator)
-/// and wire-neutral [`OperatorArguments`] from
-/// [`operator_arguments`](Self::operator_arguments). This replaces the 0.1 operator tuple and
-/// direct `to_kwargs` requirements; [`to_kwargs_raw`](Self::to_kwargs_raw) remains the raw bridge.
+/// Export configuration that builds a typed [`OperatorId`] and wire-neutral
+/// [`OperatorArguments`] for [`BlendExporter`] or [`crate::BlendProject`].
+/// [`to_kwargs_raw`](Self::to_kwargs_raw) exposes the raw Python bridge.
 pub trait BlendExport: Sized {
     /// File extensions recognized by this exporter (lowercase, without the leading dot).
     const EXTENSIONS: &'static [&'static str];
@@ -107,7 +101,8 @@ pub trait BlendExport: Sized {
 
     /// Exports through an injected executor.
     ///
-    /// This is the extension seam for recording, policy, test, and alternate runtime adapters.
+    /// Use an injected executor to record requests, apply caller-defined policy, test exports, or
+    /// dispatch through another runtime adapter.
     /// Configuration, filepath, and production-adapter preflight failures are ordinary errors.
     /// Once an executor may have attempted the operator, adapter and rejected-status failures
     /// are reported as [`BlError::PartialMutation`] because the output state is uncertain.
@@ -204,10 +199,8 @@ pub trait BlendExport: Sized {
     }
 }
 
-/// Type-erased exporter; wraps one of the concrete `*Exporter` types.
-///
-/// Construct via [`BlendExporter::from_filepath_extension`] to auto-select the right format, or
-/// construct a variant directly to configure specific options.
+/// Type-erased wrapper for concrete `*Exporter` types. Select by extension with
+/// [`BlendExporter::from_filepath_extension`] or construct a variant directly.
 #[derive(Clone, Debug)]
 #[non_exhaustive]
 pub enum BlendExporter {

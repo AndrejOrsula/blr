@@ -1,26 +1,17 @@
-//! Generic node-graph ergonomics shared by every node-tree type (geometry, shader, compositor,
-//! texture).
+//! Node-graph extensions for Blender's geometry, shader, compositor, and texture trees.
 //!
-//! The generated `blr_sys` layer already provides the full static node surface (552 typed node
-//! newtypes, 82 socket newtypes, the tree/collection/interface types). This module adds the hand
-//! ergonomics on top: typed node creation, named and positional socket lookup (including typed
-//! positional lookup for duplicate names), linking, session-checked group-interface acquisition
-//! and building, and the Blender 5.2 geometry-nodes modifier input plumbing. Generated handles
-//! retain the raw tier's documented document-lifetime limits.
+//! The generated `blr_sys` layer supplies node, socket, tree, and interface types; this module adds
+//! typed node creation, socket lookup, linking, group-interface helpers, and Geometry Nodes
+//! modifier inputs.
+//! Generated handles retain the raw tier's document-lifetime limits.
 //!
-//! # Conventions and footguns (Blender 5.2)
+//! # Blender behavior
 //!
-//! - The NODES modifier feeds the object's geometry into the **first** Geometry INPUT interface
-//!   socket; build interfaces geometry-first or the modifier silently outputs empty geometry.
-//! - Modifier-level input writes do not immediately evaluate the depsgraph; reading newly tagged
-//!   data requires [`blr_sys::bpy::types::ViewLayerMethods::update`].
-//!   Safe evaluated-mesh handles are invalidated when the owner is tagged, so reacquire them after
-//!   that update rather than reading a stale handle.
-//! - The node example updates the view layer after modifier-input writes before reading evaluated
-//!   geometry. [`crate::MeshSnapshotSource::Evaluated`] currently calls
-//!   [`blr_sys::bpy::types::DepsgraphMethods::update`] before reading an evaluated snapshot. The
-//!   background behavior of that direct update path has not been qualified here for Blender 5.2;
-//!   this module makes no blanket safety claim about it.
+//! A Geometry Nodes modifier uses the first Geometry INPUT interface socket, so add it first or
+//! the modifier may produce empty geometry. Modifier input writes require a view-layer update
+//! before reading evaluated data; tagging the owner invalidates safe evaluated-mesh handles, which
+//! must then be reacquired. The example uses this update. `MeshSnapshotSource::Evaluated` instead
+//! calls `DepsgraphMethods::update`; that direct path's background behavior is not qualified here.
 //!
 //! # Example
 //!

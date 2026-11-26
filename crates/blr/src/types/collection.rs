@@ -1,13 +1,8 @@
-//! Collection-management ergonomics for the generated [`Collection`] newtype.
+//! Safe creation, linking, and view-layer exclusion for [`Collection`].
 //!
-//! Collections organize a Blender scene: named groups of objects, nested into a tree, each
-//! toggleable per view layer. [`CollectionExt`] adds creation, object/child linking, scene
-//! linking, and per-view-layer exclusion; [`crate::ObjectExt::try_new_collection_instance`]
-//! instances a whole collection as one object.
-//!
-//! [`CollectionExt::try_new`] creates an *unlinked* datablock (like `bpy.data.collections.new`):
-//! call [`link_to_scene`](CollectionExt::link_to_scene) to place it at the scene root, or
-//! `parent.link_child(&it)` to nest it, before it becomes visible.
+//! Collections group objects in a nested scene tree. [`CollectionExt::try_new`] creates an
+//! unlinked datablock; link it to the scene or a parent collection before it becomes visible.
+//! [`crate::ObjectExt::try_new_collection_instance`] creates an object from a collection.
 //!
 //! # Example
 //!
@@ -110,14 +105,9 @@ where
     mesh_geometry::fenced_outcome(dispatch)
 }
 
-/// Collects **every** `LayerCollection` node whose `.collection` is `target` into `out` using
-/// explicit depth-first state. Read-only: it does not mutate the tree, so the collection is a
-/// clean pass before any `.exclude` write.
-///
-/// A single collection can be linked at several positions in the view-layer tree (a collection may
-/// be a child of more than one parent), and each position is a distinct `LayerCollection` with its
-/// own `.exclude`. Stopping at the first match — as this once did — would leave the collection
-/// still included through the other branches, so the whole tree is walked.
+/// Collects every matching node with an iterative depth-first walk. A collection may occur at
+/// several tree positions, each with its own `.exclude`, so the full read-only walk must finish
+/// before exclusion writes begin.
 fn collect_layer_nodes(
     py: Python<'_>,
     node: &LayerCollection,

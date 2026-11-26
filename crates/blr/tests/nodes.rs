@@ -260,7 +260,6 @@ mod tests {
             let group_in = tree.add_node::<NodeGroupInput>(access)?;
             let group_out = tree.add_node::<NodeGroupOutput>(access)?;
             let extrude = tree.add_node::<GeometryNodeExtrudeMesh>(access)?;
-            // Generated typed RNA prop, free after the typed add_node.
             extrude.set_mode(py, &GeometryNodeExtrudeMesh_mode::Faces)?;
             tree.link(access, &group_in, "Geometry", &extrude, "Mesh")?;
             tree.link(access, &group_in, "Scale", &extrude, "Offset Scale")?;
@@ -290,10 +289,8 @@ mod tests {
                 tree.try_find_node_of::<GeometryNodeBake>(access)?.is_none(),
                 "typed lookup returns none when no bake node exists"
             );
-            // Generic unlinked-default setter on a bool socket.
             extrude.set_input(access, "Individual", false)?;
 
-            // Modifier wiring + input by interface NAME.
             let modifier_count = cube.modifiers(py)?.len(py)?;
             let modifier = cube.add_geometry_nodes(access, &tree)?;
             assert_eq!(cube.modifiers(py)?.len(py)?, modifier_count + 1);
@@ -302,7 +299,6 @@ mod tests {
                 (modifier.input_value::<f64>(access, "Scale")? - 3.0).abs() < 1e-6,
                 "modifier input round-trip"
             );
-            // Same input via its Socket_N identifier.
             modifier.set_input(access, "Socket_2", 3.0)?;
 
             // Evaluated proof: with Individual=false (set above) the extrude is per-face, so

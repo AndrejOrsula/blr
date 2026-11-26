@@ -1,15 +1,13 @@
 # syntax=docker/dockerfile:1@sha256:572cebbc2b15e6f84c077742952674889cb63cd5e9b80abdffcbe587b6f19183
 # check=skip=FromPlatformFlagConstDisallowed
-# The lock contains only the qualified CPython 3.13 Linux/amd64 wheels.
-# Re-pin its apt snapshot only with the procedure at the top of the root `Dockerfile`.
+# The lock contains qualified CPython 3.13 Linux/amd64 wheels. Re-pin apt as documented in the
+# root `Dockerfile`.
 # hadolint ignore=DL3029
 FROM --platform=linux/amd64 python:3.13.18-slim-trixie@sha256:7249d5587b78209a006dc4a3b5340678f84ea729239193aa559962cd8c1fce50 AS runtime
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 
-# Keep Debian signature verification enabled. The fixed snapshot also fixes resolution of
-# transitive packages; the Python base already contains the CA certificates for HTTPS.
-# Archived snapshot Release files remain signed but their validity windows expire, so bypass
-# only the freshness check for this update while retaining apt's signature verification.
+# The snapshot fixes transitive resolution. Ignore expired Release-file validity only; apt still
+# verifies signatures. The base already has CA certificates for HTTPS.
 RUN sed -i \
       's|http://deb.debian.org/debian-security|https://snapshot.debian.org/archive/debian-security/20261124T184319Z|; s|http://deb.debian.org/debian|https://snapshot.debian.org/archive/debian/20261124T184319Z|' \
       /etc/apt/sources.list.d/debian.sources \
@@ -26,9 +24,9 @@ RUN sed -i \
       libdecor-0-0=0.2.2-2 libdbus-1-3=1.16.2-2 \
       libgl1=1.7.0-1+b2 libegl1=1.7.0-1+b2 libsm6=2:1.2.6-1 libice6=2:1.1.1-1 \
     && rm -rf /var/lib/apt/lists/*
-# The trust store must not carry `emSign ECC Root CA - G3`, distrusted after eight eMudhra
-# intermediate keys were compromised (LP #2171507, GHSA-6q48-6c7w-9gw2). Every bundled
-# certificate is checked by its SHA-256 fingerprint and subject.
+# The trust store must not carry `emSign ECC Root CA - G3`, distrusted after the eMudhra
+# compromise (LP #2171507, GHSA-6q48-6c7w-9gw2); reject it by
+# fingerprint and subject.
 RUN set -eu; \
     certs="$(mktemp -d)"; \
     csplit --quiet --elide-empty-files --prefix="${certs}/" --suffix-format='%03d.pem' \
@@ -48,9 +46,8 @@ COPY scripts/bpy_wheel_requirements.txt /opt/bpy_wheel_requirements.txt
 RUN python -m venv /opt/blr-python \
     && /opt/blr-python/bin/python -m pip install --no-cache-dir --only-binary=:all: \
       --require-hashes --requirement /opt/bpy_wheel_requirements.txt
-# Python's certifi bundles, pip's vendored copies included, are trust stores of their own, and
-# the base image's pip still vendors one that trusts `emSign ECC Root CA - G3`. Replace each with
-# the system bundle checked above.
+# Python's certifi bundles, including pip's vendored copy, are trust stores of their own. Replace
+# them with the checked system bundle because they still trust the distrusted G3 root.
 RUN set -eu; \
     bundles="$(find /usr/local/lib/python3.13 /opt/blr-python -path '*/certifi/cacert.pem' -type f)"; \
     test -n "${bundles}"; \
@@ -60,8 +57,8 @@ RUN set -eu; \
     done
 
 ENV CARGO_HOME=/opt/cargo RUSTUP_HOME=/opt/rustup PATH="/opt/cargo/bin:${PATH}"
-# Same checksum-verified installer and MSRV as the source-built reference image. Python's
-# standard library downloads the fixed artifact; no unverified installer is executed.
+# Use the source image's checksum-verified installer and MSRV; Python's standard library downloads
+# it without executing an unverified artifact.
 RUN python -c 'import hashlib, pathlib, subprocess, sys, tempfile, urllib.request; \
     directory = tempfile.TemporaryDirectory(prefix="blr-rustup-"); \
     path = pathlib.Path(directory.name) / "rustup-init"; \
@@ -74,8 +71,8 @@ RUN python -c 'import hashlib, pathlib, subprocess, sys, tempfile, urllib.reques
     directory.cleanup()'
 RUN rustc --version | grep -F 'rustc 1.92.0 '
 
-# This interpreter provides shared libpython. The source image's static-link overrides must
-# not be carried over. Explicit PYTHONPATH makes the venv's bpy/resources visible to embedding.
+# This interpreter provides shared libpython, so do not carry over the source image's static-link
+# overrides. PYTHONPATH exposes the venv's `bpy` and resources to embedding.
 ENV PYO3_PYTHON=/opt/blr-python/bin/python \
     PYTHONPATH=/opt/blr-python/lib/python3.13/site-packages \
     LD_LIBRARY_PATH=/usr/local/lib \

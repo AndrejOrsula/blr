@@ -3,9 +3,8 @@ import { readFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import test from 'node:test';
 
-// Fake-DOM UI tests return an element for every selector. This contract binds every selector the
-// production modules query to the real markup they run against, so a renamed or removed control
-// fails here even while those fakes keep passing.
+// Fake-DOM tests return an element for every selector. Check production queries against real markup
+// so renamed or removed controls fail even when those tests pass.
 const requireBuildTool = createRequire(new URL('../build/package.json', import.meta.url));
 const { parse: parseJavaScript } = requireBuildTool('acorn');
 const { parse: parseHtml } = requireBuildTool('parse5');
@@ -179,8 +178,8 @@ export function missingSelectors(queries, html) {
   return missing;
 }
 
-// The pinned isolation bootstrap is checked only against the page: its `currentScript` fallback
-// selector `script[src$="/isolation.js"]` does not match runtime-frame.html's `src="isolation.js"`.
+// Check the pinned isolation bootstrap on the page; its fallback selector does not match the
+// runtime frame's `src="isolation.js"`.
 const CONTRACTS = [
   ['app.js', ['index.html']],
   ['runtime-frame.js', ['runtime-frame.html']],

@@ -241,7 +241,7 @@ export function createScenePreview(host, { loadViewer = () => import(new URL("./
   status.className = "blr-scene-preview-status";
   status.setAttribute("role", "status");
   const downloadLink = doc.createElement("a");
-  downloadLink.textContent = "Download scene GLB";
+  downloadLink.textContent = "Download GLB";
   downloadLink.download = "blr-scene.glb";
   downloadLink.hidden = true;
   shell.append(status, downloadLink);
@@ -263,8 +263,8 @@ export function createScenePreview(host, { loadViewer = () => import(new URL("./
   const failPreview = (message) => {
     removeViewer();
     const summary = currentSummary;
-    const counts = summary ? `Scene summary: ${summary.objects} objects, ${summary.vertices} vertices, ${summary.triangles} triangles.` : "";
-    status.textContent = `${message} ${counts} Download remains available.`;
+    const counts = summary ? `${summary.objects} objects, ${summary.vertices} vertices, ${summary.triangles} triangles.` : "";
+    status.textContent = `${message} ${counts} You can still download the GLB.`;
   };
   const settlePending = (state) => {
     const settle = pendingShow;
@@ -295,9 +295,9 @@ export function createScenePreview(host, { loadViewer = () => import(new URL("./
       downloadLink.href = objectUrl;
       downloadLink.hidden = false;
       currentSummary = summary;
-      status.textContent = `Scene ready: ${summary.objects} object${summary.objects === 1 ? "" : "s"}, ${summary.vertices} vertices, ${summary.triangles} triangles.`;
+      status.textContent = `Scene ready. ${summary.objects} object${summary.objects === 1 ? "" : "s"}, ${summary.vertices} vertices, ${summary.triangles} triangles.`;
       if (summary.objects === 0) {
-        status.textContent = "Scene contains no geometry: 0 objects, 0 vertices, 0 triangles. Empty GLB download available.";
+        status.textContent = "This scene has no geometry: 0 objects, 0 vertices, 0 triangles. You can download the empty GLB.";
         return summary;
       }
       if (!supportsWebGl(win)) {
@@ -338,7 +338,7 @@ export function createScenePreview(host, { loadViewer = () => import(new URL("./
         element.style.flex = "1 1 auto";
         element.addEventListener("load", () => {
           if (!disposed && token === generation) {
-            status.textContent = `Interactive Blender mesh preview ready. ${summary.objects} objects, ${summary.triangles} triangles. Neutral environment lighting with contact shadows.`;
+            status.textContent = `Scene preview ready. ${summary.objects} objects, ${summary.triangles} triangles. Neutral lighting; contact shadows.`;
             settlePending("ready");
           }
         }, { once: true });

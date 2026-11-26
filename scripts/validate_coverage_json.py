@@ -1,10 +1,8 @@
 #!/usr/bin/env python3
-"""Validate the nonzero coverage metric in a cargo-llvm-cov JSON report.
+"""Validate the line or branch count in a cargo-llvm-cov JSON report.
 
-The coverage jobs use this checked-in validator instead of relying on a hosted
-runner executable such as ``jq``.  It intentionally validates only the stable
-JSON envelope and the selected metric; report percentages are informational and
-are not a repository-wide threshold.
+The selected count must be nonzero. This tool does not enforce a coverage
+percentage.
 """
 
 from __future__ import annotations

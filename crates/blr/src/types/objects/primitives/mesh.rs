@@ -59,17 +59,17 @@ const OBJECT_ADD_SIZE_MAX: f64 = 1.0e12_f32 as f64;
 const TORUS_TRANSFORM_MAX: f64 = f32::MAX as f64;
 const EDIT_PRIMITIVE_OPERATION: &str = "add mesh primitive in Edit mode";
 
-/// The `blr` budget for the vertices one grid primitive may create, checked against the grid's actual
-/// vertex count rather than per axis. Unlike the limits above, Blender declares no such bound.
+/// Maximum vertex count for one grid primitive, checked against the grid's total rather than each
+/// axis. Blender does not impose this total-vertex limit.
 ///
-/// Blender 5.2 bounds `x_subdivisions` and `y_subdivisions` at `MESH_ADD_VERTS_MAX` each, and
-/// `primitive_grid_add` creates `(x_subdivisions + 1) * (y_subdivisions + 1)` vertices (verified on
-/// the pinned runtime: x=3, y=4 creates 20), so the largest pair Blender itself accepts asks for
-/// about 10^14 vertices. The budget is 2^20 vertices (for example a 1023 x 1023 grid). Grids at
-/// Blender's own per-primitive ceiling of 10,000,000 vertices still complete on Blender 5.2, but
-/// their construction peaked at about 9 GiB (a 3161 x 3161 grid, 9,998,244 vertices, in one host
-/// measurement); peak memory grows roughly linearly with the vertex count, so the budget keeps one
-/// safe call to roughly a tenth of that.
+/// Blender 5.2 allows `x_subdivisions` and `y_subdivisions` up to `MESH_ADD_VERTS_MAX` each.
+/// `primitive_grid_add` creates `(x_subdivisions + 1) * (y_subdivisions + 1)` vertices; a pinned
+/// runtime check confirmed that x=3 and y=4 creates 20. The largest pair Blender accepts requests
+/// about 10^14 vertices. This crate caps one grid at 2^20 vertices (for example, 1023 x 1023).
+/// Grids near Blender's own 10,000,000-vertex per-primitive limit still complete on Blender 5.2,
+/// but one host measurement of a 3161 x 3161 grid (9,998,244 vertices) peaked at about 9 GiB.
+/// Memory use grows roughly linearly with vertex count, so this limit keeps a single call near one
+/// tenth of that peak.
 const GRID_VERTICES_MAX: u32 = 1 << 20;
 
 fn invalid_parameter(operation: &str, parameter: &str, reason: impl Display) -> BlError {

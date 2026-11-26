@@ -34,35 +34,23 @@
 
   <main>
     <section class="intro" aria-labelledby="page-title">
-      <div class="intro-copy">
-        <p class="eyebrow"><span class="status-dot" aria-hidden="true"></span> Experimental · runs locally in your browser</p>
-        <h1 id="page-title">Write code. Run Blender.</h1>
-      </div>
-      <div class="intro-detail">
-        <p class="lede"><span class="lede-rust">Rust compiles in your browser to bounded scene commands.</span> Python runs in Blender’s embedded Python. Open the resulting scene in the Blender editor or as a GLB preview.</p>
-        <ol class="pipeline" aria-label="Rust-to-Blender pipeline">
-          <li><span class="pipeline-step">Rust</span></li>
-          <li><span class="pipeline-step"><code>wasm32-wasip1</code> guest</span></li>
-          <li><span class="pipeline-step">Scene commands</span></li>
-          <li><span class="pipeline-step">Blender 5.2</span></li>
-          <li><span class="pipeline-step">GLB</span></li>
-        </ol>
-      </div>
+      <h1 id="page-title">Rust and Python Blender playground</h1>
+      <p class="lede">Choose an example and run it locally in this experimental playground.</p>
     </section>
 
     <section class="playground" id="playground" aria-labelledby="playground-title">
       <div class="section-head">
-        <h2 id="playground-title">Runnable workspace</h2>
-        <p class="runtime-tag"><span aria-hidden="true">●</span> Rust + Python · Blender 5.2.2</p>
+        <h2 id="playground-title">Workspace</h2>
+        <p class="runtime-tag"><span aria-hidden="true">●</span> Blender 5.2.2</p>
       </div>
 
       <div class="workspace">
         <section class="editor-pane" aria-labelledby="editor-title">
           <div class="pane-heading">
-            <div><h3 id="editor-title">Rust source</h3><p id="draft-status" role="status" aria-live="polite">Drafts save per example and language in this browser</p><p class="example-description" id="example-description"></p></div>
+            <div><h3 id="editor-title">Rust source</h3><p id="draft-status" role="status" aria-live="polite"></p><p class="example-description" id="example-description"></p></div>
             <label class="example-picker">Example<select id="example-select" disabled aria-label="Choose an example"><option>Loading examples…</option></select></label>
           </div>
-          <div class="language-row"><label for="language-select">Language</label><select id="language-select" disabled aria-label="Choose Rust or Python"><option value="rust">Rust</option><option value="python">Python</option></select><span id="language-note">Each language keeps its own draft.</span></div>
+          <div class="language-row"><label for="language-select">Language</label><select id="language-select" disabled aria-label="Choose Rust or Python"><option value="rust">Rust</option><option value="python">Python</option></select><span id="language-note"></span></div>
           <div class="entrypoint-row" id="entrypoint-control" hidden><label for="entrypoint-select">Rust entrypoint</label><select id="entrypoint-select" disabled aria-label="Rust entrypoint"><option value="scene">Scene function</option><option value="main">Full program</option></select></div>
           <div class="editor-shell">
             <pre class="line-numbers" id="line-numbers" aria-hidden="true">1</pre>
@@ -70,7 +58,7 @@
             <div class="source-layers"><pre id="source-highlight" aria-hidden="true"></pre>
             <textarea id="source-editor" spellcheck="false" autocapitalize="off" autocomplete="off" autocorrect="off" wrap="off" aria-describedby="editor-help" disabled></textarea></div>
           </div>
-          <p class="editor-help" id="editor-help">Choose Scene function for a scene-building function or Full program for a standalone program. Press <kbd>Ctrl</kbd>/<kbd>⌘</kbd> + <kbd>Enter</kbd> to run.</p>
+          <p class="editor-help" id="editor-help">Run either entrypoint with <kbd>Ctrl</kbd>/<kbd>⌘</kbd> + <kbd>Enter</kbd>.</p>
           <div class="editor-actions" aria-label="Editor actions">
             <button class="button-primary" id="run-button" type="button" disabled><span aria-hidden="true">▶</span> <span>Loading BLR…</span></button>
             <button class="button-secondary" id="cancel-button" type="button" hidden>Cancel run</button>
@@ -84,7 +72,7 @@
 
         <section class="viewport-pane" aria-labelledby="viewport-title">
           <div class="pane-heading viewport-heading">
-            <div><h3 id="viewport-title">Scene preview</h3><p>Choose the Blender editor or GLB preview</p></div>
+            <div><h3 id="viewport-title">Scene preview</h3></div>
             <span class="preview-badge" id="preview-badge">Waiting for a run</span>
           </div>
           <div class="preview-mode-row">
@@ -92,13 +80,12 @@
               <button type="button" id="mode-blender" aria-pressed="false" disabled>Blender editor</button>
               <button type="button" id="mode-glb" aria-pressed="true">GLB preview</button>
             </div>
-            <span class="mode-help" id="mode-help">Checking browser support. GLB preview is ready while the check runs.</span>
+            <span class="mode-help" id="mode-help">Checking whether Blender can run here. GLB preview is ready.</span>
           </div>
           <div class="viewport-frame" id="preview-host">
             <div class="viewport-empty" id="viewport-empty">
               <div class="empty-cube" aria-hidden="true"><svg viewBox="0 0 80 76"><path d="m40 6 31 17v31L40 71 9 54V23zM9 23l31 18 31-18M40 41v30"/></svg></div>
-              <p id="viewport-message">Run an example to create a Blender scene.</p>
-              <span>Browser-hosted Blender workspace</span>
+              <p id="viewport-message">Run an example to see its scene.</p>
             </div>
             <div class="blender-gui-host" id="blender-gui-host" hidden title="Blender 5.2 workspace"></div>
             <div class="glb-preview-host" id="glb-preview-host" hidden></div>
@@ -129,29 +116,29 @@
       </div>
 
       <section class="run-panel" aria-labelledby="run-title" aria-busy="false">
-        <div class="run-panel-head"><div><p class="eyebrow">Run output</p><h3 id="run-title">Compile and runtime diagnostics</h3></div><span class="phase" id="phase" data-state="idle" role="status" aria-live="polite">Preparing</span></div>
+        <div class="run-panel-head"><div><h3 id="run-title">Diagnostics</h3></div><span class="phase" id="phase" data-state="idle" role="status" aria-live="polite">Loading BLR…</span></div>
         <div class="loading-progress" id="loading-progress" hidden><label id="loading-progress-label" for="loading-progress-bar"></label><progress id="loading-progress-bar" max="100" aria-label="Loading progress" aria-valuetext="Loading"></progress><span id="loading-progress-amount"></span></div>
         <ol class="run-stages" aria-label="Run stages">
-          <li id="stage-compile" data-state="idle"><span class="stage-index">1</span><span>Rust compile</span></li>
-          <li id="stage-blender" data-state="idle"><span class="stage-index">2</span><span>Blender run</span></li>
-          <li id="stage-preview" data-state="idle"><span class="stage-index">3</span><span>Mesh preview</span></li>
+          <li id="stage-compile" data-state="idle"><span class="stage-index">1</span><span>Compile Rust</span></li>
+          <li id="stage-blender" data-state="idle"><span class="stage-index">2</span><span>Run in Blender</span></li>
+          <li id="stage-preview" data-state="idle"><span class="stage-index">3</span><span>Build preview</span></li>
         </ol>
         <dl class="run-metrics" aria-label="Last run metrics"><div><dt>Rust compile</dt><dd id="metric-compile">—</dd></div><div><dt>Guest execution</dt><dd id="metric-guest">—</dd></div><div><dt>Blender execution</dt><dd id="metric-blender">—</dd></div><div><dt>Preview (GLB/snapshot)</dt><dd id="metric-preview">—</dd></div><div><dt>Guest Wasm</dt><dd id="metric-wasm">—</dd></div><div><dt>Scene commands</dt><dd id="metric-commands">—</dd></div><div><dt>GLB</dt><dd id="metric-glb">—</dd></div></dl>
-        <div class="diagnostics" id="diagnostics" tabindex="0" aria-label="Compiler and Blender output">Examples and runtime status will appear here.</div>
+        <div class="diagnostics" id="diagnostics" tabindex="0" aria-label="Compiler and Blender output">Output appears here.</div>
       </section>
 
       <details class="about-details">
-        <summary>About this playground and its limits</summary>
+        <summary>Playground limits</summary>
         <div class="about-copy">
-          <p>Rust examples compile to bounded scene commands. Python examples execute in Blender's embedded Python runtime with access to <code>bpy</code> and the current scene. A successful Rust or Python run replaces the previous generated scene; separately created Blender objects remain outside that lease. Canceling a dispatched Python run closes Blender because Python code cannot be safely interrupted. Snapshot / Update GLB exports the generated objects. The headless path also creates GLB previews.</p>
-          <p>Scene-function examples use shared <code>blr</code> recipe values compiled with a browser adapter into bounded Blender scene commands. The browser supports six primitive kinds, transforms, tint metadata and up to 64 objects. It does not expose the full native API or arbitrary Cargo dependencies; native source remains private. Blender's Workbench viewport uses gray Solid shading, while GLB previews turn tint metadata into browser materials. These views do not provide EEVEE or Cycles rendering. Compiler and Blender assets load only after you start the editor or run a program.</p>
-          <p>Python is trusted code with access to the Blender process, filesystem and other process side effects. Source and output limits do not make it a sandbox. Headless runs use a disposable Blender runtime. Editor runs cannot roll back arbitrary changes Python makes to pre-existing objects or other Blender state. Cleanup tracks IDs created by the run; cleanup uncertainty is reported as an error.</p>
-          <p>The demo is experimental and does not provide general <code>.blend</code> round trips or the full native API. Browser support requires cross-origin isolation and WebGPU for the editable Blender workspace; the GLB preview is the available fallback.</p>
+          <p>Source limit: 256 KiB. Rust recipes support six primitive types, transforms and tint for up to 64 objects. Use only bundled crates and the recipe API.</p>
+          <p>Run trusted Python only. Blender’s <code>bpy</code> can change any scene object and access files or processes. Existing-object changes cannot be rolled back. Cleanup tracks run-created objects and reports uncertainty. Stopping Python closes Blender.</p>
+          <p>Successful runs replace generated objects. Snapshots include only those objects. Headless runs use a fresh Blender instance.</p>
+          <p>Runs need cross-origin isolation; Blender editor needs WebGPU. Workbench is gray; GLB previews show tint. EEVEE, Cycles and general <code>.blend</code> round trips are unavailable.</p>
           <div class="about-links"><a href="./blr_demo.rs">Legacy helper source</a><a href="./runtime-notices.html">Blender runtime notices</a><a href="./compiler-notices.html">Rust compiler and sysroot notices</a><a href="./LICENSE-APACHE">Apache-2.0 license</a><a href="./LICENSE-MIT">MIT license</a><a href="./vendor/NOTICE.html">Viewer third-party notices</a></div>
         </div>
       </details>
     </section>
   </main>
-  <footer><a class="footer-brand" href="./">BLR</a><span>Experimental browser playground · Rust + Blender 5.2.2</span><a class="demo-home" href="/demos/">More demos <span aria-hidden="true">↗</span></a></footer>
+  <footer><a class="footer-brand" href="./">BLR</a><a class="demo-home" href="/demos/">More demos <span aria-hidden="true">↗</span></a></footer>
 </body>
 </html>

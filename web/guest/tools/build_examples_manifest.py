@@ -24,22 +24,22 @@ EXAMPLES = [
     (
         "tower",
         "Layered tower",
-        "Build a colorful seven-floor tower, foundation, and segmented roof with a loop.",
+        "Loop over seven colorful floors; add a foundation and eight-sided roof.",
     ),
     (
         "orbiting_ring",
         "Orbiting ring",
-        "Arrange eight moons around a star and a tilted torus using angles and trigonometry.",
+        "Use trigonometry to orbit eight moons around a star and tilted torus.",
     ),
     (
         "mixed_primitives",
         "Mixed primitives",
-        "Compare all six supported primitive recipes, including a cone frustum.",
+        "Compare six primitive shapes, including a cone frustum.",
     ),
     (
         "procedural_heightfield",
         "Procedural heightfield",
-        "Generate an 8 by 8 wave-shaped field from bounded colored cube tiles.",
+        "Build an 8-by-8 wave-shaped field from colored cube tiles.",
     ),
 ]
 
@@ -137,8 +137,8 @@ manifest = {
     "compilerTarget": "wasm32-wasip1",
     "authoringLibrary": authoring_library(),
     "runtimeRequirement": (
-        "Rust examples use blr::domain scene recipes through the browser scene-command adapter; "
-        "native Blender SessionAccess and the full native blr API are unavailable in the guest."
+        "Rust examples build scenes with blr::domain recipes and the browser scene-command adapter. "
+        "The guest does not provide native Blender SessionAccess or the full native blr API."
     ),
     "examples": [
         {

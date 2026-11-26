@@ -549,24 +549,31 @@ function loadRustDraft(example) {
   return example.source;
 }
 
+function cacheDraft(key, rust, draft) {
+  if (rust) rememberDraft(key, draft);
+  else draftMemory.set(key, draft);
+}
+
+function persistDraft(key, rust, draft) {
+  if (rust && protectedMalformedRustDrafts.has(key)) {
+    $("#draft-status").textContent = "The saved Rust draft is malformed. Changes stay in this tab until you reset the example.";
+    return;
+  }
+  localStorage.setItem(key, rust ? JSON.stringify(draft) : draft);
+  $("#draft-status").textContent = "Draft saved in this browser";
+}
+
 function saveDraft() {
   if (!activeExample) return;
+  clearTimeout(draftTimer);
+  const rust = activeLanguage === "rust";
   const key = draftKey(activeExample.id, activeLanguage);
-  if (activeLanguage === "rust") rememberDraft(key, rustDraftRecord(editor.value));
-  else draftMemory.set(key, editor.value);
+  const draft = rust ? rustDraftRecord(editor.value) : editor.value;
+  cacheDraft(key, rust, draft);
   try {
-    if (activeLanguage === "rust") {
-      if (protectedMalformedRustDrafts.has(key)) {
-        $("#draft-status").textContent = "Saved Rust draft is malformed; changes stay in this tab until reset";
-        return;
-      }
-      localStorage.setItem(key, JSON.stringify(rustDraftRecord(editor.value)));
-    } else {
-      localStorage.setItem(key, editor.value);
-    }
-    $("#draft-status").textContent = "Draft saved in this browser";
+    persistDraft(key, rust, draft);
   } catch {
-    $("#draft-status").textContent = "Draft stays in this tab (browser storage unavailable)";
+    $("#draft-status").textContent = "Storage unavailable. Draft stays in this tab.";
   }
 }
 
@@ -670,7 +677,6 @@ async function loadDraftFile(file) {
     if (activeRun || activeExample !== snapshot.example || activeLanguage !== snapshot.language || editor.value !== snapshot.source || activeRustEntryPoint !== snapshot.entryPoint || runSerial !== snapshot.runSerial) {
       throw new Error("Draft was not loaded because the editor changed before confirmation completed.");
     }
-    clearTimeout(draftTimer);
     saveDraft();
     const key = draftKey(parsed.example.id, parsed.language);
     let storageSaved = true;
@@ -702,10 +708,10 @@ async function loadDraftFile(file) {
     updateGutter();
     markResultStale();
     $("#draft-status").textContent = preservedMalformed
-      ? `Draft loaded in this tab · malformed saved Rust draft left unchanged · ${parsed.example.title} · ${parsed.language}`
+      ? `Draft loaded in this tab. The malformed saved Rust draft is unchanged. ${parsed.example.title} · ${parsed.language}`
       : storageSaved
-        ? `Draft loaded · ${parsed.example.title} · ${parsed.language}`
-        : `Draft loaded in this tab · browser storage unavailable · ${parsed.example.title} · ${parsed.language}`;
+        ? `Draft loaded: ${parsed.example.title} · ${parsed.language}.`
+        : `Draft loaded in this tab. Browser storage is unavailable. ${parsed.example.title} · ${parsed.language}`;
   } catch (error) {
     $("#draft-status").textContent = `Draft not loaded: ${errorText(error, "file is invalid")}`;
   } finally {
@@ -734,68 +740,95 @@ function loadDraft(example, language = activeLanguage) {
   }
 }
 
-function updateEditorLanguageLabels() {
-  const languageName = activeLanguage === "python" ? "Python" : "Rust";
-  entrypointControl.hidden = activeLanguage !== "rust";
-  entrypointSelect.disabled = activeLanguage !== "rust" || !ready || Boolean(activeRun);
+const EDITOR_LANGUAGE_DISPLAY = {
+  rust: {
+    name: "Rust",
+    stage: "Compile Rust",
+    help: 'Run either entrypoint with <kbd>Ctrl</kbd>/<kbd>⌘</kbd> + <kbd>Enter</kbd>.',
+    runLabels: { blender: "Run in Blender", glb: "Run Rust + Blender" },
+    note: "Rust and Python drafts are saved separately.",
+  },
+  python: {
+    name: "Python",
+    stage: "Prepare Python",
+    help: "Tab inserts spaces. Stopping a running script closes Blender.",
+    runLabels: { blender: "Run Python in Blender", glb: "Run Python + Blender" },
+    note: "Runs in Blender with bpy.",
+    runtimeNote: "Run Python only when you trust the code. It can change any scene object and access files and processes. Cleanup covers generated objects only.",
+  },
+};
+
+function updateEditorEntrypointControls(python) {
+  entrypointControl.hidden = python;
+  entrypointSelect.disabled = python || !ready || Boolean(activeRun);
   entrypointSelect.value = activeRustEntryPoint;
-  $("#editor-title").textContent = `${languageName} source`;
-  const compileStageLabel = stages.compile.querySelector("span:last-child");
-  if (compileStageLabel) compileStageLabel.textContent = activeLanguage === "python" ? "Python source" : "Rust compile";
-  editor.setAttribute("aria-label", `Editable ${languageName} source`);
-  updateDraftActionControls();
-  $("#editor-help").innerHTML = activeLanguage === "python"
-    ? "Tab inserts spaces. Python runs real <code>bpy</code> in Blender; it can change any scene object. Canceling after dispatch closes the editor to stop execution."
-    : 'Choose Scene function for a scene-building function or Full program for a standalone program. Press <kbd>Ctrl</kbd>/<kbd>⌘</kbd> + <kbd>Enter</kbd> to run.';
-  setRunButton(activeLanguage === "python"
-    ? (previewMode === "blender" ? "Run Python in Blender" : "Run Python + Blender")
-    : (previewMode === "blender" ? "Run in Blender" : "Run Rust + Blender"), !ready || Boolean(activeRun));
 }
 
-function selectLanguage(language) {
-  if ((language !== "rust" && language !== "python") || !activeExample || activeRun || language === activeLanguage) return;
-  const supported = Array.isArray(activeExample.languages)
-    ? activeExample.languages.includes(language)
-    : typeof exampleSource(activeExample, language) === "string";
-  if (!supported || (language === "python" && typeof exampleSource(activeExample, "python") !== "string")) {
-    languageSelect.value = activeLanguage;
-    return;
-  }
+function updateEditorLanguageLabels() {
+  const python = activeLanguage === "python";
+  const display = EDITOR_LANGUAGE_DISPLAY[activeLanguage];
+  updateEditorEntrypointControls(python);
+  $("#editor-title").textContent = `${display.name} source`;
+  const compileStageLabel = stages.compile.querySelector("span:last-child");
+  if (compileStageLabel) compileStageLabel.textContent = display.stage;
+  editor.setAttribute("aria-label", `Editable ${display.name} source`);
+  updateDraftActionControls();
+  $("#editor-help").innerHTML = display.help;
+  setRunButton(display.runLabels[previewMode], !ready || Boolean(activeRun));
+}
+
+function editorLanguageAvailable(example, language) {
+  const supported = Array.isArray(example.languages)
+    ? example.languages.includes(language)
+    : typeof exampleSource(example, language) === "string";
+  return supported && (language !== "python" || typeof exampleSource(example, "python") === "string");
+}
+
+function openEditorLanguage(language) {
+  const display = EDITOR_LANGUAGE_DISPLAY[language];
   saveDraft();
   activeLanguage = language;
   editor.value = loadDraft(activeExample, activeLanguage);
   updateEditorLanguageLabels();
   updateGutter();
   languageSelect.value = language;
-  $("#draft-status").textContent = `Drafts saved per example and language · ${activeExample.title} · ${activeLanguage === "python" ? "Python" : "Rust"}`;
+  $("#draft-status").textContent = "";
   markResultStale();
-  if (activeLanguage === "python") {
-    $("#language-note").textContent = "Runs real bpy in Blender and may change any scene object.";
-    runtimeNote.textContent = "Python runs inside Blender with access to bpy and can change any scene object. Only objects in the generated lease are replaced or cleared by later runs and the Clear button.";
-  } else {
-    $("#language-note").textContent = "Rust and Python drafts are saved separately.";
+  $("#language-note").textContent = display.note;
+  if (display.runtimeNote) runtimeNote.textContent = display.runtimeNote;
+}
+
+function selectLanguage(language) {
+  if (!["rust", "python"].includes(language)) return;
+  if (!activeExample || activeRun || language === activeLanguage) return;
+  if (!editorLanguageAvailable(activeExample, language)) {
+    languageSelect.value = activeLanguage;
+    return;
   }
+  openEditorLanguage(language);
+}
+
+function openExample(example) {
+  saveDraft();
+  activeExample = example;
+  if (activeLanguage === "python" && typeof exampleSource(example, "python") !== "string") activeLanguage = "rust";
+  if (languageSelect) languageSelect.value = activeLanguage;
+  editor.value = loadDraft(example, activeLanguage);
+  editor.disabled = false;
+  resetButton.disabled = false;
+  $("#draft-status").textContent = "";
+  $("#example-description").textContent = example.description;
+  updateEditorLanguageLabels();
+  updateGutter();
+  if (!sourceWithinLimit(editor.value)) runtimeNote.textContent = "This saved draft is over the 256 KiB limit. Shorten it before running; the draft is still here.";
+  markResultStale();
 }
 
 function selectExample(id) {
   if (activeRun) return;
   const example = examples.find((item) => item.id === id);
   if (!example) return;
-  if (activeExample) saveDraft();
-  activeExample = example;
-  updateDraftActionControls();
-  if (activeLanguage === "python" && typeof exampleSource(example, "python") !== "string") activeLanguage = "rust";
-  if (languageSelect) languageSelect.value = activeLanguage;
-  editor.value = loadDraft(example, activeLanguage);
-  editor.disabled = false;
-  resetButton.disabled = false;
-  $("#draft-status").textContent = `Drafts saved per example and language · ${example.title} · ${activeLanguage === "python" ? "Python" : "Rust"}`;
-  $("#example-description").textContent = example.description;
-  updateEditorLanguageLabels();
-  updateGutter();
-  updateDraftActionControls();
-  if (!sourceWithinLimit(editor.value)) runtimeNote.textContent = "Saved draft exceeds the 256 KiB source limit. Reduce it before running; the draft was preserved.";
-  markResultStale();
+  openExample(example);
 }
 
 function markResultStale() {
@@ -806,7 +839,7 @@ function markResultStale() {
     return;
   }
   if (previewMode === "glb" && guiSnapshotPresent) {
-    previewBadge.textContent = guiSnapshotFresh ? "GLB snapshot · current" : "GLB snapshot · stale";
+    previewBadge.textContent = guiSnapshotFresh ? "GLB snapshot · current" : "GLB snapshot · out of date";
     runtimeNote.textContent = "Source changed. The GLB shows the Blender scene at snapshot time; run again to preview the current source.";
     return;
   }
@@ -853,90 +886,158 @@ function updateToolbarVisibility() {
   }
   $("#download-scene").hidden = previewMode === "blender" && $("#download-scene").disabled;
 }
+function blenderStartLabel(guiReady) {
+  if (guiReady) return "Blender initialized";
+  if (!guiCapabilitySupported) return "Check Blender support again";
+  if (guiFailure || !guiAvailable) return "Retry Blender";
+  return "Start Blender";
+}
+
+function updateBlenderStartAction(guiReady, busy) {
+  startBlenderButton.disabled = !ready || guiStartupInProgress || guiFatal || guiDocumentInvalidated || guiReady || busy;
+  startBlenderButton.textContent = blenderStartLabel(guiReady);
+}
+
+function updateBlenderSceneActions(guiReady, mounted, busy) {
+  const unavailable = !guiReady || busy;
+  const leaseUnavailable = unavailable || !guiLeaseToken;
+  snapshotGlbButton.disabled = leaseUnavailable;
+  clearGeneratedButton.disabled = leaseUnavailable;
+  closeBlenderButton.disabled = !mounted;
+  fullscreenBlenderButton.disabled = unavailable;
+  fullscreenBlenderButton.textContent = document.fullscreenElement === guiHost ? "Exit fullscreen" : "Fullscreen editor";
+}
+
+function updatePreviewModeActions(runActive) {
+  $("#mode-blender").disabled = !guiCapabilitySupported || runActive;
+  $("#mode-glb").disabled = runActive;
+  if (languageSelect) languageSelect.disabled = !ready || runActive;
+}
+
+function availableBlenderModeHelpText(guiReady) {
+  if (guiAvailable && !guiFailure) {
+    return guiReady
+    ? "Run Rust or Python to replace generated objects. Snapshots include only those objects."
+    : "Start Blender or run an example.";
+  }
+  if (guiCapabilitySupported) return `${guiFailure || "Blender editor has not started."} GLB preview still works. Retry Blender when you’re ready.`;
+  return `Blender editor unavailable: ${guiCapabilityReason} Choose GLB preview to run examples.`;
+}
+
+function blenderModeHelpText(guiReady) {
+  if (guiDocumentInvalidated) return "Blender document changed. Reconnecting; its previous GLB snapshot is out of date.";
+  if (guiFatal) return `${guiFailure || "The Blender runtime stopped."} Scene state is uncertain. The last validated GLB snapshot, if present, is out of date.`;
+  return availableBlenderModeHelpText(guiReady);
+}
+
+function glbSnapshotHelpText() {
+  if (!guiSnapshotPresent) {
+    return "Run for a GLB preview. In Blender, snapshot generated objects.";
+  } else if (guiSnapshotFresh) {
+    return "GLB snapshot includes generated objects only.";
+  } else if (guiFatal) {
+    return "Last validated GLB snapshot. It may be out of date because Blender’s scene state is uncertain.";
+  } else if (guiSnapshotPreviousDocument) {
+    return "This GLB snapshot is from the previous Blender document.";
+  } else {
+    return "Snapshot is out of date. Update it after editing generated objects in Blender.";
+  }
+}
+
+function updatePreviewModeHelp(guiReady) {
+  const inBlender = previewMode === "blender";
+  guiHost.hidden = !inBlender;
+  glbHost.hidden = inBlender;
+  if (inBlender) {
+    modeHelp.textContent = blenderModeHelpText(guiReady);
+    return;
+  }
+  modeHelp.textContent = glbSnapshotHelpText();
+  if (!guiCapabilitySupported && guiCapabilityReason) modeHelp.textContent += ` Blender editor unavailable: ${guiCapabilityReason}`;
+  else if (guiFailure) modeHelp.textContent += ` Blender editor: ${guiFailure} Retry Blender when ready.`;
+}
+
 function updateGuiActions() {
   updateToolbarVisibility();
   const mounted = Boolean(blenderGui);
   const guiReady = mounted && blenderGui.ready === true && guiFrameVisible && !guiDocumentInvalidated;
-  startBlenderButton.disabled = !ready || guiFatal || guiDocumentInvalidated || guiStartupInProgress || Boolean(activeRun) || guiReady || Boolean(blenderGui?.busy);
-  startBlenderButton.textContent = guiReady ? "Blender initialized" : !guiCapabilitySupported ? "Check Blender support again" : guiFailure || !guiAvailable ? "Retry Blender" : "Start Blender";
-  snapshotGlbButton.disabled = !guiReady || !guiLeaseToken || Boolean(blenderGui?.busy) || Boolean(activeRun);
-  clearGeneratedButton.disabled = !guiReady || !guiLeaseToken || Boolean(blenderGui?.busy) || Boolean(activeRun);
-  closeBlenderButton.disabled = !mounted;
-  fullscreenBlenderButton.disabled = !guiReady || Boolean(blenderGui?.busy) || Boolean(activeRun);
-  fullscreenBlenderButton.textContent = document.fullscreenElement === guiHost ? "Exit fullscreen" : "Fullscreen editor";
-  $("#mode-blender").disabled = !guiCapabilitySupported || Boolean(activeRun);
-  $("#mode-glb").disabled = Boolean(activeRun);
-  if (languageSelect) languageSelect.disabled = !ready || Boolean(activeRun);
+  const runActive = Boolean(activeRun);
+  const busy = runActive || Boolean(blenderGui?.busy);
+  updateBlenderStartAction(guiReady, busy);
+  updateBlenderSceneActions(guiReady, mounted, busy);
+  updatePreviewModeActions(runActive);
   updateDraftActionControls();
   $("#mode-blender").setAttribute("aria-pressed", String(previewMode === "blender"));
   $("#mode-glb").setAttribute("aria-pressed", String(previewMode === "glb"));
-  if (previewMode === "blender") {
-    guiHost.hidden = false;
-    glbHost.hidden = true;
-    modeHelp.textContent = guiDocumentInvalidated
-      ? "Blender document changed; editor bridge is resuming. The previous document’s GLB snapshot is stale."
-      : guiFatal
-        ? `${guiFailure || "Blender runtime stopped safely."} Scene state is uncertain. The last validated GLB snapshot, if present, is stale.`
-        : guiAvailable && !guiFailure
-        ? guiReady ? "Blender editor is ready. Run Rust or Python to create or replace the generated scene; each successful run replaces its previous generated objects. Other Blender objects stay outside that lease. Snapshot / Update GLB captures the generated objects." : "Start Blender to open the editable workspace; Run can also start it."
-        : guiCapabilitySupported
-          ? `${guiFailure || "Blender editor has not started."} GLB preview still works. Select Retry Blender to try again.`
-          : `Blender UI unavailable: ${guiCapabilityReason} Choose GLB preview to use the preserved headless workflow.`;
-  } else {
-    guiHost.hidden = true;
-    glbHost.hidden = false;
-    modeHelp.textContent = guiSnapshotPresent
-      ? guiSnapshotFresh ? "GLB captured from the generated scene objects; other Blender objects are not included." : guiFatal ? "Last validated GLB snapshot; stale because Blender scene state is uncertain." : guiSnapshotPreviousDocument ? "This GLB snapshot belongs to the previous Blender document." : "This GLB snapshot is stale. Return to Blender and update it after editing the generated scene objects."
-      : `Run ${activeLanguage === "python" ? "Python" : "Rust"} in GLB mode for the headless preview, or create a scene in the Blender editor and snapshot its generated objects.`;
-    if (!guiCapabilitySupported && guiCapabilityReason) modeHelp.textContent += ` Blender editor unavailable: ${guiCapabilityReason}`;
-    else if (guiFailure) modeHelp.textContent += ` Blender editor: ${guiFailure} Retry Blender when ready.`;
+  updatePreviewModeHelp(guiReady);
+}
+
+function canSelectPreviewMode(mode, explicit) {
+  if (!["blender", "glb"].includes(mode)) return false;
+  if (explicit) previewModeExplicitlySelected = true;
+  if (mode === "blender" && !guiCapabilitySupported) {
+    modeHelp.textContent = `Blender editor unavailable: ${guiFailure || guiCapabilityReason} Choose GLB preview to continue.`;
+    return false;
+  }
+  return true;
+}
+
+function preparePreviewModeChange(mode) {
+  if (mode === previewMode) return;
+  if (!progressContainer.hidden && ready && !activeRun) clearProgress(progressGeneration);
+  if (previewMode === "glb" && mode === "blender" && guiScenePresent) {
+    guiSnapshotFresh = false;
+    if (guiSnapshotPresent) previewBadge.textContent = "GLB snapshot · out of date after editing";
   }
 }
 
-function setPreviewMode(mode, explicit = false) {
-  if (mode !== "blender" && mode !== "glb") return;
-  if (explicit) previewModeExplicitlySelected = true;
-  if (mode === "blender" && !guiCapabilitySupported) {
-    modeHelp.textContent = `Blender UI unavailable: ${guiFailure || guiCapabilityReason} Choose GLB preview to continue.`;
+function blenderEmptyBadgeText() {
+  if (guiFatal) return "Blender scene state uncertain · editor still open";
+  if (guiDocumentInvalidated) return "Blender document changed · no generated scene";
+  return "Blender editor ready · no generated scene";
+}
+
+function showBlenderPreviewState() {
+  if (guiScenePresent && guiSummary) {
+    displayGeometrySummary(guiSummary, guiIdentity);
+    previewBadge.textContent = "Blender scene ready";
+    viewportEmpty.hidden = true;
+    currentPreview = false;
+    enablePreviewControls(false, Boolean(preview?.artifact()));
     return;
   }
-  if (mode !== previewMode && !progressContainer.hidden && ready && !activeRun) clearProgress(progressGeneration);
-  if (mode === "blender" && previewMode === "glb" && guiScenePresent) {
-    guiSnapshotFresh = false;
-    if (guiSnapshotPresent) previewBadge.textContent = "GLB snapshot · stale after editing";
-  }
-  previewMode = mode;
-  updateEditorLanguageLabels();
-  if (mode === "glb" && guiSnapshotPresent) {
-    previewBadge.textContent = guiSnapshotFresh ? "GLB snapshot · current" : "GLB snapshot · stale";
-  }
-  if (mode === "blender" && guiScenePresent && guiSummary) {
-    displayGeometrySummary(guiSummary, guiIdentity);
-    previewBadge.textContent = "Blender editor · scene ready";
-    viewportEmpty.hidden = true;
-    currentPreview = false;
-    enablePreviewControls(false, Boolean(preview?.artifact()));
-  } else if (mode === "glb" && (guiSnapshotPresent || glbSummary)) {
+  currentPreview = false;
+  enablePreviewControls(false, Boolean(preview?.artifact()));
+  viewportEmpty.hidden = guiFrameVisible;
+  if (guiFrameVisible) previewBadge.textContent = blenderEmptyBadgeText();
+  for (const cell of Object.values(stats)) cell.textContent = "—";
+}
+
+function showGlbPreviewState() {
+  if (guiSnapshotPresent) previewBadge.textContent = guiSnapshotFresh ? "GLB snapshot · current" : "GLB snapshot · out of date";
+  if (guiSnapshotPresent || glbSummary) {
     displayGeometrySummary(glbSummary, glbIdentity);
     viewportEmpty.hidden = true;
-  } else if (mode === "glb" && guiScenePresent) {
-    viewportEmpty.hidden = false;
-    viewportMessage.textContent = "No GLB snapshot yet. Choose Snapshot / Update GLB to capture the generated scene objects. Other Blender objects are not included.";
-    previewBadge.textContent = "No GLB snapshot";
-    currentPreview = false;
-    enablePreviewControls(false, false);
-  } else if (mode === "glb" && !glbSummary) {
-    viewportEmpty.hidden = false;
-    viewportMessage.textContent = `No GLB preview yet. Run ${activeLanguage === "python" ? "Python" : "Rust"} in GLB mode or start Blender and take a scene snapshot.`;
-    currentPreview = false;
-    enablePreviewControls(false, false);
-  } else if (mode === "blender") {
-    currentPreview = false;
-    enablePreviewControls(false, Boolean(preview?.artifact()));
-    viewportEmpty.hidden = guiFrameVisible;
-    if (guiFrameVisible) previewBadge.textContent = guiFatal ? "Blender scene state uncertain · editor retained" : guiDocumentInvalidated ? "Blender document changed · no generated scene" : "Blender editor ready · no generated scene";
-    for (const cell of Object.values(stats)) cell.textContent = "—";
+    return;
   }
+  viewportEmpty.hidden = false;
+  if (guiScenePresent) {
+    viewportMessage.textContent = "No GLB snapshot yet.";
+    previewBadge.textContent = "No GLB snapshot";
+  } else {
+    viewportMessage.textContent = "No GLB preview yet.";
+  }
+  currentPreview = false;
+  enablePreviewControls(false, false);
+}
+
+function setPreviewMode(mode, explicit = false) {
+  if (!canSelectPreviewMode(mode, explicit)) return;
+  preparePreviewModeChange(mode);
+  previewMode = mode;
+  updateEditorLanguageLabels();
+  if (mode === "blender") showBlenderPreviewState();
+  else showGlbPreviewState();
   updateGuiActions();
 }
 
@@ -966,13 +1067,13 @@ function updateGuiState(state, { statusAllowed = true } = {}) {
       if (state.lastSnapshotStale || guiSnapshotPresent) guiSnapshotFresh = false;
       if (guiSnapshotPresent) previewBadge.textContent = "GLB snapshot · previous document";
       else if (previewMode === "blender") previewBadge.textContent = "Blender document changed · no generated scene";
-      if (statusAllowed) runtimeNote.textContent = "Blender document changed. Waiting for the editor bridge to resume; the previous document’s GLB snapshot remains stale.";
+      if (statusAllowed) runtimeNote.textContent = "The Blender document changed. Waiting for the editor to reconnect; its previous GLB snapshot is out of date.";
       appendDiagnostic("blender", "[Blender UI] Document changed; previous generated-scene lease cleared. Waiting for bridge recovery.");
     } else if ((state.state === "document-ready" || state.state === "ready") && state.ready === true && guiDocumentInvalidated && state.fatal !== true) {
       guiDocumentInvalidated = false;
       guiAvailable = true;
       guiFailure = "";
-      if (statusAllowed) runtimeNote.textContent = "Blender editor bridge resumed after the document change. Run the current source to create a new generated scene.";
+      if (statusAllowed) runtimeNote.textContent = "Blender reconnected after the document change. Run the current source to create a new scene.";
       appendDiagnostic("blender", "[Blender UI] Editor bridge resumed after document load.");
       if (state.lastSnapshot?.source === "create" && !state.lastSnapshotStale) syncActiveGuiScene(state.lastSnapshot);
     } else if (state.fatal === true || state.state === "fatal" || state.state === "poisoned" || state.state === "failed") {
@@ -986,7 +1087,7 @@ function updateGuiState(state, { statusAllowed = true } = {}) {
       if (state.visibleFrame === true || blenderGui?.visibleFrame === true) guiFrameVisible = true;
       guiLeaseToken = null;
       if (guiFatal) {
-        if (phase.textContent === "Complete · editable Blender scene") setPhase("Last run complete · Blender scene state uncertain", "error");
+        if (phase.textContent === "Run complete · Blender scene ready") setPhase("Last run complete · Blender scene state uncertain", "error");
         $("#scene-stats-label").textContent = "Last validated snapshot geometry";
         $(".scene-stats").setAttribute("aria-label", "Last validated snapshot geometry");
         guiScenePresent = false;
@@ -996,8 +1097,8 @@ function updateGuiState(state, { statusAllowed = true } = {}) {
       if (guiSnapshotPresent || state.lastSnapshotStale) guiSnapshotFresh = false;
       if (state.lastSnapshot?.scene) void showLastValidatedSnapshot(state.lastSnapshot);
       if (statusAllowed) runtimeNote.textContent = guiFatal
-        ? `${guiFailure} Blender scene state is uncertain. The editor remains open; close it explicitly to discard its contents.${guiSnapshotPresent || state.lastSnapshot?.scene ? " The last validated GLB snapshot remains available and is stale." : " No GLB snapshot is available."}`
-        : `${guiFailure} The Blender editor remains available for inspection; switch to GLB preview for the preserved headless path.`;
+        ? `${guiFailure} Blender scene state is uncertain. The editor is still open; close it to discard its contents.${guiSnapshotPresent || state.lastSnapshot?.scene ? " The last validated GLB snapshot is still available, but it may be out of date." : " No GLB snapshot is available."}`
+        : `${guiFailure} The Blender editor is still open for inspection. Switch to GLB preview to keep running examples.`;
       appendDiagnostic("blender", `[Blender UI] ${guiFailure}`);
     }
     if (state.state === "ready" && state.ready === true && state.leaseToken && state.lastSnapshot?.source === "create" && !state.lastSnapshotStale) {
@@ -1031,7 +1132,7 @@ function syncActiveGuiScene(snapshot, { afterCancel = false, statusAllowed = tru
     if (guiSnapshotPresent) guiSnapshotFresh = false;
     if (previewMode === "blender") {
       displayGeometrySummary(summary, guiIdentity);
-      previewBadge.textContent = "Blender editor · scene ready";
+      previewBadge.textContent = "Blender scene ready";
       viewportEmpty.hidden = true;
       if (statusAllowed) runtimeNote.textContent = afterCancel
         ? `A ${activeLanguage === "python" ? "Python" : "Rust"} scene completed in Blender after its run was canceled. It is the active generated scene and can be replaced by another successful run.`
@@ -1057,7 +1158,7 @@ async function showLastValidatedSnapshot(snapshot) {
     displayGeometrySummary(summary, glbIdentity);
     if (previewMode === "glb") {
       viewportEmpty.hidden = true;
-      previewBadge.textContent = "Last validated GLB snapshot · stale";
+      previewBadge.textContent = "Last validated GLB snapshot · out of date";
     }
     updateGuiActions();
   } catch (error) {
@@ -1120,7 +1221,7 @@ function ensureBlenderGui(options = {}) {
 async function ensureBlenderGuiOnce({ signal, onProgress, isCurrent = () => true } = {}) {
   if (signal?.aborted) throw new DOMException("Blender GUI startup canceled", "AbortError");
   if (!guiAvailable || typeof createBlenderGui !== "function") {
-    throw new Error(guiFailure || "The actual Blender browser editor is unavailable. Choose GLB preview for the preserved headless workflow.");
+    throw new Error(guiFailure || "The Blender editor is unavailable. Choose GLB preview to run without it.");
   }
   if (!blenderGui) {
     let instance;
@@ -1221,11 +1322,11 @@ async function startBlender() {
       if (!supported) {
         setPreviewMode("glb");
         setPhase("Blender unavailable", "error");
-        runtimeNote.textContent = `${guiFailure || guiCapabilityReason} GLB preview remains available. You can check support again later.`;
+        runtimeNote.textContent = `${guiFailure || guiCapabilityReason} GLB preview still works. You can check again later.`;
         return;
       }
       if (!previewModeExplicitlySelected) setPreviewMode("blender");
-      runtimeNote.textContent = "Blender support is available. Start Blender to open its editable workspace.";
+      runtimeNote.textContent = "This browser can run Blender. Start it to open the workspace.";
       setPhase("Blender support available", "ready");
       return;
     } catch (error) {
@@ -1235,7 +1336,7 @@ async function startBlender() {
       guiCapabilityReason = guiFailure;
       setPreviewMode("glb");
       setPhase("Blender unavailable", "error");
-      runtimeNote.textContent = `${guiFailure} GLB preview remains available. You can check support again later.`;
+      runtimeNote.textContent = `${guiFailure} GLB preview still works. You can check again later.`;
       appendDiagnostic("blender", `[Blender UI capability error] ${guiFailure}`);
       return;
     } finally {
@@ -1249,18 +1350,18 @@ async function startBlender() {
     } catch (error) {
       guiFailure = errorText(error, "The Blender GUI transport could not be loaded.");
       guiAvailable = false;
-      guiCapabilityReason = "Blender support passed; the editor could not load. GLB preview still works.";
+      guiCapabilityReason = "Blender support is available, but the editor could not load. GLB preview still works.";
       setPreviewMode("glb");
       setPhase("Blender unavailable", "error");
-      runtimeNote.textContent = `${guiFailure} GLB preview remains available. Retry Blender when ready.`;
+      runtimeNote.textContent = `${guiFailure} GLB preview still works. Retry Blender when you’re ready.`;
       appendDiagnostic("blender", `[Blender UI transport error] ${guiFailure}`);
       updateGuiActions();
       return;
     }
   }
   setPreviewMode("blender");
-  runtimeNote.textContent = "Starting the actual Blender 5.2 workspace…";
-  const progressId = beginProgress("Starting Blender editor");
+  runtimeNote.textContent = "Starting Blender…";
+  const progressId = beginProgress("Starting Blender");
   setPhase("Starting Blender editor", "running");
   try {
     await ensureBlenderGui({ onProgress: record => reportProgress(progressId, record) });
@@ -1268,16 +1369,16 @@ async function startBlender() {
     guiCapabilityReason = "Blender support is available.";
     viewportEmpty.hidden = true;
     setPhase("Blender editor ready", "ready");
-    runtimeNote.textContent = "Blender editor is ready. Run Rust or Python to create a generated scene; each successful run replaces the previous generated objects. Other Blender objects stay outside that lease. Python can also change any scene object. Snapshot / Update GLB captures the generated objects.";
+    runtimeNote.textContent = "Blender is ready. Python can change any object in the scene.";
     appendDiagnostic("blender", "[Blender UI] Workspace initialized. No scene objects were changed.");
   } catch (error) {
     guiFailure = errorText(error, "Blender editor initialization failed.");
     guiAvailable = typeof createBlenderGui === "function";
-    guiCapabilityReason = "Blender support passed; the editor failed to start. GLB preview still works.";
+    guiCapabilityReason = "Blender support is available, but the editor failed to start. GLB preview still works.";
     appendDiagnostic("blender", `[Blender UI startup error] ${guiFailure}`);
     setPreviewMode("glb");
     setPhase("Blender editor unavailable", "error");
-    runtimeNote.textContent = `${guiFailure} Choose GLB preview to run through the preserved headless path.`;
+    runtimeNote.textContent = `${guiFailure} Choose GLB preview to keep running examples.`;
     appendDiagnostic("blender", `[Blender UI error] ${guiFailure}`);
   } finally {
     clearProgress(progressId);
@@ -1292,7 +1393,7 @@ async function snapshotBlenderScene() {
   const generation = ++guiSnapshotGeneration;
   const controller = new AbortController();
   snapshotGlbButton.disabled = true;
-  runtimeNote.textContent = "Capturing the current editable Blender scene for GLB preview…";
+  runtimeNote.textContent = "Creating a GLB snapshot of the current Blender scene…";
   try {
     const result = await owner.snapshot({ signal: controller.signal });
     if (generation !== guiSnapshotGeneration || owner !== blenderGui || leaseToken !== guiLeaseToken || guiDocumentInvalidated || guiFatal) return;
@@ -1312,7 +1413,7 @@ async function snapshotBlenderScene() {
     enablePreviewControls(currentPreview, Boolean(preview.artifact()));
     previewBadge.textContent = previewMode === "glb" ? "GLB snapshot · current" : "Scene · GLB snapshot updated";
     viewportEmpty.hidden = true;
-    runtimeNote.textContent = `GLB snapshot updated from the generated scene objects. Other Blender objects are not included. ${summary.objects} objects, ${summary.vertices} vertices, ${summary.triangles} triangles.`;
+    runtimeNote.textContent = `GLB snapshot updated from the generated objects. Other Blender objects are not included. ${summary.objects} objects, ${summary.vertices} vertices, ${summary.triangles} triangles.`;
     appendDiagnostic("preview", `[snapshot] Generated Blender scene objects copied to GLB preview · ${summary.objects} objects · ${summary.vertices} vertices · ${summary.triangles} triangles.`);
     updateGuiActions();
   } catch (error) {
@@ -1339,7 +1440,7 @@ async function clearGeneratedObjects() {
   const generation = guiSnapshotGeneration;
   const clearingLease = guiLeaseToken;
   clearGeneratedButton.disabled = true;
-  runtimeNote.textContent = "Removing only objects from the active generated-scene lease…";
+  runtimeNote.textContent = "Removing only generated objects from this run…";
   try {
     const result = await owner.reset({});
     if (generation !== guiSnapshotGeneration || owner !== blenderGui || guiDocumentInvalidated || guiFatal) return;
@@ -1353,7 +1454,7 @@ async function clearGeneratedObjects() {
       for (const cell of Object.values(stats)) cell.textContent = "—";
       hasRunResult = false;
     }
-    previewBadge.textContent = guiSnapshotPresent ? "GLB snapshot · stale after reset" : "Generated objects cleared";
+    previewBadge.textContent = guiSnapshotPresent ? "GLB snapshot · out of date after reset" : "Generated objects cleared";
     const relinquished = result.relinquished ?? 0;
     runtimeNote.textContent = `Cleared ${result.removed ?? 0} generated object${result.removed === 1 ? "" : "s"}.${relinquishedNote(relinquished)} User-created Blender objects remain.`;
     appendDiagnostic("blender", `[Blender UI] Cleared generated objects · removed ${result.removed ?? 0} · missing ${result.missing ?? 0} · relinquished ${relinquished}.`);
@@ -1388,8 +1489,8 @@ function closeBlenderEditor() {
   guiSnapshotFresh = false;
   guiFatal = false;
   guiDocumentInvalidated = false;
-  previewBadge.textContent = guiSnapshotPresent ? "GLB snapshot · stale after editor closed" : "Blender editor closed";
-  runtimeNote.textContent = "Blender editor closed. Its unsaved edits are gone; the GLB snapshot remains available if one exists.";
+  previewBadge.textContent = guiSnapshotPresent ? "GLB snapshot · out of date after editor closed" : "Blender editor closed";
+  runtimeNote.textContent = "Blender editor closed. Unsaved edits are gone; any GLB snapshot remains available.";
   appendDiagnostic("blender", "[Blender UI] Editor closed after explicit confirmation.");
   updateGuiActions();
 }
@@ -1436,7 +1537,7 @@ function capabilityMessage(capability) {
   if (code === "insecure_context") return "Blender editor needs a secure page (HTTPS or localhost). GLB preview still works.";
   if (code === "isolation_unavailable") return "Blender editor needs browser isolation, which is unavailable here. GLB preview still works.";
   if (code === "webgpu_unavailable" || code === "no_adapter" || code === "adapter_unavailable" || code === "device_unavailable") {
-    return "Blender editor needs WebGPU support, which this browser could not provide. GLB preview still works.";
+    return "This browser could not provide WebGPU. GLB preview still works.";
   }
   if (code === "timeout") return "Blender support could not be confirmed in time. GLB preview still works.";
   return "Blender support could not be confirmed in this browser. GLB preview still works.";
@@ -1537,13 +1638,13 @@ async function runCurrentSource() {
   }
   if (previewMode === "blender" && !guiAvailable) {
     setPhase("Blender editor unavailable", "error");
-    runtimeNote.textContent = `${guiFailure || "The actual Blender editor is unavailable."} Choose GLB preview for the preserved headless Blender-to-GLB workflow.`;
+    runtimeNote.textContent = `${guiFailure || "The Blender editor is unavailable."} Choose GLB preview to run without it.`;
     appendDiagnostic("blender", `[Blender UI unavailable] ${runtimeNote.textContent}`);
     return;
   }
   if (!sourceWithinLimit(editor.value)) {
     setPhase("Source too large", "error");
-    runtimeNote.textContent = "Source exceeds the 256 KiB limit. Reduce it before running; your text remains in the editor.";
+    runtimeNote.textContent = "This source is over the 256 KiB limit. Shorten it to run; your text is still here.";
     appendDiagnostic("error", "[input error] Source exceeds the 256 KiB limit; no compiler or runtime started.");
     return;
   }
@@ -1581,10 +1682,10 @@ async function runCurrentSource() {
   select.disabled = true;
   editor.disabled = true;
   setPhase(run.language === "python" ? "Preparing Python run" : "Starting Rust compile", "running");
-  setStage("compile", "running", run.language === "python" ? "Preparing Python source" : "Starting compiler");
+  setStage("compile", "running", run.language === "python" ? "Preparing Python" : "Compiling Rust");
   runtimeNote.textContent = run.language === "python"
-    ? "Python runs inside Blender with access to bpy and the current scene."
-    : "Starting the Rust compiler. Runtime assets load only for an explicit run.";
+    ? "Running Python in the current Blender scene."
+    : "Loading the Rust compiler…";
   const options = {
     signal: run.controller.signal,
     onStatus: (text) => onStatus(run, text),
@@ -1669,7 +1770,7 @@ async function runCurrentSource() {
 
     if (run.controller.signal.aborted || activeRun !== run) return;
     setPhase(previewMode === "blender" ? "Starting Blender editor" : "Starting headless Blender", "running");
-    setStage("blender", "running", previewMode === "blender" ? "Creating scene in persistent Blender editor" : "Starting isolated Blender frame");
+    setStage("blender", "running", previewMode === "blender" ? "Creating scene in Blender" : "Starting headless Blender");
     runtimeNote.textContent = previewMode === "blender"
       ? `${run.language === "python" ? "Python" : "Rust"} source ready. Sending it to the persistent Blender editor…`
       : `Starting headless Blender ${run.language === "python" ? "Python" : "Rust"} scene execution…`;
@@ -1737,10 +1838,10 @@ async function runCurrentSource() {
       stats.version.textContent = summarizeIdentity(guiIdentity);
       hasRunResult = true;
       currentPreview = false;
-      previewBadge.textContent = "Blender editor · scene ready";
+      previewBadge.textContent = "Blender scene ready";
       setStage("preview", "complete", "Editable scene in the actual Blender workspace");
-      setPhase("Complete · editable Blender scene", "ready");
-      runtimeNote.textContent = `${run.language === "python" ? "Python" : "Generated"} scene is live in Blender 5.2 and remains editable. ${summary.objects} objects, ${summary.vertices} vertices, ${summary.triangles} triangles. Snapshot explicitly to update GLB.`;
+      setPhase("Run complete · Blender scene ready", "ready");
+      runtimeNote.textContent = `${run.language === "python" ? "Python" : "Generated"} scene is ready in Blender 5.2 and remains editable. ${summary.objects} objects, ${summary.vertices} vertices, ${summary.triangles} triangles. Take a snapshot to update the GLB.`;
       appendDiagnostic("blender", `[Blender UI] ${run.language === "python" ? "Python" : "Generated"} scene ready · ${summary.objects} objects · ${summary.vertices} vertices · ${summary.triangles} triangles · Blender ${summarizeIdentity(result.identity)}.`);
       if (result.relinquished > 0) appendDiagnostic("blender", `[Blender UI] Replaced scene:${relinquishedNote(result.relinquished)}`);
       updateGuiActions();
@@ -1762,7 +1863,7 @@ async function runCurrentSource() {
       stats.version.textContent = summarizeIdentity(result.identity);
       previewBadge.textContent = "Empty scene · run complete";
       setStage("preview", "complete", "Empty scene; no mesh preview to build");
-      setPhase("Complete · empty scene", "ready");
+      setPhase("Run complete · empty scene", "ready");
       runtimeNote.textContent = "Run complete. Blender returned no mesh objects.";
       appendDiagnostic("preview", "[preview] Empty scene · 0 objects · no GLB artifact.");
       setRunButton("Run again");
@@ -1773,10 +1874,10 @@ async function runCurrentSource() {
     recordSize(run, "glb", preview.artifact()?.size);
     setSceneSummary(summary, result.identity);
     setStage("preview", "complete", currentPreview ? "Interactive browser preview ready" : "Viewer unavailable; GLB download ready");
-    setPhase(currentPreview ? "Complete" : "Complete · download available", "ready");
+    setPhase(currentPreview ? "Run complete" : "Run complete · GLB available", "ready");
     runtimeNote.textContent = currentPreview
-      ? `Run complete. ${run.language === "python" ? "Python executed" : "Rust compiled"} and Blender returned the displayed mesh.`
-      : "Blender returned the mesh, but this browser could not show the interactive preview. The run-specific GLB is available to download.";
+      ? "Run complete. Blender returned the displayed mesh."
+      : "Blender returned the mesh, but this browser could not show it. Download the GLB to view it elsewhere.";
     appendDiagnostic("preview", `[preview] ${currentPreview ? "Interactive preview ready" : "Mesh ready; interactive preview unavailable"} · ${summary.objects} objects · ${summary.vertices} vertices · ${summary.triangles} triangles · Blender ${summarizeIdentity(result.identity)}.`);
     setRunButton("Run again");
   } catch (error) {
@@ -1823,7 +1924,7 @@ async function runCurrentSource() {
           glbSummary = { objects: 0, vertices: 0, triangles: 0 };
           glbIdentity = fallback.identity;
           hasRunResult = true;
-          setPhase("Complete · GLB fallback", "ready");
+          setPhase("Run complete · GLB preview ready", "ready");
           setStage("blender", "complete", "Headless Blender fallback completed");
           setStage("preview", "complete", "Empty scene returned");
         } else {
@@ -1831,11 +1932,11 @@ async function runCurrentSource() {
           if (activeRun !== run || run.controller.signal.aborted) return;
           recordSize(run, "glb", preview.artifact()?.size);
           setSceneSummary(summary, fallback.identity);
-          setPhase("Complete · GLB fallback", "ready");
+          setPhase("Run complete · GLB preview ready", "ready");
           setStage("blender", "complete", "Headless Blender fallback completed");
           setStage("preview", "complete", "GLB fallback preview ready");
         }
-        runtimeNote.textContent = `Blender editor could not start (${reason}). ${run.language === "python" ? "Python ran in the headless Blender fallback." : "Rust ran in the headless Blender fallback."} The GLB preview is ready.`;
+        runtimeNote.textContent = `Blender editor could not start (${reason}). The example ran in headless Blender, and its GLB preview is ready.`;
         appendDiagnostic("fallback", `[fallback] Headless Blender GLB preview ready after GUI startup failed · ${run.language}.`);
         updateGuiActions();
         updateEditorLanguageLabels();
@@ -1845,9 +1946,9 @@ async function runCurrentSource() {
       }
     }
     runtimeNote.textContent = guiOperationFailed
-      ? `${reason} ${run.pythonFailurePreservesLease ? "The previous generated Blender scene remains editable." : guiUnavailableAfterFailure ? `${guiFatal ? "Switched to GLB preview. The last validated scene is shown as a stale snapshot when available." : run.hadGlbPreview ? "Switched to GLB preview. The last validated snapshot remains available and may be stale." : "Switched to GLB preview. No GLB snapshot is available yet."} Close Blender after inspecting it.` : "The Blender workspace remains open. Switch to GLB preview for the headless route."}`
+      ? `${reason} ${run.pythonFailurePreservesLease ? "The previous generated Blender scene remains editable." : guiUnavailableAfterFailure ? `${guiFatal ? "Switched to GLB preview. The last validated scene is shown as an out-of-date snapshot when available." : run.hadGlbPreview ? "Switched to GLB preview. The last validated snapshot remains available and may be out of date." : "Switched to GLB preview. No GLB snapshot is available yet."} Close Blender after inspecting it.` : "The Blender workspace remains open. Switch to GLB preview to run without the editor."}`
         : previewMode === "glb" && run.hadGlbPreview
-        ? `${reason} The previous GLB preview remains available.`
+        ? `${reason} The previous GLB preview is still available.`
         : previewMode === "blender" && guiLeaseToken
           ? `${reason} The previous generated Blender scene remains editable.`
         : reason;
@@ -1898,10 +1999,10 @@ function cancelRun() {
   setStage("preview", "idle");
   appendDiagnostic("cancel", "[cancel] Run canceled. Any late output from this run is ignored.");
   runtimeNote.textContent = run.pythonDispatched && previewMode === "blender"
-    ? "Python stopped by closing Blender. Any unsaved editor changes were discarded; retry is available."
+    ? "Python stopped when Blender closed. Unsaved editor changes were discarded. You can try again."
     : previewMode === "blender"
-      ? "Run canceled. Existing Blender edits and the previous generated scene remain; retry is available."
-      : "Run canceled. The previous GLB preview remains available; retry is available.";
+      ? "Run canceled. Blender edits and the previous generated scene are unchanged. You can try again."
+      : "Run canceled. The previous GLB preview is still available; you can try again.";
   runPanel.setAttribute("aria-busy", "false");
   cancelButton.hidden = true;
   cancelButton.textContent = "Cancel run";
@@ -2035,7 +2136,7 @@ async function prepare() {
     ready = true;
     updateGuiActions();
     setPhase("Ready", "ready");
-    runtimeNote.textContent = "Ready. Compiler and Blender assets load only when you run source or start the editor.";
+    runtimeNote.textContent = "Assets load when you run or start Blender.";
     if (guiAvailable && !previewModeExplicitlySelected) setPreviewMode("blender");
     else if (!guiAvailable) setPreviewMode("glb");
     updateEditorLanguageLabels();
@@ -2059,11 +2160,11 @@ editor.addEventListener("input", () => {
   else {
     refreshHighlight();
     gutter.textContent = "…";
-    runtimeNote.textContent = "Source exceeds the 256 KiB editor limit. Reduce it before running.";
+    runtimeNote.textContent = "This source is over the 256 KiB limit. Shorten it before running.";
   }
   if (withinLimit && ready && !activeRun) {
     runtimeNote.textContent = hadResult
-      ? "Source changed. The viewport still shows the previous run; run again to update it."
+      ? "Source changed. The preview still shows the previous run; run again to update it."
       : `Draft updated. Press ${activeLanguage === "python" ? "Run Python" : "Run Rust"} when ready.`;
   }
   clearTimeout(draftTimer);
@@ -2071,7 +2172,6 @@ editor.addEventListener("input", () => {
   draftTimer = window.setTimeout(saveDraft, 250);
 });
 window.addEventListener("pagehide", () => {
-  clearTimeout(draftTimer);
   saveDraft();
 });
 editor.addEventListener("scroll", () => {
@@ -2108,7 +2208,7 @@ editor.addEventListener("beforeinput", (event) => {
   const next = `${editor.value.slice(0, editor.selectionStart)}${event.data}${editor.value.slice(editor.selectionEnd)}`;
   if (new TextEncoder().encode(next).byteLength > MAX_SOURCE_BYTES) {
     event.preventDefault();
-    runtimeNote.textContent = "Source limit is 256 KiB. This edit was not inserted; remove other text first.";
+    runtimeNote.textContent = "The 256 KiB source limit would be exceeded. Remove some text before adding more.";
   }
 });
 editor.addEventListener("paste", (event) => {
@@ -2117,7 +2217,7 @@ editor.addEventListener("paste", (event) => {
   const next = `${editor.value.slice(0, editor.selectionStart)}${pasted}${editor.value.slice(editor.selectionEnd)}`;
   if (!sourceWithinLimit(next)) {
     event.preventDefault();
-    runtimeNote.textContent = "Source limit is 256 KiB. This paste was not inserted; remove other text first.";
+    runtimeNote.textContent = "256 KiB limit. Shorten the source to paste.";
   }
 });
 select.addEventListener("change", () => selectExample(select.value));
@@ -2165,9 +2265,9 @@ resetButton.addEventListener("click", () => {
   updateEditorLanguageLabels();
   updateGutter();
   updateDraftActionControls();
-  $("#draft-status").textContent = `Example reset · ${activeExample.title} · ${activeLanguage === "python" ? "Python" : "Rust"}`;
+  $("#draft-status").textContent = `${activeExample.title} ${activeLanguage === "python" ? "Python" : "Rust"} example restored.`;
   markResultStale();
-  if (!hasRunResult) runtimeNote.textContent = "Example source restored. Your other example drafts are unchanged.";
+  if (!hasRunResult) runtimeNote.textContent = "Example source restored. Drafts for your other examples are unchanged.";
   editor.focus();
 });
 

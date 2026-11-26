@@ -146,15 +146,15 @@ fn object_from_view_layer(
     )))
 }
 
-/// Indexes the current view layer by `session_uid` in one pass.
+/// Builds a `session_uid` index for the current view layer.
 ///
-/// Restoration resolves every saved token, and resolving them one at a time re-iterated the whole
-/// layer per token — quadratic in the selection size, with a Python `session_uid` read per
-/// candidate. Measured on 2026-09-03 before this change: restoring 1,024 selected objects took
-/// 707 ms. Selection writes do not change layer membership, and the caller still reads the whole
-/// selection back afterwards, so one index per restoration is equivalent.
+/// Restoration resolves every saved selection token. Resolving tokens one at a time scans the
+/// layer for each token and reads `session_uid` from every candidate, so the work grows
+/// quadratically with selection size. Before this change, restoring 1,024 selected objects took
+/// 707 ms (measured 2026-09-03). Selection writes do not change layer membership, and the caller
+/// reads the full selection back afterward, so one index per restoration gives the same result.
 ///
-/// Non-`Object` tombstones are skipped exactly as the single-token resolver skips them.
+/// Skips non-`Object` tombstones, as the single-token resolver does.
 fn view_layer_objects_by_uid(
     py: Python<'_>,
     view_layer: &ViewLayer,
@@ -181,11 +181,11 @@ fn selected_tokens(py: Python<'_>, document_epoch: u64) -> Result<Vec<ObjectToke
         .collect()
 }
 
-/// Measurement seam for `BLR-PERF-04`.
+/// Helpers for measuring `BLR-PERF-04`.
 ///
-/// Compiled only under `--cfg blr_perf_probe`. Isolation and restoration are measured as the pair
-/// a receiver operator actually performs, without a Blender operator body in the timed region.
-/// Returns the number of objects that were selected before isolation.
+/// Compiled only under `--cfg blr_perf_probe`. Measures isolation and restoration together, as a
+/// receiver operator performs them, without timing a Blender operator body. Returns the number of
+/// objects selected before isolation.
 ///
 /// # Errors
 ///

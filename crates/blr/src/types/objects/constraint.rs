@@ -1,12 +1,10 @@
-//! Subtype ergonomics for the generated [`Constraint`] newtype.
+//! Checked downcasts for the generated [`Constraint`] newtype.
 //!
-//! A constraint obtained from
-//! [`ObjectExt::add_constraint`](super::object::ObjectExt::add_constraint) wraps the concrete
-//! subtype instance at runtime, so a checked downcast to the matching subtype succeeds and unlocks
-//! its generated setters (e.g. `c.as_track_to(access)?.set_target(py, Some(target.clone_ref(py)))?`;
-//! the downcast uses checked [`SessionAccess`], while generated setters take `PyO3`'s Python token;
-//! the subtype method traits are in the prelude). Downcasting to the WRONG subtype fails with an
-//! error (checked isinstance), never a panic.
+//! [`ObjectExt::add_constraint`](super::object::ObjectExt::add_constraint) returns a wrapper around
+//! the concrete constraint subtype. Downcast it to call subtype setters, for example
+//! `c.as_track_to(access)?.set_target(py, Some(target.clone_ref(py)))?`. Downcasts use checked
+//! [`SessionAccess`]; generated setters take `PyO3`'s Python token, and subtype method traits are in
+//! the prelude. A downcast to the wrong subtype returns an error without panicking.
 use crate::result::Result;
 use crate::runtime::SessionAccess;
 use blr_sys::PyObjectBase;
@@ -28,274 +26,192 @@ pub use blr_sys::bpy::types::{
 };
 
 /// Ergonomic subtype downcasts for the generated [`Constraint`] newtype.
+///
+/// # Downcast errors
+///
+/// Each method checks that the wrapped Python object is an instance of its named concrete
+/// constraint type. A mismatch raises Python `TypeError`, returned as [`crate::BlError::PyError`];
+/// other Python errors while resolving the type or checking the instance also propagate as
+/// `PyError`. Checked [`SessionAccess`] failures propagate as [`crate::BlError::ValueError`] when
+/// called off the owner thread or [`crate::BlError::DependencyError`] after terminal runtime
+/// invalidation. A failed cast returns an error and does not panic or change the wrapped object.
 pub trait ConstraintExt: Sized {
-    /// Downcasts to the concrete [`TrackToConstraint`], erroring on any other constraint type.
+    /// Downcasts to [`TrackToConstraint`].
     ///
     /// # Errors
     ///
-    /// Returns [`crate::BlError::PyError`] for Python errors while resolving or checking the
-    /// subtype, including `TypeError` for a mismatch. Also propagates [`SessionAccess`] failures:
-    /// [`crate::BlError::ValueError`] off the owner thread and [`crate::BlError::DependencyError`]
-    /// after terminal runtime invalidation.
+    /// See [the downcast error contract](ConstraintExt#downcast-errors).
     fn as_track_to(&self, access: SessionAccess<'_, '_>) -> Result<TrackToConstraint>;
-    /// Downcasts to the concrete [`CopyLocationConstraint`], erroring on any other constraint type.
+    /// Downcasts to [`CopyLocationConstraint`].
     ///
     /// # Errors
     ///
-    /// Returns [`crate::BlError::PyError`] for Python errors while resolving or checking the
-    /// subtype, including `TypeError` for a mismatch. Also propagates [`SessionAccess`] failures:
-    /// [`crate::BlError::ValueError`] off the owner thread and [`crate::BlError::DependencyError`]
-    /// after terminal runtime invalidation.
+    /// See [the downcast error contract](ConstraintExt#downcast-errors).
     fn as_copy_location(&self, access: SessionAccess<'_, '_>) -> Result<CopyLocationConstraint>;
-    /// Downcasts to the concrete [`CopyRotationConstraint`], erroring on any other constraint type.
+    /// Downcasts to [`CopyRotationConstraint`].
     ///
     /// # Errors
     ///
-    /// Returns [`crate::BlError::PyError`] for Python errors while resolving or checking the
-    /// subtype, including `TypeError` for a mismatch. Also propagates [`SessionAccess`] failures:
-    /// [`crate::BlError::ValueError`] off the owner thread and [`crate::BlError::DependencyError`]
-    /// after terminal runtime invalidation.
+    /// See [the downcast error contract](ConstraintExt#downcast-errors).
     fn as_copy_rotation(&self, access: SessionAccess<'_, '_>) -> Result<CopyRotationConstraint>;
-    /// Downcasts to the concrete [`ChildOfConstraint`], erroring on any other constraint type.
+    /// Downcasts to [`ChildOfConstraint`].
     ///
     /// # Errors
     ///
-    /// Returns [`crate::BlError::PyError`] for Python errors while resolving or checking the
-    /// subtype, including `TypeError` for a mismatch. Also propagates [`SessionAccess`] failures:
-    /// [`crate::BlError::ValueError`] off the owner thread and [`crate::BlError::DependencyError`]
-    /// after terminal runtime invalidation.
+    /// See [the downcast error contract](ConstraintExt#downcast-errors).
     fn as_child_of(&self, access: SessionAccess<'_, '_>) -> Result<ChildOfConstraint>;
-    /// Downcasts to the concrete [`LimitLocationConstraint`], erroring on any other constraint type.
+    /// Downcasts to [`LimitLocationConstraint`].
     ///
     /// # Errors
     ///
-    /// Returns [`crate::BlError::PyError`] for Python errors while resolving or checking the
-    /// subtype, including `TypeError` for a mismatch. Also propagates [`SessionAccess`] failures:
-    /// [`crate::BlError::ValueError`] off the owner thread and [`crate::BlError::DependencyError`]
-    /// after terminal runtime invalidation.
+    /// See [the downcast error contract](ConstraintExt#downcast-errors).
     fn as_limit_location(&self, access: SessionAccess<'_, '_>) -> Result<LimitLocationConstraint>;
-    /// Downcasts to the concrete [`FollowPathConstraint`], erroring on any other constraint type.
+    /// Downcasts to [`FollowPathConstraint`].
     ///
     /// # Errors
     ///
-    /// Returns [`crate::BlError::PyError`] for Python errors while resolving or checking the
-    /// subtype, including `TypeError` for a mismatch. Also propagates [`SessionAccess`] failures:
-    /// [`crate::BlError::ValueError`] off the owner thread and [`crate::BlError::DependencyError`]
-    /// after terminal runtime invalidation.
+    /// See [the downcast error contract](ConstraintExt#downcast-errors).
     fn as_follow_path(&self, access: SessionAccess<'_, '_>) -> Result<FollowPathConstraint>;
-    /// Downcasts to the concrete [`KinematicConstraint`] (Inverse Kinematics / IK), erroring on any
-    /// other constraint type.
+    /// Downcasts to [`KinematicConstraint`] (Inverse Kinematics / IK).
     ///
     /// # Errors
     ///
-    /// Returns [`crate::BlError::PyError`] for Python errors while resolving or checking the
-    /// subtype, including `TypeError` for a mismatch. Also propagates [`SessionAccess`] failures:
-    /// [`crate::BlError::ValueError`] off the owner thread and [`crate::BlError::DependencyError`]
-    /// after terminal runtime invalidation.
+    /// See [the downcast error contract](ConstraintExt#downcast-errors).
     fn as_kinematic(&self, access: SessionAccess<'_, '_>) -> Result<KinematicConstraint>;
-    /// Downcasts to the concrete [`DampedTrackConstraint`], erroring on any other constraint type.
+    /// Downcasts to [`DampedTrackConstraint`].
     ///
     /// # Errors
     ///
-    /// Returns [`crate::BlError::PyError`] for Python errors while resolving or checking the
-    /// subtype, including `TypeError` for a mismatch. Also propagates [`SessionAccess`] failures:
-    /// [`crate::BlError::ValueError`] off the owner thread and [`crate::BlError::DependencyError`]
-    /// after terminal runtime invalidation.
+    /// See [the downcast error contract](ConstraintExt#downcast-errors).
     fn as_damped_track(&self, access: SessionAccess<'_, '_>) -> Result<DampedTrackConstraint>;
-    /// Downcasts to the concrete [`LockedTrackConstraint`], erroring on any other constraint type.
+    /// Downcasts to [`LockedTrackConstraint`].
     ///
     /// # Errors
     ///
-    /// Returns [`crate::BlError::PyError`] for Python errors while resolving or checking the
-    /// subtype, including `TypeError` for a mismatch. Also propagates [`SessionAccess`] failures:
-    /// [`crate::BlError::ValueError`] off the owner thread and [`crate::BlError::DependencyError`]
-    /// after terminal runtime invalidation.
+    /// See [the downcast error contract](ConstraintExt#downcast-errors).
     fn as_locked_track(&self, access: SessionAccess<'_, '_>) -> Result<LockedTrackConstraint>;
-    /// Downcasts to the concrete [`FloorConstraint`], erroring on any other constraint type.
+    /// Downcasts to [`FloorConstraint`].
     ///
     /// # Errors
     ///
-    /// Returns [`crate::BlError::PyError`] for Python errors while resolving or checking the
-    /// subtype, including `TypeError` for a mismatch. Also propagates [`SessionAccess`] failures:
-    /// [`crate::BlError::ValueError`] off the owner thread and [`crate::BlError::DependencyError`]
-    /// after terminal runtime invalidation.
+    /// See [the downcast error contract](ConstraintExt#downcast-errors).
     fn as_floor(&self, access: SessionAccess<'_, '_>) -> Result<FloorConstraint>;
-    /// Downcasts to the concrete [`StretchToConstraint`], erroring on any other constraint type.
+    /// Downcasts to [`StretchToConstraint`].
     ///
     /// # Errors
     ///
-    /// Returns [`crate::BlError::PyError`] for Python errors while resolving or checking the
-    /// subtype, including `TypeError` for a mismatch. Also propagates [`SessionAccess`] failures:
-    /// [`crate::BlError::ValueError`] off the owner thread and [`crate::BlError::DependencyError`]
-    /// after terminal runtime invalidation.
+    /// See [the downcast error contract](ConstraintExt#downcast-errors).
     fn as_stretch_to(&self, access: SessionAccess<'_, '_>) -> Result<StretchToConstraint>;
-    /// Downcasts to the concrete [`PivotConstraint`], erroring on any other constraint type.
+    /// Downcasts to [`PivotConstraint`].
     ///
     /// # Errors
     ///
-    /// Returns [`crate::BlError::PyError`] for Python errors while resolving or checking the
-    /// subtype, including `TypeError` for a mismatch. Also propagates [`SessionAccess`] failures:
-    /// [`crate::BlError::ValueError`] off the owner thread and [`crate::BlError::DependencyError`]
-    /// after terminal runtime invalidation.
+    /// See [the downcast error contract](ConstraintExt#downcast-errors).
     fn as_pivot(&self, access: SessionAccess<'_, '_>) -> Result<PivotConstraint>;
-    /// Downcasts to the concrete [`ClampToConstraint`], erroring on any other constraint type.
+    /// Downcasts to [`ClampToConstraint`].
     ///
     /// # Errors
     ///
-    /// Returns [`crate::BlError::PyError`] for Python errors while resolving or checking the
-    /// subtype, including `TypeError` for a mismatch. Also propagates [`SessionAccess`] failures:
-    /// [`crate::BlError::ValueError`] off the owner thread and [`crate::BlError::DependencyError`]
-    /// after terminal runtime invalidation.
+    /// See [the downcast error contract](ConstraintExt#downcast-errors).
     fn as_clamp_to(&self, access: SessionAccess<'_, '_>) -> Result<ClampToConstraint>;
-    /// Downcasts to the concrete [`ArmatureConstraint`], erroring on any other constraint type.
+    /// Downcasts to [`ArmatureConstraint`].
     ///
     /// # Errors
     ///
-    /// Returns [`crate::BlError::PyError`] for Python errors while resolving or checking the
-    /// subtype, including `TypeError` for a mismatch. Also propagates [`SessionAccess`] failures:
-    /// [`crate::BlError::ValueError`] off the owner thread and [`crate::BlError::DependencyError`]
-    /// after terminal runtime invalidation.
+    /// See [the downcast error contract](ConstraintExt#downcast-errors).
     fn as_armature(&self, access: SessionAccess<'_, '_>) -> Result<ArmatureConstraint>;
-    /// Downcasts to the concrete [`TransformCacheConstraint`], erroring on any other constraint type.
+    /// Downcasts to [`TransformCacheConstraint`].
     ///
     /// # Errors
     ///
-    /// Returns [`crate::BlError::PyError`] for Python errors while resolving or checking the
-    /// subtype, including `TypeError` for a mismatch. Also propagates [`SessionAccess`] failures:
-    /// [`crate::BlError::ValueError`] off the owner thread and [`crate::BlError::DependencyError`]
-    /// after terminal runtime invalidation.
+    /// See [the downcast error contract](ConstraintExt#downcast-errors).
     fn as_transform_cache(&self, access: SessionAccess<'_, '_>)
     -> Result<TransformCacheConstraint>;
-    /// Downcasts to the concrete [`SplineIKConstraint`] (spline-driven IK), erroring on any other
-    /// constraint type.
+    /// Downcasts to [`SplineIKConstraint`] (spline-driven IK).
     ///
     /// # Errors
     ///
-    /// Returns [`crate::BlError::PyError`] for Python errors while resolving or checking the
-    /// subtype, including `TypeError` for a mismatch. Also propagates [`SessionAccess`] failures:
-    /// [`crate::BlError::ValueError`] off the owner thread and [`crate::BlError::DependencyError`]
-    /// after terminal runtime invalidation.
+    /// See [the downcast error contract](ConstraintExt#downcast-errors).
     fn as_spline_ik(&self, access: SessionAccess<'_, '_>) -> Result<SplineIKConstraint>;
-    /// Downcasts to the concrete [`CopyScaleConstraint`], erroring on any other constraint type.
+    /// Downcasts to [`CopyScaleConstraint`].
     ///
     /// # Errors
     ///
-    /// Returns [`crate::BlError::PyError`] for Python errors while resolving or checking the
-    /// subtype, including `TypeError` for a mismatch. Also propagates [`SessionAccess`] failures:
-    /// [`crate::BlError::ValueError`] off the owner thread and [`crate::BlError::DependencyError`]
-    /// after terminal runtime invalidation.
+    /// See [the downcast error contract](ConstraintExt#downcast-errors).
     fn as_copy_scale(&self, access: SessionAccess<'_, '_>) -> Result<CopyScaleConstraint>;
-    /// Downcasts to the concrete [`CopyTransformsConstraint`], erroring on any other constraint type.
+    /// Downcasts to [`CopyTransformsConstraint`].
     ///
     /// # Errors
     ///
-    /// Returns [`crate::BlError::PyError`] for Python errors while resolving or checking the
-    /// subtype, including `TypeError` for a mismatch. Also propagates [`SessionAccess`] failures:
-    /// [`crate::BlError::ValueError`] off the owner thread and [`crate::BlError::DependencyError`]
-    /// after terminal runtime invalidation.
+    /// See [the downcast error contract](ConstraintExt#downcast-errors).
     fn as_copy_transforms(&self, access: SessionAccess<'_, '_>)
     -> Result<CopyTransformsConstraint>;
-    /// Downcasts to the concrete [`LimitDistanceConstraint`], erroring on any other constraint type.
+    /// Downcasts to [`LimitDistanceConstraint`].
     ///
     /// # Errors
     ///
-    /// Returns [`crate::BlError::PyError`] for Python errors while resolving or checking the
-    /// subtype, including `TypeError` for a mismatch. Also propagates [`SessionAccess`] failures:
-    /// [`crate::BlError::ValueError`] off the owner thread and [`crate::BlError::DependencyError`]
-    /// after terminal runtime invalidation.
+    /// See [the downcast error contract](ConstraintExt#downcast-errors).
     fn as_limit_distance(&self, access: SessionAccess<'_, '_>) -> Result<LimitDistanceConstraint>;
-    /// Downcasts to the concrete [`LimitRotationConstraint`], erroring on any other constraint type.
+    /// Downcasts to [`LimitRotationConstraint`].
     ///
     /// # Errors
     ///
-    /// Returns [`crate::BlError::PyError`] for Python errors while resolving or checking the
-    /// subtype, including `TypeError` for a mismatch. Also propagates [`SessionAccess`] failures:
-    /// [`crate::BlError::ValueError`] off the owner thread and [`crate::BlError::DependencyError`]
-    /// after terminal runtime invalidation.
+    /// See [the downcast error contract](ConstraintExt#downcast-errors).
     fn as_limit_rotation(&self, access: SessionAccess<'_, '_>) -> Result<LimitRotationConstraint>;
-    /// Downcasts to the concrete [`LimitScaleConstraint`], erroring on any other constraint type.
+    /// Downcasts to [`LimitScaleConstraint`].
     ///
     /// # Errors
     ///
-    /// Returns [`crate::BlError::PyError`] for Python errors while resolving or checking the
-    /// subtype, including `TypeError` for a mismatch. Also propagates [`SessionAccess`] failures:
-    /// [`crate::BlError::ValueError`] off the owner thread and [`crate::BlError::DependencyError`]
-    /// after terminal runtime invalidation.
+    /// See [the downcast error contract](ConstraintExt#downcast-errors).
     fn as_limit_scale(&self, access: SessionAccess<'_, '_>) -> Result<LimitScaleConstraint>;
-    /// Downcasts to the concrete [`ActionConstraint`], erroring on any other constraint type.
+    /// Downcasts to [`ActionConstraint`].
     ///
     /// # Errors
     ///
-    /// Returns [`crate::BlError::PyError`] for Python errors while resolving or checking the
-    /// subtype, including `TypeError` for a mismatch. Also propagates [`SessionAccess`] failures:
-    /// [`crate::BlError::ValueError`] off the owner thread and [`crate::BlError::DependencyError`]
-    /// after terminal runtime invalidation.
+    /// See [the downcast error contract](ConstraintExt#downcast-errors).
     fn as_action(&self, access: SessionAccess<'_, '_>) -> Result<ActionConstraint>;
-    /// Downcasts to the concrete [`CameraSolverConstraint`], erroring on any other constraint type.
+    /// Downcasts to [`CameraSolverConstraint`].
     ///
     /// # Errors
     ///
-    /// Returns [`crate::BlError::PyError`] for Python errors while resolving or checking the
-    /// subtype, including `TypeError` for a mismatch. Also propagates [`SessionAccess`] failures:
-    /// [`crate::BlError::ValueError`] off the owner thread and [`crate::BlError::DependencyError`]
-    /// after terminal runtime invalidation.
+    /// See [the downcast error contract](ConstraintExt#downcast-errors).
     fn as_camera_solver(&self, access: SessionAccess<'_, '_>) -> Result<CameraSolverConstraint>;
-    /// Downcasts to the concrete [`FollowTrackConstraint`], erroring on any other constraint type.
+    /// Downcasts to [`FollowTrackConstraint`].
     ///
     /// # Errors
     ///
-    /// Returns [`crate::BlError::PyError`] for Python errors while resolving or checking the
-    /// subtype, including `TypeError` for a mismatch. Also propagates [`SessionAccess`] failures:
-    /// [`crate::BlError::ValueError`] off the owner thread and [`crate::BlError::DependencyError`]
-    /// after terminal runtime invalidation.
+    /// See [the downcast error contract](ConstraintExt#downcast-errors).
     fn as_follow_track(&self, access: SessionAccess<'_, '_>) -> Result<FollowTrackConstraint>;
-    /// Downcasts to the concrete [`ObjectSolverConstraint`], erroring on any other constraint type.
+    /// Downcasts to [`ObjectSolverConstraint`].
     ///
     /// # Errors
     ///
-    /// Returns [`crate::BlError::PyError`] for Python errors while resolving or checking the
-    /// subtype, including `TypeError` for a mismatch. Also propagates [`SessionAccess`] failures:
-    /// [`crate::BlError::ValueError`] off the owner thread and [`crate::BlError::DependencyError`]
-    /// after terminal runtime invalidation.
+    /// See [the downcast error contract](ConstraintExt#downcast-errors).
     fn as_object_solver(&self, access: SessionAccess<'_, '_>) -> Result<ObjectSolverConstraint>;
-    /// Downcasts to the concrete [`MaintainVolumeConstraint`], erroring on any other constraint type.
+    /// Downcasts to [`MaintainVolumeConstraint`].
     ///
     /// # Errors
     ///
-    /// Returns [`crate::BlError::PyError`] for Python errors while resolving or checking the
-    /// subtype, including `TypeError` for a mismatch. Also propagates [`SessionAccess`] failures:
-    /// [`crate::BlError::ValueError`] off the owner thread and [`crate::BlError::DependencyError`]
-    /// after terminal runtime invalidation.
+    /// See [the downcast error contract](ConstraintExt#downcast-errors).
     fn as_maintain_volume(&self, access: SessionAccess<'_, '_>)
     -> Result<MaintainVolumeConstraint>;
-    /// Downcasts to the concrete [`TransformConstraint`] (distinct from the transform-cache
-    /// constraint), erroring on any other constraint type.
+    /// Downcasts to [`TransformConstraint`] (distinct from the transform-cache constraint).
     ///
     /// # Errors
     ///
-    /// Returns [`crate::BlError::PyError`] for Python errors while resolving or checking the
-    /// subtype, including `TypeError` for a mismatch. Also propagates [`SessionAccess`] failures:
-    /// [`crate::BlError::ValueError`] off the owner thread and [`crate::BlError::DependencyError`]
-    /// after terminal runtime invalidation.
+    /// See [the downcast error contract](ConstraintExt#downcast-errors).
     fn as_transform(&self, access: SessionAccess<'_, '_>) -> Result<TransformConstraint>;
-    /// Downcasts to the concrete [`ShrinkwrapConstraint`] (the constraint, distinct from the
-    /// shrinkwrap modifier), erroring on any other constraint type.
+    /// Downcasts to [`ShrinkwrapConstraint`] (the constraint, distinct from the shrinkwrap modifier).
     ///
     /// # Errors
     ///
-    /// Returns [`crate::BlError::PyError`] for Python errors while resolving or checking the
-    /// subtype, including `TypeError` for a mismatch. Also propagates [`SessionAccess`] failures:
-    /// [`crate::BlError::ValueError`] off the owner thread and [`crate::BlError::DependencyError`]
-    /// after terminal runtime invalidation.
+    /// See [the downcast error contract](ConstraintExt#downcast-errors).
     fn as_shrinkwrap(&self, access: SessionAccess<'_, '_>) -> Result<ShrinkwrapConstraint>;
-    /// Downcasts to the concrete [`GeometryAttributeConstraint`], erroring on any other constraint type.
+    /// Downcasts to [`GeometryAttributeConstraint`].
     ///
     /// # Errors
     ///
-    /// Returns [`crate::BlError::PyError`] for Python errors while resolving or checking the
-    /// subtype, including `TypeError` for a mismatch. Also propagates [`SessionAccess`] failures:
-    /// [`crate::BlError::ValueError`] off the owner thread and [`crate::BlError::DependencyError`]
-    /// after terminal runtime invalidation.
+    /// See [the downcast error contract](ConstraintExt#downcast-errors).
     fn as_geometry_attribute(
         &self,
         access: SessionAccess<'_, '_>,

@@ -1,14 +1,7 @@
 #!/usr/bin/env bash
-# Run the `#[ignore]`d live `bpy` integration suite, ONE test per process.
+# Run the `#[ignore]`d live `bpy` integration suite.
 #
-# Why one process per test: an embedded `bpy` binds to a single OS thread for its
-# whole lifetime, but Rust's libtest hands every `#[test]` a *fresh* thread. A
-# multi-test binary executed under a single `cargo test -- --ignored` process
-# therefore cannot pass once bpy has been initialised on the first test's thread.
-# So every ignored test is invoked in its own `cargo test` process (a binary that
-# holds a single ignored test simply runs one process).
-#
-# Test binaries are DISCOVERED from `crates/blr/tests/*.rs` — there is deliberately no
+# Test binaries are discovered from `crates/blr/tests/*.rs` — there is no
 # hardcoded allow-list, so a newly added test file is covered automatically. A
 # binary with no ignored tests (pure unit/smoke files) is reported with a visible
 # note. To make "no ignored tests" unambiguous (vs. a binary that failed to

@@ -779,7 +779,7 @@ test('dispose while waiting for the startup record rejects start and stops polli
   const controller = createBlenderGui({ host, onStatus: text => statuses.push(text) });
   const startup = controller.start();
   await waitFor(() => initialized, 'frame did not report initialization');
-  assert.ok(statuses.includes('Blender GUI initialized; waiting for owner-thread transport'));
+  assert.ok(statuses.includes('Blender has started. Connecting to the scene…'));
   controller.dispose();
   const settled = await settlement(startup);
   assert.notEqual(settled, 'pending', 'start() must settle when the runtime is disposed before the ready record');

@@ -1,7 +1,7 @@
-//! Runtime seams and production adapters for executing domain requests.
+//! Runtime adapters for executing domain requests.
 //!
-//! Consumers can decorate or replace [`OperatorExecutor`] for recording, policy enforcement,
-//! testing, or telemetry. [`BlenderOperatorExecutor`] is the production `PyO3` adapter.
+//! [`OperatorExecutor`] supports custom adapters for recording, policy, tests, and telemetry.
+//! [`BlenderOperatorExecutor`] dispatches through `PyO3`.
 
 mod blender_operator_executor;
 mod executor;

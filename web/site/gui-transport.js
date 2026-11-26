@@ -628,7 +628,7 @@ export function createBlenderGui({ host, onStatus, onOutput, onProgress, onState
     if (message.type === 'initialized') {
       if (frameInitialized) return fail(guiError('GUI frame initialized twice'));
       frameInitialized = true;
-      status('Blender GUI initialized; waiting for owner-thread transport');
+      status('Blender has started. Connecting to the scene…');
       poll();
     } else if (message.type === 'frame-available') {
       if (!Number.isFinite(message.width) || !Number.isFinite(message.height) || message.width <= 0 || message.height <= 0) return fail(guiError('GUI frame dimensions are invalid'));

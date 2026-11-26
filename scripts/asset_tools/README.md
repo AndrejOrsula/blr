@@ -1,8 +1,11 @@
 # Asset verification
 
-Use Node.js 26.13.1 and the committed npm lockfile. This tool validates the standalone GLBs
-produced by the Rust recipes; Rust native tests separately check geometry, material, texture and
-render semantics. It does not run Blender or certify visual equivalence between renderers.
+Use Node.js 26.13.1 and the committed npm lockfile. The pinned Khronos glTF Validator checks
+standalone recipe GLBs. It does not run Blender or establish visual equivalence. Rust native tests
+cover geometry, materials, textures, and render semantics. The validator rejects external GLB
+resources without reading or fetching them. Errors, warnings, unsupported extensions, and
+truncated reports fail validation. Each input gets a JSON report and SHA-256; keep both with native
+workflow evidence.
 
 ```bash
 npm ci --prefix scripts/asset_tools --ignore-scripts --no-audit --no-fund
@@ -10,10 +13,5 @@ npm test --prefix scripts/asset_tools
 node scripts/asset_tools/validate.mjs /absolute/path/to/asset.glb
 ```
 
-The pinned [Khronos glTF Validator](https://github.com/KhronosGroup/glTF-Validator) emits one JSON
-report and input SHA-256 per input. Errors, warnings, unsupported extensions and truncated reports
-fail acceptance; other informational messages remain in the report. Inputs must be GLBs.
-External resources are rejected instead of read or fetched. Exit 0 means every input
-passed, exit 1 means a read/validation failure, and exit 2 means no input was supplied. Preserve
-the reports with the native workflow evidence. Node and this tool are development requirements,
-not dependencies of either Rust crate or their runtime.
+Exit codes: 0 all inputs passed; 1 read or validation failure; 2 no input. Node and this tool are
+development requirements, not Rust runtime dependencies.

@@ -1,16 +1,12 @@
 # Browser guest fixtures
 
-These `wasm/` binaries are genuine Rust `wasm32-wasip1` outputs. They are compiled natively only
-to produce repeatable fixtures, then executed in the actual browser Worker by `browser-test.mjs`.
-This is browser execution evidence for the runner, not proof that Rubrc compiled these fixtures.
-The panic fixture is built with `panic=abort`; its panic hook emits `BLR_WASI_PANIC=expected` on
-stderr before the trap reaches the runner as `guest failed: unreachable`. The browser oracle
-requires both the marker and trap. The output-limit and line-limit fixtures have separate expected
-diagnostics and cannot satisfy each other's oracles.
+Native Rust builds these `wasm32-wasip1` fixtures. `browser-test.mjs` runs the binaries in a
+browser Worker. The panic fixture uses `panic=abort`. Its hook writes
+`BLR_WASI_PANIC=expected` to stderr before the runner receives `guest failed: unreachable`.
+The test requires both messages. Separate tests check total output and line limits.
 
-The 150 ms timeout starts after synchronous preflight and Worker construction, while the Worker
-module may still be loading and compiling guest Wasm. A timeout while running `infinite.wasm`
-proves bounded timeout termination, but does not prove that its loop began before the deadline.
+The 150 ms timeout bounds the run after synchronous preflight and Worker construction. It can
+expire while Wasm loads or compiles, before the loop in `infinite.wasm` starts.
 
 Build each fixture with Rust 1.99.0 (`b940084d7`, target `wasm32-wasip1`) using:
 

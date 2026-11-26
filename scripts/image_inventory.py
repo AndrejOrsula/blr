@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Collect a deterministic, bounded-material inventory from a qualified test image."""
+"""Collect source and license materials from a qualified test image."""
 
 from __future__ import annotations
 

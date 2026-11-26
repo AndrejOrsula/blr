@@ -1,4 +1,4 @@
-//! Eight keyed camera poses around the asymmetric procedural asset; CPU PNGs and a saved scene.
+//! Render eight CPU views of the asset and save the animated scene.
 
 #[expect(
     dead_code,
@@ -81,7 +81,7 @@ pub(crate) fn run_with_checkpoint(
                     "camera keyframe insertion returned false",
                 ));
             }
-            // A camera-aligned sun makes all eight views useful; each rendered pose is keyed.
+            // Aim the sun with the camera so each view stays lit.
             let light_rotation: [f64; 3] = py
                 .import("mathutils")?
                 .getattr("Quaternion")?

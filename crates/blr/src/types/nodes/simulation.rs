@@ -52,7 +52,6 @@ use blr_sys::bpy::types::{
     NodeTree, NodeTreeMethods,
 };
 
-// Re-exported (publicly) so callers can name the node/item types via `blr::types::...`.
 use super::{items, tree};
 pub use blr_sys::bpy::types::{
     GeometryNodeSimulationInput, GeometryNodeSimulationOutput, SimulationStateItem_attribute_domain,

@@ -1,11 +1,10 @@
-//! Subtype ergonomics for the generated [`Modifier`] newtype.
+//! Checked downcasts for the generated [`Modifier`] newtype.
 //!
-//! A modifier obtained from [`ObjectExt::add_modifier`](super::object::ObjectExt::add_modifier)
-//! wraps the concrete subtype instance at runtime, so a checked downcast to the matching subtype
-//! succeeds and unlocks its generated setters (e.g. `m.as_subsurf(access)?.set_levels(py, 3)?`;
-//! the downcast uses checked [`SessionAccess`], while generated setters take `PyO3`'s Python token;
-//! the subtype method traits are in the prelude). Downcasting to the WRONG subtype fails with an
-//! error (checked isinstance), never a panic.
+//! [`ObjectExt::add_modifier`](super::object::ObjectExt::add_modifier) returns a wrapper around the
+//! concrete modifier subtype. Downcast it to call subtype setters, for example
+//! `m.as_subsurf(access)?.set_levels(py, 3)?`. Downcasts use checked [`SessionAccess`]; generated
+//! setters take `PyO3`'s Python token, and subtype method traits are in the prelude. A downcast to the
+//! wrong subtype returns an error without panicking.
 use crate::result::Result;
 use crate::runtime::SessionAccess;
 use crate::types::nodes::NodesModifier;
@@ -23,150 +22,123 @@ pub use blr_sys::bpy::types::{
 };
 
 /// Ergonomic subtype downcasts for the generated [`Modifier`] newtype.
+///
+/// # Downcast errors
+///
+/// Each method checks that the wrapped Python object is an instance of its named concrete
+/// modifier type. A mismatch raises Python `TypeError`, returned as [`crate::BlError::PyError`];
+/// other Python errors while resolving the type or checking the instance also propagate as
+/// `PyError`. Checked [`SessionAccess`] failures propagate as [`crate::BlError::ValueError`] when
+/// called off the owner thread or [`crate::BlError::DependencyError`] after terminal runtime
+/// invalidation. A failed cast returns an error and does not panic or change the wrapped object.
 pub trait ModifierExt: Sized {
-    /// Downcasts to the concrete [`ClothModifier`], erroring if this modifier is not a cloth.
+    /// Downcasts to [`ClothModifier`].
     ///
     /// # Errors
     ///
-    /// Returns a Python `TypeError`, converted to `BlError::PyError`, when this modifier is not a
-    /// `ClothModifier`. Python errors from resolving the class or from the `isinstance` check are
-    /// propagated.
+    /// See [the downcast error contract](ModifierExt#downcast-errors).
     fn as_cloth(&self, access: SessionAccess<'_, '_>) -> Result<ClothModifier>;
-    /// Downcasts to the concrete [`SubsurfModifier`], erroring if this modifier is not a subsurf.
+    /// Downcasts to [`SubsurfModifier`].
     ///
     /// # Errors
     ///
-    /// Returns a Python `TypeError`, converted to `BlError::PyError`, when this modifier is not a
-    /// `SubsurfModifier`. Python errors from resolving the class or from the `isinstance` check are
-    /// propagated.
+    /// See [the downcast error contract](ModifierExt#downcast-errors).
     fn as_subsurf(&self, access: SessionAccess<'_, '_>) -> Result<SubsurfModifier>;
-    /// Downcasts to the concrete [`MirrorModifier`], erroring if this modifier is not a mirror.
+    /// Downcasts to [`MirrorModifier`].
     ///
     /// # Errors
     ///
-    /// Returns a Python `TypeError`, converted to `BlError::PyError`, when this modifier is not a
-    /// `MirrorModifier`. Python errors from resolving the class or from the `isinstance` check are
-    /// propagated.
+    /// See [the downcast error contract](ModifierExt#downcast-errors).
     fn as_mirror(&self, access: SessionAccess<'_, '_>) -> Result<MirrorModifier>;
-    /// Downcasts to the concrete [`ArrayModifier`], erroring if this modifier is not an array.
+    /// Downcasts to [`ArrayModifier`].
     ///
     /// # Errors
     ///
-    /// Returns a Python `TypeError`, converted to `BlError::PyError`, when this modifier is not a
-    /// `ArrayModifier`. Python errors from resolving the class or from the `isinstance` check are
-    /// propagated.
+    /// See [the downcast error contract](ModifierExt#downcast-errors).
     fn as_array(&self, access: SessionAccess<'_, '_>) -> Result<ArrayModifier>;
-    /// Downcasts to the concrete [`SolidifyModifier`], erroring if this modifier is not a solidify.
+    /// Downcasts to [`SolidifyModifier`].
     ///
     /// # Errors
     ///
-    /// Returns a Python `TypeError`, converted to `BlError::PyError`, when this modifier is not a
-    /// `SolidifyModifier`. Python errors from resolving the class or from the `isinstance` check
-    /// are propagated.
+    /// See [the downcast error contract](ModifierExt#downcast-errors).
     fn as_solidify(&self, access: SessionAccess<'_, '_>) -> Result<SolidifyModifier>;
-    /// Downcasts to the concrete [`BevelModifier`], erroring if this modifier is not a bevel.
+    /// Downcasts to [`BevelModifier`].
     ///
     /// # Errors
     ///
-    /// Returns a Python `TypeError`, converted to `BlError::PyError`, when this modifier is not a
-    /// `BevelModifier`. Python errors from resolving the class or from the `isinstance` check are
-    /// propagated.
+    /// See [the downcast error contract](ModifierExt#downcast-errors).
     fn as_bevel(&self, access: SessionAccess<'_, '_>) -> Result<BevelModifier>;
-    /// Downcasts to the concrete [`BooleanModifier`], erroring if this modifier is not a boolean.
+    /// Downcasts to [`BooleanModifier`].
     ///
     /// # Errors
     ///
-    /// Returns a Python `TypeError`, converted to `BlError::PyError`, when this modifier is not a
-    /// `BooleanModifier`. Python errors from resolving the class or from the `isinstance` check are
-    /// propagated.
+    /// See [the downcast error contract](ModifierExt#downcast-errors).
     fn as_boolean(&self, access: SessionAccess<'_, '_>) -> Result<BooleanModifier>;
-    /// Downcasts to the concrete [`DecimateModifier`], erroring if this modifier is not a decimate.
+    /// Downcasts to [`DecimateModifier`].
     ///
     /// # Errors
     ///
-    /// Returns a Python `TypeError`, converted to `BlError::PyError`, when this modifier is not a
-    /// `DecimateModifier`. Python errors from resolving the class or from the `isinstance` check
-    /// are propagated.
+    /// See [the downcast error contract](ModifierExt#downcast-errors).
     fn as_decimate(&self, access: SessionAccess<'_, '_>) -> Result<DecimateModifier>;
-    /// Downcasts to the concrete [`RemeshModifier`], erroring if this modifier is not a remesh.
+    /// Downcasts to [`RemeshModifier`].
     ///
     /// # Errors
     ///
-    /// Returns a Python `TypeError`, converted to `BlError::PyError`, when this modifier is not a
-    /// `RemeshModifier`. Python errors from resolving the class or from the `isinstance` check are
-    /// propagated.
+    /// See [the downcast error contract](ModifierExt#downcast-errors).
     fn as_remesh(&self, access: SessionAccess<'_, '_>) -> Result<RemeshModifier>;
-    /// Downcasts to the concrete [`ShrinkwrapModifier`], erroring if this modifier is not a shrinkwrap.
+    /// Downcasts to [`ShrinkwrapModifier`].
     ///
     /// # Errors
     ///
-    /// Returns a Python `TypeError`, converted to `BlError::PyError`, when this modifier is not a
-    /// `ShrinkwrapModifier`. Python errors from resolving the class or from the `isinstance` check
-    /// are propagated.
+    /// See [the downcast error contract](ModifierExt#downcast-errors).
     fn as_shrinkwrap(&self, access: SessionAccess<'_, '_>) -> Result<ShrinkwrapModifier>;
-    /// Downcasts to the concrete [`DisplaceModifier`], erroring if this modifier is not a displace.
+    /// Downcasts to [`DisplaceModifier`].
     ///
     /// # Errors
     ///
-    /// Returns a Python `TypeError`, converted to `BlError::PyError`, when this modifier is not a
-    /// `DisplaceModifier`. Python errors from resolving the class or from the `isinstance` check
-    /// are propagated.
+    /// See [the downcast error contract](ModifierExt#downcast-errors).
     fn as_displace(&self, access: SessionAccess<'_, '_>) -> Result<DisplaceModifier>;
-    /// Downcasts to the concrete [`WeldModifier`], erroring if this modifier is not a weld.
+    /// Downcasts to [`WeldModifier`].
     ///
     /// # Errors
     ///
-    /// Returns a Python `TypeError`, converted to `BlError::PyError`, when this modifier is not a
-    /// `WeldModifier`. Python errors from resolving the class or from the `isinstance` check are
-    /// propagated.
+    /// See [the downcast error contract](ModifierExt#downcast-errors).
     fn as_weld(&self, access: SessionAccess<'_, '_>) -> Result<WeldModifier>;
-    /// Downcasts to the concrete [`CastModifier`], erroring if this modifier is not a cast.
+    /// Downcasts to [`CastModifier`].
     ///
     /// # Errors
     ///
-    /// Returns a Python `TypeError`, converted to `BlError::PyError`, when this modifier is not a
-    /// `CastModifier`. Python errors from resolving the class or from the `isinstance` check are
-    /// propagated.
+    /// See [the downcast error contract](ModifierExt#downcast-errors).
     fn as_cast(&self, access: SessionAccess<'_, '_>) -> Result<CastModifier>;
-    /// Downcasts to the concrete [`WaveModifier`], erroring if this modifier is not a wave.
+    /// Downcasts to [`WaveModifier`].
     ///
     /// # Errors
     ///
-    /// Returns a Python `TypeError`, converted to `BlError::PyError`, when this modifier is not a
-    /// `WaveModifier`. Python errors from resolving the class or from the `isinstance` check are
-    /// propagated.
+    /// See [the downcast error contract](ModifierExt#downcast-errors).
     fn as_wave(&self, access: SessionAccess<'_, '_>) -> Result<WaveModifier>;
-    /// Downcasts to the concrete [`WireframeModifier`], erroring if this modifier is not a wireframe.
+    /// Downcasts to [`WireframeModifier`].
     ///
     /// # Errors
     ///
-    /// Returns a Python `TypeError`, converted to `BlError::PyError`, when this modifier is not a
-    /// `WireframeModifier`. Python errors from resolving the class or from the `isinstance` check
-    /// are propagated.
+    /// See [the downcast error contract](ModifierExt#downcast-errors).
     fn as_wireframe(&self, access: SessionAccess<'_, '_>) -> Result<WireframeModifier>;
-    /// Downcasts to the concrete [`SimpleDeformModifier`], erroring if this modifier is not a simple-deform.
+    /// Downcasts to [`SimpleDeformModifier`].
     ///
     /// # Errors
     ///
-    /// Returns a Python `TypeError`, converted to `BlError::PyError`, when this modifier is not a
-    /// `SimpleDeformModifier`. Python errors from resolving the class or from the `isinstance`
-    /// check are propagated.
+    /// See [the downcast error contract](ModifierExt#downcast-errors).
     fn as_simple_deform(&self, access: SessionAccess<'_, '_>) -> Result<SimpleDeformModifier>;
-    /// Downcasts to the concrete [`FluidModifier`], erroring if this modifier is not a fluid.
+    /// Downcasts to [`FluidModifier`].
     ///
     /// # Errors
     ///
-    /// Returns a Python `TypeError`, converted to `BlError::PyError`, when this modifier is not a
-    /// `FluidModifier`. Python errors from resolving the class or from the `isinstance` check are
-    /// propagated.
+    /// See [the downcast error contract](ModifierExt#downcast-errors).
     fn as_fluid(&self, access: SessionAccess<'_, '_>) -> Result<FluidModifier>;
     /// Checked downcast to a geometry-nodes modifier (`type == 'NODES'`).
     ///
     /// # Errors
     ///
-    /// Returns a Python `TypeError`, converted to `BlError::PyError`, when this modifier is not a
-    /// `NodesModifier`. Python errors from resolving the class or from the `isinstance` check are
-    /// propagated.
+    /// See [the downcast error contract](ModifierExt#downcast-errors).
     fn as_nodes(&self, access: SessionAccess<'_, '_>) -> Result<NodesModifier>;
 }
 

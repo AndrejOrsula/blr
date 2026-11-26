@@ -2,10 +2,9 @@
     dead_code,
     reason = "each program that includes this helper with `mod blr_demo;` uses a different part"
 )]
-//! Small, public, std-only authoring scaffold for the browser scene demo.
+//! Standard-library-only builder for browser scene commands; not the native `blr` crate.
 //!
-//! This is a deliberately limited command builder, not the native `blr` crate. The host
-//! validates the same limits again before passing these recipes to Blender.
+//! The host rechecks limits before applying recipes in Blender.
 
 use std::fmt::Write as _;
 use std::{error, fmt};
@@ -430,7 +429,7 @@ impl Scene {
         self.objects.is_empty()
     }
 
-    /// Returns the bridge-matched `(vertices, triangles)` estimate for this scene.
+    /// Returns a conservative estimate of the scene's `(vertices, triangles)` counts.
     #[must_use]
     pub fn estimated_geometry(&self) -> (usize, usize) {
         self.measure_geometry()
