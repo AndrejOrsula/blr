@@ -320,8 +320,7 @@ export async function digestFile(file) {
   return { size, sha256: hash.digest('hex') };
 }
 
-// Reads a pinned regular file through one descriptor and returns the exact bytes it hashed, so a
-// replacement of the path after verification cannot change what the caller writes.
+// Read and hash through one descriptor so callers write the exact bytes that passed verification.
 export async function readPinnedFile(file, pin, label = file) {
   if (!pin || !Number.isSafeInteger(pin.size) || pin.size < 0 || !/^[a-f0-9]{64}$/.test(pin.sha256 ?? '')) {
     throw new Error(`invalid pin: ${label}`);

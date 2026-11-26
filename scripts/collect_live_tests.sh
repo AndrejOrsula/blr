@@ -1,21 +1,15 @@
 #!/usr/bin/env bash
 #
-# Collect failures from the live `bpy` suite. See `run_live_tests.sh` for the
-# shared process-isolation, discovery, compile-first and quarantine rules.
-# Non-aborting triage variant: `run_live_tests.sh` stays the fail-fast gate; this
-# script collects every failure instead of aborting on the first one, so a full
-# triage pass can be done from one run. Its LIVE SUMMARY block reports per-test
-# wall-time and peak RSS and a per-binary category breakdown.
+# Collect all live `bpy` test failures in one pass. `run_live_tests.sh` shares
+# discovery and quarantine handling but stops after the first failure. This
+# collector reports per-test time and peak RSS, plus per-binary totals.
 #
-# Each test runs through the same shared invocation as the gate
-# (scripts/live_runner.lib.sh): the BLR_LIVE_TEST_TIMEOUT_SECONDS deadline (default
-# 300s), a private TMPDIR per process, a `== live result:` line, and up to
-# BLR_LIVE_TEST_JOBS concurrent single-test processes (default 1). A test that exceeds
-# the deadline is recorded as a deadline failure and triage continues with the next
-# test; the run still exits with the first failure's raw status.
+# `scripts/live_runner.lib.sh` gives each test a deadline (default 300s) and private
+# TMPDIR, and prints a `== live result:` line. BLR_LIVE_TEST_JOBS sets concurrency
+# (default 1). Deadline failures are recorded and collection continues; the script
+# exits with the first failure's status.
 # Usage: collect_live_tests.sh [--only <test_binary>]...
-#   --only  restrict the run to the named test binaries (bounded triage; the full
-#           unfiltered run remains the reference triage pass).
+#   --only  restrict collection to named binaries.
 set -uo pipefail
 
 # Awk arithmetic and printed evidence must share dot decimals.
@@ -32,8 +26,8 @@ source "${REPO_ROOT}/scripts/live_runner.lib.sh"
 blr_load_quarantine "${REPO_ROOT}" || exit $?
 blr_load_live_baseline "${REPO_ROOT}" || exit $?
 
-# Same deadline, concurrency and measurement settings as the gate; triage mode never
-# stops starting tests after a failure.
+# Use the same deadlines and measurements as the fail-fast runner, but continue
+# starting tests after failures.
 blr_live_init false || exit $?
 
 ONLY=()
@@ -52,7 +46,7 @@ while [[ $# -gt 0 ]]; do
 done
 blr_validate_only_filters "${REPO_ROOT}" "${ONLY[@]}" || exit $?
 if [[ ${#ONLY[@]} -gt 0 ]]; then
-  echo "NOTE: --only filter active (${ONLY[*]}) — bounded triage run, NOT the full live suite."
+  echo "NOTE: --only filter active (${ONLY[*]}) — running only the named test binaries."
 fi
 SELECTED_MATCHED=0
 DISCOVERED_COUNT=0

@@ -1,4 +1,4 @@
-//! Wire-neutral failures and results of the operator execution seam.
+//! Results and errors from running an operator.
 //!
 //! [`crate::runtime::OperatorExecutor`] returns these types; the runtime re-exports them at their
 //! public paths. They depend only on the domain outcome model and `std`.
@@ -9,7 +9,7 @@ use std::fmt::{self, Display, Formatter};
 
 /// Internal phase of the production operator adapter.
 ///
-/// The phase is encoded in adapter errors returned through the public executor seam. It tells the
+/// The phase is encoded in adapter errors returned by the executor. It tells the
 /// facade whether a custom adapter certifies failure before invocation or may have attempted
 /// invocation; it does not classify the surrounding operation's other effects.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -53,7 +53,7 @@ impl Error for PhasedAdapterError {
 
 /// Failure returned by an operator executor.
 ///
-/// Adapter failures cross the seam as boxed errors. At the `BlError` facade, `BlError` and
+/// Adapter failures are boxed errors. At the `BlError` facade, `BlError` and
 /// `pyo3::PyErr` adapter errors retain their concrete types; other adapter errors are rendered
 /// into `BlError::DependencyError`, preserving their diagnostic text but not their concrete type.
 /// Outcome failures remain in the wire-neutral domain model.
@@ -118,7 +118,7 @@ impl OperatorExecutionError {
     }
 }
 
-/// Result returned by the object-safe operator execution seam.
+/// Result returned by an operator executor.
 pub type OperatorResult<T> = Result<T, OperatorExecutionError>;
 
 impl Display for OperatorExecutionError {

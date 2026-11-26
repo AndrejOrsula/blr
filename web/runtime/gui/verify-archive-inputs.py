@@ -85,14 +85,12 @@ def coherent_source_pins(shaderc, tint):
 def verify_source_receipts(shaderc, tint):
     tint_source_pins = coherent_source_pins(shaderc, tint)
     if tint_source_pins is None:
-        fail(
-            "shaderc and Tint receipts do not match a supported coherent source pin set"
-        )
+        fail("unsupported pair of shaderc and Tint revisions")
     if shaderc.get("archive_closure", {}).get("count") != 63:
-        fail("unified shaderc receipt does not attest a 63-archive closure")
+        fail("shaderc receipt must report 63 archives")
     probe = shaderc.get("combined_link_probe", {})
     if probe.get("runtime_exit") != 0 or not probe.get("semantic_assertions"):
-        fail("unified shaderc-to-Tint semantic smoke did not pass")
+        fail("shaderc receipt lacks a passing shader translation test")
     return tint_source_pins
 
 
@@ -146,7 +144,7 @@ def verify_archive_closure(args, root, shaderc, tint):
     check_records(spirv_paths, tint_records, "SPIRV-Tools", root, "spirv")
     ordered = shaderc_paths + tint_paths + abseil_paths + spirv_paths
     if len(ordered) != 63 or len(set(ordered)) != 63:
-        fail("GUI link closure must have exactly 63 unique ordered archives")
+        fail("GUI linker requires exactly 63 distinct archives")
     if any("shaderc_combined" in path.name for path in ordered):
         fail("combined shaderc archive is forbidden")
     print("GUI_ARCHIVE_INPUTS_OK count=63 unified_shaderc_tint_smoke=passed")

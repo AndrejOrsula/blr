@@ -106,8 +106,7 @@ fn log_library_failure(error: &BlError) {
 /// Returns the requested names that `available` does not contain.
 ///
 /// Requested order and duplicates are preserved, and so is the occurrence order used by the
-/// caller's diagnostic. This is a named seam rather than an inline filter so the `BLR-PERF-07`
-/// probe measures the exact production search instead of a re-implementation of it.
+/// caller's diagnostic. The `BLR-PERF-07` probe measures this production search directly.
 ///
 /// One membership set is built per call, replacing a nested scan that was `O(requested x
 /// available)`. The set is bounded by work the caller has already done: `available` was just

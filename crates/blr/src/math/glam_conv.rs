@@ -1,4 +1,4 @@
-//! `glam` (f64) conversions, gated behind the `glam` feature.
+//! f64 conversions for `glam` types, available with the `glam` feature.
 
 use glam::{DMat4, DQuat, DVec3, DVec4};
 

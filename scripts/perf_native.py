@@ -2,7 +2,7 @@
 """Manual native orchestration; run it by hand.
 
 Build once from clean exported source, then run each catalog cell or host row in a fresh container.
-The fixture tests mock all subprocesses; ordinary gates never execute this driver.
+Fixture tests mock all subprocesses; routine checks never execute this driver.
 """
 
 import argparse

@@ -8,8 +8,8 @@ const HASH = /^[a-f0-9]{64}$/;
 const CODE_PATH = /\.(?:js|html|css)$/i;
 const OPAQUE_VENDOR_WORKERS = 'vendor/model-viewer.min.js';
 const DEMO_KIT_THEME_PATH = 'demo-kit/theme.js';
-// Canonical identities from portfolio-content/static/demo-kit/v1 and static media; the lock check
-// also ties theme.js and tokens.css to the manifest recorded in the assets lock (demo-kit.mjs).
+// Pinned demo-kit files from portfolio-content/static/demo-kit/v1 and static media; the lock check
+// also verifies theme.js and tokens.css against the manifest recorded in the assets lock.
 const DEMO_KIT_THEME_SHA256 = 'f4fbec7f0ac721f498451ed395ae8d8d553711e0731e99313b750146879bbc3f';
 const DEMO_KIT_TOKENS_PATH = 'demo-kit/tokens.css';
 const DEMO_KIT_TOKENS_SHA256 = 'ce241c3377d7c6803a9489c1c2b035af7e855caabfdb69a70b0d5bae2688d5d2';
@@ -18,7 +18,7 @@ const DEMO_KIT_LOCAL_FONT_CSS = "@font-face {\n    font-family: 'Inter Demo';\n 
 const DEMO_KIT_LOCAL_FONT_CSS_SHA256 = '0cd0e57ff8ba0298ce74ef9808a5f0c59044cdcbfc9a062e5bfc93aa646eb068';
 const DEMO_KIT_FONT_PATH = 'demo-kit/Inter4.woff2';
 const DEMO_KIT_FONT_SHA256 = '90db58a72bb3f1db0fa52b78ea9db30932153807159b78453e664e99f1ded8d8';
-// This audited bootstrap owns the sole stable service-worker URL edge.
+// Only this reviewed bootstrap may register the service worker.
 const OPAQUE_ISOLATION_PATH = 'isolation.js';
 const OPAQUE_ISOLATION_SHA256 = '81c8035b48734e09f05cb26bdc6d0fd0739adfb07dc4eba6cecc6bfd6c7cb4d1';
 
@@ -111,7 +111,7 @@ function versionUrl(raw, from, revision, expectedTarget) {
 function cssEdges(text, from, pin) {
   if (from === DEMO_KIT_TOKENS_PATH) {
     if (pin.sha256 !== DEMO_KIT_TOKENS_SHA256) throw new Error(`pinned demo-kit tokens changed: ${from}`);
-    // Preserve canonical source bytes; map only its pinned site-root font URL into this artifact.
+    // Keep the pinned source bytes unchanged; map only its site-root font URL into this artifact.
     const sourceUrl = '/fonts/Inter4.woff2';
     const start = text.indexOf(sourceUrl);
     if (start < 0 || text.indexOf(sourceUrl, start + sourceUrl.length) !== -1) {

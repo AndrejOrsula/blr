@@ -1,14 +1,6 @@
-# See https://pre-commit.com for more information
-# See https://pre-commit.com/hooks.html for more hooks
-
-# `Cargo.lock` plus the two byte-pinned generated artifacts: their SHA-256 hashes are recorded in
-# `crates/blr_sys/generated/provenance.json` and enforced by the fail-closed drift gate, so an
-# auto-fixing hook (end-of-file-fixer, trailing-whitespace, mixed-line-ending, ...) must never
-# rewrite them — the `pre-commit-ci/lite-action` step in `.github/workflows/pre-commit.yml` commits
-# such fixes automatically. Exact pinned upstream notice/vendor/demo-kit bytes are also excluded
-# from rewriting and spelling hooks. Their source provenance is fixed; authored site files,
-# including local-font.css, remain checked. Keep exclusions hook-local so safety and structural
-# checks still inspect these paths.
+# Keep Cargo.lock and the hashed Blender schema and bindings byte-for-byte.
+# The shared config must match the revision in SOURCE.toml. CI commits automatic fixes.
+# Exclude upstream copies only from the checks that could rewrite or spell-check them.
 exclude: ^(Cargo\.lock|crates/blr_sys/schema/rna_[0-9]+_[0-9]+\.json|crates/blr_sys/generated/blr\.rs)$
 repos:
   - repo: local
@@ -40,28 +32,21 @@ repos:
       - id: destroyed-symlinks
       - id: detect-private-key
       - id: end-of-file-fixer
-        # Keep pinned unified-diff context bytes; other hooks still inspect this patch. The private
-        # GUI draft patches are bound by size and SHA-256 in their freeze receipts
-        # (web/runtime/gui/README.md), so no hook may rewrite their bytes.
+        # Patch context and the GUI patch hashes depend on the exact bytes.
         exclude: ^(web/runtime/patches/blender-[0-9]+\.[0-9]+\.[0-9]+-emscripten-headless\.patch$|web/runtime/gui/private-source/[0-9a-f]{64}/blender-gui-draft\.patch$|web/notices/|web/site/compiler/browser-wasi-shim/|web/site/compiler/notices/|web/site/vendor/|web/site/demo-kit/(theme\.js|tokens\.css)$)
       - id: fix-byte-order-marker
         exclude: ^(web/notices/|web/site/compiler/browser-wasi-shim/|web/site/compiler/notices/|web/site/vendor/|web/site/demo-kit/(theme\.js|tokens\.css)$)
       - id: mixed-line-ending
         exclude: ^(web/runtime/patches/blender-[0-9]+\.[0-9]+\.[0-9]+-emscripten-headless\.patch$|web/runtime/gui/private-source/[0-9a-f]{64}/blender-gui-draft\.patch$|web/notices/|web/site/compiler/browser-wasi-shim/|web/site/compiler/notices/|web/site/vendor/|web/site/demo-kit/(theme\.js|tokens\.css)$)
       - id: name-tests-test
-        # These are standalone consistency and Blender qualification CLIs, not pytest modules.
+        # These Python scripts run directly.
         exclude: ^web/guest/tests/(check_examples|run_native_recipe_parity)\.py$
       - id: requirements-txt-fixer
       - id: sort-simple-yaml
       - id: trailing-whitespace
         exclude: ^(web/runtime/patches/blender-[0-9]+\.[0-9]+\.[0-9]+-emscripten-headless\.patch$|web/runtime/gui/private-source/[0-9a-f]{64}/blender-gui-draft\.patch$|web/notices/|web/site/compiler/browser-wasi-shim/|web/site/compiler/notices/|web/site/vendor/|web/site/demo-kit/(theme\.js|tokens\.css)$)
 
-  # `beautysh` was removed on 2026-08-18: its last release (6.2.1, 2021) imports `pkg_resources`,
-  # which setuptools 83 removed, so the hook had never actually run — it aborted with
-  # `ModuleNotFoundError` locally and in CI. Revived with a setuptools pin it wanted to reflow every
-  # shell script, and it emits corrupted output for the files it reports an `indent/outdent
-  # mismatch` on (it writes them anyway). Shell scripts are linted by `shellcheck` below instead,
-  # which catches defects rather than indentation.
+  # Use ShellCheck. beautysh 6.2.1 rewrote files even when it reported indentation errors.
   - repo: https://github.com/shellcheck-py/shellcheck-py
     rev: a6564f5d57444e123433a5c9af733e3975c77229 # v0.11.0.1-1
     hooks:
@@ -77,12 +62,7 @@ repos:
     rev: 57b21406f092110c18776e39b0bda50d37c945c8 # v2.4.3
     hooks:
       - id: codespell
-        # `unparseable` is the spelling used throughout the drift/provenance docs and messages;
-        # codespell would rewrite it to `unparsable`. The pinned RNA dump and the generated
-        # bindings are covered by the top-level `exclude` above. Pinned upstream notices, vendored
-        # code and canonical demo-kit bytes retain their upstream spelling and exact provenance.
-        # The private GUI draft patches carry Blender source identifiers (`inout`, `lod`) and are
-        # receipt-bound bytes.
+        # Keep the project spelling of “unparseable” and upstream identifiers such as “lod”.
         exclude: ^(web/runtime/gui/private-source/[0-9a-f]{64}/blender-gui-draft\.patch$|web/notices/|web/site/compiler/browser-wasi-shim/|web/site/compiler/notices/|web/site/vendor/|web/site/demo-kit/(theme\.js|tokens\.css)$)
         args: ["--ignore-words-list", "crate,unparseable"]
 
@@ -90,10 +70,8 @@ repos:
     rev: 2eece55955ced00200be9729e9728cb7dacca505 # v2.15.1
     hooks:
       - id: hadolint-docker
-        # DL3008 (pin apt versions) is waived for the Blender build toolchain. DL3059
-        # (consecutive `RUN`s) is waived because the splits are deliberate cache boundaries:
-        # `make update` downloads the precompiled library bundle independently of `make bpy`, and
-        # the pure-Rust suite must stay a separate layer from the live suite.
+        # The Blender toolchain uses unpinned apt packages. Separate layers cache the library
+        # download, Blender build, host tests and live tests independently.
         args: [--ignore, DL3008, --ignore, DL3059, --ignore, SC1091]
 
   - repo: https://github.com/pycqa/isort
@@ -106,7 +84,6 @@ repos:
     rev: 82912cdaea4fb830f751504486a7879c70526547 # 1.0.0
     hooks:
       - id: mdformat
-        # Preserve exact pinned upstream notices and vendored documentation bytes.
         exclude: ^(web/notices/|web/site/compiler/browser-wasi-shim/|web/site/compiler/notices/|web/site/vendor/)
 
   - repo: https://github.com/AndrejOrsula/pre-commit-cargo

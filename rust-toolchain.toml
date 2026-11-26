@@ -1,7 +1,5 @@
-# Repository builds use the CI stable compiler (`STABLE_TOOLCHAIN` in the workflows); the
-# published crates keep `rust-version = "1.92"`. `RUSTUP_TOOLCHAIN` and `cargo +<toolchain>` take
-# precedence over this file: the MSRV, beta and nightly jobs, `web/check.mjs` (Rust 1.92.0) and the
-# development containers (the image's own 1.92.0) select their compiler that way.
+# Workspace builds use CI stable. The crates support Rust 1.92.
+# CI, the web checks and development containers select other toolchains explicitly.
 [toolchain]
 channel = "1.100.0"
 profile = "minimal"

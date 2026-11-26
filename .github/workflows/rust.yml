@@ -658,5 +658,5 @@ jobs:
           fallback: none
       - name: Advisory gate (pinned cargo-deny, parse-failure-distinct oracle)
         run: bash scripts/check_deny.sh --cargo-home "${CARGO_HOME:?}"
-      - name: Advisory oracle negative self-test (parse failure must not read green)
+      - name: Check that advisory database errors fail the run
         run: bash scripts/check_deny.sh --expect-parse-failure --cargo-home "${CARGO_HOME:?}"

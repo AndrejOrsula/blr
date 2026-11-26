@@ -1,9 +1,6 @@
 #!/usr/bin/env bash
-#
-# Run a trusted-local development container with the repository mounted read/write.
 # Usage: dev.bash [--trusted-local-confirm I_UNDERSTAND] [TAG] [CMD...]
-# The mount itself is the only additional default; run.bash still keeps private
-# namespaces, dropped capabilities, no-new-privileges, and a non-root container UID.
+# Mount the checkout read/write with the restrictions from run.bash.
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" &>/dev/null && pwd)"
@@ -53,9 +50,7 @@ case "${DEV_VOLUME_DOCKER_DIR}" in
         ;;
 esac
 
-## A read/write source mount is always trusted-local capability.  Preserve the
-## caller's explicit values so run.bash performs the single confirmation check,
-## while supplying host ownership by default for this development-only mount.
+# Use the host IDs for files created in the checkout. run.bash confirms the mount.
 if [[ -z "${BLR_CONTAINER_UID+x}" ]]; then
     BLR_CONTAINER_UID="$(id -u)"
     [[ "${BLR_CONTAINER_UID}" == 0 ]] && BLR_CONTAINER_UID=1000
@@ -85,8 +80,7 @@ if (( $# > 0 )); then
             ;;
     esac
 fi
-## The image installs only its MSRV compiler; pinning it keeps the mounted repository's
-## rust-toolchain.toml (the CI stable compiler) from making rustup download another toolchain.
+# Use the compiler already installed in the image to avoid a rustup download.
 exec "${SCRIPT_DIR}/run.bash" \
     "${DEV_CONFIRM_ARGS[@]}" \
     -e "HOME=${DEV_VOLUME_DOCKER_DIR}/.home" \

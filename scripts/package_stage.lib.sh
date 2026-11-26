@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-# shellcheck disable=SC2034 # sourced API values are consumed by gate and publisher callers
+# shellcheck disable=SC2034 # sourced values are consumed by package and publisher callers
 # Shared Cargo package staging seam (sourced, not executed).
 #
 # blr_package_stage_create <repo-root> <target-dir> <work-dir> <cargo-bin> <allow-dirty> [MODE]
@@ -175,7 +175,7 @@ blr_package_stage_create() {
 
   mkdir -p -- "${stage_root}/crates"
 
-  # Overlay the current checkout into the shared plain staging root. Both gate and publisher call
+  # Overlay the current checkout into the shared staging root. Package and publisher flows call
   # this function, so the absence of a VCS directory is intentional and deterministic.
   local relative
   for relative in .gitignore Cargo.toml Cargo.lock README.md LICENSE LICENSE-MIT LICENSE-APACHE; do

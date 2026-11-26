@@ -408,7 +408,7 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "requires live Blender bpy; run with the native Blender test gate"]
+    #[ignore = "requires live Blender bpy. Run scripts/run_live_tests.sh"]
     fn post_creation_failure_rolls_back_returned_objects_and_their_meshes() -> BlResult<()> {
         Python::initialize();
         Python::attach(|py| -> BlResult<()> {
@@ -438,7 +438,7 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "requires live Blender bpy; run with the native Blender test gate"]
+    #[ignore = "requires live Blender bpy. Run scripts/run_live_tests.sh"]
     fn rollback_preserves_mesh_shared_with_a_foreign_object_and_poisons_runtime() -> BlResult<()> {
         Python::initialize();
         Python::attach(|py| -> BlResult<()> {
@@ -519,7 +519,7 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "requires live Blender bpy; run with the native Blender test gate"]
+    #[ignore = "requires live Blender bpy. Run scripts/run_live_tests.sh"]
     fn epoch_change_before_rollback_preserves_new_document_and_invalidates_runtime() -> BlResult<()>
     {
         Python::initialize();

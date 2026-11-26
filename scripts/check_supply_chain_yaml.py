@@ -1,12 +1,10 @@
 #!/usr/bin/env python3
-"""Semantic supply-chain checks used by ``check_supply_chain.sh``.
+"""Semantic supply-chain checks for ``check_supply_chain.sh``.
 
-The host gate deliberately does not download a parser.  PyYAML is an explicit
-runtime prerequisite: an unavailable or too-old parser is an error, never a
-reason to fall back to a text scan.  The loader below keeps YAML merge support,
-but removes YAML 1.1 scalar coercions so quoted and unquoted keys have the same
-meaning for duplicate-key detection.  Workflows may not use merge keys:
-GitHub Actions supports anchors and aliases but not ``<<``.
+Install the required PyYAML version before running. The loader keeps quoted and
+unquoted keys comparable when checking for duplicates. It supports YAML merges
+outside workflows. GitHub Actions accepts anchors and aliases but rejects ``<<``
+merge keys.
 """
 
 from __future__ import annotations
@@ -22,7 +20,7 @@ try:
     import yaml
     from yaml.constructor import ConstructorError
     from yaml.nodes import MappingNode, Node, ScalarNode, SequenceNode
-except Exception as error:  # pragma: no cover - exercised by the shell gate
+except Exception as error:  # pragma: no cover - exercised by the shell entry point
     print(
         "ERROR: strict supply-chain YAML parser unavailable: "
         f"{error}. Install the repository-approved PyYAML runtime before running "

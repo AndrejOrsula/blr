@@ -1,40 +1,28 @@
 #!/usr/bin/env bash
 # Run the `#[ignore]`d live `bpy` integration suite.
 #
-# Test binaries are discovered from `crates/blr/tests/*.rs` — there is no
-# hardcoded allow-list, so a newly added test file is covered automatically. A
-# binary with no ignored tests (pure unit/smoke files) is reported with a visible
-# note. To make "no ignored tests" unambiguous (vs. a binary that failed to
-# compile and enumerated nothing), all test binaries are compiled up front; a
-# compile failure aborts the whole run before enumeration. The run fails closed
-# when no ignored test is runnable, and the unfiltered gate enforces the versioned
-# lower bound in `scripts/live_test_baseline.txt`.
+# Test binaries come from `crates/blr/tests/*.rs`, so new files are included.
+# Binaries without ignored tests are reported and skipped. All binaries compile
+# before enumeration, so compile failures cannot look like empty tests. The
+# unfiltered run requires runnable tests and enforces `scripts/live_test_baseline.txt`.
 #
 # Quarantine: binaries listed in scripts/live_quarantine.txt (upstream-broken tests
 # with a documented reason + reproduction) are skipped with a visible note; a stale
 # quarantine entry is a HARD error (see scripts/live_quarantine.lib.sh).
 #
 # Usage: run_live_tests.sh [--only <test_binary>]...
-#   --only  restrict the run to the named test binaries — for bounded local triage
-#           ONLY. The Docker test stage and CI invoke this script UNFILTERED; the
-#           unfiltered invocation is the gate.
+#   --only  restrict to named binaries for local triage. Docker and CI run unfiltered.
 #   BLR_LIVE_TEST_TIMEOUT_SECONDS sets the per-test deadline (default 300s).
 #           Up-front compilation and test enumeration are outside this deadline.
-#   BLR_LIVE_TEST_JOBS sets how many single-test processes may run at once (default 1,
-#           validated like the deadline). Each process still runs one test with one
-#           Blender and its own private TMPDIR; with N>1 each test's output is printed
-#           as one block when it finishes. Parallel runs share the host's cores: each
-#           Blender sizes its task pool to every hardware thread, so the physics_*
-#           bake tests are the oversubscription watch list (4 is the documented
+#   BLR_LIVE_TEST_JOBS sets concurrent single-test processes (default 1). Each gets
+#           one Blender process and a private TMPDIR. Parallel runs share host cores;
+#           Blender sizes task pools to hardware threads. Keep physics_* bakes at or
 #
 # Every test prints one `== live result:` line with its outcome, raw status, wall time
 # and peak RSS (see scripts/live_runner.lib.sh; peak RSS reads `unavailable` when
 # PYO3_PYTHON cannot run the stdlib measurement helper).
 #
-# Any non-zero invocation aborts the whole run (and, in Docker, fails the build). With
-# BLR_LIVE_TEST_JOBS>1 no test starts after the first observed failure; tests already
-# in flight finish within their own deadline and are reported, then the run exits with
-# the first failure's raw status.
+# After a failure, let running tests finish within their deadlines. Return the first failure status.
 set -euo pipefail
 
 # Anchor to the repo root regardless of the caller's CWD.
@@ -48,8 +36,7 @@ source "${REPO_ROOT}/scripts/live_runner.lib.sh"
 blr_load_quarantine "${REPO_ROOT}" || exit $?
 blr_load_live_baseline "${REPO_ROOT}" || exit $?
 
-# Validate BLR_LIVE_TEST_TIMEOUT_SECONDS and BLR_LIVE_TEST_JOBS and require GNU timeout
-# before any Cargo invocation; fail-fast mode stops starting tests after a failure.
+# Validate timeout and concurrency settings and require GNU timeout before Cargo runs.
 blr_live_init true || exit $?
 
 ONLY=()
@@ -68,7 +55,7 @@ while [[ $# -gt 0 ]]; do
 done
 blr_validate_only_filters "${REPO_ROOT}" "${ONLY[@]}" || exit $?
 if [[ ${#ONLY[@]} -gt 0 ]]; then
-  echo "NOTE: --only filter active (${ONLY[*]}) — bounded triage run, NOT the full live gate."
+  echo "NOTE: --only filter active (${ONLY[*]}) — running only the named test binaries."
 fi
 SELECTED_MATCHED=0
 DISCOVERED_COUNT=0
@@ -93,14 +80,8 @@ run_bin() {
   local target=(--test "${bin}")
   [[ "${bin}" == "lib" ]] && target=(--lib)
   local names=()
-  # Enumerate the ignored test names. `--list` lines look like `tests::foo: test`;
-  # strip the trailing `: test` to get the exact filter. Compilation already
-  # succeeded (see the up-front --no-run), so an empty list means the binary
-  # genuinely has no ignored tests, not that it failed to build.
-  # Capture `--list` output separately so its exit status is checked: inside a `< <(...)`
-  # process substitution the status escapes `set -e`, so a post-compile enumeration failure
-  # would masquerade as "no ignored tests". The explicit `if` handles the failure
-  # without tripping `set -e` while retaining the command's raw status.
+  # Capture the list before stripping the `: test` suffix. Process substitution hides
+  # failures from `set -e`.
   local list_output
   local list_status
   if list_output="$(cargo test --locked -p "${pkg}" --features python "${target[@]}" -- --ignored --list 2>/dev/null)"; then
@@ -110,8 +91,7 @@ run_bin() {
     echo "!! live suite: ${pkg}::${bin} — failed to enumerate ignored tests" >&2
     return "${list_status}"
   fi
-  # Parse the enumerated output separately so a parser failure cannot disappear inside
-  # mapfile's process substitution. The live gate must fail closed on either cargo or sed.
+  # Check the parser status before passing its output to mapfile.
   local names_output
   local names_status
   if names_output="$(printf '%s\n' "${list_output}" | sed -n 's/: test$//p')"; then
@@ -154,13 +134,11 @@ run_bin() {
   done
 }
 
-# Compile every live test binary up front so an empty enumeration below can only
-# mean "no ignored tests", never "failed to compile".
 echo "== live suite: compiling all test binaries =="
 cargo test --locked -p blr --features python --no-run
 cargo test --locked -p blr_sys --features python --no-run
 
-# blr crate: discover and run every integration-test binary.
+# Discover each integration-test binary in `blr`.
 shopt -s nullglob
 found_any=false
 for path in crates/blr/tests/*.rs; do
@@ -179,18 +157,13 @@ if [[ "${found_any}" != true ]]; then
   exit 1
 fi
 
-# Lib-target ignored tests (unit live tests under crates/blr/src) are invisible to the
-# tests/*.rs discovery above; enumerate the package unit-test target explicitly.
+# Unit tests under `crates/blr/src` need explicit `--lib` discovery.
 if selected "lib"; then
   SELECTED_MATCHED=$((SELECTED_MATCHED + 1))
   run_bin blr lib false || blr_live_abort $?
 fi
 
-# blr_sys crate: discover and run every integration-test binary the same way as `blr`
-# (the `runtime_bpy` generated-bindings-vs-real-`bpy` proof lives here, not in `blr`).
-# The embed-nopie knob in `crates/blr_sys/build.rs` covers the whole package build, so any
-# blr_sys live test links the same way; a host-only file (e.g. the drift test)
-# enumerates no ignored tests and is skipped with a visible note.
+# The blr_sys build applies embed-nopie to all its live tests, including runtime_bpy.
 found_any_sys=false
 for path in crates/blr_sys/tests/*.rs; do
   found_any_sys=true

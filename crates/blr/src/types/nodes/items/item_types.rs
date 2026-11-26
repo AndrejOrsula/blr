@@ -13,7 +13,7 @@ use blr_sys::bpy::types::{
 };
 
 /// Socket type of a bundle/closure/simulation/repeat item — the shared vocabulary for all eleven
-/// generated `*_socket_type` enums (identical 24 variants; verified by the drift tests below).
+/// generated `*_socket_type` enums, which share the same 24 variants.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum SocketItemType {
     /// Floating-point value socket.
@@ -158,7 +158,7 @@ impl SocketItemType {
 }
 
 /// Structure type of a bundle/closure item — the shared vocabulary for all nine generated
-/// `*_structure_type` enums (identical 6 variants; verified by the drift tests below).
+/// `*_structure_type` enums, which share the same six variants.
 ///
 /// The schema declares all six variants on every item family, but Blender narrows the accepted
 /// subset per node/socket-type context at runtime (probe-verified on 5.2.0 final: a

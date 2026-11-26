@@ -427,9 +427,10 @@ pub trait ObjectExt: Sized {
     /// The object's final evaluated mesh (modifiers + geometry-nodes applied) as an owned temporary.
     ///
     /// The returned [`EvaluatedMesh`] retains the evaluated object and Blender's `to_mesh` result
-    /// privately. Read geometry through its session-gated [`MeshGeometryExt`](crate::MeshGeometryExt)
-    /// methods and call [`EvaluatedMesh::close`] when finished. Obtain `depsgraph` from
-    /// [`crate::bpy::evaluated_depsgraph_get`]. If `to_mesh` fails after invocation begins, the
+    /// privately. Read geometry through [`MeshGeometryExt`](crate::MeshGeometryExt) methods that
+    /// require owner-checked `SessionAccess`. Call [`EvaluatedMesh::close`] when finished. Obtain
+    /// `depsgraph` from [`crate::bpy::evaluated_depsgraph_get`]. If `to_mesh` fails
+    /// after invocation begins, the
     /// evaluated object receives one best-effort `to_mesh_clear` attempt; a cleanup failure is
     /// preserved alongside the primary failure. Only one temporary may be outstanding for an
     /// evaluated object in one document epoch; nested acquisition fails before `to_mesh`. Returns

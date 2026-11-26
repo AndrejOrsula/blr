@@ -13,7 +13,7 @@
 #   - unglobbed (a file matching the pattern exists in the CWD to arm the glob),
 #   - verbatim  (byte-for-byte equality on the whole element).
 #
-# Wired into the host gate by crates/blr/tests/tooling_contract.rs; also runnable
+# Wired into the host contract by crates/blr/tests/tooling_contract.rs; also runnable
 # directly from any CWD: bash scripts/check_wrapper_args.sh
 set -euo pipefail
 

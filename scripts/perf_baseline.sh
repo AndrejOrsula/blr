@@ -2,8 +2,8 @@
 #
 # Driver for the `BLR-PERF-*` measurement program.
 #
-# This script is NOT a gate. No workflow, hook, or production script may call it: `perf_contract.rs`
-# asserts that, because a measurement that can run inside a gate stops being evidence and starts
+# No workflow, hook, or production script may call this collector: `perf_contract.rs` enforces it.
+# Measurements run from ordinary checks stop being evidence and become
 # being cost. The repository's mocked fixture may invoke it with fake tools solely to exercise
 # failure and output-safety contracts. Run it by hand and read the
 # artifact it names.
@@ -251,7 +251,7 @@ else
 fi
 
 # Keep the probe build out of the ordinary target directory: its RUSTFLAGS differ, so sharing one
-# directory would invalidate every gate artifact on each switch.
+# directory would invalidate collected artifacts on each switch.
 {
   printf 'row=%s\n' "${ROW}"
   printf 'artifact=%s\n' "${ARTIFACT_PATH}"

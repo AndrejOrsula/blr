@@ -771,7 +771,7 @@ mod probe {
         (available, requested)
     }
 
-    /// Independent oracle for the production library-name contract. It preserves requested order
+    /// Independent reference implementation for production library-name validation. It preserves requested order
     /// and every missing occurrence, including duplicates; availability is exact string equality.
     fn perf07_expected_missing<'a>(requested: &[&'a str], available: &[String]) -> Vec<&'a str> {
         requested
@@ -824,7 +824,7 @@ mod probe {
     }
 
     /// Checks the real library validation boundary without including error construction in
-    /// the requested-name search timing. The expected missing names come from the fixture oracle.
+    /// the requested-name search timing. The expected missing names come from the fixture inputs.
     fn perf07_assert_validation(
         requested: &[&str],
         available: &[String],
@@ -1862,7 +1862,7 @@ mod probe {
         &[(256, 32), (1024, 32), (4096, 32), (8192, 32), (16384, 32)];
 
     /// Builds the exact face list from the fixture dimensions, without consulting Blender or
-    /// any candidate reader. Keeping this oracle separate from `from_data` makes a wrong reader
+    /// any candidate reader. Keeping this expected-index builder separate from `from_data` makes a wrong reader
     /// value, order, winding, or split observable even when all lengths still match.
     fn perf02_expected_indices(polygons: usize, corners: usize) -> Result<Vec<Vec<u32>>, String> {
         let mut expected = Vec::with_capacity(polygons);
@@ -4868,7 +4868,7 @@ mod probe {
             assert_eq!(perf03_optional_number(Some(0)), "0");
         }
 
-        /// Run a cache oracle in a new process. The generation registry is intentionally
+        /// Run the cache check in a new process. The generation registry is intentionally
         /// process-global, so an ordinary parallel test harness could otherwise make map-length
         /// assertions depend on another test's setup or cleanup.
         fn run_in_fresh_test_process(test_name: &str, child_marker: &str) -> bool {

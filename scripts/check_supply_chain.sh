@@ -1,18 +1,13 @@
 #!/usr/bin/env bash
-# The workflow and pre-commit files plus the local hook installer are parsed semantically by
-# the repository-owned strict YAML checker. A missing parser is a hard failure: this gate never downloads
-# a parser and never falls back to a text scan that can miss flow maps, quoted keys,
-# aliases, duplicate keys, or inline run values.  The checker also enforces immutable
-# action/pre-commit refs (40-hex commit SHA), exact Rust/Python inputs (SHA_RE,
-# TOOLCHAIN_RE, PYTHON_RE), and --locked on resolver-backed Cargo
-# commands. The local pre-commit installer must use the hashed, wheel-only requirements file.
-# Docker recipe verification remains in crates/blr/tests/tooling_contract.rs.
+# Require a 40-hex commit SHA for actions and hooks, exact Rust and Python versions
+# (PYTHON_RE), hashed installer wheels, and --locked for Cargo dependency resolution.
+# PyYAML must already be installed to check duplicate keys, aliases and inline commands.
+# The Docker recipe checks live in crates/blr/tests/tooling_contract.rs.
 set -euo pipefail
 
-# The policy must inspect the checkout that owns this script.  An ambient root
-# override lets an attacker run the gate against a decoy tree while the caller
-# believes it checked the repository; reject the variable even when it happens
-# to contain the right path so CI and local runs have one unambiguous contract.
+# Inspect the checkout that owns this script. Reject an ambient root override,
+# even when it names this checkout, so callers cannot redirect the policy to a
+# decoy tree.
 if [[ ${BLR_SUPPLY_CHAIN_ROOT+x} ]]; then
   echo "ERROR: BLR_SUPPLY_CHAIN_ROOT is unsupported; the policy root is resolved from this script" >&2
   exit 2
@@ -25,7 +20,6 @@ if [[ -z "${SCRIPT_PATH}" || ! -f "${SCRIPT_PATH}" ]]; then
 fi
 SCRIPT_DIR="$(cd -- "$(dirname -- "${SCRIPT_PATH}")" && pwd -P)"
 REPO_ROOT="$(cd -- "${SCRIPT_DIR}/.." && pwd -P)"
-# Keep both the interpreter and checker inside the repository gate contract.
 # In particular, do not let an environment variable replace the policy parser
 # with an executable that can report success without inspecting the repository.
 PYTHON_BIN="python3"

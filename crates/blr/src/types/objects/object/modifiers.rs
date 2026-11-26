@@ -96,8 +96,8 @@ fn validate_modifier_type(
 
 /// Combines an operation with its override exit while preserving the fact that a successful
 /// mutation followed by a failing `__exit__` is structurally uncertain, not an ordinary cleanup
-/// error.  `finish_with_cleanup` is intentionally used for non-mutating callers; these modifier
-/// seams need the stronger post-mutation classification.
+/// error.  `finish_with_cleanup` is intentionally used for non-mutating callers; modifier operations
+/// need the stronger post-mutation classification.
 fn finish_with_mutation_cleanup<T>(
     operation: &'static str,
     completed_steps: usize,

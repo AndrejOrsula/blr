@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Prepare, verify, and smoke-test local Blender image review bundles."""
+"""Prepare a bundle, verify its contents, and run its image."""
 
 from __future__ import annotations
 
