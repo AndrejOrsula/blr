@@ -60,13 +60,9 @@ fn log_rejected_operator_status(statuses: &[OperatorStatus]) {
     );
 }
 
-/// Converts a filesystem path into the `str` a Blender operator's `filepath` argument requires.
+/// Converts a filesystem path to the UTF-8 string required by Blender's `filepath` arguments.
 ///
-/// Blender operator properties reject Python path-like objects — passing a `Path` straight
-/// through pyo3 yields a `PosixPath`, which the operator rejects with
-/// `"filepath expected a string type, not PosixPath"` — so the path must be handed over as a
-/// plain `str`. Errors if the path is not valid UTF-8 (consistent with this crate's other
-/// path handling).
+/// Blender operators reject Python path-like objects.
 pub(crate) fn filepath_arg(path: &Path) -> Result<&str> {
     path.to_str().ok_or_else(|| {
         BlError::ValueError(format!("Filepath is not valid UTF-8: '{}'", path.display()))

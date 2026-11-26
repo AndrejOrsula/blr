@@ -111,32 +111,25 @@ fn configure_recipe_object(
 }
 
 impl SceneRecipe {
-    /// Instantiates this recipe as fresh Blender mesh objects in insertion order.
+    /// Instantiates fresh mesh objects in recipe order. Primitive bounds and placement are checked
+    /// before creation. Operators receive location and rotation with unit scale; recipe scale is
+    /// applied to each returned object. Blender may disambiguate or truncate names, so returned
+    /// objects contain the names Blender assigned.
     ///
-    /// Every recipe's Blender primitive bounds and placement are checked before any object is
-    /// created. A later failure attempts reverse-order cleanup of each returned object's exact
-    /// object and newly-created mesh IDs. A mesh is removed only after its object is gone and its
-    /// user count is zero; otherwise it is preserved and cleanup fails. Cleanup failures are paired
-    /// with the primary error and invalidate safe runtime access. Blender may disambiguate
-    /// colliding names and truncate names to its datablock name limit; returned objects expose the
-    /// names Blender actually assigned. Operator failures before an object is returned retain the
-    /// primitive constructor's partial-mutation semantics because that object cannot be identified.
-    /// Primitive operators receive recipe location and rotation with unit scale; the requested
-    /// recipe scale is applied to each returned object after creation, independent of primitive
-    /// kind.
-    /// Rollback covers these datablock IDs only; it does not restore ambient selection or mode
-    /// state. A document transition prevents cleanup through stale handles and invalidates access.
+    /// A later failure attempts reverse-order cleanup of each returned object's exact object and
+    /// newly created mesh IDs. A mesh is removed only after its object is gone and its user count
+    /// is zero. Rollback does not restore selection or mode. A document transition prevents
+    /// cleanup through stale handles and invalidates safe runtime access; cleanup errors are paired
+    /// with the primary error.
     ///
     /// # Errors
     ///
-    /// Returns [`BlError::ValueError`] before any object is created if a recipe's primitive inputs
-    /// or placement fall outside Blender 5.2's operator bounds; Python errors resolving `bpy.data`
-    /// and document-epoch failures are also returned before creation. Once Blender may have created
-    /// an object, a later failure (a primitive operator, a mesh-identity check, the color write,
-    /// resizing, or a document-epoch check reported as [`BlError::StaleDocument`]) is returned as
-    /// [`BlError::PartialMutation`] after reverse-order cleanup of the created objects and meshes.
-    /// A cleanup failure is paired with the primary error as [`BlError::PrimaryAndCleanup`] and
-    /// invalidates safe runtime access.
+    /// Returns [`BlError::ValueError`] for invalid primitive inputs or placement, and propagates
+    /// `bpy.data` access or epoch errors before creation. Failures after an operator may have
+    /// created an object return [`BlError::PartialMutation`] after reverse-order cleanup. Operator
+    /// failures before returning an object retain the primitive constructor's partial-mutation
+    /// semantics because the object cannot be identified. Cleanup failures return
+    /// [`BlError::PrimaryAndCleanup`] and invalidate safe runtime access.
     pub fn instantiate(&self, access: SessionAccess<'_, '_>) -> Result<Vec<Object>> {
         self.instantiate_with_configure(access, configure_recipe_object)
     }

@@ -11,6 +11,17 @@ use pyo3::prelude::Python;
 use pyo3::types::{PyAnyMethods, PyDict, PyDictMethods};
 use std::ffi::CString;
 
+fn fixture_cube(access: SessionAccess<'_, '_>, location: [f64; 3]) -> BlResult<Object> {
+    Object::try_new_mesh_primitive_cube(
+        access,
+        2.0,
+        PrimitiveUvs::Generate,
+        location,
+        [0.0; 3],
+        [1.0; 3],
+    )
+}
+
 #[test]
 #[ignore = "requires a Blender runtime"]
 fn sim_modifiers_round_trip() {
@@ -21,10 +32,7 @@ fn sim_modifiers_round_trip() {
         let access = session
             .access(py)
             .expect("attached Python session must provide access");
-        let uvs = PrimitiveUvs::Generate;
-        let cloth =
-            Object::try_new_mesh_primitive_cube(access, 2.0, uvs, [0.0; 3], [0.0; 3], [1.0; 3])
-                .expect("cloth test object must be created");
+        let cloth = fixture_cube(access, [0.0; 3]).expect("cloth test object must be created");
         let cloth_modifier_count = cloth
             .modifiers(py)
             .expect("cloth modifiers must be readable")
@@ -42,15 +50,8 @@ fn sim_modifiers_round_trip() {
             .expect("cloth modifier must be enabled");
         assert_cloth_round_trip(py, access, &cloth, cloth_modifier_count, &cloth_settings);
 
-        let collision_object = Object::try_new_mesh_primitive_cube(
-            access,
-            2.0,
-            uvs,
-            [3.0, 0.0, 0.0],
-            [0.0; 3],
-            [1.0; 3],
-        )
-        .expect("collision test object must be created");
+        let collision_object =
+            fixture_cube(access, [3.0, 0.0, 0.0]).expect("collision test object must be created");
         let collision_modifier_count = collision_object
             .modifiers(py)
             .expect("collision modifiers must be readable")
@@ -72,15 +73,8 @@ fn sim_modifiers_round_trip() {
             &collision_settings,
         );
 
-        let soft = Object::try_new_mesh_primitive_cube(
-            access,
-            2.0,
-            uvs,
-            [6.0, 0.0, 0.0],
-            [0.0; 3],
-            [1.0; 3],
-        )
-        .expect("soft-body test object must be created");
+        let soft =
+            fixture_cube(access, [6.0, 0.0, 0.0]).expect("soft-body test object must be created");
         let soft_body_modifier_count = soft
             .modifiers(py)
             .expect("soft-body modifiers must be readable")
@@ -97,15 +91,8 @@ fn sim_modifiers_round_trip() {
             &soft_body_settings,
         );
 
-        let plain = Object::try_new_mesh_primitive_cube(
-            access,
-            2.0,
-            uvs,
-            [9.0, 0.0, 0.0],
-            [0.0; 3],
-            [1.0; 3],
-        )
-        .expect("plain test object must be created");
+        let plain =
+            fixture_cube(access, [9.0, 0.0, 0.0]).expect("plain test object must be created");
         assert!(
             plain
                 .cloth_settings(access)
@@ -116,10 +103,6 @@ fn sim_modifiers_round_trip() {
     });
 }
 
-#[allow(
-    clippy::float_cmp,
-    reason = "0.5, 3.0 and 1.5 are exact in f32, so Blender's float storage returns them unchanged"
-)]
 fn assert_cloth_round_trip(
     py: Python<'_>,
     access: SessionAccess<'_, '_>,
@@ -127,20 +110,12 @@ fn assert_cloth_round_trip(
     initial_modifier_count: usize,
     settings: &impl ClothSettingsMethods,
 ) {
-    assert_eq!(
+    assert_exact_property(
         settings.mass(py).expect("cloth mass must be readable"),
         0.5,
-        "cloth mass must round-trip"
+        "cloth mass",
     );
-    assert_eq!(
-        cloth
-            .modifiers(py)
-            .expect("cloth modifiers must be readable")
-            .len(py)
-            .expect("cloth modifier count must be readable"),
-        initial_modifier_count + 1,
-        "enabling cloth must add one modifier"
-    );
+    assert_modifier_added(py, cloth, initial_modifier_count, "cloth");
     assert!(
         cloth
             .cloth_settings(access)
@@ -150,10 +125,6 @@ fn assert_cloth_round_trip(
     );
 }
 
-#[allow(
-    clippy::float_cmp,
-    reason = "0.5, 3.0 and 1.5 are exact in f32, so Blender's float storage returns them unchanged"
-)]
 fn assert_collision_round_trip(
     py: Python<'_>,
     access: SessionAccess<'_, '_>,
@@ -173,22 +144,14 @@ fn assert_collision_round_trip(
             < 1e-6,
         "collision thickness must round-trip within f32 precision"
     );
-    assert_eq!(
+    assert_exact_property(
         settings
             .cloth_friction(py)
             .expect("collision cloth friction must be readable"),
         3.0,
-        "collision cloth friction must round-trip"
+        "collision cloth friction",
     );
-    assert_eq!(
-        object
-            .modifiers(py)
-            .expect("collision modifiers must be readable")
-            .len(py)
-            .expect("collision modifier count must be readable"),
-        initial_modifier_count + 1,
-        "enabling collision must add one modifier"
-    );
+    assert_modifier_added(py, object, initial_modifier_count, "collision");
     assert!(
         object
             .collision_settings(access)
@@ -198,10 +161,6 @@ fn assert_collision_round_trip(
     );
 }
 
-#[allow(
-    clippy::float_cmp,
-    reason = "0.5, 3.0 and 1.5 are exact in f32, so Blender's float storage returns them unchanged"
-)]
 fn assert_soft_body_round_trip(
     py: Python<'_>,
     access: SessionAccess<'_, '_>,
@@ -209,26 +168,46 @@ fn assert_soft_body_round_trip(
     initial_modifier_count: usize,
     settings: &impl SoftBodySettingsMethods,
 ) {
-    assert_eq!(
+    assert_exact_property(
         settings.mass(py).expect("soft-body mass must be readable"),
         1.5,
-        "soft-body mass must round-trip"
+        "soft-body mass",
     );
-    assert_eq!(
-        object
-            .modifiers(py)
-            .expect("soft-body modifiers must be readable")
-            .len(py)
-            .expect("soft-body modifier count must be readable"),
-        initial_modifier_count + 1,
-        "enabling soft body must add one modifier"
-    );
+    assert_modifier_added(py, object, initial_modifier_count, "soft body");
     assert!(
         object
             .soft_body_settings(access)
             .expect("soft-body settings query must succeed")
             .is_some(),
         "enabling soft body must expose soft-body settings"
+    );
+}
+
+#[allow(
+    clippy::float_cmp,
+    reason = "0.5, 3.0 and 1.5 are exact in f32, so Blender's float storage returns them unchanged"
+)]
+fn assert_exact_property(actual: f64, expected: f64, property: &str) {
+    assert_eq!(actual, expected, "{property} must round-trip");
+}
+
+fn assert_modifier_added(
+    py: Python<'_>,
+    object: &Object,
+    initial_modifier_count: usize,
+    kind: &str,
+) {
+    let modifier_kind = kind.replace(' ', "-");
+    let modifiers_message = format!("{modifier_kind} modifiers must be readable");
+    let count_message = format!("{modifier_kind} modifier count must be readable");
+    assert_eq!(
+        object
+            .modifiers(py)
+            .expect(&modifiers_message)
+            .len(py)
+            .expect(&count_message),
+        initial_modifier_count + 1,
+        "enabling {kind} must add one modifier"
     );
 }
 

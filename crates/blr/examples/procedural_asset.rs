@@ -1,4 +1,4 @@
-//! A complete procedural mesh, texture, save, GLB export and native CPU render workflow.
+//! Create a procedural asset; save `.blend`, export GLB, render CPU preview.
 
 use blr::gltf::{GlbConversionError, GlbExportReport, GlbPreset};
 use blr::prelude::{
@@ -30,8 +30,8 @@ pub(crate) fn help(program: &str, segments: &str, radius: &str, resolution: &str
   --height 0.5..6    Height in meters (default 2)\n\
   --resolution 64..1024  {resolution} (default 256)\n\
   --help            Show help without starting Blender\n\
-The parent directory must exist. Existing directories are never overwritten.\n\
-Partial outputs remain on failure; only manifest.json certifies completion."
+Create the parent directory first; output directories are never overwritten.\n\
+Failures may leave partial files; only manifest.json marks completion."
     )
 }
 
@@ -221,7 +221,6 @@ pub(crate) fn author_scene(
     author_geometry(access, options, output, geometry(options))
 }
 
-// Shared by the concrete asset and Geometry Nodes recipes, not a library backend abstraction.
 #[expect(
     clippy::needless_pass_by_value,
     reason = "the geometry_nodes example passes freshly built geometry by value"
@@ -263,7 +262,7 @@ pub(crate) fn author_geometry(
         -location[1],
         options.height * 0.5 - location[2],
     ];
-    // A raw mathutils call supplies Blender's camera convention: local -Z forward, +Y up.
+    // Set Blender's camera axes: local -Z points forward and +Y points up.
     let rotation: [f64; 3] = py
         .import("mathutils")?
         .getattr("Vector")?
@@ -289,8 +288,6 @@ pub(crate) fn author_geometry(
     scene.set_render_format(access, ImageFormatSettings_file_format::Png)?;
     scene.set_render_film_transparent(access, true)?;
     scene.set_frame(access, 1)?;
-    // Dynamic settings stay in the example's explicit raw tier; the library need not grow
-    // convenience methods merely for a fixed recipe's renderer and display settings.
     let raw_scene = scene.bind(py);
     let cycles = raw_scene.getattr("cycles")?;
     cycles.setattr("device", "CPU")?;
@@ -579,8 +576,7 @@ pub(crate) fn run(options: &Options) -> BlResult<()> {
     run_with_checkpoint(options, |_| Ok(()))
 }
 
-// One application-local injection point lets native regression tests provoke a real output
-// failure after export. It is not part of the library API or the command-line surface.
+// Test hook: fail after export without changing the CLI or library API.
 pub(crate) fn run_with_checkpoint(
     options: &Options,
     before_render: impl FnOnce(&Path) -> BlResult<()>,
@@ -600,7 +596,7 @@ pub(crate) fn run_with_checkpoint(
     before_render(&output)?;
     session.with_python(|access| scene.render_to_file(access, &output.join("preview.png")))?;
     session.with_python(|access| {
-        // Save portable Blender-relative paths after producing the requested absolute outputs.
+        // Store paths relative to the saved Blender file after writing the requested outputs.
         texture.set_filepath_raw(access.raw_python(), "//checker.png")?;
         scene.set_render_filepath(access, Path::new("//preview.png"))
     })?;

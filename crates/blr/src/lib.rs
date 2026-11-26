@@ -2,26 +2,22 @@
 //!
 //! # Crate split
 //!
-//! `blr` is the hand-written idiomatic layer. The raw generated bindings live in the companion
-//! crate [`blr_sys`](https://crates.io/crates/blr_sys). Most users only need `blr`; `blr_sys`
-//! is re-exported for advanced access to the generated getter/setter traits.
+//! `blr` is the hand-written layer; raw generated bindings live in
+//! [`blr_sys`](https://crates.io/crates/blr_sys), re-exported for lower-level access.
 //!
 //! # Installation
 //!
-//! This checkout targets `blr = "0.2.0"`. During release preparation, use a local checkout
-//! instead. Adding the crate does not install Blender.
-//! The repository's [Docker setup](https://github.com/AndrejOrsula/blr#docker) builds the pinned
-//! runtime and configures the interpreter and library paths together.
+//! This checkout targets `blr = "0.2.0"`; release preparation uses a local checkout. Adding the
+//! crate does not install Blender. The [Docker setup](https://github.com/AndrejOrsula/blr#docker)
+//! builds the pinned runtime and configures its interpreter and library paths.
 //!
 //! # Requirements
 //!
-//! The runtime activation guard requires `CPython` 3.10 or newer and exactly Blender 5.3.0's
-//! `bpy` module ([`blr_sys::BLENDER_VERSION`]). This guard does not qualify every accepted Python
-//! version; the repository documents the tested source-built and wheel environments. `pyo3` links
-//! against the selected interpreter; adding the crate does not install Blender.
-//! Use [`BlenderSession`] to initialize and validate the process-lifetime runtime. A session is
-//! owner-thread-bound and is never finalized or reset in-process; start a separate process for a
-//! fresh Blender runtime.
+//! Activation requires `CPython` 3.10 or newer and Blender 5.3.0's `bpy` module
+//! ([`blr_sys::BLENDER_VERSION`]); qualification covers only the documented Python environments.
+//! `PyO3` links against the selected interpreter. Use [`BlenderSession`] to initialize the
+//! process-lifetime runtime. Sessions are owner-thread-bound; Blender cannot be reset in-process,
+//! so start a new process for a fresh runtime.
 //!
 //! # Features
 //!

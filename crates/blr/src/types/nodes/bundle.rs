@@ -42,7 +42,6 @@ use crate::result::Result;
 use crate::runtime::SessionAccess;
 use blr_sys::bpy::types::{NodeCombineBundleMethods, NodeSeparateBundleMethods};
 
-// Re-exported (publicly) so callers can name the node/item types via `blr::types::...`.
 pub use blr_sys::bpy::types::{
     GeometryNodeGetGeometryBundle, GeometryNodeSetGeometryBundle, NodeCombineBundle,
     NodeGetBundleItem, NodeGetNestedBundlePaths, NodeJoinBundle, NodeSeparateBundle,

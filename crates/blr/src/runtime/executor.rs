@@ -1,14 +1,15 @@
 //! Wire-neutral operator execution contract.
 //!
-//! The seam's failure and result types live in the domain model and are re-exported here.
+//! The domain model defines the failure and result types, which this module re-exports.
 
 pub use crate::domain::execution::{OperatorExecutionError, OperatorResult};
 use crate::domain::{OperatorOutcome, OperatorRequest};
 
 /// Executes wire-neutral Blender operator requests.
 ///
-/// Implementations are execution seams, not policy filters; callers that accept untrusted requests
-/// own the allowlist (see [`crate::runtime::BlenderOperatorExecutor`]).
+/// Implementations dispatch requests and do not enforce a policy. Callers that accept untrusted
+/// requests must apply an allowlist before execution (see
+/// [`crate::runtime::BlenderOperatorExecutor`]).
 pub trait OperatorExecutor {
     /// Executes one request and returns Blender's parsed status outcome.
     ///

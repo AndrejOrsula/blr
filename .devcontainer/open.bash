@@ -22,15 +22,12 @@ esac
 SCRIPT_DIR="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" &>/dev/null && pwd)"
 REPOSITORY_DIR="$(dirname "${SCRIPT_DIR}")"
 
-## Determine the workspace folder
+# Select the workspace folder.
 if (( $# > 0 )); then
-    # Use the first argument as the workspace folder if provided
     WORKSPACE_FOLDER="$1"
 else
-    # Otherwise, try to extract the workspace folder from `./devcontainer.json`
     WORKSPACE_FOLDER="$(grep -Po '"workspaceFolder":.*?[^\\]",' "${SCRIPT_DIR}/devcontainer.json" | cut -d'"' -f4 || true)"
     if [[ -z "${WORKSPACE_FOLDER}" ]]; then
-        # If `./devcontainer.json` does not contain the workspace folder, default to the root
         WORKSPACE_FOLDER="/"
     fi
 fi
@@ -40,16 +37,15 @@ fi
 [[ "${WORKSPACE_FOLDER}" != *//* ]] ||
     die 'workspace folder must not contain repeated slashes'
 
-## Open the Dev Container in VS Code
-# The remote authority is the repository path in lowercase hex. `od` is POSIX and in coreutils,
-# unlike `xxd`, which minimal images lack; `-v` keeps repeated lines instead of folding them.
+# Encode the repository path as lowercase hex for the remote authority. `od` is in coreutils;
+# unlike `xxd`, it is available in minimal images. `-v` prevents repeated lines from folding.
 CODE_REMOTE_CMD=(
     code --remote
     "dev-container+$(printf "%s" "${REPOSITORY_DIR}" | od -An -v -tx1 | tr -d "[:space:]")"
     "${WORKSPACE_FOLDER}"
 )
 echo -e "\033[1;90m${CODE_REMOTE_CMD[*]}\033[0m"
-# Dry-run (regression-probe seam): print the exact argv, one element per line, and exit
+# Dry-run: print the exact argv, one element per line, then exit.
 if [[ "${DRY_RUN,,}" = true ]]; then
     printf "%s\n" "${CODE_REMOTE_CMD[@]}"
     exit 0

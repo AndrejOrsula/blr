@@ -172,7 +172,7 @@ async function fixture({ gui = false } = {}) {
   const demoKitFiles = ['Inter4.woff2', 'local-font.css', 'theme.js', 'tokens.css'];
   const content = {
     'site/index.html': '<!doctype html><link rel="icon" href="/img/favicon.svg"><link rel="stylesheet" href="./app.css"><link rel="stylesheet" href="./demo-kit/tokens.css"><link rel="stylesheet" href="./demo-kit/local-font.css"><script src="./demo-kit/theme.js"></script><script type="module" src="./main.js"></script>',
-    'site/showcase/index.html': '<!doctype html><title>Showcase moved</title><a href="../#playground">Open the runnable playground</a>',
+    'site/showcase/index.html': '<!doctype html><title>BLR playground</title><h1>Try blr in your browser</h1><a href="../#playground">Open the playground</a>',
     'site/app.css': 'body { color: red; }\n',
     'site/main.js': 'import { leaf } from "./leaf.js"; export { leaf };\n',
     'site/leaf.js': 'export const leaf = 1;\n',
@@ -313,8 +313,11 @@ async function fixture({ gui = false } = {}) {
 test('showcase route offers an accessible playground link without static gallery content', async () => {
   const [html, css] = await Promise.all([readFile(showcase, 'utf8'), readFile(showcaseCss, 'utf8')]);
   assert.match(html, /<html lang="en">/);
-  assert.match(html, /<h1>The showcase moved<\/h1>/);
-  assert.match(html, /<a href="\.\.\/#playground">Open the runnable playground<\/a>/);
+  assert.match(html, /<h1>[^<]+<\/h1>/i);
+  const playgroundLink = html.match(/<a href="\.\.\/#playground">([^<]+)<\/a>/i);
+  assert.ok(playgroundLink, 'playground link points to the browser app');
+  assert.match(playgroundLink[1].trim(), /\bopen\b/i);
+  assert.match(playgroundLink[1].trim(), /\bplayground\b/i);
   assert.doesNotMatch(html, /<script\b|gallery|asset\.glb|asset\.blend|download/i);
   assert.doesNotMatch(css, /gallery|model-viewer/i);
 });

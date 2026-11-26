@@ -6,6 +6,7 @@ use pyo3::Python;
 use pyo3::prelude::PyAnyMethods;
 use pyo3::types::PyDict;
 use std::cell::Cell;
+use std::ffi::CStr;
 use std::process::Command;
 use std::{env, fs};
 
@@ -46,6 +47,51 @@ fn run_isolated_live_test(test_name: &str, child_variable: &str) {
         summaries[0].starts_with("test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured;"),
         "isolated process did not execute exactly one passing live test: {details}"
     );
+}
+
+fn assert_handler_tampering_blocks_safe_access(session: &BlenderSession, expected_message: &str) {
+    let entered = Cell::new(false);
+    let result = session.with_python(|_| {
+        entered.set(true);
+        Ok::<(), BlError>(())
+    });
+    assert!(
+        matches!(
+            result,
+            Err(BlError::DependencyError(ref message))
+                if message.contains(expected_message)
+        ),
+        "handler tampering must invalidate safe entry with {expected_message:?}: {result:?}"
+    );
+    assert!(!entered.get(), "handler tampering must block safe entry");
+    assert!(
+        matches!(
+            BlendProject::attach_current(session),
+            Err(BlError::DependencyError(_))
+        ),
+        "handler tampering must block project attachment"
+    );
+}
+
+fn run_handler_tampering_test(
+    test_name: &str,
+    child_variable: &str,
+    scenario: &CStr,
+    expected_message: &str,
+) -> BlResult<()> {
+    if env::var_os(child_variable).is_none() {
+        run_isolated_live_test(test_name, child_variable);
+        return Ok(());
+    }
+
+    Python::initialize();
+    Python::attach(|py| {
+        let session = BlenderSession::from_attached(py)?;
+        let _project = BlendProject::empty(&session)?;
+        py.run(scenario, None, None)?;
+        assert_handler_tampering_blocks_safe_access(&session, expected_message);
+        Ok(())
+    })
 }
 
 #[test]
@@ -309,30 +355,7 @@ registry._blr_load_pre_callback._bpy_persistent = True\n",
             None,
         )?;
 
-        let entered = Cell::new(false);
-        let result = session.with_python(|_| {
-            entered.set(true);
-            Ok::<(), BlError>(())
-        });
-        assert!(
-            matches!(
-                result,
-                Err(BlError::DependencyError(ref message))
-                    if message.contains("persistent marker was changed")
-            ),
-            "marker mutation must invalidate safe entry: {result:?}"
-        );
-        assert!(
-            !entered.get(),
-            "invalid handler marker must block safe entry"
-        );
-        assert!(
-            matches!(
-                BlendProject::attach_current(&session),
-                Err(BlError::DependencyError(_))
-            ),
-            "invalid handler marker must block project attachment"
-        );
+        assert_handler_tampering_blocks_safe_access(&session, "persistent marker was changed");
         Ok(())
     })
 }
@@ -341,141 +364,36 @@ registry._blr_load_pre_callback._bpy_persistent = True\n",
 #[ignore = "requires a live bpy runtime; run in the Blender 5.3.0 container"]
 fn replacing_handler_terminally_invalidates_safe_access() -> BlResult<()> {
     const CHILD: &str = "BLR_RUNTIME_DOCUMENT_HANDLER_REPLACEMENT_CHILD";
-    if env::var_os(CHILD).is_none() {
-        run_isolated_live_test(
-            "replacing_handler_terminally_invalidates_safe_access",
-            CHILD,
-        );
-        return Ok(());
-    }
-
-    Python::initialize();
-    Python::attach(|py| {
-        let session = BlenderSession::from_attached(py)?;
-        let _project = BlendProject::empty(&session)?;
-        py.run(
-            c"import bpy, sys\nregistry = sys.modules['_blr_runtime_handlers']\ndef replacement(*args, **kwargs):\n    return None\nhandlers = bpy.app.handlers.load_pre\nhandlers[handlers.index(registry._blr_load_pre_callback)] = replacement\n",
-            None,
-            None,
-        )?;
-
-        let entered = Cell::new(false);
-        let result = session.with_python(|_| {
-            entered.set(true);
-            Ok::<(), BlError>(())
-        });
-        assert!(
-            matches!(
-                result,
-                Err(BlError::DependencyError(ref message)) if message.contains("was removed")
-            ),
-            "replaced handler must invalidate safe access"
-        );
-        assert!(!entered.get(), "replaced handler must block safe entry");
-        assert!(
-            matches!(
-                BlendProject::attach_current(&session),
-                Err(BlError::DependencyError(_))
-            ),
-            "replaced handler must block project attachment"
-        );
-        Ok(())
-    })
+    run_handler_tampering_test(
+        "replacing_handler_terminally_invalidates_safe_access",
+        CHILD,
+        c"import bpy, sys\nregistry = sys.modules['_blr_runtime_handlers']\ndef replacement(*args, **kwargs):\n    return None\nhandlers = bpy.app.handlers.load_pre\nhandlers[handlers.index(registry._blr_load_pre_callback)] = replacement\n",
+        "was removed",
+    )
 }
 
 #[test]
 #[ignore = "requires a live bpy runtime; run in the Blender 5.3.0 container"]
 fn duplicating_handler_terminally_invalidates_safe_access() -> BlResult<()> {
     const CHILD: &str = "BLR_RUNTIME_DOCUMENT_HANDLER_DUPLICATION_CHILD";
-    if env::var_os(CHILD).is_none() {
-        run_isolated_live_test(
-            "duplicating_handler_terminally_invalidates_safe_access",
-            CHILD,
-        );
-        return Ok(());
-    }
-
-    Python::initialize();
-    Python::attach(|py| {
-        let session = BlenderSession::from_attached(py)?;
-        let _project = BlendProject::empty(&session)?;
-        py.run(
-            c"import bpy, sys\nregistry = sys.modules['_blr_runtime_handlers']\nbpy.app.handlers.load_post.append(registry._blr_load_post_callback)\n",
-            None,
-            None,
-        )?;
-
-        let entered = Cell::new(false);
-        let result = session.with_python(|_| {
-            entered.set(true);
-            Ok::<(), BlError>(())
-        });
-        assert!(
-            matches!(
-                result,
-                Err(BlError::DependencyError(ref message)) if message.contains("duplicated")
-            ),
-            "duplicated handler must invalidate safe access"
-        );
-        assert!(!entered.get(), "duplicated handler must block safe entry");
-        assert!(
-            matches!(
-                BlendProject::attach_current(&session),
-                Err(BlError::DependencyError(_))
-            ),
-            "duplicated handler must block project attachment"
-        );
-        Ok(())
-    })
+    run_handler_tampering_test(
+        "duplicating_handler_terminally_invalidates_safe_access",
+        CHILD,
+        c"import bpy, sys\nregistry = sys.modules['_blr_runtime_handlers']\nbpy.app.handlers.load_post.append(registry._blr_load_post_callback)\n",
+        "duplicated",
+    )
 }
 
 #[test]
 #[ignore = "requires a live bpy runtime; run in the Blender 5.3.0 container"]
 fn native_handler_binding_tamper_terminally_invalidates_safe_access() -> BlResult<()> {
     const CHILD: &str = "BLR_RUNTIME_DOCUMENT_NATIVE_BINDING_CHILD";
-    if env::var_os(CHILD).is_none() {
-        run_isolated_live_test(
-            "native_handler_binding_tamper_terminally_invalidates_safe_access",
-            CHILD,
-        );
-        return Ok(());
-    }
-
-    Python::initialize();
-    Python::attach(|py| {
-        let session = BlenderSession::from_attached(py)?;
-        let _project = BlendProject::empty(&session)?;
-        py.run(
-            c"import sys\nregistry = sys.modules['_blr_runtime_handlers']\nregistry._blr_load_post_callback.__globals__['_blr_native'] = lambda *args, **kwargs: None\n",
-            None,
-            None,
-        )?;
-
-        let entered = Cell::new(false);
-        let result = session.with_python(|_| {
-            entered.set(true);
-            Ok::<(), BlError>(())
-        });
-        assert!(
-            matches!(
-                result,
-                Err(BlError::DependencyError(ref message)) if message.contains("native binding changed")
-            ),
-            "changed native binding must invalidate safe access"
-        );
-        assert!(
-            !entered.get(),
-            "changed native binding must block safe entry"
-        );
-        assert!(
-            matches!(
-                BlendProject::attach_current(&session),
-                Err(BlError::DependencyError(_))
-            ),
-            "changed native binding must block project attachment"
-        );
-        Ok(())
-    })
+    run_handler_tampering_test(
+        "native_handler_binding_tamper_terminally_invalidates_safe_access",
+        CHILD,
+        c"import sys\nregistry = sys.modules['_blr_runtime_handlers']\nregistry._blr_load_post_callback.__globals__['_blr_native'] = lambda *args, **kwargs: None\n",
+        "native binding changed",
+    )
 }
 
 #[test]

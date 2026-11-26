@@ -28,15 +28,9 @@ fn direction_base_axis(direction: DirectionXYZ) -> u8 {
     }
 }
 
-/// Common interface for all Blender import formats.
-///
-/// Each concrete importer implements this trait, which is then used by [`BlendImporter`] and
-/// [`crate::BlendProject`] to dispatch to the correct Blender operator.
-///
-/// Custom 0.2 implementations provide a typed [`OperatorId`] from [`operator`](Self::operator)
-/// and wire-neutral [`OperatorArguments`] from
-/// [`operator_arguments`](Self::operator_arguments). This replaces the 0.1 operator tuple and
-/// direct `to_kwargs` requirements; [`to_kwargs_raw`](Self::to_kwargs_raw) remains the raw bridge.
+/// Import configuration that builds a typed [`OperatorId`] and wire-neutral
+/// [`OperatorArguments`] for [`BlendImporter`] or [`crate::BlendProject`].
+/// [`to_kwargs_raw`](Self::to_kwargs_raw) exposes the raw Python bridge.
 pub trait BlendImport: Sized {
     /// File extensions recognized by this importer (lowercase, without the leading dot).
     const EXTENSIONS: &'static [&'static str];
@@ -100,7 +94,8 @@ pub trait BlendImport: Sized {
 
     /// Imports through an injected executor.
     ///
-    /// This is the extension seam for recording, policy, test, and alternate runtime adapters.
+    /// Use an injected executor to record requests, apply caller-defined policy, test imports, or
+    /// dispatch through another runtime adapter.
     /// Configuration, filepath, and production-adapter preflight failures are ordinary errors.
     /// Once an executor may have attempted the operator, adapter and rejected-status failures
     /// are reported as [`BlError::PartialMutation`] because the import state is uncertain.
@@ -197,10 +192,8 @@ pub trait BlendImport: Sized {
     }
 }
 
-/// Type-erased importer; wraps one of the concrete `*Importer` types.
-///
-/// Construct via [`BlendImporter::from_filepath_extension`] to auto-select the right format, or
-/// construct a variant directly to configure specific options.
+/// Type-erased wrapper for concrete `*Importer` types. Select by extension with
+/// [`BlendImporter::from_filepath_extension`] or construct a variant directly.
 #[derive(Clone, Debug)]
 #[non_exhaustive]
 pub enum BlendImporter {

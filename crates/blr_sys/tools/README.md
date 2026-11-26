@@ -1,59 +1,41 @@
 # RNA schema tools
 
-Normal consumers build the committed binding without these tools. Re-dumping the schema requires
-real Blender `bpy`; building its source/dependencies requires network access. The dump/provider
-steps run locally without fetching data.
+Consumers use the committed bindings. Re-dumping the schema requires Blender's real `bpy` module
+and network access to build Blender; dumper and provider runs use local inputs.
 
-- `dump_rna.py` uses `_rna_info.BuildRNAInfo()` and fails on introspection errors rather than
-  publishing an incomplete dump. It imports `_rna_info` from `bpy`'s script paths; otherwise it
-  falls back to `$BLR_BLENDER_SOURCE_DIR/scripts/modules`, which the dump command below sets to
-  the mounted Blender source tree, and fails with that guidance when neither provides it.
-- `build_schema_ir.py` reduces that dump for the generic generator. Its keep-set, type/enum
-  validation, reserved-output protocol and durable publication contract are documented once in
+- `dump_rna.py` calls `_rna_info.BuildRNAInfo()` and exits on introspection errors. It imports
+  `_rna_info` from `bpy`'s script paths or `$BLR_BLENDER_SOURCE_DIR/scripts/modules`.
+- `build_schema_ir.py` reduces the dump for the generic generator. The generated guide documents
+  its keep-set, validation, reserved-output protocol, and publication contract in
   [generated/README.md](../generated/README.md).
-- `Dockerfile.blr` is the standalone amd64 gcc-14 builder. Its base, signed apt snapshot/package
-  and verified installer pins must stay aligned with the root Dockerfile; tooling contracts check
-  them. The recipes are the canonical version list.
+- `Dockerfile.blr` is the standalone amd64 gcc-14 builder. Keep its base, signed apt snapshot,
+  packages and installer pins aligned with the root Dockerfile; contract tests enforce this. Recipe
+  files hold canonical versions.
 
-`dump_rna.py` accepts no arguments (writes `rna_dump.json`) or one output path. It supports
-`--help`/`-h`; extra arguments and unknown options fail before importing `bpy`. To use an
-output path beginning with `-`, pass it after `--`, for example `dump_rna.py -- -rna.json`.
+`dump_rna.py` writes `rna_dump.json` by default or accepts one output path. `--help`/`-h` prints
+usage; invalid arguments fail before it imports `bpy`. Prefix a leading-dash path with `--`.
 
 ## Producing the pinned dump
 
-To reproduce the pinned schema independently of external wheel availability, build `bpy` from
-Blender tag `v5.3.0` in the toolchain container, then run the dumper with Blender's bundled Python.
+To reproduce the pinned schema without an external wheel, build `bpy` from Blender `v5.3.0` in the
+toolchain container, then run the dumper with Blender's bundled Python.
 
-All paths below are anchored to a single **workspace root** `$WS` — the directory that
-contains this repository checkout (`$WS/blr`) alongside a sibling `external/` holding the
-(large, out-of-repo) Blender source and build tree. This is the layout the current pin was
-actually produced with; keep every command anchored to `$WS` so the paths stay consistent:
-
-```
-$WS/blr/                       ← this repository
-$WS/external/blender-v5.3/     ← Blender source at tag v5.3.0
-$WS/external/build_linux_bpy/  ← incremental `make bpy` output
-```
+Commands use `$WS` as the checkout's parent and put Blender source and build output in its sibling
+`external/` directory.
 
 ```bash
 WS="$(cd "$(git rev-parse --show-toplevel)/.." && pwd)"   # parent of the repo checkout
 
-# 1. Blender 5.3 source at the pinned tag + precompiled libs (large; out of repo).
-#    `--branch v5.3.0 --depth 1` avoids cloning Blender's full history for a one-off dump.
+# 1. Fetch the pinned Blender source and libraries outside the checkout.
 git clone --branch v5.3.0 --depth 1 \
   https://projects.blender.org/blender/blender.git "$WS/external/blender-v5.3"
 ( cd "$WS/external/blender-v5.3" && test "$(git rev-parse HEAD)" = "02f0899d78e374b63e7181d9061e1f7ab03419cc" )
 ( cd "$WS/external/blender-v5.3" && make update )
 ( cd "$WS/external/blender-v5.3" && test "$(git -C lib/linux_x64 rev-parse HEAD)" = "e92f1a54a92c774fbeb0cf51c4652bc510d9a50a" && ( cd lib/linux_x64 && git lfs fsck --objects --pointers ) )
 
-# 2. Build bpy in the gcc-14 container.
-#
-# SECURITY: Dockerfile.blr has no USER instruction and defaults to root. Bind mounts
-# are independent of the Docker build context and `.dockerignore`; never mount `$WS`
-# or `$WS/external`. `make bpy` writes the source checkout and its sibling build cache,
-# so expose only those two exact directories. The explicit host UID/GID keeps new files
-# caller-owned; without `--user`, root can modify or chown only these two read-write
-# mounts. Use only trusted host paths and a trusted Blender checkout.
+# 2. Build bpy in the gcc-14 container. Docker defaults to root; bind mounts are separate
+# from the build context and `.dockerignore`. Expose only these trusted source/build paths; --user
+# keeps new files caller-owned.
 ( cd "$WS/blr/crates/blr_sys" && docker build -t blr-bpy-builder -f tools/Dockerfile.blr . )
 mkdir -p "$WS/external/build_linux_bpy"
 docker run --rm \
@@ -64,9 +46,7 @@ docker run --rm \
   blr-bpy-builder bash -c '
   CC=gcc-14 CXX=g++-14 make bpy'
 
-# The dumper reads its exact script, the checkout, and Blender tree read-only. Only the
-# separate output directory is writable; the built `bin` directory is the only build
-# output exposed. Copy the result back as the invoking host user.
+# 3. Dump with read-only source/build mounts and a separate writable output directory.
 schema_output="$(mktemp -d "${TMPDIR:-/tmp}/blr-rna-output.XXXXXX")"
 trap 'rm -rf -- "$schema_output"' EXIT
 docker run --rm \
@@ -83,11 +63,11 @@ docker run --rm \
     "$PYBIN" /work/dump_rna.py /work/output/rna_5_3.json'
 cp "$schema_output/rna_5_3.json" "$WS/blr/crates/blr_sys/schema/rna_5_3.json"
 
-# 3. (optional) regenerate + self-check the generic IR.
+# Optional: regenerate and self-check the generic IR.
 python3 "$WS/blr/crates/blr_sys/tools/build_schema_ir.py" \
   "$WS/blr/crates/blr_sys/schema/rna_5_3.json" "$schema_output/schema_ir.json"
 ```
 
-After a deliberate schema update, regenerate bindings, update provenance, and run enforced drift,
-all-target compilation and the isolated Blender suite. A schema re-dump changes the input;
-ordinary freshness checks use the existing dump and do not require rebuilding Blender.
+After a schema update, regenerate bindings, update provenance, and run enforced drift, all-target
+compilation, and the isolated Blender suite. Freshness checks use the committed dump and do not
+rebuild Blender.

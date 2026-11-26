@@ -1,12 +1,5 @@
-//! Helpers shared by the `crates/blr/tests/*.rs` integration-test crates.
-//!
-//! Cargo compiles every top-level `tests/*.rs` file as its own crate and never treats a
-//! `tests/<dir>/mod.rs` file as a test target, so a test opts in with a plain `mod common;`.
-//! The live runners discover only top-level files, so this module adds no live inventory.
-//! It holds the repository-path, RNA-identity and `bpy.ops` restoration helpers that the test
-//! files previously each redeclared, the recording [`OperatorExecutor`] used by host facade
-//! tests, and the fixture-completion, fake-executable and clean-`bash` helpers used by the
-//! repository contract tests.
+//! Shared helpers for the top-level `crates/blr/tests/*.rs` integration-test crates.
+//! Each test opts in with `mod common;`; this directory is not a separate Cargo test target.
 #![allow(
     dead_code,
     reason = "each integration-test crate compiles this module and uses only the helpers it needs"
@@ -56,17 +49,25 @@ pub fn bash() -> Command {
 /// Exit status alone is not evidence: a launcher that exits 0 without running the fixture body
 /// would pass it. Every fixture prints its own completion line only after its last check.
 pub fn assert_fixture_passed(output: &Output, fixture: &str, marker: &str) {
+    validate_fixture_passed(output, fixture, marker).unwrap_or_else(|error| panic!("{error}"));
+}
+
+/// Validates a fixture result while allowing callers to inspect rejected outputs directly.
+pub fn validate_fixture_passed(output: &Output, fixture: &str, marker: &str) -> Result<(), String> {
     let stdout = String::from_utf8_lossy(&output.stdout);
     let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(
-        output.status.success(),
-        "{fixture} failed ({}):\n--- stdout ---\n{stdout}--- stderr ---\n{stderr}",
-        output.status,
-    );
-    assert!(
-        stdout.lines().any(|line| line == marker),
-        "{fixture} exited successfully without its completion marker {marker:?}:\n--- stdout ---\n{stdout}--- stderr ---\n{stderr}",
-    );
+    if !output.status.success() {
+        return Err(format!(
+            "{fixture} failed ({}):\n--- stdout ---\n{stdout}--- stderr ---\n{stderr}",
+            output.status,
+        ));
+    }
+    if !stdout.lines().any(|line| line == marker) {
+        return Err(format!(
+            "{fixture} exited successfully without its completion marker {marker:?}:\n--- stdout ---\n{stdout}--- stderr ---\n{stderr}"
+        ));
+    }
+    Ok(())
 }
 
 /// Creates the executable `path` holding `contents` without this process ever opening it for

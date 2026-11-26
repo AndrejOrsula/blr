@@ -22,14 +22,14 @@
   <p><a href="./">← BLR browser demo</a></p>
   <main>
     <h1>Runtime license notices</h1>
-    <p>This page identifies license materials for the browser demo’s Blender 5.2.2 and CPython 3.13.17 runtime, the statically linked Rust component, and the browser viewer.</p>
+    <p>License materials for the browser demo’s Blender 5.2.2 and CPython 3.13.17 runtime, linked Rust component, and browser viewer.</p>
 
-    <p class="status"><strong>Source status:</strong> Source publication is pending review. No Rust source code is included here, and no source availability or GPL compliance claim is made.</p>
+    <p class="status">The demo ships example source and a <a href="./blr_demo.rs">Rust guest helper</a>. Publication of the modified Blender runtime and linked Rust bridge source is pending review.</p>
 
     <section aria-labelledby="blr-title">
       <h2 id="blr-title">blr</h2>
-      <p>The project’s first-party license texts are available as <a href="./LICENSE-APACHE">Apache-2.0</a> and <a href="./LICENSE-MIT">MIT</a>. The browser runtime contains a statically linked Rust component built from the project and its Rust dependency graph.</p>
-      <p>The detailed index records the locked WebAssembly-target package names, versions, declared license expressions, and the license or notice files shipped with each exact crate version when present. It also includes Rust standard-library notices and the Emscripten license. Missing package files and the build wrapper’s undeclared license are identified in the index.</p>
+      <p>First-party licenses: <a href="./LICENSE-APACHE">Apache-2.0</a> and <a href="./LICENSE-MIT">MIT</a>. The browser runtime statically links a Rust component built from this project and its Rust dependency graph.</p>
+      <p>The index lists locked WebAssembly-target package names, versions, declared license expressions, and license or notice files shipped with each exact crate version when present. It also includes Rust standard-library notices, the Emscripten license, missing package files, and the build wrapper’s undeclared license.</p>
       <ul>
         <li><a href="./runtime-licenses/rust/index.html">Rust package, standard-library, and Emscripten notices</a></li>
         <li><a href="./runtime-licenses/rust/scene-bridge-notices/index.html">Scene bridge dependency notices and exact crate license files</a></li>
@@ -39,7 +39,7 @@
 
     <section aria-labelledby="blender-title">
       <h2 id="blender-title">Blender 5.2.2</h2>
-      <p>The browser runtime uses Blender 5.2.2. Blender’s upstream license disclosure identifies Blender’s license and provides third-party license notices and license texts:</p>
+      <p>Blender’s upstream disclosure gives its license and third-party notices and texts:</p>
       <ul>
         <li><a href="./runtime-licenses/blender-5.2-third-party-licenses.md">Blender 5.2 upstream license disclosure and third-party license texts</a></li>
       </ul>
@@ -48,16 +48,16 @@
 
     <section aria-labelledby="webgpu-title">
       <h2 id="webgpu-title">WebGPU GUI build dependencies</h2>
-      <p>The browser GUI build adds shader compilation and WebGPU support through shaderc, glslang, Dawn/Tint, Abseil, SPIR-V Tools, SPIR-V Headers, and emdawnwebgpu. Their exact-build license texts and source revisions are listed here:</p>
+      <p>Additional browser GUI build dependencies for shader compilation and WebGPU: shaderc, glslang, Dawn/Tint, Abseil, SPIR-V Tools, SPIR-V Headers, and emdawnwebgpu. Exact-build license texts and source revisions:</p>
       <ul>
         <li><a href="./runtime-licenses/gui/index.html">WebGPU GUI dependency notices and pinned source provenance</a></li>
       </ul>
-      <p class="notice">The existing Blender license inventory also covers its bundled GUI fonts and assets; this section covers the additional WebGPU build dependencies.</p>
+      <p class="notice">Blender’s inventory also covers bundled GUI fonts and assets; this section covers additional WebGPU build dependencies.</p>
     </section>
 
     <section aria-labelledby="python-title">
       <h2 id="python-title">CPython 3.13.17</h2>
-      <p>The runtime embeds CPython 3.13.17 with system Expat. CPython’s license and included third-party notices are reproduced from its runtime asset:</p>
+      <p>The runtime embeds CPython 3.13.17 with system Expat; its license and included third-party notices come from the runtime asset:</p>
       <ul>
         <li><a href="./runtime-licenses/cpython-3.13.17-LICENSE.txt">CPython 3.13.17 LICENSE.txt</a></li>
       </ul>
@@ -65,7 +65,7 @@
 
     <section aria-labelledby="viewer-title">
       <h2 id="viewer-title">Browser viewer</h2>
-      <p>The bundled model viewer and its dependencies have separate notices:</p>
+      <p>Separate notices for the bundled model viewer and dependencies:</p>
       <ul>
         <li><a href="./vendor/NOTICE.html">Viewer third-party notices and license files</a></li>
       </ul>

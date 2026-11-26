@@ -135,7 +135,7 @@ const validScene = {
   objects: [{ name: 'Cube', positions: [[0, 0, 0], [1, 0, 0], [0, 1, 0]], triangles: [[0, 1, 2]], color: [1, 1, 1, 1] }],
 };
 
-// setImmediate stays real when a test mocks setTimeout, so this wait never depends on mocked time.
+// setImmediate stays real when tests mock setTimeout.
 async function settle(predicate, message) {
   for (let turn = 0; turn < 1000; turn += 1) {
     if (predicate()) return;
@@ -236,8 +236,7 @@ function assertCleanedUp(runtime, label) {
 
 const rejected = message => ({ message: `Blender scene runtime: ${message}` });
 
-// Waits a bounded number of event-loop turns for a run that must already have failed, then aborts
-// it, so a regression fails at once instead of waiting for a real runtime deadline.
+// Bound the event-loop wait so regressions fail without waiting for the runtime deadline.
 async function rejectsPromptly(promise, controller, expected, label) {
   const state = track(promise);
   try {
@@ -371,8 +370,8 @@ test('runBlenderScene abort before dispatch, during isolation and during a run c
   assert.equal(isolating.active.size, 0, 'isolation wait removed its abort listener');
   assert.equal(runtime.frames.length, 0, 'aborted isolation created no runtime frame');
 
-  // The status callback runs before the isolation wait registers its listener, so its abort
-  // dispatches no event the wait could observe; the still-pending isolation must not hide it.
+  // The status callback aborts before the isolation wait registers its listener.
+  // The pending isolation wait must not hide that abort.
   const fromStatus = trackedSignal();
   const statusAbort = runBlenderScene(validCommands, {
     signal: fromStatus.signal,

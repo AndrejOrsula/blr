@@ -38,9 +38,9 @@ impl OperatorId {
 
 /// A wire-neutral Blender operator argument.
 ///
-/// The production runtime adapter converts these values into Python objects. Keeping the value
-/// closed over the argument kinds used by the hand layer makes requests inspectable and recordable
-/// without starting Python. New variants can be added as other operator families cross this seam.
+/// The runtime adapter converts these values into Python objects. These variants cover argument
+/// kinds used by the hand-written API, so callers can inspect and record requests without starting
+/// Python. Add a variant when another operator family needs a new argument kind.
 #[non_exhaustive]
 #[derive(Clone, Debug, PartialEq)]
 pub enum OperatorValue {

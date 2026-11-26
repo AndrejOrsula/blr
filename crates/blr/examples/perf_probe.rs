@@ -1,18 +1,15 @@
-//! Repository-native probe runner for the `BLR-PERF-*` program.
+//! Run the repository's `BLR-PERF-*` probes.
 //!
-//! Ordinary gates compile only the inert entry point and never execute measurements. The
-//! opt-in implementation needs a separate manual compile check with `--cfg blr_perf_probe`;
-//! `cargo test` and `cargo clippy` without that flag do not type-check it. This binary refuses
-//! to measure anything unless it was compiled with
-//! `--cfg blr_perf_probe` and told which revision it is measuring.
+//! Standard checks compile only the inert entry point; they do not run measurements or type-check
+//! the opt-in implementation. Compile with `--cfg blr_perf_probe` to enable measurements, and
+//! pass the revision being measured. Without both, this binary does not measure anything.
 //!
 //! ```text
 //! RUSTFLAGS="--cfg blr_perf_probe" cargo run --release --example perf_probe -- perf07
 //! ```
 //!
-//! Every sample is emitted as one JSON object per line on stdout. No sample is discarded and no
-//! outlier is removed; the artifact records whether the worktree was dirty, because a dirty run is
-//! diagnostic evidence only.
+//! Each sample is one JSON object per stdout line. The output keeps every sample, including
+//! outliers, and records whether the worktree was dirty. Dirty runs provide diagnostic evidence.
 use std::process;
 
 #[cfg(not(blr_perf_probe))]

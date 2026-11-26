@@ -1,10 +1,7 @@
-//! Inspect and safely edit one Blender object's local transform through `BlendProject`.
+//! Inspect and edit one cube's local transform through `BlendProject`.
 //!
-//! The project facade pairs an object's session identity with the document epoch and checks the
-//! expected transform before applying an absolute target. A Python `bpy` script can implement the
-//! same checks, but direct name lookup and delta edits do not provide them automatically. These
-//! local channels do not promise a world-space or evaluated transform, and the edit is not an
-//! atomic transaction.
+//! Edits require a matching session, document epoch, and expected local transform. Values are
+//! local, not world-space or evaluated; edits are not atomic.
 
 use blr::error::BlError;
 use blr::project::{
@@ -166,7 +163,7 @@ fn recover_partial_mutation(
         RecoveryDecision::StopMissing => unreachable!("snapshot exists"),
     }
 
-    // The observed state still satisfies the original precondition. Retry this absolute edit once.
+    // The original precondition still holds, so retry the absolute edit once.
     println!("PARTIAL_MUTATION_EXPECTED_STATE_RETRY_ONCE");
     match project.set_object_transform(selector, edit) {
         Ok(Some(report)) => require_target(&report, edit.target).map_err(Into::into),
@@ -249,7 +246,6 @@ pub(crate) fn run() -> Result<(), ObjectEditError> {
             [0.0; 3],
             [1.0; 3],
         )?;
-        // Select by this explicit name after creation; never depend on Blender's default name.
         cube.set_name(py, OBJECT_NAME)?;
         Ok(())
     })?;
@@ -298,7 +294,6 @@ pub(crate) fn run() -> Result<(), ObjectEditError> {
     }
     println!("EDIT_READBACK_OK");
 
-    // Repeating the same absolute request succeeds as a no-op, including after an ambiguous call.
     let retry = project
         .set_object_transform(selector, edit)?
         .ok_or_else(|| example_error("selected object disappeared during idempotent retry"))?;
@@ -307,7 +302,6 @@ pub(crate) fn run() -> Result<(), ObjectEditError> {
     }
     println!("IDENTICAL_RETRY_NOOP");
 
-    // A stale expectation conflicts without writing the different requested target.
     let mut conflicting_target = target;
     conflicting_target.location = [0.2, 0.0, 0.0];
     let conflict = project

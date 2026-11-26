@@ -1,7 +1,7 @@
-//! Private bounded scene bridge for the browser demo. It extends the `_blr_browser_probe`
-//! built-in module with `run_cube_probe(size)` and `run_scene(json_text)` over the real `blr`
-//! hand layer; it does not expose the full native `blr` API. See `README.md` for the lifecycle
-//! and qualification limits.
+//! Private scene bridge for the browser demo. It adds `run_cube_probe(size)` and
+//! `run_scene(json_text)` to the `_blr_browser_probe` built-in module through the `blr` hand
+//! layer. The bridge exposes only these bounded operations, not the full native `blr` API. See
+//! `README.md` for lifecycle and qualification limits.
 
 use blr::prelude::{
     BlenderSession, MeshPrimitive, Object, ObjectExt, ObjectPrimitivesExt, PrimitiveFill,
@@ -53,8 +53,8 @@ static MODULE_OWNER_THREAD: Mutex<Option<ThreadId>> = Mutex::new(None);
 
 /// Registers this built-in module before Blender initializes its existing Python interpreter.
 ///
-/// The upstream startup shim must call this function before `Py_Initialize`. It returns zero on
-/// success and -1 on failure. It does not initialize Python or create another interpreter.
+/// Call this function from the upstream startup shim before `Py_Initialize`. It returns zero on
+/// success and -1 on failure; it does not initialize Python or create another interpreter.
 ///
 /// # Safety
 ///
@@ -107,13 +107,13 @@ unsafe extern "C" {
     fn init_probe_module() -> *mut ffi::PyObject;
 }
 
-/// Runs the bounded cube recipe inside Blender's already initialized Python runtime.
+/// Runs the bounded cube recipe in Blender's initialized Python runtime.
 ///
-/// The call must run on the same thread which owns Blender's Python interpreter. The recipe
-/// accepts sizes from 0.1 through 4.0 Blender units, creates one cube, validates an owned mesh
-/// snapshot, removes that exact object through the safe `blr` API, and removes its unused mesh
-/// data by verified `session_uid`. It returns `(size, vertices, edges, triangles)` only after
-/// both cleanup postconditions succeed.
+/// Run this call on the thread that owns Blender's Python interpreter. The recipe accepts sizes
+/// from 0.1 through 4.0 Blender units. It creates one cube, validates an owned mesh snapshot,
+/// removes that exact object through the safe `blr` API, then removes its unused mesh data by
+/// verified `session_uid`. It returns `(size, vertices, edges, triangles)` only after both cleanup
+/// postconditions succeed.
 #[pyfunction]
 fn run_cube_probe(py: Python<'_>, size: f64) -> PyResult<(f64, usize, usize, usize)> {
     match panic::catch_unwind(AssertUnwindSafe(|| run_cube_probe_inner(py, size))) {
@@ -133,7 +133,7 @@ fn run_cube_probe_inner(py: Python<'_>, size: f64) -> BlResult<CubeReport> {
     run_cube_recipe(&session, size)
 }
 
-/// What the cube recipe observed before it removed the cube.
+/// Measurements the cube recipe captured before removing the cube.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct CubeReport {
     /// The accepted cube size in Blender units.

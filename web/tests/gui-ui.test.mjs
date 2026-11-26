@@ -374,26 +374,42 @@ test("legacy raw Rust drafts migrate as full programs and reset restores the man
 });
 
 test("Rust source and entrypoint survive language and example changes", async () => {
-  const { document } = await setup();
+  const { document, app } = await setup();
+  await app.startBlender();
+  app.setPreviewMode("glb");
   const editor = document.querySelector("#source-editor");
   const language = document.querySelector("#language-select");
   const example = document.querySelector("#example-select");
   const entrypoint = document.querySelector("#entrypoint-select");
+  const draftStatus = document.querySelector("#draft-status");
 
   editor.value = "fn main() { println!(\"one\"); }";
   editor.dispatch("input");
   entrypoint.value = "main";
   entrypoint.dispatch("change");
+  draftStatus.textContent = "Stale error";
   language.value = "python";
   language.dispatch("change");
+  assert.equal(language.value, "python");
+  assert.equal(draftStatus.textContent, "");
+  assert.deepEqual(JSON.parse(globalThis.__draftStorage.get("blr-playground-rust-draft-v2:one")), {
+    schema: "blr-rust-draft-v2", source: "fn main() { println!(\"one\"); }", entryPoint: "main",
+  });
+  await new Promise(resolve => setTimeout(resolve, 300));
+  assert.equal(draftStatus.textContent, "", "the canceled autosave timer must not restore a stale summary");
   assert.equal(document.querySelector("#entrypoint-control").hidden, true);
   language.value = "rust";
   language.dispatch("change");
+  assert.equal(language.value, "rust");
+  assert.equal(draftStatus.textContent, "");
   assert.equal(editor.value, "fn main() { println!(\"one\"); }");
   assert.equal(entrypoint.value, "main");
 
+  draftStatus.textContent = "Stale error";
   example.value = "two";
   example.dispatch("change");
+  assert.equal(example.value, "two");
+  assert.equal(draftStatus.textContent, "");
   assert.equal(editor.value, "pub fn scene() { /* two */ }");
   assert.equal(entrypoint.value, "scene");
   example.value = "one";
@@ -560,7 +576,7 @@ test("offscreen legacy drafts require confirmation and malformed target storage 
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(globalThis.__draftStorage.get(corruptKey), corrupt);
   assert.equal(document.querySelector("#source-editor").value, "pub fn scene() {}");
-  assert.match(document.querySelector("#draft-status").textContent, /malformed saved Rust draft left unchanged/i);
+  assert.match(document.querySelector("#draft-status").textContent, /malformed saved Rust draft.*unchanged/i);
 });
 
 test("an entrypoint-only overwrite of an edited Rust target requires confirmation", async () => {
@@ -575,7 +591,7 @@ test("an entrypoint-only overwrite of an edited Rust target requires confirmatio
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(globalThis.__draftStorage.get(key), saved);
   assert.equal(document.querySelector("#source-editor").value, initialSource);
-  assert.equal(document.querySelector("#draft-status").textContent, "Draft load canceled");
+  assert.match(document.querySelector("#draft-status").textContent, /^Draft load canceled[.!]?$/i);
 });
 
 test("portable load reports a tab-only draft when browser storage cannot save it", async () => {
@@ -585,7 +601,7 @@ test("portable load reports a tab-only draft when browser storage cannot save it
   input.dispatch("change");
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(document.querySelector("#source-editor").value, "print('portable')");
-  assert.match(document.querySelector("#draft-status").textContent, /loaded in this tab · browser storage unavailable/i);
+  assert.match(document.querySelector("#draft-status").textContent, /loaded in this tab.*browser storage is unavailable/i);
 });
 
 test("loading Python leaves the target's legacy Rust storage untouched", async () => {
@@ -632,7 +648,7 @@ test("canceling an overwrite leaves editor and saved target draft unchanged", as
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(editor.value, "fn main() { /* saved */ }");
   assert.equal(globalThis.__draftStorage.get(key), prior);
-  assert.equal(document.querySelector("#draft-status").textContent, "Draft load canceled");
+  assert.match(document.querySelector("#draft-status").textContent, /^Draft load canceled[.!]?$/i);
 });
 
 test("full-program selection reaches the compiler in both preview modes", async () => {
@@ -801,8 +817,9 @@ test("cancel during overlapped startup keeps terminal status and leaves a ready 
 });
 
 test("an explicit GLB Rust run never starts the Blender editor", async () => {
-  const { app } = await setup();
+  const { document, app } = await setup();
   app.setPreviewMode("glb", true);
+  assert.equal(document.querySelector("#viewport-empty").hidden, false);
   await app.run();
   assert.equal(globalThis.__headlessCalls, 1);
   assert.equal(globalThis.__lastGui, null);
@@ -816,11 +833,12 @@ test("runtime readiness waits for the visible frame without creating scene objec
   assert.equal(globalThis.__lastGui.state.ready, true);
   assert.equal(globalThis.__lastGui.state.visibleFrame, false);
   assert.equal(globalThis.__lastGui.state.created, 0);
-  assert.doesNotMatch(document.querySelector("#mode-help").textContent, /Blender editor is ready/);
+  assert.match(document.querySelector("#mode-help").textContent, /Start Blender.*run an example/i);
+  assert.doesNotMatch(document.querySelector("#mode-help").textContent, /Rust or Python.*generated scene/i);
   globalThis.__lastGui.revealFrame();
   await starting;
-  assert.match(document.querySelector("#mode-help").textContent, /Blender editor is ready/);
-  assert.match(document.querySelector("#mode-help").textContent, /Other Blender objects stay outside that lease/);
+  assert.match(document.querySelector("#mode-help").textContent, /Run Rust or Python to .*generated objects.*snapshot.*only.*objects/i);
+  assert.deepEqual([document.querySelector("#mode-blender").getAttribute("aria-pressed"), document.querySelector("#mode-glb").getAttribute("aria-pressed")], ["true", "false"]);
   assert.equal(globalThis.__lastGui.state.created, 0);
 });
 
@@ -855,14 +873,12 @@ test("fullscreen opens the visible Blender canvas and can return to the page lay
 test("GUI runs replace the prior generated lease and preserve separate user Blender contents", async () => {
   const { document, app } = await setup();
   await app.startBlender();
-  assert.match(document.querySelector("#mode-help").textContent, /Run Rust or Python to create or replace the generated scene/);
-  assert.doesNotMatch(document.querySelector("#mode-help").textContent, /clear .*before another run/i);
   const gui = globalThis.__lastGui;
   await app.run();
   assert.equal(gui.state.created, 1);
   assert.equal(typeof gui.state.commandsJson, "string");
   assert.equal(globalThis.__headlessCalls, 0);
-  assert.match(document.querySelector("#preview-badge").textContent, /Blender editor · scene ready/);
+  assert.match(document.querySelector("#preview-badge").textContent, /Blender scene ready/i);
   await app.run();
   assert.equal(gui.state.created, 2, "a successful rerun replaces the active generated lease");
   assert.equal(gui.state.lease, "lease-2");
@@ -883,15 +899,19 @@ test("GLB mode hides the live workspace, snapshot is explicit, and returning to 
   await app.run();
   app.setPreviewMode("glb");
   assert.equal(document.querySelector("#blender-gui-host").hidden, true);
+  assert.deepEqual([document.querySelector("#mode-glb").getAttribute("aria-pressed"), document.querySelector("#mode-blender").getAttribute("aria-pressed")], ["true", "false"]);
   assert.equal(gui.state.disposed, false);
+  assert.match(document.querySelector("#mode-help").textContent, /(?=.*GLB preview)(?=.*Blender.*snapshot.*generated objects)/is);
+  assert.match(document.querySelector("#viewport-message").textContent, /snapshot/i);
   await app.snapshotBlenderScene();
   assert.equal(gui.state.snapshots, 1);
   assert.match(document.querySelector("#preview-badge").textContent, /GLB snapshot · current/);
+  assert.match(document.querySelector("#mode-help").textContent, /snapshot includes generated objects only/i);
   app.setPreviewMode("blender");
   assert.equal(document.querySelector("#blender-gui-host").hidden, false);
   app.setPreviewMode("glb");
-  assert.match(document.querySelector("#preview-badge").textContent, /GLB snapshot · stale/);
-  assert.match(document.querySelector("#mode-help").textContent, /stale/);
+  assert.match(document.querySelector("#preview-badge").textContent, /GLB snapshot · out of date/);
+  assert.match(document.querySelector("#mode-help").textContent, /(?=.*snapshot is out of date)(?=.*Update it.*Blender)/is);
   assert.equal(gui.state.disposed, false);
 });
 
@@ -1000,11 +1020,12 @@ test("GUI initialization failure exposes the headless GLB path without claiming 
   const { document, app } = await setup({ guiOptions: { startError: "WebGPU unavailable" } });
   await app.startBlender();
   assert.equal(document.querySelector("#mode-glb").disabled, false);
-  assert.match(document.querySelector("#runtime-note").textContent, /WebGPU unavailable/);
+  assert.match(document.querySelector("#runtime-note").textContent, /WebGPU.*GLB preview/i);
   assert.equal(document.querySelector("#glb-preview-host").hidden, false);
   await app.run();
   assert.equal(globalThis.__headlessCalls, 1);
-  assert.match(document.querySelector("#phase").textContent, /Complete/);
+  assert.match(document.querySelector("#phase").textContent, /run complete.*GLB available/i);
+  assert.equal(document.querySelector("#phase").dataset.state, "ready");
 });
 
 test("a failed startup can retry without reloading and preserves the positive capability result", async () => {
@@ -1014,7 +1035,7 @@ test("a failed startup can retry without reloading and preserves the positive ca
   assert.equal(failedInstance.state.disposed, true);
   assert.equal(document.querySelector("#mode-glb").getAttribute("aria-pressed"), "true");
   assert.equal(document.querySelector("#mode-blender").disabled, false);
-  assert.equal(document.querySelector("#start-blender").textContent, "Retry Blender");
+  assert.match(document.querySelector("#start-blender").textContent, /retry.*blender/i);
   assert.match(document.querySelector("#runtime-note").textContent, /temporary WebGPU device loss/);
   const checksBeforeRetry = globalThis.__capabilityChecks;
   globalThis.__guiOptions.startError = null;
@@ -1031,7 +1052,7 @@ test("fatal callback before invisible startup rejection resets state and permits
   const failedInstance = globalThis.__lastGui;
   assert.equal(failedInstance.state.disposed, true);
   assert.equal(document.querySelector("#start-blender").disabled, false);
-  assert.equal(document.querySelector("#start-blender").textContent, "Retry Blender");
+  assert.match(document.querySelector("#start-blender").textContent, /retry.*blender/i);
   assert.equal(document.querySelector("#close-blender").disabled, true);
   assert.equal(document.querySelector("#mode-glb").getAttribute("aria-pressed"), "true");
   globalThis.__guiOptions.startFatal = null;
@@ -1059,7 +1080,7 @@ test("a stale fatal callback from a disposed GUI cannot poison a later retry", a
   oldInstance.emitFatal("Late fatal from disposed GUI.");
   assert.equal(globalThis.__lastGui, currentInstance);
   assert.equal(document.querySelector("#start-blender").disabled, true);
-  assert.equal(document.querySelector("#start-blender").textContent, "Blender initialized");
+  assert.match(document.querySelector("#start-blender").textContent, /blender.*(ready|initialized)/i);
   assert.equal(document.querySelector("#close-blender").disabled, false);
 });
 
@@ -1067,7 +1088,8 @@ test("a null WebGPU adapter keeps GLB selected and never imports Blender transpo
   const { document, app } = await setup({ capability: { supported: false, code: "no_adapter", reason: "requestAdapter returned null" } });
   assert.equal(document.querySelector("#mode-glb").getAttribute("aria-pressed"), "true");
   assert.equal(document.querySelector("#mode-blender").disabled, true);
-  assert.match(document.querySelector("#mode-help").textContent, /WebGPU.*GLB preview still works/);
+  assert.match(document.querySelector("#viewport-message").textContent, /GLB.*preview/i);
+  assert.ok(["Blender editor unavailable", "WebGPU", "GLB preview still works"].every(required => document.querySelector("#mode-help").textContent.includes(required)));
   assert.equal(globalThis.__guiTransportImports, 0);
   assert.equal(globalThis.__lastGui, null);
   await app.run();
@@ -1084,19 +1106,19 @@ test("capability failures offer a fresh support check without importing Blender 
   ]) {
     const { document, app } = await setup({ capability: failure });
     assert.equal(document.querySelector("#mode-glb").getAttribute("aria-pressed"), "true");
+    assert.ok(["Blender editor unavailable", "GLB preview"].every(required => document.querySelector("#mode-help").textContent.includes(required)));
     assert.equal(document.querySelector("#start-blender").disabled, false);
-    assert.equal(document.querySelector("#start-blender").textContent, "Check Blender support again");
+    assert.match(document.querySelector("#start-blender").textContent, /check.*Blender support/i);
     assert.equal(document.querySelector("#start-blender").hidden, false, "the support recheck stays reachable while Blender mode is unavailable");
     for (const id of ["snapshot-glb", "clear-generated", "close-blender", "fullscreen-blender"]) {
       assert.equal(document.querySelector(`#${id}`).hidden, true, `${id} stays with Blender mode`);
     }
     assert.equal(globalThis.__guiTransportImports, 0);
-    assert.match(document.querySelector("#mode-help").textContent, /GLB preview still works/);
     globalThis.__capability = { supported: true, code: "available", reason: "WebGPU is available." };
     await app.startBlender();
     assert.equal(globalThis.__guiTransportImports, 1, "transport loads only after the renewed positive probe");
     assert.equal(globalThis.__lastGui, null, "checking support does not start the Blender runtime");
-    assert.equal(document.querySelector("#start-blender").textContent, "Start Blender");
+    assert.match(document.querySelector("#start-blender").textContent, /start.*Blender/i);
     assert.equal(document.querySelector("#mode-blender").disabled, false, "a renewed positive probe makes Blender mode selectable");
     assert.equal(document.querySelector("#mode-blender").getAttribute("aria-pressed"), "true", "a positive recheck selects Blender mode");
     assert.equal(document.querySelector("#start-blender").hidden, false, "Start Blender stays visible in Blender mode");
@@ -1111,8 +1133,8 @@ test("Blender startup failure falls back to a headless GLB result", async () => 
   assert.equal(globalThis.__headlessCalls, 1);
   assert.equal(document.querySelector("#mode-glb").getAttribute("aria-pressed"), "true");
   assert.equal(document.querySelector("#download-scene").disabled, false);
-  assert.match(document.querySelector("#phase").textContent, /GLB fallback/);
-  assert.match(document.querySelector("#runtime-note").textContent, /headless Blender fallback/i);
+  assert.match(document.querySelector("#phase").textContent, /run complete.*GLB preview/i);
+  assert.match(document.querySelector("#runtime-note").textContent, /headless Blender.*GLB preview.*ready/i);
   assert.equal(document.querySelector("#start-blender").textContent, "Retry Blender");
   globalThis.__guiOptions.startError = null;
   await app.startBlender();
@@ -1166,7 +1188,7 @@ test("Rust and Python keep separate drafts and dispatch to their matching Blende
   language.value = "python";
   language.dispatch("change");
   assert.match(document.querySelector("#runtime-note").textContent, /can change any scene object/);
-  assert.match(document.querySelector("#runtime-note").textContent, /Only objects in the generated lease are replaced or cleared/);
+  assert.match(document.querySelector("#runtime-note").textContent, /cleanup covers generated objects only/i);
   assert.match(editor.value, /import bpy/);
   editor.value = "print('python draft')";
   await app.run();
@@ -1252,7 +1274,7 @@ test("headless Python fallback reports stdout, stderr, and traceback on success 
     assert.match(output, /\[python stdout\] headless python stdout/);
     assert.match(output, /\[python stderr\] UserWarning: headless authored warning/);
     if (ok) {
-      assert.match(document.querySelector("#phase").textContent, /GLB fallback/);
+      assert.match(document.querySelector("#phase").textContent, /run complete.*GLB preview/i);
     } else {
       assert.match(output, /RuntimeError: headless failure/);
       assert.match(document.querySelector("#runtime-note").textContent, /Headless GLB fallback failed: Python execution failed/i);
@@ -1352,7 +1374,7 @@ test("Python Stop keeps a dispatched run busy when close is declined and closes 
   await pending;
   assert.equal(gui.state.disposed, true);
   assert.equal(document.querySelector("#cancel-button").hidden, true);
-  assert.match(document.querySelector("#runtime-note").textContent, /stopped by closing Blender/i);
+  assert.match(document.querySelector("#runtime-note").textContent, /Python stopped when Blender closed.*Unsaved editor changes were discarded/i);
 });
 
 test("closing Blender keeps a dispatched Python run and editor open when Stop is declined", async () => {
@@ -1469,7 +1491,7 @@ test("cancel during compile leaves the open Blender editor and its lease untouch
   assert.equal(document.querySelector("#blender-gui-host").hidden, true);
   app.setPreviewMode("blender");
   assert.equal(document.querySelector("#blender-gui-host").hidden, false);
-  assert.match(document.querySelector("#preview-badge").textContent, /Blender editor · scene ready/);
+  assert.match(document.querySelector("#preview-badge").textContent, /Blender scene ready/i);
 });
 
 test("a dispatched create that completes after cancellation becomes the visible active lease", async () => {
@@ -1485,7 +1507,7 @@ test("a dispatched create that completes after cancellation becomes the visible 
   gui.finishCreate();
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(gui.state.lease, "lease-1");
-  assert.match(document.querySelector("#preview-badge").textContent, /Blender editor · scene ready/);
+  assert.match(document.querySelector("#preview-badge").textContent, /Blender scene ready/i);
   assert.match(document.querySelector("#runtime-note").textContent, /completed in Blender after its run was canceled/i);
   assert.equal(document.querySelector("#snapshot-glb").disabled, false);
   assert.equal(document.querySelector("#clear-generated").disabled, false);
@@ -1504,17 +1526,17 @@ test("document invalidation keeps Blender mode and restores create after ready r
   gui.invalidateDocument();
   assert.equal(document.querySelector("#blender-gui-host").hidden, false);
   assert.equal(document.querySelector("#mode-blender").getAttribute("aria-pressed"), "true");
-  assert.match(document.querySelector("#runtime-note").textContent, /waiting for the editor bridge to resume/i);
+  assert.match(document.querySelector("#runtime-note").textContent, /waiting for the editor to reconnect/i);
   app.setPreviewMode("glb");
   assert.match(document.querySelector("#mode-help").textContent, /previous Blender document/i);
   app.setPreviewMode("blender");
   await app.run();
   assert.equal(gui.state.created, 1, "Rust dispatch waits while the document is invalidated");
   gui.resumeDocument();
-  assert.match(document.querySelector("#runtime-note").textContent, /bridge resumed/i);
+  assert.match(document.querySelector("#runtime-note").textContent, /Blender reconnected after the document change/i);
   await app.run();
   assert.equal(gui.state.created, 2);
-  assert.match(document.querySelector("#preview-badge").textContent, /Blender editor · scene ready/);
+  assert.match(document.querySelector("#preview-badge").textContent, /Blender scene ready/i);
 });
 
 test("document invalidation without a GLB snapshot withdraws the Blender scene-ready badge", async () => {
@@ -1522,7 +1544,7 @@ test("document invalidation without a GLB snapshot withdraws the Blender scene-r
   await app.startBlender();
   const gui = globalThis.__lastGui;
   await app.run();
-  assert.match(document.querySelector("#preview-badge").textContent, /Blender editor · scene ready/);
+  assert.match(document.querySelector("#preview-badge").textContent, /Blender scene ready/i);
   gui.invalidateDocument();
   assert.doesNotMatch(document.querySelector("#preview-badge").textContent, /scene ready/);
   assert.match(document.querySelector("#preview-badge").textContent, /document changed · no generated scene/i);
@@ -1532,7 +1554,7 @@ test("document invalidation without a GLB snapshot withdraws the Blender scene-r
   gui.resumeDocument();
   assert.match(document.querySelector("#preview-badge").textContent, /no generated scene/i);
   await app.run();
-  assert.match(document.querySelector("#preview-badge").textContent, /Blender editor · scene ready/);
+  assert.match(document.querySelector("#preview-badge").textContent, /Blender scene ready/i);
 });
 
 test("closing Blender requires the unsaved-edits warning confirmation", async () => {
@@ -1552,7 +1574,7 @@ test("fatal transport keeps the editor owned and closable while preserving only 
   await app.startBlender();
   const gui = globalThis.__lastGui;
   await app.run();
-  assert.equal(document.querySelector("#phase").textContent, "Complete · editable Blender scene");
+  assert.match(document.querySelector("#phase").textContent, /run complete.*Blender scene ready/i);
   gui.poison();
   assert.equal(document.querySelector("#phase").textContent, "Last run complete · Blender scene state uncertain");
   assert.equal(document.querySelector("#phase").dataset.state, "error");
@@ -1573,7 +1595,7 @@ test("fatal transport keeps the editor owned and closable while preserving only 
   app.setPreviewMode("glb");
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(document.querySelector("#glb-preview-host").hidden, false);
-  assert.match(document.querySelector("#preview-badge").textContent, /stale/i);
+  assert.match(document.querySelector("#preview-badge").textContent, /out of date/i);
   assert.match(document.querySelector("#mode-help").textContent, /state is uncertain/i);
   app.closeBlenderEditor();
   assert.equal(gui.state.disposed, true);
@@ -2033,26 +2055,24 @@ test("incremental diagnostics match a full re-render for a chunked stream with c
   assert.ok(coverage.userActions > 50, `user actions: ${coverage.userActions}`);
 });
 
-test("the introduction lists the Rust-to-Blender pipeline and keeps the existing landmarks", async () => {
+test("the introduction stays concise while language, preview, and run metrics controls remain", async () => {
   const html = await readFile(new URL("../site/index.html", import.meta.url), "utf8");
   const intro = html.match(/<section class="intro" aria-labelledby="page-title">([\s\S]*?)<\/section>/)?.[1];
   assert.ok(intro, "intro section");
-  assert.match(intro, /<h1 id="page-title">Write code\. Run Blender\.<\/h1>/);
-  assert.match(intro, /<p class="lede"><span class="lede-rust">Rust compiles in your browser to bounded scene commands\.<\/span> Python runs in Blender’s embedded Python\.[^<]*<\/p>/);
-  const pipeline = intro.match(/<ol class="pipeline" aria-label="Rust-to-Blender pipeline">([\s\S]*?)<\/ol>/)?.[1];
-  assert.ok(pipeline, "ordered pipeline list");
-  const steps = [...pipeline.matchAll(/<li>([\s\S]*?)<\/li>/g)].map(match => match[1].replace(/<[^>]+>/g, "").trim());
-  assert.deepEqual(steps, ["Rust", "wasm32-wasip1 guest", "Scene commands", "Blender 5.2", "GLB"]);
+  assert.match(intro, /<h1 id="page-title">[^<]+<\/h1>/);
+  assert.match(intro, /<p class="lede">[^<]+<\/p>/);
+  assert.doesNotMatch(intro, /class="pipeline"|class="eyebrow"/);
+  assert.match(html, /<select id="language-select"[^>]*>[\s\S]*value="rust"[\s\S]*value="python"/);
+  assert.match(html, /<label for="language-select">Language<\/label>/);
+  assert.match(html, /aria-describedby="editor-help"/);
+  assert.match(html, /id="editor-help"[^>]*>[\s\S]*<kbd>Ctrl<\/kbd>[\s\S]*<kbd>Enter<\/kbd>/);
+  assert.match(html, /<button type="button" id="mode-blender"[^>]*>Blender editor<\/button>/);
+  assert.match(html, /<button type="button" id="mode-glb"[^>]*>GLB preview<\/button>/);
+  assert.match(html, /Runs need cross-origin isolation[;,.].*Blender editor needs WebGPU/i);
+  assert.match(html, /id="mode-help"[^>]*>Checking whether Blender can run here\. GLB preview is ready\.<\/span>/);
   const metrics = html.match(/<dl class="run-metrics"[^>]*>([\s\S]*?)<\/dl>/)?.[1];
   assert.deepEqual([...metrics.matchAll(/<dd id="([^"]+)">—<\/dd>/g)].map(match => match[1]),
     ["metric-compile", "metric-guest", "metric-blender", "metric-preview", "metric-wasm", "metric-commands", "metric-glb"]);
-  const css = await readFile(new URL("../site/app.css", import.meta.url), "utf8");
-  const rules = css.split("\n").filter(line => /\.pipeline/.test(line));
-  assert.ok(rules.some(line => /^\.pipeline \{[^}]*flex-wrap: wrap/.test(line)), "the pipeline wraps on narrow viewports");
-  const narrow = css.slice(css.indexOf("@media (max-width: 560px)"));
-  assert.match(narrow.slice(0, narrow.indexOf("\n}\n")), /^  \.lede-rust \{ display: none; \}$/m,
-    "narrow viewports drop the Rust sentence the pipeline restates, keeping the preview above the fold");
-  for (const line of rules) assert.doesNotMatch(line, /#[0-9a-f]{3,8}\b|rgba?\(/i, "pipeline colors come from the demo-kit tokens");
 });
 
 test("toolbar mode hides inactive controls while retaining nodes and availability", async () => {

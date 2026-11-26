@@ -514,21 +514,17 @@ pub trait SceneExt: Sized {
         Ok(self.camera(access.checked_python()?)?)
     }
 
-    /// Assigns or clears this scene's active render camera.
-    ///
-    /// A provided object must have Blender object type `CAMERA`; this API intentionally does not
-    /// require the camera to belong to this scene. The preflight type check is a hand-layer
-    /// guarantee because Blender's RNA setter accepts non-camera objects. After dispatch, the
-    /// setter is read back by exact RNA identity and evaluated-mesh reservations are invalidated.
-    /// Setter/readback failures attempt to restore the exact previous camera (including `None`)
-    /// and retain paired cleanup errors.
+    /// Assigns or clears the active render camera. The object must have type `CAMERA`, but need not
+    /// belong to this scene. After dispatch, the value is verified by RNA identity and evaluated-
+    /// mesh reservations are invalidated. Setter or readback failures attempt to restore the exact
+    /// previous camera, including `None`.
     ///
     /// # Errors
     ///
-    /// Returns [`BlError::ValueError`] before mutation if `camera` is not of type `CAMERA`, and
-    /// propagates Python errors from reading the current camera or either RNA identity. A failed
-    /// setter or identity readback mismatch is reported as [`BlError::PartialMutation`] after the
-    /// previous camera is restored, or as [`BlError::PrimaryAndCleanup`] if restoration also fails.
+    /// Returns [`BlError::ValueError`] if `camera` is not a `CAMERA` object. Python errors reading
+    /// the current or requested camera identity propagate. Setter or readback failures return
+    /// [`BlError::PartialMutation`] after restoration, or
+    /// [`BlError::PrimaryAndCleanup`] if restoration also fails.
     fn set_active_camera(
         &self,
         access: SessionAccess<'_, '_>,
@@ -713,9 +709,9 @@ pub trait SceneExt: Sized {
     /// invalidated before `frame_set` runs any frame-change handler and again after it returns,
     /// on success and on error.
     fn set_frame(&self, access: SessionAccess<'_, '_>, frame: i32) -> Result<()>;
-    /// Sets the scene's playback/render frame range (`frame_start`, `frame_end`).
-    /// Descending ranges are rejected before mutation; coupled setter effects are checked against
-    /// the complete requested pair before success is returned.
+    /// Sets the scene's playback and render frame range (`frame_start`, `frame_end`).
+    /// Rejects descending ranges before mutation and checks both fields against the requested pair
+    /// before reporting success.
     ///
     /// # Errors
     ///
@@ -725,18 +721,18 @@ pub trait SceneExt: Sized {
     /// after the previous range is restored, or as [`BlError::PrimaryAndCleanup`] if restoration
     /// also fails.
     fn set_frame_range(&self, access: SessionAccess<'_, '_>, start: i32, end: i32) -> Result<()>;
-    /// Returns the scene's [`World`], creating a new node-based one and assigning it if the scene
-    /// has none (factory-empty scenes have no world). Useful before configuring the environment.
+    /// Returns the scene's [`World`]. If the scene has none, creates a node-based world and assigns
+    /// it; factory-empty scenes have no world. Use this before configuring the environment.
     ///
     /// To assign the scene's active (rendered) camera, use [`Self::set_active_camera`].
     ///
     /// # Errors
     ///
-    /// Propagates Python errors from reading the current world or `bpy.data.worlds`. Once creation
-    /// is dispatched, a failure to create, extract, enable nodes on (a world left without
-    /// `use_nodes` is a [`BlError::ValueError`] source), assign or verify the new world is reported
-    /// as [`BlError::PartialMutation`] after the scene's world is cleared and the new world
-    /// removed, or as [`BlError::PrimaryAndCleanup`] if that cleanup fails.
+    /// Propagates Python errors while reading the current world or `bpy.data.worlds`. After world
+    /// creation begins, failures to create, extract, enable nodes, assign, or verify the new world
+    /// produce [`BlError::PartialMutation`] after the method clears the scene's world and removes
+    /// the new world. A world still lacking `use_nodes` supplies a [`BlError::ValueError`] cause.
+    /// If cleanup fails, the method returns [`BlError::PrimaryAndCleanup`].
     fn ensure_world(&self, access: SessionAccess<'_, '_>) -> Result<World>;
     /// Assigns `tree` as this scene's compositor node group (`scene.compositing_node_group`).
     /// In Blender 5.x the compositor is a node group; assigning one enables compositing without

@@ -9,9 +9,8 @@ use blr::prelude::{
 };
 use pyo3::intern;
 use pyo3::prelude::{Bound, PyAny, Python};
-use pyo3::types::{PyAnyMethods, PyDict, PyDictMethods};
+use pyo3::types::{PyAnyMethods, PyDict, PyDictMethods, PyList};
 use std::collections::HashSet;
-use std::ffi::CString;
 
 #[derive(Debug, Eq, PartialEq)]
 struct ContextSnapshot {
@@ -31,6 +30,20 @@ fn context_snapshot(py: Python<'_>) -> BlResult<ContextSnapshot> {
     Ok(ContextSnapshot { selected, active })
 }
 
+fn assert_post_dispatch_error(error: &BlError, operation: &str, injected_failure: &str) {
+    assert!(
+        matches!(
+            error,
+            BlError::PartialMutation { .. } | BlError::PrimaryAndCleanup { .. }
+        ),
+        "a post-dispatch {operation} failure must be structural: {error}"
+    );
+    assert!(
+        error.to_string().contains(injected_failure),
+        "unexpected {operation} error: {error}"
+    );
+}
+
 fn select_object(py: Python<'_>, object: &Object, state: bool) -> BlResult<()> {
     object
         .bind(py)
@@ -38,93 +51,40 @@ fn select_object(py: Python<'_>, object: &Object, state: bool) -> BlResult<()> {
     Ok(())
 }
 
-fn install_failing_rigidbody_ops(py: Python<'_>) -> BlResult<Bound<'_, PyAny>> {
+fn install_failing_rigidbody_ops<'py>(
+    py: Python<'py>,
+    failure_methods: &[&str],
+) -> BlResult<Bound<'py, PyAny>> {
     let bpy = py.import(intern!(py, "bpy"))?;
     let original_ops = bpy.getattr(intern!(py, "ops"))?;
     let globals = PyDict::new(py);
     globals.set_item(intern!(py, "bpy"), &bpy)?;
     globals.set_item(intern!(py, "_original_ops"), &original_ops)?;
-    let code = CString::new(concat!(
-        "class FailingRigidBodyOps:\n",
-        "    def __init__(self, original):\n",
-        "        self.original = original\n",
-        "    def object_add(self, **kwargs):\n",
-        "        self.original.object_add(**kwargs)\n",
-        "        raise RuntimeError('injected rigid-body object_add failure')\n",
-        "    def constraint_add(self, **kwargs):\n",
-        "        self.original.constraint_add(**kwargs)\n",
-        "        raise RuntimeError('injected rigid-body constraint_add failure')\n",
-        "    def __getattr__(self, name):\n",
-        "        return getattr(self.original, name)\n",
-        "class FailingOps:\n",
-        "    def __init__(self, original):\n",
-        "        self.original = original\n",
-        "        self.rigidbody = FailingRigidBodyOps(original.rigidbody)\n",
-        "    def __getattr__(self, name):\n",
-        "        return getattr(self.original, name)\n",
-        "bpy.ops = FailingOps(_original_ops)\n",
-    ))
-    .expect("failing rigid-body operator source has no interior NUL");
-    py.run(code.as_c_str(), Some(&globals), None)?;
-    Ok(original_ops)
-}
-
-fn install_failing_rigidbody_world_add_ops(py: Python<'_>) -> BlResult<Bound<'_, PyAny>> {
-    let bpy = py.import(intern!(py, "bpy"))?;
-    let original_ops = bpy.getattr(intern!(py, "ops"))?;
-    let globals = PyDict::new(py);
-    globals.set_item(intern!(py, "bpy"), &bpy)?;
-    globals.set_item(intern!(py, "_original_ops"), &original_ops)?;
-    let code = CString::new(concat!(
-        "class FailingRigidBodyOps:\n",
-        "    def __init__(self, original):\n",
-        "        self.original = original\n",
-        "    def world_add(self, **kwargs):\n",
-        "        self.original.world_add(**kwargs)\n",
-        "        raise RuntimeError('injected rigid-body world_add failure')\n",
-        "    def __getattr__(self, name):\n",
-        "        return getattr(self.original, name)\n",
-        "class FailingOps:\n",
-        "    def __init__(self, original):\n",
-        "        self.original = original\n",
-        "        self.rigidbody = FailingRigidBodyOps(original.rigidbody)\n",
-        "    def __getattr__(self, name):\n",
-        "        return getattr(self.original, name)\n",
-        "bpy.ops = FailingOps(_original_ops)\n",
-    ))
-    .expect("failing rigid-body world operator source has no interior NUL");
-    py.run(code.as_c_str(), Some(&globals), None)?;
-    Ok(original_ops)
-}
-
-fn install_failing_rigidbody_remove_ops(py: Python<'_>) -> BlResult<Bound<'_, PyAny>> {
-    let bpy = py.import(intern!(py, "bpy"))?;
-    let original_ops = bpy.getattr(intern!(py, "ops"))?;
-    let globals = PyDict::new(py);
-    globals.set_item(intern!(py, "bpy"), &bpy)?;
-    globals.set_item(intern!(py, "_original_ops"), &original_ops)?;
-    let code = CString::new(concat!(
-        "class FailingRigidBodyOps:\n",
-        "    def __init__(self, original):\n",
-        "        self.original = original\n",
-        "    def object_remove(self, **kwargs):\n",
-        "        self.original.object_remove(**kwargs)\n",
-        "        raise RuntimeError('injected rigid-body object_remove failure')\n",
-        "    def constraint_remove(self, **kwargs):\n",
-        "        self.original.constraint_remove(**kwargs)\n",
-        "        raise RuntimeError('injected rigid-body constraint_remove failure')\n",
-        "    def __getattr__(self, name):\n",
-        "        return getattr(self.original, name)\n",
-        "class FailingOps:\n",
-        "    def __init__(self, original):\n",
-        "        self.original = original\n",
-        "        self.rigidbody = FailingRigidBodyOps(original.rigidbody)\n",
-        "    def __getattr__(self, name):\n",
-        "        return getattr(self.original, name)\n",
-        "bpy.ops = FailingOps(_original_ops)\n",
-    ))
-    .expect("failing rigid-body remove source has no interior NUL");
-    py.run(code.as_c_str(), Some(&globals), None)?;
+    globals.set_item(
+        intern!(py, "_failure_methods"),
+        PyList::new(py, failure_methods.iter().copied())?,
+    )?;
+    let code = c"class FailingRigidBodyOps:
+    def __init__(self, original, failure_methods):
+        self.original = original
+        self.failure_methods = failure_methods
+    def __getattr__(self, name):
+        original = getattr(self.original, name)
+        if name not in self.failure_methods:
+            return original
+        def fail_after_dispatch(*args, **kwargs):
+            original(*args, **kwargs)
+            raise RuntimeError('injected rigid-body ' + name + ' failure')
+        return fail_after_dispatch
+class FailingOps:
+    def __init__(self, original, failure_methods):
+        self.original = original
+        self.rigidbody = FailingRigidBodyOps(original.rigidbody, failure_methods)
+    def __getattr__(self, name):
+        return getattr(self.original, name)
+bpy.ops = FailingOps(_original_ops, _failure_methods)
+";
+    py.run(code, Some(&globals), None)?;
     Ok(original_ops)
 }
 
@@ -459,8 +419,14 @@ fn injected_rigid_body_operator_failures_preserve_selection_and_active() {
         let session = BlenderSession::from_attached(py)?;
         let _project = BlendProject::empty(&session)?;
         let access = session.access(py)?;
-        let first =
-            Object::try_new_mesh_primitive_cube(access, 2.0, PrimitiveUvs::Generate, [0.0; 3], [0.0; 3], [1.0; 3])?;
+        let first = Object::try_new_mesh_primitive_cube(
+            access,
+            2.0,
+            PrimitiveUvs::Generate,
+            [0.0; 3],
+            [0.0; 3],
+            [1.0; 3],
+        )?;
         let second = Object::try_new_mesh_primitive_cube(
             access,
             2.0,
@@ -487,22 +453,14 @@ fn injected_rigid_body_operator_failures_preserve_selection_and_active() {
         second.enable_rigid_body(access, &RigidBodySpec::default())?;
         assert_eq!(context_snapshot(py)?, before);
 
-        let original_ops = install_failing_rigidbody_ops(py)?;
+        let original_ops = install_failing_rigidbody_ops(py, &["object_add"])?;
         let body_error = third.enable_rigid_body(access, &RigidBodySpec::default());
         common::restore_ops(py, &original_ops)?;
         let body_error = body_error.expect_err("injected body operator must fail");
-        assert!(
-            matches!(
-                &body_error,
-                BlError::PartialMutation { .. } | BlError::PrimaryAndCleanup { .. }
-            ),
-            "a post-dispatch rigid-body failure must be structural: {body_error}"
-        );
-        assert!(
-            body_error
-                .to_string()
-                .contains("injected rigid-body object_add failure"),
-            "unexpected body error: {body_error}"
+        assert_post_dispatch_error(
+            &body_error,
+            "rigid-body body-add",
+            "injected rigid-body object_add failure",
         );
         assert!(
             third.rigid_body_object(access)?.is_none(),
@@ -510,7 +468,7 @@ fn injected_rigid_body_operator_failures_preserve_selection_and_active() {
         );
         assert_eq!(context_snapshot(py)?, before);
 
-        let original_ops = install_failing_rigidbody_ops(py)?;
+        let original_ops = install_failing_rigidbody_ops(py, &["constraint_add"])?;
         let constraint_error = first.enable_rigid_body_constraint(
             access,
             &RigidBodyConstraintSpec::default(),
@@ -520,18 +478,10 @@ fn injected_rigid_body_operator_failures_preserve_selection_and_active() {
         common::restore_ops(py, &original_ops)?;
         let constraint_error =
             constraint_error.expect_err("injected constraint operator must fail");
-        assert!(
-            matches!(
-                &constraint_error,
-                BlError::PartialMutation { .. } | BlError::PrimaryAndCleanup { .. }
-            ),
-            "a post-dispatch rigid-body constraint failure must be structural: {constraint_error}"
-        );
-        assert!(
-            constraint_error
-                .to_string()
-                .contains("injected rigid-body constraint_add failure"),
-            "unexpected constraint error: {constraint_error}"
+        assert_post_dispatch_error(
+            &constraint_error,
+            "rigid-body constraint-add",
+            "injected rigid-body constraint_add failure",
         );
         assert!(
             first.rigid_body_constraint_object(access)?.is_none(),
@@ -545,23 +495,15 @@ fn injected_rigid_body_operator_failures_preserve_selection_and_active() {
             &first,
             &second,
         )?;
-        let original_ops = install_failing_rigidbody_remove_ops(py)?;
+        let original_ops = install_failing_rigidbody_ops(py, &["constraint_remove"])?;
         let remove_constraint_error = first.remove_rigid_body_constraint(access);
         common::restore_ops(py, &original_ops)?;
-        let remove_constraint_error = remove_constraint_error
-            .expect_err("injected constraint_remove operator must fail");
-        assert!(
-            matches!(
-                &remove_constraint_error,
-                BlError::PartialMutation { .. } | BlError::PrimaryAndCleanup { .. }
-            ),
-            "a post-dispatch constraint removal failure must be structural: {remove_constraint_error}"
-        );
-        assert!(
-            remove_constraint_error
-                .to_string()
-                .contains("injected rigid-body constraint_remove failure"),
-            "unexpected constraint removal error: {remove_constraint_error}"
+        let remove_constraint_error =
+            remove_constraint_error.expect_err("injected constraint_remove operator must fail");
+        assert_post_dispatch_error(
+            &remove_constraint_error,
+            "rigid-body constraint removal",
+            "injected rigid-body constraint_remove failure",
         );
         assert!(
             first.rigid_body_constraint_object(access)?.is_none(),
@@ -569,23 +511,15 @@ fn injected_rigid_body_operator_failures_preserve_selection_and_active() {
         );
         assert_eq!(context_snapshot(py)?, before);
 
-        let original_ops = install_failing_rigidbody_remove_ops(py)?;
+        let original_ops = install_failing_rigidbody_ops(py, &["object_remove"])?;
         let remove_body_error = first.remove_rigid_body(access);
         common::restore_ops(py, &original_ops)?;
-        let remove_body_error = remove_body_error
-            .expect_err("injected object_remove operator must fail");
-        assert!(
-            matches!(
-                &remove_body_error,
-                BlError::PartialMutation { .. } | BlError::PrimaryAndCleanup { .. }
-            ),
-            "a post-dispatch rigid-body removal failure must be structural: {remove_body_error}"
-        );
-        assert!(
-            remove_body_error
-                .to_string()
-                .contains("injected rigid-body object_remove failure"),
-            "unexpected body removal error: {remove_body_error}"
+        let remove_body_error =
+            remove_body_error.expect_err("injected object_remove operator must fail");
+        assert_post_dispatch_error(
+            &remove_body_error,
+            "rigid-body removal",
+            "injected rigid-body object_remove failure",
         );
         assert!(
             first.rigid_body_object(access)?.is_none(),
@@ -620,22 +554,14 @@ fn failed_rigid_body_world_add_cleans_exact_new_identity() -> BlResult<()> {
             "test requires a scene without a rigid-body world"
         );
 
-        let original_ops = install_failing_rigidbody_world_add_ops(py)?;
+        let original_ops = install_failing_rigidbody_ops(py, &["world_add"])?;
         let result = scene.ensure_rigidbody_world(access);
         common::restore_ops(py, &original_ops)?;
         let error = result.expect_err("injected rigid-body world_add must fail");
-        assert!(
-            matches!(
-                &error,
-                BlError::PartialMutation { .. } | BlError::PrimaryAndCleanup { .. }
-            ),
-            "a post-dispatch rigid-body world failure must be structural: {error}"
-        );
-        assert!(
-            error
-                .to_string()
-                .contains("injected rigid-body world_add failure"),
-            "unexpected world error: {error}"
+        assert_post_dispatch_error(
+            &error,
+            "rigid-body world-add",
+            "injected rigid-body world_add failure",
         );
         assert!(
             scene
@@ -669,22 +595,14 @@ fn failed_rigid_body_composition_retains_new_world_after_body_rollback() -> BlRe
 
         // The wrapped operator commits the body, then raises. The body rollback is therefore
         // observable while the newly created shared world remains a deliberate partial side effect.
-        let original_ops = install_failing_rigidbody_ops(py)?;
+        let original_ops = install_failing_rigidbody_ops(py, &["object_add"])?;
         let result = cube.enable_rigid_body(access, &RigidBodySpec::default());
         common::restore_ops(py, &original_ops)?;
         let error = result.expect_err("injected body failure must fail composition");
-        assert!(
-            matches!(
-                &error,
-                BlError::PartialMutation { .. } | BlError::PrimaryAndCleanup { .. }
-            ),
-            "a failed composition after world creation must be structural: {error}"
-        );
-        assert!(
-            error
-                .to_string()
-                .contains("injected rigid-body object_add failure"),
-            "unexpected composition error: {error}"
+        assert_post_dispatch_error(
+            &error,
+            "rigid-body body-add composition",
+            "injected rigid-body object_add failure",
         );
         assert!(
             cube.rigid_body_object(access)?.is_none(),
@@ -724,7 +642,7 @@ fn failed_rigid_body_constraint_composition_retains_new_world_after_constraint_r
 
         // Constraint creation commits the role, then raises. Its exact role rollback must leave
         // the newly created shared world as the deliberate partial side effect.
-        let original_ops = install_failing_rigidbody_ops(py)?;
+        let original_ops = install_failing_rigidbody_ops(py, &["constraint_add"])?;
         let result = first.enable_rigid_body_constraint(
             access,
             &RigidBodyConstraintSpec::default(),
@@ -733,18 +651,10 @@ fn failed_rigid_body_constraint_composition_retains_new_world_after_constraint_r
         );
         common::restore_ops(py, &original_ops)?;
         let error = result.expect_err("injected constraint failure must fail composition");
-        assert!(
-            matches!(
-                &error,
-                BlError::PartialMutation { .. } | BlError::PrimaryAndCleanup { .. }
-            ),
-            "a failed constraint composition after world creation must be structural: {error}"
-        );
-        assert!(
-            error
-                .to_string()
-                .contains("injected rigid-body constraint_add failure"),
-            "unexpected constraint composition error: {error}"
+        assert_post_dispatch_error(
+            &error,
+            "rigid-body constraint-add composition",
+            "injected rigid-body constraint_add failure",
         );
         assert!(
             first.rigid_body_constraint_object(access)?.is_none(),

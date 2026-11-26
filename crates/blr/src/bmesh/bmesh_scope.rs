@@ -27,10 +27,7 @@ impl<'owner> BMeshScope<'owner> {
     ///
     /// # Errors
     ///
-    /// Returns `BlError::ValueError` when `access` or the current thread is not this bmesh's owner,
-    /// the bmesh is closed, the topology generation is exhausted, or `co` is not finite and
-    /// representable as a Blender float. A Python error from `bm.verts.new` is returned as
-    /// `BlError::PyError`.
+    /// See [`BMesh::add_vert`] for possible failures.
     pub fn add_vert(&mut self, access: SessionAccess<'_, '_>, co: [f64; 3]) -> Result<BmVert> {
         self.bmesh.add_vert(access, co)
     }
@@ -39,9 +36,7 @@ impl<'owner> BMeshScope<'owner> {
     ///
     /// # Errors
     ///
-    /// Returns `BlError::ValueError` when `access` or the current thread is not this bmesh's owner,
-    /// the bmesh is closed, or `a` or `b` is foreign, stale, or out of range. A Python error from
-    /// `bm.edges.new`, such as for an existing edge, is returned as `BlError::PyError`.
+    /// See [`BMesh::add_edge`] for possible failures.
     pub fn add_edge(&mut self, access: SessionAccess<'_, '_>, a: BmVert, b: BmVert) -> Result<()> {
         self.bmesh.add_edge(access, a, b)
     }
@@ -50,10 +45,7 @@ impl<'owner> BMeshScope<'owner> {
     ///
     /// # Errors
     ///
-    /// Returns `BlError::ValueError` when `access` or the current thread is not this bmesh's owner,
-    /// the bmesh is closed, or any vertex token is foreign, stale, or out of range. A Python error
-    /// from `bm.faces.new`, such as for too few vertices or an existing face, is returned as
-    /// `BlError::PyError`.
+    /// See [`BMesh::add_face`] for possible failures.
     pub fn add_face(&mut self, access: SessionAccess<'_, '_>, verts: &[BmVert]) -> Result<()> {
         self.bmesh.add_face(access, verts)
     }
@@ -62,9 +54,7 @@ impl<'owner> BMeshScope<'owner> {
     ///
     /// # Errors
     ///
-    /// While the bmesh is live, returns `BlError::ValueError` when `access` or the current thread
-    /// is not its owner. A Python `free()` failure is returned as `BlError::PyError` and a panic
-    /// inside it as `BlError::DependencyError`. Calls after the first close return `Ok(())`.
+    /// See [`BMesh::close`] for possible failures.
     pub fn close(&mut self, access: SessionAccess<'_, '_>) -> Result<()> {
         self.bmesh.close(access)
     }
@@ -73,10 +63,7 @@ impl<'owner> BMeshScope<'owner> {
     ///
     /// # Errors
     ///
-    /// Returns `BlError::ValueError` when `access` or the current thread is not this bmesh's owner,
-    /// the bmesh is closed, or `geom` belongs to a different bmesh or is stale. A failed
-    /// `bmesh.ops` lookup is returned as `BlError::PyError`; once the operator is dispatched, a
-    /// Python failure or a malformed result is returned as `BlError::PartialMutation`.
+    /// See [`BMesh::extrude_faces`] for possible failures.
     pub fn extrude_faces(
         &mut self,
         access: SessionAccess<'_, '_>,
@@ -89,10 +76,7 @@ impl<'owner> BMeshScope<'owner> {
     ///
     /// # Errors
     ///
-    /// Returns `BlError::ValueError` when `access` or the current thread is not this bmesh's owner,
-    /// the bmesh is closed, or `geom` belongs to a different bmesh or is stale. A failed
-    /// `bmesh.ops` lookup is returned as `BlError::PyError`; once the operator is dispatched, a
-    /// Python failure or a malformed result is returned as `BlError::PartialMutation`.
+    /// See [`BMesh::subdivide_edges`] for possible failures.
     pub fn subdivide_edges(
         &mut self,
         access: SessionAccess<'_, '_>,
@@ -106,11 +90,7 @@ impl<'owner> BMeshScope<'owner> {
     ///
     /// # Errors
     ///
-    /// Returns `BlError::ValueError` when `access` or the current thread is not this bmesh's owner,
-    /// the bmesh is closed, `geom` belongs to a different bmesh or is stale, or `offset` is not
-    /// finite and representable as a Blender float. A failed `bmesh.ops` lookup is returned as
-    /// `BlError::PyError`; once the operator is dispatched, a Python failure or a malformed result
-    /// is returned as `BlError::PartialMutation`.
+    /// See [`BMesh::bevel`] for possible failures.
     pub fn bevel(
         &mut self,
         access: SessionAccess<'_, '_>,
@@ -126,11 +106,7 @@ impl<'owner> BMeshScope<'owner> {
     ///
     /// # Errors
     ///
-    /// Returns `BlError::ValueError` when `access` or the current thread is not this bmesh's owner,
-    /// the bmesh is closed, `geom` belongs to a different bmesh or is stale, or `thickness` or
-    /// `depth` is not finite and representable as a Blender float. A failed `bmesh.ops` lookup is
-    /// returned as `BlError::PyError`; once the operator is dispatched, a Python failure or a
-    /// malformed result is returned as `BlError::PartialMutation`.
+    /// See [`BMesh::inset_faces`] for possible failures.
     pub fn inset_faces(
         &mut self,
         access: SessionAccess<'_, '_>,
@@ -145,11 +121,7 @@ impl<'owner> BMeshScope<'owner> {
     ///
     /// # Errors
     ///
-    /// Returns `BlError::ValueError` when `access` or the current thread is not this bmesh's owner,
-    /// the bmesh is closed, `geom` belongs to a different bmesh or is stale, or `vec` is not finite
-    /// and representable as a Blender float. A failed `bmesh.ops` lookup is returned as
-    /// `BlError::PyError`; once the operator is dispatched, a Python failure is returned as
-    /// `BlError::PartialMutation`.
+    /// See [`BMesh::translate`] for possible failures.
     pub fn translate(
         &mut self,
         access: SessionAccess<'_, '_>,
@@ -163,10 +135,7 @@ impl<'owner> BMeshScope<'owner> {
     ///
     /// # Errors
     ///
-    /// Returns `BlError::ValueError` when `access` or the current thread is not this bmesh's owner,
-    /// the bmesh is closed, or `geom` belongs to a different bmesh or is stale. A failed
-    /// `bmesh.ops` lookup is returned as `BlError::PyError`; once the operator is dispatched, a
-    /// Python failure is returned as `BlError::PartialMutation`.
+    /// See [`BMesh::delete`] for possible failures.
     pub fn delete(
         &mut self,
         access: SessionAccess<'_, '_>,
@@ -181,10 +150,7 @@ impl<'owner> BMeshScope<'owner> {
     ///
     /// # Errors
     ///
-    /// Returns `BlError::ValueError` when `access` or the current thread is not this bmesh's owner,
-    /// the bmesh is closed, or `geom` belongs to a different bmesh or is stale. A failed
-    /// `bmesh.ops` lookup is returned as `BlError::PyError`; once the operator is dispatched, a
-    /// Python failure or a malformed result is returned as `BlError::PartialMutation`.
+    /// See [`BMesh::dissolve_faces`] for possible failures.
     pub fn dissolve_faces(
         &mut self,
         access: SessionAccess<'_, '_>,
@@ -199,10 +165,7 @@ impl<'owner> BMeshScope<'owner> {
     ///
     /// # Errors
     ///
-    /// Returns `BlError::ValueError` when `access` or the current thread is not this bmesh's owner,
-    /// the bmesh is closed, or `geom` belongs to a different bmesh or is stale. A failed
-    /// `bmesh.ops` lookup is returned as `BlError::PyError`; once the operator is dispatched, a
-    /// Python failure or a malformed result is returned as `BlError::PartialMutation`.
+    /// See [`BMesh::dissolve_edges`] for possible failures.
     pub fn dissolve_edges(
         &mut self,
         access: SessionAccess<'_, '_>,
@@ -219,10 +182,7 @@ impl<'owner> BMeshScope<'owner> {
     ///
     /// # Errors
     ///
-    /// Returns `BlError::ValueError` when `access` or the current thread is not this bmesh's owner,
-    /// the bmesh is closed, or `geom` belongs to a different bmesh or is stale. A failed
-    /// `bmesh.ops` lookup is returned as `BlError::PyError`; once the operator is dispatched, a
-    /// Python failure is returned as `BlError::PartialMutation`.
+    /// See [`BMesh::dissolve_verts`] for possible failures.
     pub fn dissolve_verts(
         &mut self,
         access: SessionAccess<'_, '_>,
@@ -238,10 +198,7 @@ impl<'owner> BMeshScope<'owner> {
     ///
     /// # Errors
     ///
-    /// Returns `BlError::ValueError` when `access` or the current thread is not this bmesh's owner,
-    /// the bmesh is closed, or `geom` belongs to a different bmesh or is stale. A failed
-    /// `bmesh.ops` lookup is returned as `BlError::PyError`; once the operator is dispatched, a
-    /// Python failure or a malformed result is returned as `BlError::PartialMutation`.
+    /// See [`BMesh::triangulate`] for possible failures.
     pub fn triangulate(
         &mut self,
         access: SessionAccess<'_, '_>,
@@ -257,10 +214,7 @@ impl<'owner> BMeshScope<'owner> {
     ///
     /// # Errors
     ///
-    /// Returns `BlError::ValueError` when `access` or the current thread is not this bmesh's owner,
-    /// the bmesh is closed, or `geom` belongs to a different bmesh or is stale. A failed
-    /// `bmesh.ops` lookup is returned as `BlError::PyError`; once the operator is dispatched, a
-    /// Python failure is returned as `BlError::PartialMutation`.
+    /// See [`BMesh::recalc_face_normals`] for possible failures.
     pub fn recalc_face_normals(
         &mut self,
         access: SessionAccess<'_, '_>,
@@ -273,11 +227,7 @@ impl<'owner> BMeshScope<'owner> {
     ///
     /// # Errors
     ///
-    /// Returns `BlError::ValueError` when `access` or the current thread is not this bmesh's owner,
-    /// the bmesh is closed, `geom` belongs to a different bmesh or is stale, or `dist` is not
-    /// finite and representable as a Blender float. A failed `bmesh.ops` lookup is returned as
-    /// `BlError::PyError`; once the operator is dispatched, a Python failure is returned as
-    /// `BlError::PartialMutation`.
+    /// See [`BMesh::remove_doubles`] for possible failures.
     pub fn remove_doubles(
         &mut self,
         access: SessionAccess<'_, '_>,
@@ -291,10 +241,7 @@ impl<'owner> BMeshScope<'owner> {
     ///
     /// # Errors
     ///
-    /// Returns `BlError::ValueError` when `access` or the current thread is not this bmesh's owner,
-    /// the bmesh is closed, or `geom` belongs to a different bmesh or is stale. A failed
-    /// `bmesh.ops` lookup is returned as `BlError::PyError`; once the operator is dispatched, a
-    /// Python failure or a malformed result is returned as `BlError::PartialMutation`.
+    /// See [`BMesh::connect_verts`] for possible failures.
     pub fn connect_verts(
         &mut self,
         access: SessionAccess<'_, '_>,
@@ -307,10 +254,7 @@ impl<'owner> BMeshScope<'owner> {
     ///
     /// # Errors
     ///
-    /// Returns `BlError::ValueError` when `access` or the current thread is not this bmesh's owner,
-    /// the bmesh is closed, or `geom` belongs to a different bmesh or is stale. A failed
-    /// `bmesh.ops` lookup is returned as `BlError::PyError`; once the operator is dispatched, a
-    /// Python failure or a malformed result is returned as `BlError::PartialMutation`.
+    /// See [`BMesh::bridge_loops`] for possible failures.
     pub fn bridge_loops(&mut self, access: SessionAccess<'_, '_>, geom: &BmGeom) -> Result<BmGeom> {
         self.bmesh.bridge_loops(access, geom)
     }
@@ -319,11 +263,7 @@ impl<'owner> BMeshScope<'owner> {
     ///
     /// # Errors
     ///
-    /// Returns `BlError::ValueError` when `access` or the current thread is not this bmesh's owner,
-    /// the bmesh is closed, `geom` belongs to a different bmesh or is stale, or `center`, `axis`,
-    /// or `angle` is not finite and representable as a Blender float. A failed `bmesh.ops` lookup
-    /// is returned as `BlError::PyError`; once the operator is dispatched, a Python failure or a
-    /// malformed result is returned as `BlError::PartialMutation`.
+    /// See [`BMesh::spin`] for possible failures.
     #[expect(
         clippy::too_many_arguments,
         reason = "flat parameters mirror `bmesh.ops.spin`'s six real inputs"

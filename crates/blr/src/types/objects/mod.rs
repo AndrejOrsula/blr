@@ -1,9 +1,8 @@
-//! Object newtypes (re-exported from `blr_sys`) and their hand ergonomics.
+//! Object newtypes re-exported from `blr_sys`, with extension traits for common operations.
 //!
-//! The per-subtype object newtypes and the `Object` -> subtype downcasts are provided generically
-//! by `blr_sys` (`PyObjectBase::downcast::<T>()`). Surviving hand ergonomics live in
-//! [`object`], [`mesh`] and [`primitives`], implemented as extension traits over the generated
-//! [`Object`] / [`Mesh`] newtypes.
+//! `blr_sys` provides the object subtypes and generic `Object` downcasts through
+//! `PyObjectBase::downcast::<T>()`. The [`object`], [`mesh`] and [`primitives`] modules add
+//! operations to the generated [`Object`] and [`Mesh`] newtypes.
 pub mod camera;
 pub mod constraint;
 pub(crate) mod creation;

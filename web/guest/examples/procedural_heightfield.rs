@@ -1,10 +1,5 @@
 use blr::domain::{MeshPrimitive, MeshRecipe, RecipeError, SceneRecipe};
 
-/// Builds a [`SceneRecipe`] for an 8 by 8 procedural wave heightfield.
-///
-/// # Errors
-///
-/// Returns [`RecipeError`] if any tile recipe fails validation.
 pub fn scene() -> Result<SceneRecipe, RecipeError> {
     let cells = 8;
     let tiles = (0..cells * cells).map(|cell| {

@@ -58,7 +58,7 @@ fn live_test_deadline_process_contract() {
         .arg(&fixture)
         .output()
         .expect("failed to spawn scripts/run_live_tests_timeout_fixture_test.sh");
-    expect_fixture_passed(
+    common::assert_fixture_passed(
         &output,
         "scripts/run_live_tests_timeout_fixture_test.sh",
         "live test deadline fixture passed",
@@ -82,30 +82,6 @@ fn passed_check_count(stdout: &str, probe: &str) -> Option<u32> {
         [count] if *count > 0 => Some(*count),
         _ => None,
     }
-}
-
-/// Validates that a repository fixture both exited successfully and printed `marker` as one
-/// complete stdout line. Returns diagnostics so callers can test rejected outputs directly.
-fn validate_fixture_passed(output: &Output, fixture: &str, marker: &str) -> Result<(), String> {
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    if !output.status.success() {
-        return Err(format!(
-            "{fixture} failed ({}):\n--- stdout ---\n{stdout}--- stderr ---\n{stderr}",
-            output.status,
-        ));
-    }
-    if !stdout.lines().any(|line| line == marker) {
-        return Err(format!(
-            "{fixture} exited successfully without its completion marker {marker:?}:\n--- stdout ---\n{stdout}--- stderr ---\n{stderr}"
-        ));
-    }
-    Ok(())
-}
-
-/// Turns a fixture validation failure into a test failure while preserving its diagnostics.
-fn expect_fixture_passed(output: &Output, fixture: &str, marker: &str) {
-    validate_fixture_passed(output, fixture, marker).unwrap_or_else(|error| panic!("{error}"));
 }
 
 /// Negative control for the shared fixture check: a launcher that exits 0 without running the
@@ -137,13 +113,13 @@ fn fixture_completion_check_rejects_exit_status_without_its_marker() {
             with_stdout(&failed, "fixture: PASS\n"),
         ),
     ] {
-        let result = validate_fixture_passed(&rejected, label, marker);
+        let result = common::validate_fixture_passed(&rejected, label, marker);
         assert!(
             result.is_err(),
             "{label} satisfied the fixture completion check"
         );
     }
-    expect_fixture_passed(
+    common::assert_fixture_passed(
         &with_stdout(&silent, "setup\nfixture: PASS\n"),
         "exact marker",
         marker,
@@ -233,7 +209,7 @@ fn local_container_security_contract() {
         .arg(&probe)
         .output()
         .expect("failed to spawn scripts/check_local_security.sh");
-    expect_fixture_passed(
+    common::assert_fixture_passed(
         &output,
         "scripts/check_local_security.sh",
         "local security probe: all checks passed",

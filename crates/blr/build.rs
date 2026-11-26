@@ -1,22 +1,9 @@
-//! Link configuration for embedding a relocated, statically-built `CPython` (Blender's
-//! bundled `python3.13`, whose `libpython3.13.a` is built without `-fPIC`).
-//!
-//! This mirrors `blr_sys`'s build script, but for `blr`'s OWN test executables. Cargo's
-//! `cargo:rustc-link-arg*` instructions apply to the emitting crate's own artifacts and
-//! do NOT propagate to dependent crates, so `blr_sys` linking its own tests non-PIE does
-//! not cover `blr`'s test binaries. `blr` therefore emits the same `-no-pie` /
-//! `--export-dynamic` link args for its own test executables.
-//!
-//! Entirely opt-in via `BLR_SYS_EMBED_NOPIE`: a no-op when unset, so ordinary builds and
-//! CI are unchanged. The env var names are shared with `blr_sys` so a single environment
-//! (e.g. the Docker image) drives both crates.
-//!
-//! * `BLR_SYS_PYLIB_DIR` — directory containing `libpython3.13.a` (native link-search).
-//! * `BLR_SYS_EMBED_NOPIE=1` — link `blr`'s test executables non-PIE with
-//!   `--export-dynamic` (the static `libpython.a` carries absolute `R_X86_64_32`
-//!   relocations, and the embedded interpreter's C extensions resolve Python C-API
-//!   symbols from the host executable). Linux targets only: any other target OS fails
-//!   the build instead of receiving these Linux link flags.
+//! Opt-in link configuration for embedding Blender's relocated, non-PIC static `CPython`.
+//! Cargo link args apply only to this crate's executables, so this mirrors `blr_sys` for
+//! `blr`'s own test binaries. `BLR_SYS_PYLIB_DIR` selects the archive; setting
+//! `BLR_SYS_EMBED_NOPIE=1` enables non-PIE linking and exports Python C-API symbols needed by
+//! extensions. Both crates share the knobs. Unsupported target OSes fail instead of receiving
+//! Linux flags.
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::{env, fs};
@@ -34,14 +21,11 @@ fn main() {
     println!("cargo:rerun-if-env-changed=BLR_SYS_PYLIB_DIR");
     println!("cargo:rerun-if-env-changed=BLR_SYS_EMBED_NOPIE");
 
-    // Opt-in via the shared env knob. Unlike `blr_sys` (where pyo3 is optional and its
-    // `python` feature gates linkage), `blr` ALWAYS links libpython — through its
-    // `blr_sys = { features = ["python"] }` dependency and its non-optional `pyo3` dep —
-    // so there is no feature to gate on; the env knob is the switch.
+    // `blr` always links libpython, unlike feature-gated `blr_sys`; use the shared env knob.
     if !embed_nopie_enabled() {
         return;
     }
-    // Checked before any directive is printed, so a non-Linux target receives none of them.
+    // Reject unsupported targets before emitting any Linux directives.
     let embed_nopie_links =
         embed_nopie_link_directives(&target_os()).unwrap_or_else(|error| panic!("{error}"));
 
@@ -139,11 +123,10 @@ fn workspace_root_readme(manifest_dir: &Path) -> Option<PathBuf> {
     readme.is_file().then_some(readme)
 }
 
-/// Cargo directives that `BLR_SYS_EMBED_NOPIE=1` emits for `target_os`.
+/// Directives emitted for `BLR_SYS_EMBED_NOPIE=1` and `target_os`.
 ///
-/// `-no-pie`, `--export-dynamic` and the system libraries below are GNU/Linux link conventions for
-/// an embedded static `CPython`. Every other target fails loudly instead of receiving them; the
-/// Emscripten bridge build (`web/runtime/build-bridge-staticlib.sh`) unsets the knob.
+/// These GNU/Linux flags support embedded static `CPython`. Other targets fail; the Emscripten bridge
+/// unsets the knob.
 fn embed_nopie_link_directives(target_os: &str) -> Result<Vec<String>, String> {
     if target_os != "linux" {
         return Err(format!(
@@ -151,19 +134,14 @@ fn embed_nopie_link_directives(target_os: &str) -> Result<Vec<String>, String> {
              CARGO_CFG_TARGET_OS={target_os:?}; unset BLR_SYS_EMBED_NOPIE or set it to `0`"
         ));
     }
-    // The `All` form (NOT `-tests`) so BOTH this crate's library unit-test harness
-    // (`cargo test --lib`, which the Docker `--all-targets` step builds) AND its
-    // integration tests link non-PIE — `-tests` alone would leave the lib harness PIE,
-    // and it would fail against the non-PIC static `libpython3.13.a`. Safe because `blr`
-    // has no cdylib, so this touches only `blr`'s own executables (including examples)
-    // and never propagates to dependents.
+    // `All` covers unit and integration test executables; `-tests` leaves the unit harness PIE.
+    // `blr` has no cdylib, and these args do not propagate to dependents.
     let mut directives = vec![
         "cargo:rustc-link-arg=-no-pie".to_owned(),
         "cargo:rustc-link-arg=-Wl,--export-dynamic".to_owned(),
     ];
-    // Transitive system deps of a statically-linked CPython (python's sysconfig
-    // LIBS/SYSLIBS, absent from a hand-written PYO3_CONFIG_FILE). Folded into glibc
-    // except -lm on modern Linux; listing all is harmless + order-robust.
+    // Static CPython's transitive sysconfig LIBS/SYSLIBS, absent from hand-written
+    // PYO3_CONFIG_FILE; most are folded into glibc, but listing them is order-safe.
     directives.extend(
         ["pthread", "dl", "util", "m"].map(|lib| format!("cargo:rustc-link-lib=dylib={lib}")),
     );

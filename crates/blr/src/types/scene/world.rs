@@ -25,48 +25,36 @@ pub trait WorldExt: Sized {
     /// Returns [`BlError::ValueError`] if the world has no node tree, and propagates the Python
     /// error if reading `node_tree` fails or the tree is not a `ShaderNodeTree`.
     fn shader_node_tree(&self, access: SessionAccess<'_, '_>) -> Result<ShaderNodeTree>;
-    /// Sets the world Background node's "Color" (RGBA) and "Strength" inputs — the environment
-    /// light that lit surfaces receive from every direction.
-    ///
-    /// If a setter fails after mutation may have begun, restoration of the prior values is
-    /// attempted through the exact RNA sockets and the result reports
-    /// [`crate::error::BlError::PartialMutation`]. A successful setter must also read back the
-    /// requested value; Blender-side clamping or normalization is reported as a partial
-    /// mutation and triggers restoration. Each attempted socket write or restoration also
-    /// invalidates outstanding evaluated-mesh reservations before its result or readback is
-    /// handled, matching the material shader setters.
+    /// Sets the Background node's RGBA "Color" and "Strength" inputs. Each write is verified;
+    /// failures or Blender-side value changes return [`crate::error::BlError::PartialMutation`]
+    /// after attempting to restore the prior values through the same sockets. Writes and restore
+    /// attempts invalidate outstanding evaluated-mesh reservations.
     ///
     /// # Errors
     ///
-    /// Returns [`BlError::ValueError`] for a non-finite value before Blender is accessed, or if the
-    /// world has no node tree or Background node. It propagates the Python error if the tree is not
-    /// a `ShaderNodeTree`. Missing or wrongly typed "Color" and "Strength" sockets and failed reads
-    /// of their current values are returned before any write. A failed write or a readback that
-    /// differs from the request is reported as [`BlError::PartialMutation`] after attempting to
-    /// restore the previous values; a restore failure is retained alongside it.
+    /// Returns [`BlError::ValueError`] for non-finite inputs, a missing node tree or Background
+    /// node, or missing/wrongly typed sockets. A non-shader tree's Python error and errors reading
+    /// prior socket values propagate before writes. Write or readback failures return
+    /// [`BlError::PartialMutation`] after restoration; restoration errors are retained.
     fn set_background(
         &self,
         access: SessionAccess<'_, '_>,
         color: [f64; 4],
         strength: f64,
     ) -> Result<()>;
-    /// Loads an image (e.g. an HDRI) from `image_path`, adds an environment-texture node, and links
-    /// its color to the Background node's "Color" input. Requires a node-based world.
-    ///
-    /// Each call passes Blender 5.2's `check_existing=false`. A datablock is owned by this call
-    /// only when its exact returned RNA identity, or a unique before/after pointer delta, proves
-    /// it was created here; pre-existing and ambiguous datablocks are never removed. If a later
-    /// graph step fails, rollback removes only that call's exact image and nodes. Failures after
-    /// Blender mutation begins return [`crate::error::BlError::PartialMutation`]; if cleanup also
-    /// fails, [`crate::error::BlError::PrimaryAndCleanup`] retains both errors and any residual.
+    /// Loads `image_path`, adds an environment-texture node, and links it to the Background node's
+    /// "Color" input. Blender is called with `check_existing=false`. Rollback removes only the
+    /// exact image and nodes proven to belong to this call; pre-existing or ambiguous datablocks
+    /// are preserved. Failures after mutation begins return
+    /// [`crate::error::BlError::PartialMutation`]; cleanup failures return
+    /// [`crate::error::BlError::PrimaryAndCleanup`] with both errors and any residual.
     ///
     /// # Errors
     ///
-    /// Returns [`BlError::ValueError`] if the world has no node tree or that tree has no Background
-    /// node, and propagates the Python error if the tree is not a `ShaderNodeTree`. Returns
-    /// [`BlError::ValueError`] before Blender mutation if `image_path` is not valid UTF-8. Failures
-    /// after the image load begins are reported as [`BlError::PartialMutation`], or as
-    /// [`BlError::PrimaryAndCleanup`] when rollback of this call's image and nodes also fails.
+    /// Returns [`BlError::ValueError`] for a missing node tree or Background node, or for a path
+    /// that is not valid UTF-8. A non-shader tree's Python error propagates. Failures after image
+    /// loading begins return [`BlError::PartialMutation`], or
+    /// [`BlError::PrimaryAndCleanup`] if rollback also fails.
     fn set_environment_texture(
         &self,
         access: SessionAccess<'_, '_>,

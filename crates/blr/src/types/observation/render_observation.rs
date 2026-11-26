@@ -1,5 +1,4 @@
-//! Owned render observations: the selected passes of one render, copied out of Blender into
-//! bounded buffers.
+//! Captures selected passes from one render and copies them out of Blender into bounded buffers.
 
 use super::exr;
 
@@ -65,7 +64,7 @@ impl ObservationPasses {
     }
 }
 
-/// Bounds temporary render buffers while preserving color-only defaults.
+/// Sets limits for temporary render buffers. The defaults capture color only.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct RenderObservationOptions {
     /// Requested passes. At least one must be selected.
@@ -123,11 +122,11 @@ pub struct ObservationRenderSettings {
     pub pixel_aspect: [f64; 2],
 }
 
-/// Complete owned data from one render of one evaluated scene and frame.
+/// Owned data from one render of an evaluated scene and frame.
 ///
-/// The camera calibration and descriptive object mapping refer to the scene state used for the
-/// captured passes. Capture rechecks scene object identity, name, type, and `pass_index` after
-/// rendering and fails if those values no longer match.
+/// Camera calibration and the object mapping describe the scene state used for the captured
+/// passes. After rendering, capture checks each object's identity, name, type, and `pass_index`
+/// again and fails if any value changed.
 #[derive(Clone, Debug, PartialEq)]
 #[non_exhaustive]
 pub struct RenderObservation {

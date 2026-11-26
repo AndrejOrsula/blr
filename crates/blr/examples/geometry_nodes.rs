@@ -1,4 +1,4 @@
-//! Two evaluated variants of a parameterized Geometry Nodes extrusion.
+//! Build and compare two Geometry Nodes extrusions.
 
 #[expect(
     dead_code,
@@ -108,7 +108,7 @@ pub(crate) fn run_with_checkpoint(
                 "Height",
                 variant.height,
             )?;
-            // The owned result includes the UV corner mapping and survives temporary cleanup.
+            // The owned result keeps the UV corner mapping after temporary data is removed.
             let graph = bpy::evaluated_depsgraph_get(py)?;
             let mut snapshot_options = MeshSnapshotOptions::default();
             snapshot_options.normals = MeshSnapshotNormals::Corner;

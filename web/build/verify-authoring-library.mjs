@@ -1,12 +1,7 @@
 #!/usr/bin/env node
-// Guest-compiler gate for the private browser authoring library.
-//
-// `build_authoring_library.mjs --check` verifies the committed receipt, source hashes and compiler
-// pins without compiling. This gate also runs the builder's real build, which compiles the shared
-// `domain` sources with the exact pinned in-browser rustc 1.83.0-dev for wasm32-wasip1 (edition
-// 2021) and links and runs a separate consumer probe, into a fresh scratch directory. The committed
-// library and receipt must then be byte-identical to the rebuilt outputs. The gate never writes the
-// committed outputs and fails if the builder changes them.
+// Rebuild the private browser authoring library with pinned rustc, then compare its library and
+// receipt with the committed files. The build and consumer probe run in scratch; committed files
+// are never written.
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { lstat, mkdtemp, readFile, realpath, rm } from 'node:fs/promises';
@@ -45,7 +40,7 @@ function options(argv) {
 
 function runBuilder(args) {
   process.stdout.write(`\n+ node ${path.relative(repoRoot, builder)} ${args.join(' ')}\n`);
-  // The builder lets PLAYWRIGHT_MODULE override --node-modules; keep the explicit option authoritative.
+  // Keep --node-modules authoritative over PLAYWRIGHT_MODULE.
   const env = { ...process.env };
   delete env.PLAYWRIGHT_MODULE;
   const result = spawnSync(process.execPath, [builder, ...args], {
@@ -115,9 +110,8 @@ function verifyRebuiltReceipt(rebuilt) {
   return undefined;
 }
 
-// The rebuild must land in the scratch directory itself: a symlinked `out` could write through
-// to the committed outputs and compare them with themselves. A missing `out` is left to the
-// output fingerprint, which reports the absent files.
+// Require a real scratch output directory to avoid following a symlink into committed files.
+// The fingerprint check reports missing outputs.
 async function redirectedOutput(directory, expected) {
   let info;
   try {

@@ -16,14 +16,17 @@ const validatorSource = await readFile(new URL('../site/protocol/validate.js', i
 
 async function runtimeFrameSource(maxSceneOutput = 32 * 1024 * 1024) {
   const frame = await readFile(new URL('../site/runtime-frame.js', import.meta.url), 'utf8');
+  const defaultOutputLimit = 'const MAX_SCENE_OUTPUT = 32 * 1024 * 1024;';
   assert.equal(frame.split(FRAME_VALIDATOR_IMPORT).length, 2, 'runtime frame imports the shared validator exactly once');
   assert.equal(validatorSource.split(VALIDATOR_EXPORT).length, 2, 'validator exports its public bindings exactly once');
+  assert.equal(frame.split(defaultOutputLimit).length, 2, 'runtime frame has one replaceable scene output limit');
   const validator = validatorSource.replace(VALIDATOR_EXPORT, () => 'return { validateSceneCommands, sceneProtocolLimits: LIMITS };');
-  return frame.replace(FRAME_VALIDATOR_IMPORT, () => `const { sceneProtocolLimits, validateSceneCommands } = (() => {\n${validator}\n})();`)
-    .replace('const MAX_SCENE_OUTPUT = 32 * 1024 * 1024;', `const MAX_SCENE_OUTPUT = ${maxSceneOutput};`);
+  const withTestLimit = frame.replace(defaultOutputLimit, `const MAX_SCENE_OUTPUT = ${maxSceneOutput};`);
+  assert.ok(withTestLimit.includes(`const MAX_SCENE_OUTPUT = ${maxSceneOutput};`), 'test output limit was applied');
+  return withTestLimit.replace(FRAME_VALIDATOR_IMPORT, () => `const { sceneProtocolLimits, validateSceneCommands } = (() => {\n${validator}\n})();`);
 }
 
-async function startPythonRuntime(runId, query = '', expectRuntime = true, input = { language: 'python', source: 'pass' }, maxSceneOutput) {
+async function startPythonRuntime(runId, query = '', expectRuntime = true, input = { language: 'python', source: 'pass' }, maxSceneOutput, startupTimeoutMs = expectRuntime ? 1000 : 50) {
   const source = await runtimeFrameSource(maxSceneOutput);
   const loader = new TextEncoder().encode('loader');
   const wasm = new TextEncoder().encode('verified wasm payload');
@@ -76,10 +79,10 @@ async function startPythonRuntime(runId, query = '', expectRuntime = true, input
     requestAnimationFrame() {}, console,
   };
   vm.runInNewContext(source, context, { filename: 'runtime-frame.js' });
-  const deadline = Date.now() + (expectRuntime ? 1000 : 50);
+  const deadline = Date.now() + startupTimeoutMs;
   while (!window.Module && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 10));
   if (expectRuntime) assert.ok(window.Module, JSON.stringify(messages));
-  return { window, status, messages, progress, fetched, appended };
+  return { window, status, messages, progress, fetched, appended, loader, wasm, compressed };
 }
 
 test('headless frame accepts one application revision query before runtime startup', async () => {
@@ -189,7 +192,9 @@ test('headless Python result line budget includes JSON escaping for byte-bounded
   })}`);
   window.Module.onExit(0);
   assert.deepEqual(messages.filter(message => message.type === 'error'), []);
-  assert.equal(messages.findLast(message => message.type === 'result')?.stdout, '\x01'.repeat(64 * 1024));
+  const result = messages.findLast(message => message.type === 'result');
+  assert.equal(result?.stdout, '\x01'.repeat(64 * 1024));
+  assert.equal(result?.stderr, '界'.repeat(21_845));
 });
 
 test('headless Python success rejects non-null, absent, or malformed lease results', async () => {
@@ -218,77 +223,13 @@ test('headless Python success rejects non-null, absent, or malformed lease resul
 });
 
 test('headless runtime reports streamed bytes and indeterminate unpack/initialize work', async () => {
-  const source = await runtimeFrameSource();
-  const loader = new TextEncoder().encode('loader');
-  const wasm = new TextEncoder().encode('verified wasm payload');
-  const compressed = gzipSync(wasm);
-  const files = {};
-  for (const [name, bytes] of [['blender.js', loader], ['blender.wasm.gz', compressed], ['blender.wasm', wasm]]) {
-    files[name] = { size: bytes.byteLength, sha256: await digest(bytes) };
-  }
-  const manifest = new TextEncoder().encode(JSON.stringify({ files }));
-  const progress = [];
-  const messages = [];
-  const windowListeners = new Map();
-  const status = { textContent: '' };
-  let appendedScript;
-  const window = {
-    parent: { postMessage(message) {
-      messages.push(message);
-      if (message.type === 'progress') progress.push(message.progress);
-      if (message.type === 'ready') setTimeout(() => windowListeners.get('message')?.({
-        source: window.parent,
-        origin: 'https://blr.test',
-        data: { channel: 'blr-scene-v1', runId: 'test', type: 'run', language: 'rust', commandText: '{"schema":"blr-scene-commands-v1","objects":[]}' },
-      }), 0);
-    } },
-    blrIsolationReady: Promise.resolve(),
-    DecompressionStream,
-    addEventListener(type, callback) { windowListeners.set(type, callback); },
-    removeEventListener(type) { windowListeners.delete(type); },
-  };
-  const document = {
-    querySelector: () => status,
-    createElement: () => ({}),
-    head: { append(script) { appendedScript = script; } },
-  };
-  const fetch = async url => {
-    const pathname = new URL(url).pathname;
-    const bytes = pathname.endsWith('/runtime/manifest.json') ? manifest
-      : pathname.endsWith('/runtime/blender.js') ? loader
-        : pathname.endsWith('/runtime/blender.wasm.gz') ? compressed : null;
-    if (!bytes) throw new Error(`unexpected fetch ${pathname}`);
-    return new Response(bytes, { status: 200 });
-  };
-  const context = {
-    window,
-    document,
-    location: { origin: 'https://blr.test', href: 'https://blr.test/site/runtime-frame.html?run=test', search: '?run=test' },
-    URL,
-    URLSearchParams,
-    TextEncoder,
-    TextDecoder,
-    Uint8Array,
-    AbortController,
-    Blob,
-    Response,
-    DecompressionStream,
-    crypto: webcrypto,
-    btoa,
-    fetch,
-    setTimeout,
-    clearTimeout,
-    requestAnimationFrame() {},
-    console,
-  };
-  vm.runInNewContext(source, context, { filename: 'runtime-frame.js' });
-  // Startup fetches, inflates and hashes before appending the loader; wait for that, bounded.
-  const scriptDeadline = Date.now() + 5000;
-  while (!appendedScript && !messages.some(message => message.type === 'error') && Date.now() < scriptDeadline) {
-    await new Promise(resolve => setTimeout(resolve, 5));
-  }
+  const { window, progress, status, messages, appended, loader, wasm, compressed } = await startPythonRuntime(
+    'test', '', true,
+    { language: 'rust', commandText: '{"schema":"blr-scene-commands-v1","objects":[]}' },
+    undefined, 5000,
+  );
   assert.deepEqual(messages.filter(message => message.type === 'error'), []);
-  assert.ok(appendedScript, JSON.stringify(messages));
+  assert.equal(appended.length, 1, 'runtime loader appended after startup verification');
   const manifestProgress = progress.find(item => item.asset === 'runtime/manifest.json' && item.state === 'update');
   assert.equal(manifestProgress.totalBytes, null);
   const loaderComplete = progress.find(item => item.phase === 'fetch' && item.asset === 'blender.js' && item.state === 'complete');
@@ -309,58 +250,11 @@ test('headless runtime reports streamed bytes and indeterminate unpack/initializ
 });
 
 test('headless Python failure reports bounded Unicode traceback and truthful status', async () => {
-  const source = await runtimeFrameSource();
-  const loader = new TextEncoder().encode('loader');
-  const wasm = new TextEncoder().encode('verified wasm payload');
-  const compressed = gzipSync(wasm);
-  const files = {};
-  for (const [name, bytes] of [['blender.js', loader], ['blender.wasm.gz', compressed], ['blender.wasm', wasm]]) {
-    files[name] = { size: bytes.byteLength, sha256: await digest(bytes) };
-  }
-  const manifest = new TextEncoder().encode(JSON.stringify({ files }));
-  const progress = [];
-  const messages = [];
-  const windowListeners = new Map();
-  const status = { textContent: '' };
-  const window = {
-    parent: { postMessage(message) {
-      messages.push(message);
-      if (message.type === 'progress') progress.push(message.progress);
-      if (message.type === 'ready') setTimeout(() => windowListeners.get('message')?.({
-        source: window.parent,
-        origin: 'https://blr.test',
-        data: { channel: 'blr-scene-v1', runId: 'unicode', type: 'run', language: 'python', source: 'raise ValueError("界")' },
-      }), 0);
-    } },
-    blrIsolationReady: Promise.resolve(),
-    DecompressionStream,
-    addEventListener(type, callback) { windowListeners.set(type, callback); },
-    removeEventListener(type) { windowListeners.delete(type); },
-  };
-  const document = {
-    querySelector: () => status,
-    createElement: () => ({}),
-    head: { append() {} },
-  };
-  const fetch = async url => {
-    const pathname = new URL(url).pathname;
-    const bytes = pathname.endsWith('/runtime/manifest.json') ? manifest
-      : pathname.endsWith('/runtime/blender.js') ? loader
-        : pathname.endsWith('/runtime/blender.wasm.gz') ? compressed : null;
-    if (!bytes) throw new Error(`unexpected fetch ${pathname}`);
-    return new Response(bytes, { status: 200 });
-  };
-  const context = {
-    window, document,
-    location: { origin: 'https://blr.test', href: 'https://blr.test/site/runtime-frame.html?run=unicode', search: '?run=unicode' },
-    URL, URLSearchParams, TextEncoder, TextDecoder, Uint8Array, Blob, Response, DecompressionStream,
-    crypto: webcrypto, btoa, fetch, AbortController, setTimeout, clearTimeout,
-    requestAnimationFrame() {}, console,
-  };
-  vm.runInNewContext(source, context, { filename: 'runtime-frame.js' });
-  const moduleDeadline = Date.now() + 5000;
-  while (!window.Module && Date.now() < moduleDeadline) await new Promise(resolve => setTimeout(resolve, 5));
-  assert.ok(window.Module, JSON.stringify(messages));
+  const { window, progress, status, messages } = await startPythonRuntime(
+    'unicode', '', true,
+    { language: 'python', source: 'raise ValueError("界")' },
+    undefined, 5000,
+  );
   window.Module.onRuntimeInitialized();
   const traceback = '界'.repeat(400);
   window.Module.print(`BLR_BROWSER_PYTHON_RESULT ${JSON.stringify({

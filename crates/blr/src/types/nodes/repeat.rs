@@ -1,17 +1,9 @@
-//! Ergonomics for Blender geometry-node repeat zones — zone pairing and repeat-item management.
+//! Pairing and item management for Blender geometry-node repeat zones.
 //!
-//! A repeat zone is a paired [`GeometryNodeRepeatInput`]/[`GeometryNodeRepeatOutput`]
-//! ([`NodeTreeRepeatExt::add_repeat_zone`]); the loop's carried values live entirely on the OUTPUT
-//! node as `repeat_items` ([`GeometryNodeRepeatOutputExt::add_repeat_item`]), like the closure and
-//! simulation zones. Repeat items are the simplest item family: each carries only `name`,
-//! `socket_type`, and `color` — no `structure_type` and no `attribute_domain`.
-//!
-//! The number of iterations is a fixed `Iterations` input socket on the INPUT node (set it through
-//! [`NodeExt::set_input`](super::node::NodeExt::set_input)); the input node also exposes the
-//! current `Iteration` index as an output socket.
-//!
-//! Item handles obey the validity rules in [the items module](super::items): a returned
-//! [`NodeItemKey`] is valid only until the next mutation of `repeat_items`.
+//! A zone pairs [`GeometryNodeRepeatInput`] and [`GeometryNodeRepeatOutput`]. The input node's
+//! `Iterations` socket sets the loop count and its `Iteration` output exposes the current index.
+//! Carried values are repeat items on the output node; Blender creates a default `Geometry` item
+//! when the zone is created. [`NodeItemKey`] validity follows [the items module](super::items).
 //!
 //! # Example
 //!
@@ -53,7 +45,6 @@ use blr_sys::bpy::types::{
     NodeTreeMethods, ShaderNodeTree,
 };
 
-// Re-exported (publicly) so callers can name the node/item types via `blr::types::...`.
 use super::{items, tree};
 pub use blr_sys::bpy::types::{GeometryNodeRepeatInput, GeometryNodeRepeatOutput};
 

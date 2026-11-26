@@ -81,15 +81,17 @@ test("empty Blender output produces a valid JSON-only GLB and a zero-count summa
 
 test("scene validation rejects malformed, unbounded, and non-finite data", () => {
   const invalidScenes = [
-    { ...scene, schema: "wrong" },
-    { ...scene, objects: [{ ...scene.objects[0], positions: [[0, 0, NaN]] }] },
-    { ...scene, objects: [{ ...scene.objects[0], positions: [[0, 0, 0], [1000001, 0, 0], [0, 1, 0]] }] },
-    { ...scene, objects: [{ ...scene.objects[0], triangles: [[0, 1, 9]] }] },
-    { ...scene, objects: [{ ...scene.objects[0], color: [1, 0, 0, 1.1] }] },
-    { ...scene, objects: [{ ...scene.objects[0], triangles: [[0, 0, 1]] }] },
-    { ...scene, objects: [{ ...scene.objects[0], positions: [], triangles: [] }] },
+    ["unknown schema", { ...scene, schema: "wrong" }],
+    ["non-finite position", { ...scene, objects: [{ ...scene.objects[0], positions: [[0, 0, NaN]] }] }],
+    ["out-of-bounds position", { ...scene, objects: [{ ...scene.objects[0], positions: [[0, 0, 0], [1000001, 0, 0], [0, 1, 0]] }] }],
+    ["out-of-range triangle index", { ...scene, objects: [{ ...scene.objects[0], triangles: [[0, 1, 9]] }] }],
+    ["out-of-range color channel", { ...scene, objects: [{ ...scene.objects[0], color: [1, 0, 0, 1.1] }] }],
+    ["repeated triangle vertex", { ...scene, objects: [{ ...scene.objects[0], triangles: [[0, 0, 1]] }] }],
+    ["empty mesh", { ...scene, objects: [{ ...scene.objects[0], positions: [], triangles: [] }] }],
   ];
-  for (const invalidScene of invalidScenes) assert.throws(() => createSceneGlb(invalidScene), TypeError);
+  for (const [boundary, invalidScene] of invalidScenes) {
+    assert.throws(() => createSceneGlb(invalidScene), TypeError, boundary);
+  }
 });
 
 test("accepts the finalized object, vertex, and triangle ceilings", () => {
@@ -197,7 +199,7 @@ test("interactive preview uses the pinned bundle's neutral environment lighting 
     viewer.dispatch("load");
     assert.deepEqual(await shown, createSceneGlb(scene).summary);
     const status = shell.children.find(({ className }) => className === "blr-scene-preview-status");
-    assert.equal(status.textContent, "Interactive Blender mesh preview ready. 2 objects, 3 triangles. Neutral environment lighting with contact shadows.");
+    assert.match(status.textContent, /2 objects, 3 triangles.*neutral lighting.*contact shadows/i);
     preview.reset();
     assert.deepEqual(lighting(), { "environment-image": "neutral", "shadow-intensity": "1", "tone-mapping": "neutral", exposure: "1" }, "camera reset keeps the lighting");
   } finally {

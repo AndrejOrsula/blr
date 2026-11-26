@@ -153,11 +153,8 @@ pub enum MeshPrimitive {
     },
 }
 
-/// Location, Euler rotation, and scale applied to a mesh primitive.
-///
-/// Primitive operators use world alignment, and rotation components are radians in XYZ Euler
-/// order. The default is this crate's convenience choice and does not claim to match Blender's RNA
-/// defaults.
+/// Location, XYZ Euler rotation in radians, and per-axis scale for a world-aligned primitive.
+/// Defaults are this crate's convenience choice, not Blender's RNA defaults.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct PrimitivePlacement {
     /// World-space translation.

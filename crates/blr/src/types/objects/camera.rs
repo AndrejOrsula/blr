@@ -1,9 +1,8 @@
-//! Ergonomics for the generated [`Camera`] data-block newtype — paired-axis intrinsic combos.
+//! Paired-axis operations for the generated [`Camera`] data-block newtype.
 //!
-//! Most camera intrinsics are single generated setters on [`CameraMethods`] (`set_lens`,
-//! `set_angle`, `set_type`, ...), so this trait only adds the paired-axis combos that would
-//! otherwise need two calls. Obtain a [`Camera`] from a camera object via
-//! [`ObjectExt::camera_data`](super::object::ObjectExt::camera_data).
+//! Single camera intrinsics use the generated [`CameraMethods`] setters such as `set_lens`,
+//! `set_angle` and `set_type`. This trait adds setters for paired values. Obtain a [`Camera`] from
+//! a camera object with [`ObjectExt::camera_data`](super::object::ObjectExt::camera_data).
 use crate::error::BlError;
 use crate::result::Result;
 use crate::runtime;
@@ -27,25 +26,23 @@ use std::array;
 pub trait CameraExt: Sized {
     /// Sets `clip_start`, then `clip_end`.
     ///
-    /// Each dispatched assignment invalidates evaluated-mesh reservations.
+    /// Each assignment invalidates evaluated-mesh reservations.
     ///
     /// # Errors
     ///
-    /// A failure after an assignment is dispatched is reported as
-    /// [`crate::BlError::PartialMutation`] with the count of preceding successful assignments;
-    /// earlier values remain assigned and are not rolled back. A leading fence failure before the
-    /// first assignment is returned as an ordinary error.
+    /// After dispatch, failure returns [`crate::BlError::PartialMutation`] with the number of
+    /// successful assignments; those values remain set. A fence failure before dispatch is an
+    /// ordinary error.
     fn set_clip(&self, access: SessionAccess<'_, '_>, start: f64, end: f64) -> Result<()>;
     /// Sets `sensor_width`, then `sensor_height`, in millimetres.
     ///
-    /// Each dispatched assignment invalidates evaluated-mesh reservations.
+    /// Each assignment invalidates evaluated-mesh reservations.
     ///
     /// # Errors
     ///
-    /// A failure after an assignment is dispatched is reported as
-    /// [`crate::BlError::PartialMutation`] with the count of preceding successful assignments;
-    /// earlier values remain assigned and are not rolled back. A leading fence failure before the
-    /// first assignment is returned as an ordinary error.
+    /// After dispatch, failure returns [`crate::BlError::PartialMutation`] with the number of
+    /// successful assignments; those values remain set. A fence failure before dispatch is an
+    /// ordinary error.
     fn set_sensor(&self, access: SessionAccess<'_, '_>, width: f64, height: f64) -> Result<()>;
 }
 

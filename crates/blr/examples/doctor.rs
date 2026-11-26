@@ -1,4 +1,4 @@
-//! Diagnose the configured embedded runtime in a fresh process, without loading a document.
+//! Diagnose the configured embedded Blender runtime.
 
 use blr::pyo3::{PyErr, Python};
 use blr::{BlResult, BlenderSession};
@@ -7,11 +7,11 @@ use std::ffi::OsString;
 use std::process::ExitCode;
 
 const HELP: &str = "Usage: doctor [--help]\n\
-Reports build, Python and Blender identities and activates a BlenderSession.\n\
-Run in a fresh process; activation claims the owner and installs document handlers.\n\
-No installation, environment changes, document loading or runtime reset.\n\
+Report build, Python, Blender and startup details.\n\
+Fresh process required: initialization claims ownership and installs document handlers.\n\
+No install, environment change, document load or runtime reset.\n\
 Exit: 0 healthy, 1 runtime/diagnostic failure, 2 invalid arguments.\n\
-Set PYO3_PYTHON before building; it cannot relink an existing executable.";
+Set PYO3_PYTHON before building; changing it cannot relink a binary.";
 
 #[derive(Default)]
 struct Report {

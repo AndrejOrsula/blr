@@ -68,11 +68,9 @@ pub fn run_bpy_code(access: SessionAccess<'_, '_>, code: &str) -> Result<()> {
     use pyo3::types::PyDictMethods;
 
     let py = access.checked_python()?;
-    // Ensure that `bpy` module is in globals
     let globals = PyDict::new(py);
     globals.set_item("bpy", PyModule::import(py, "bpy")?)?;
 
-    // Run the code
     let code = CString::new(code).map_err(|err| {
         BlError::ValueError(format!("Python code contains an interior NUL byte: {err}"))
     })?;

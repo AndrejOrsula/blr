@@ -1,5 +1,4 @@
-//! Build script: locates the generated bindings under `generated/`, copies them into `OUT_DIR`
-//! and applies the optional `BLR_SYS_EMBED_NOPIE` link configuration.
+//! Stage generated bindings in `OUT_DIR` and optionally configure static `CPython` embedding links.
 
 use std::path::{Path, PathBuf};
 use std::{env, fs};
@@ -21,38 +20,27 @@ fn main() {
     configure_embedded_python_link();
 }
 
-/// Whether the generated bindings are part of this build.
+/// Whether this build uses generated bindings.
 ///
-/// `src/generated.rs` — the only consumer of the staged artifact — is `#[cfg(feature = "python")]`,
-/// so without the feature the 6.5 MB copy below is pure build-time cost.
+/// Without `python`, `src/generated.rs` does not consume the staged 6.5 MB artifact.
 fn python_feature_enabled() -> bool {
     env::var_os("CARGO_FEATURE_PYTHON").is_some()
 }
 
-/// Link configuration for *embedding* a relocated, statically-built `CPython` (e.g.
-/// Blender's bundled `python3.13`, where `libpython3.13.a` is compiled **without**
-/// `-fPIC` and ships at a path unrelated to the stale `sysconfig` `LIBDIR`).
+/// Opt-in link configuration for embedding relocated static `CPython`, such as Blender's bundled
+/// `python3.13` whose non-PIC archive ships outside the stale `sysconfig` `LIBDIR`.
 ///
-/// This is entirely opt-in and only affects the final executable link of this
-/// crate's own targets (tests / examples / bins) — never proc-macros or build
-/// scripts — so ordinary `--features python` builds are unchanged unless the env
-/// knobs below are set:
+/// Only this crate's executable targets are affected; ordinary `--features python` builds are
+/// unchanged unless the shared environment knobs are set:
 ///
-/// * `BLR_SYS_PYLIB_DIR` — directory containing `libpython3.13.a`; emitted as an
-///   extra native link-search path so the linker can actually find the archive.
-/// * `BLR_SYS_EMBED_NOPIE=1` — link the test/example/bin executables as non-PIE
-///   with `--export-dynamic`, which is required because the static `libpython.a`
-///   carries absolute (`R_X86_64_32`) relocations and because the embedded
-///   interpreter's C extensions (`bpy`, lib-dynload `*.so`) resolve Python C-API
-///   symbols from the host executable. Linux targets only: any other target OS fails the
-///   build, with or without the `python` feature, instead of receiving these flags.
+/// * `BLR_SYS_PYLIB_DIR` — archive directory added to native link search.
+/// * `BLR_SYS_EMBED_NOPIE=1` — non-PIE links with exported host symbols, required by absolute
+///   relocations and Python C extensions. Unsupported target OSes fail, even without `python`.
 fn configure_embedded_python_link() {
     println!("cargo:rerun-if-env-changed=BLR_SYS_PYLIB_DIR");
     println!("cargo:rerun-if-env-changed=BLR_SYS_EMBED_NOPIE");
 
-    // Parse the knob, and check its target, even for a no-Python build: an invalid process-wide
-    // setting must fail closed instead of being silently accepted merely because linkage is
-    // currently disabled.
+    // Validate the process-wide knob even without `python`; invalid settings fail closed.
     let embed_nopie_links = if embed_nopie_enabled() {
         embed_nopie_link_directives(&target_os()).unwrap_or_else(|error| panic!("{error}"))
     } else {
@@ -74,11 +62,10 @@ fn configure_embedded_python_link() {
     }
 }
 
-/// Cargo directives that `BLR_SYS_EMBED_NOPIE=1` emits for `target_os`.
+/// Directives emitted for `BLR_SYS_EMBED_NOPIE=1` and `target_os`.
 ///
-/// `-no-pie`, `--export-dynamic` and the system libraries below are GNU/Linux link conventions for
-/// an embedded static `CPython`. Every other target fails loudly instead of receiving them; the
-/// Emscripten bridge build (`web/runtime/build-bridge-staticlib.sh`) unsets the knob.
+/// GNU/Linux flags for embedded static `CPython`. Other targets fail; the Emscripten bridge unsets
+/// the knob.
 fn embed_nopie_link_directives(target_os: &str) -> Result<Vec<String>, String> {
     if target_os != "linux" {
         return Err(format!(
@@ -86,22 +73,14 @@ fn embed_nopie_link_directives(target_os: &str) -> Result<Vec<String>, String> {
              CARGO_CFG_TARGET_OS={target_os:?}; unset BLR_SYS_EMBED_NOPIE or set it to `0`"
         ));
     }
-    // The `All` form covers BOTH this crate's library unit-test harness
-    // (`cargo test --lib`) AND its integration tests; `-arg-tests` alone would leave
-    // the lib harness PIE and it would fail to link against the non-PIC static
-    // `libpython.a`. `rustc-link-arg` applies only to this package's own executable
-    // artifacts (tests + the std-only `generate` example, which carries no Python
-    // symbols) and never propagates to dependents; the library itself is an rlib
-    // (archived, not linked), so ordinary library / proc-macro (PIC) builds are
-    // untouched.
+    // `All` covers unit and integration harnesses; `-arg-tests` leaves the unit harness PIE.
+    // These args apply only to this package's executables and do not propagate to dependents.
     let mut directives = vec![
         "cargo:rustc-link-arg=-no-pie".to_owned(),
         "cargo:rustc-link-arg=-Wl,--export-dynamic".to_owned(),
     ];
-    // A statically-linked CPython pulls in its interpreter's transitive system
-    // dependencies (these come from python's `sysconfig` `LIBS`/`SYSLIBS`, which a
-    // hand-written `PYO3_CONFIG_FILE` does not carry). All are folded into glibc on
-    // modern Linux except `-lm`, but listing them is harmless and order-robust.
+    // Static CPython's sysconfig `LIBS`/`SYSLIBS` are absent from hand-written
+    // `PYO3_CONFIG_FILE`; list them even though modern glibc includes most.
     directives.extend(
         ["pthread", "dl", "util", "m"].map(|lib| format!("cargo:rustc-link-lib=dylib={lib}")),
     );
@@ -133,8 +112,7 @@ fn parse_embed_nopie(value: Option<&str>) -> Result<bool, String> {
 }
 
 fn copy_generated_artifact(source: &Path, destination: &Path) {
-    // Always declared, so enabling the feature later still re-runs this script when the committed
-    // artifact changes.
+    // Track the artifact even without `python`, so later feature builds rerun this script.
     println!("cargo:rerun-if-changed={}", source.display());
     if !python_feature_enabled() {
         return;

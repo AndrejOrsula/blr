@@ -1,4 +1,4 @@
-//! Geometry-readback ergonomics for generated [`Mesh`] values and owned evaluated meshes.
+//! Read mesh geometry into Rust from generated [`Mesh`] values and owned evaluated meshes.
 //!
 //! [`MeshGeometryExt`] reads a mesh's vertex positions, normals, triangulated faces, and polygon
 //! indices back into Rust. An [`EvaluatedMesh`] is an opaque, owned temporary created by
@@ -967,11 +967,11 @@ fn read_polygon_indices(
     Ok(faces)
 }
 
-/// Measurement seam for `BLR-PERF-02`.
+/// Helpers for measuring `BLR-PERF-02`.
 ///
-/// Compiled only under `--cfg blr_perf_probe`. The bulk candidate lives beside the production
-/// reader so a comparison measures two real implementations of the same contract, and so adopting
-/// it is a one-call change rather than a rewrite.
+/// Compiled only under `--cfg blr_perf_probe`. The production and bulk polygon readers live here
+/// for direct comparison. Both return polygon indices with validated loop ranges; adopting the
+/// bulk reader requires a single call-site change.
 #[cfg(blr_perf_probe)]
 #[doc(hidden)]
 pub mod perf_probe {
@@ -1052,9 +1052,8 @@ pub mod perf_probe {
         Ok(faces)
     }
 
-    /// Candidate buffer plumbing: allocate the `array.array` from a zeroed byte buffer and read it
-    /// back with `tobytes`, instead of building a Python list of `len` integers and extracting the
-    /// result element by element.
+    /// Reads an `array.array` through a zeroed byte buffer and `tobytes`, avoiding a Python list of
+    /// `len` integers and element-by-element extraction.
     ///
     /// `array.array` stores machine-native `i` values, so `from_ne_bytes` reproduces exactly what
     /// `extract::<Vec<i32>>()` produced; the length check below keeps a short or long buffer from
@@ -1146,10 +1145,9 @@ pub mod perf_probe {
         super::mesh_positions(mesh, access)
     }
 
-    /// The list-buffer plumbing production used before the 2026-09-03 baseline replaced it.
+    /// Previous position reader, which used a list buffer before the 2026-09-03 baseline.
     ///
-    /// Retained so the comparison stays runnable and a future regression back to per-element
-    /// Python objects can be measured against the shape it would restore.
+    /// Kept for measuring a regression to per-element Python objects against the earlier path.
     pub fn prior_list_buffer_positions(
         mesh: &Mesh,
         access: SessionAccess<'_, '_>,

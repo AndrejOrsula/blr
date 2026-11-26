@@ -1,4 +1,4 @@
-//! Minimal application using the configured Blender 5.3.0 runtime.
+//! Create one cube in Blender 5.3.0.
 
 use blr::{BlResult, BlendProject, BlenderSession, MeshPrimitive, Object, PrimitivePlacement};
 

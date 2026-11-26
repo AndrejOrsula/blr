@@ -1,5 +1,7 @@
 # shellcheck shell=bash
 # Shared per-test invocation for the live-suite runners (sourced, not executed).
+# An embedded `bpy` stays bound to its first OS thread, while libtest creates a
+# fresh thread for each test. Each ignored test therefore needs its own process.
 #
 # scripts/run_live_tests.sh (fail-fast gate) and scripts/collect_live_tests.sh
 # (non-aborting triage) both run every ignored live test through blr_live_test, so the

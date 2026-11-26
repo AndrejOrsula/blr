@@ -183,14 +183,14 @@
     {
       "source": "site:app.css",
       "target": "app.css",
-      "size": 21270,
-      "sha256": "883df6eaf5cf36241413ab903b4db676e2fe88d6cc324efb017568a3fa1a0960"
+      "size": 19887,
+      "sha256": "9e70b445d152ba51c5e3bfe5c353154cb8f747aa5fe53f0102db8a0c1de97804"
     },
     {
       "source": "site:app.js",
       "target": "app.js",
-      "size": 110424,
-      "sha256": "8b5bd460883f71465ea0a5e5ca8745d7bf58e12d4888adc9819ec16e8869dfde"
+      "size": 110008,
+      "sha256": "174f62d5388c5a2efd4b0dabcc03e9c47777e9b7cee358601038853088864098"
     },
     {
       "source": "site:blender-runner.js",
@@ -202,8 +202,8 @@
       "source": "guest:blr_demo.rs",
       "target": "blr_demo.rs",
       "publicHelper": true,
-      "size": 16735,
-      "sha256": "7496f80dd2b7efeb4689e2cf8596cec90b9f9496ca777dc20b412c3cbdc4b939"
+      "size": 16652,
+      "sha256": "d3a0af8c68a639643d4a8ed2973d359ee6aa21119c64bd59318b76a56481774c"
     },
     {
       "source": "site:coi-serviceworker.js",
@@ -328,8 +328,8 @@
     {
       "source": "notices:compiler-notices.html",
       "target": "compiler-notices.html",
-      "size": 7719,
-      "sha256": "b5d81aad36cb2a81c467023d02ff4d267327e1895eefe16b89026ff19bb71722"
+      "size": 7493,
+      "sha256": "da1e98843f2683bbd1e0131819958aa490188590db5630464dbc420d3ac5b5c2"
     },
     {
       "source": "site:compiler.js",
@@ -518,15 +518,15 @@
       "source": "guest:examples.json",
       "target": "examples.json",
       "publicHelper": false,
-      "size": 16619,
-      "sha256": "f131e6d7c056dbb8f3c359acd94163a8d71f6d2300823f4fb2649062ef372f6c"
+      "size": 16124,
+      "sha256": "553800d9a18086cc081297306cdc7e8e98aa935666c843ff45472b65556bd46c"
     },
     {
       "source": "guest:libblr.rlib",
       "target": "libblr.rlib",
       "publicAuthoringLibrary": true,
-      "size": 551312,
-      "sha256": "ab7105a8a353ba340aa48716444edbcceb46e3eb5e8a9bc54acf2f2b5d44ba10"
+      "size": 551186,
+      "sha256": "99858ab98ac752689fc3fabe0a0ffbb6fc1b2c1bfe42efa48e200d20797c6f21"
     },
     {
       "source": "site:gui-capability-worker.js",
@@ -543,8 +543,8 @@
     {
       "source": "site:gui-frame.html",
       "target": "gui-frame.html",
-      "size": 826,
-      "sha256": "00cf54d2d27ce8ef9dc731a3243bedb06ebae8b98dac62834326d6edacc95f47"
+      "size": 823,
+      "sha256": "ccf067e5e88eeefc303c4659def353170629ed89acd1c13b97ca0280df1a8035"
     },
     {
       "source": "site:gui-frame.js",
@@ -555,14 +555,14 @@
     {
       "source": "site:gui-transport.js",
       "target": "gui-transport.js",
-      "size": 33638,
-      "sha256": "c862834e21e5767abced1a9f1221d277527fc9cc3ae5177731cca1b169cab71e"
+      "size": 33626,
+      "sha256": "ba9aedf79461b4fc00518482d5eb55a6184f1960deb9bf9262949e0c593304ad"
     },
     {
       "source": "site:index.html",
       "target": "index.html",
-      "size": 13729,
-      "sha256": "2e5609ebe5040b32923d44a3dcec95a8be79c6ecb68f10f96c5fd8d00264f133"
+      "size": 11486,
+      "sha256": "ad358042d630a8beeeed6854e0727d00a01063e79abfcfcc8c0e254726f23a9f"
     },
     {
       "source": "site:isolation.js",
@@ -591,8 +591,8 @@
     {
       "source": "site:runtime-frame.html",
       "target": "runtime-frame.html",
-      "size": 644,
-      "sha256": "556bbc989a9b15e6bfc76c2744cfb7cf37c11546e6eb072650d10d45c2a5d1c6"
+      "size": 635,
+      "sha256": "3101f8d630dc951fd7014bdc383664278b2e004a4667b3cdbda9f919a3a56a5c"
     },
     {
       "source": "site:runtime-frame.js",
@@ -1593,20 +1593,20 @@
     {
       "source": "notices:runtime-notices.html",
       "target": "runtime-notices.html",
-      "size": 4976,
-      "sha256": "3815af5ac1df6853c2bb645b2d56b446b9f66eb02ec7909106d1eef01827a602"
+      "size": 4697,
+      "sha256": "c15215b9f6e413aa5a97f16f18ea4f785829e4b400a6b883c6fd92f369461b64"
     },
     {
       "source": "site:scene-viewer.js",
       "target": "scene-viewer.js",
-      "size": 17941,
-      "sha256": "3d13e7c8b880924e44f385a3b6ce216c3669230dd6785f8dc1dea6f37d78695d"
+      "size": 17891,
+      "sha256": "d58974263b06ce6864bed234a118d8708f6f42fe3788675008a4f1dcd6be5238"
     },
     {
       "source": "site:showcase/index.html",
       "target": "showcase/index.html",
-      "size": 458,
-      "sha256": "8191a17b345784850a4c440212bc7e54467dd6b8c38d35d2826e90e89f3a0246"
+      "size": 454,
+      "sha256": "54d1e91e0f76096195cab537961be7700fc387ca64d3721f0703d124a42ce862"
     },
     {
       "source": "site:site.css",

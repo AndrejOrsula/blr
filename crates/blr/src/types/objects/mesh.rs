@@ -1,9 +1,9 @@
-//! Ergonomics for the generated [`Mesh`] newtype.
+//! Mesh construction and editing methods for the generated [`Mesh`] newtype.
 //!
-//! Property/method accessors come from the generated `MeshMethods`/`IDMethods` traits; only the
-//! workflow ergonomics survive here. `from_pydata` is a non-RNA Python convenience method (absent
-//! from `MeshMethods`), so it is reached via `getattr` + call. `from_data` explicitly clears the
-//! receiver's old geometry first because Blender's `from_pydata` appends to existing collections.
+//! Property and method accessors come from the generated `MeshMethods` and `IDMethods` traits.
+//! This module adds mesh workflows. `from_pydata` is a Python convenience method absent from
+//! `MeshMethods`, so it is called through `getattr`. `from_data` clears existing geometry first
+//! because Blender's `from_pydata` appends to the current collections.
 use crate::bpy;
 use crate::error::BlError;
 use crate::result::Result;
@@ -258,35 +258,25 @@ pub trait MeshExt: Sized {
     /// Returns [`BlError::ValueError`] if there is no active object, and propagates the Python
     /// error if the active object or its `data` cannot be read or that data is not a mesh.
     fn from_active(access: SessionAccess<'_, '_>) -> Result<Mesh>;
-    /// Replaces this existing mesh's geometry from raw vertex/edge/face data and validates it.
+    /// Replaces this borrowed mesh's geometry and validates it; the mesh datablock itself is never
+    /// deleted or replaced. Existing vertices, edges, loops, polygons, UV layers, attributes, and
+    /// vertex-group weights are cleared. Other ID metadata is retained. Linked, overridden,
+    /// non-editable, shape-key, and mesh-animation receivers are rejected before mutation, as are
+    /// invalid indices and faces with repeated vertices.
     ///
-    /// The receiver is borrowed because this is a mutator, not an ownership-taking constructor.
-    /// Existing vertices, edges, loops, polygons, and geometry-derived state such as UV layers,
-    /// attributes, and vertex-group weights are cleared before `from_pydata` runs; the borrowed
-    /// mesh data-block itself is never deleted or replaced. Library-linked, library-override,
-    /// shape-key, mesh-animation, and non-editable-ID receivers are rejected before Blender
-    /// mutation because this method cannot preserve those states across a replacement. Repeated
-    /// vertex indices in any face are also rejected before mutation because each face must be a
-    /// simple cycle. Other ID metadata is not replaced by this method. Blender mutation is
-    /// inherently non-transactional;
-    /// if `from_pydata` or `validate` fails, or if validation repairs malformed topology, the
-    /// error is [`BlError::PartialMutation`] and the receiver remains in whatever state Blender
-    /// reports after the uncertain call. A clear failure is also partial because Blender may have
-    /// cleared part of the old geometry; a clear that succeeds is an irreversible step, so every
-    /// later failure is structurally partial even if Blender reports no newly populated geometry.
-    /// Rejected input or receiver preflight leaves existing evaluated-mesh reservations usable.
-    /// Once the replacement boundary starts, every evaluated-mesh reservation is invalidated,
-    /// including when Blender reports an error after replacement may have started.
+    /// Blender mutation is not transactional. A clear failure, any later failure, or validation
+    /// that repairs malformed topology returns [`BlError::PartialMutation`]; the mesh remains in
+    /// Blender's resulting state. A successful clear is an irreversible step, so later failures
+    /// are partial even if no new geometry is reported. Preflight failures preserve evaluated-mesh
+    /// reservations; once clearing begins, all such reservations are invalidated.
     ///
     /// # Errors
     ///
-    /// Returns [`BlError::ValueError`] before any Blender access if a coordinate is non-finite or
-    /// overflows Blender's `f32` storage, an edge references an out-of-range or repeated vertex, or
-    /// a face has fewer than three corners, an out-of-range index, or a repeated vertex. It also
-    /// returns [`BlError::ValueError`] before mutation if the receiver is not editable, is linked,
-    /// indirectly linked, or a library override, or has shape keys or mesh animation data. Python
-    /// errors from reading receiver metadata are propagated. Once clearing starts, any failure,
-    /// including Blender repairing malformed topology, is [`BlError::PartialMutation`].
+    /// Returns [`BlError::ValueError`] before mutation for non-finite or `f32`-overflowing
+    /// coordinates, invalid edge or face indices, repeated vertices, faces with fewer than three
+    /// corners, or an unsupported receiver. Metadata-read Python errors propagate. Once clearing
+    /// begins, failures—including topology repair by Blender—return
+    /// [`BlError::PartialMutation`].
     #[expect(
         clippy::wrong_self_convention,
         reason = "`from_data` is the historical public name of this borrowing mutator"

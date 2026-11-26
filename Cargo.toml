@@ -17,18 +17,14 @@ license = "MIT OR Apache-2.0"
 repository = "https://github.com/AndrejOrsula/blr"
 homepage = "https://andrejorsula.github.io/blr/"
 rust-version = "1.92"
-# Workspace-inherited version. `blr_sys` uses this (0.1.0); `blr` overrides it to 0.2.0 in
-# its own manifest (see CHANGELOG.md). Keep the two in sync with the CHANGELOG on release.
+# `blr_sys` inherits 0.1.0; `blr` overrides it. Update both and CHANGELOG.md on release.
 version = "0.1.0"
 
 [workspace.dependencies]
 derive_builder = { version = "0.20" }
 nalgebra = { version = "0.35" }
-# `auto-initialize` is deliberately NOT enabled: pyo3's build script hard-errors when it is combined
-# with a static-only libpython (`Py_ENABLE_SHARED=0`), exactly how Blender's bundled CPython ships
-# (`libpython3.13.a`, no `.so`). Callers initialize the interpreter explicitly via
-# `pyo3::Python::initialize()` before `Python::attach` (see
-# crates/blr_sys/tests/runtime_bpy.rs).
+# Do not enable `auto-initialize`: PyO3 rejects it with static-only `libpython` (Blender ships
+# `libpython3.13.a`). Callers initialize explicitly with `Python::initialize()` before attaching.
 pyo3 = { version = "0.30", features = ["abi3-py310"] }
 semver = { version = "1" }
 tempfile = { version = "3.2" }
@@ -37,10 +33,9 @@ tracing = { version = "0.1", default-features = false, features = ["std"] }
 which = { version = "8.0" }
 
 [workspace.lints.rust]
-# `--cfg blr_perf_probe` compiles the BLR-PERF measurement seams. It is never set by a
-# gate, a package build, or CI; declaring it here keeps `-D warnings` honest in both modes.
+# Declare the opt-in measurement cfg so `-D warnings` accepts both build modes; gates never set it.
 unexpected_cfgs = { level = "warn", check-cfg = ["cfg(blr_perf_probe)"] }
-# Idiom lints that rustc leaves allowed by default and pedantic Clippy does not cover.
+# Rust idiom lints not covered by pedantic Clippy.
 rust_2018_idioms = { level = "warn", priority = -1 }
 unused_qualifications = "warn"
 redundant_imports = "warn"
@@ -48,12 +43,9 @@ missing_debug_implementations = "warn"
 missing_docs = "warn"
 
 [workspace.lints.clippy]
-# Pedantic coverage has no workspace exception. Deliberate heuristic findings carry a local
-# `#[expect(..., reason = "...")]`; generated bindings scope theirs on their module.
-# Exception: an exact float comparison that only appears inside `assert_eq!`/`assert_ne!` carries
-# `#[allow(clippy::float_cmp, reason = "...")]`. Clippy 1.92 (the MSRV) lints those macros and
-# 1.99+ does not, so no `#[expect]` is fulfilled on every gated toolchain; `float_cmp` sites with a
-# bare `==` keep `#[expect]`. Restore `#[expect]` or drop these attributes once the MSRV is 1.99+.
+# No workspace pedantic exceptions: local findings use reasoned `#[expect]`, generated bindings
+# scope theirs by module. Clippy 1.92 flags float comparisons inside assertions, unlike 1.99+;
+# those sites use `#[allow]` so all gated toolchains accept them. Bare `==` retains `#[expect]`.
 pedantic = { level = "warn", priority = -1 }
 
 # Current library code is clean under these restrictions. Integration tests

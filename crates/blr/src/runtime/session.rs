@@ -1,9 +1,7 @@
 //! Explicit capability for the process-lifetime Blender Python runtime.
 //!
-//! A [`BlenderSession`] is the hand-layer capability for one embedded Blender runtime. It records
-//! the owner thread and validates the runtime once at construction. The capability is deliberately
-//! local to the process: it never finalizes or resets Python, and a fresh runtime must be started in
-//! a fresh process. This is why live tests run one runtime per subprocess.
+//! [`BlenderSession`] records the owner thread and validates one embedded runtime at construction.
+//! It never finalizes or resets Python; start a new process for a fresh runtime.
 
 use crate::foundation::error::BlError;
 use crate::foundation::result::BlResult;
