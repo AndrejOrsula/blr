@@ -24,12 +24,12 @@ EXAMPLES = [
     (
         "tower",
         "Layered tower",
-        "Loop over seven colorful floors; add a foundation and eight-sided roof.",
+        "Stack seven colorful floors in a loop, then add a foundation and eight-sided roof.",
     ),
     (
         "orbiting_ring",
         "Orbiting ring",
-        "Use trigonometry to orbit eight moons around a star and tilted torus.",
+        "Place eight moons around a star with trigonometry and add a tilted ring.",
     ),
     (
         "mixed_primitives",

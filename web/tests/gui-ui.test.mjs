@@ -1141,6 +1141,15 @@ test("Blender startup failure falls back to a headless GLB result", async () => 
   assert.equal(globalThis.__lastGui.state.ready, true);
 });
 
+test("an empty headless fallback reports an empty scene", async () => {
+  const { document, app } = await setup({ guiOptions: { startError: "device was lost" } });
+  globalThis.__headlessRun = async () => ({ scene: { ...scene, objects: [] }, identity });
+  await app.run();
+  assert.match(document.querySelector("#phase").textContent, /empty scene/i);
+  assert.match(document.querySelector("#runtime-note").textContent, /headless Blender.*empty scene/i);
+  assert.equal(document.querySelector("#download-scene").disabled, true);
+});
+
 test("startup and headless fallback failures are both reported while the previous GLB remains", async () => {
   const { document, app } = await setup();
   app.setPreviewMode("glb", true);
@@ -2068,7 +2077,7 @@ test("the introduction stays concise while language, preview, and run metrics co
   assert.match(html, /id="editor-help"[^>]*>[\s\S]*<kbd>Ctrl<\/kbd>[\s\S]*<kbd>Enter<\/kbd>/);
   assert.match(html, /<button type="button" id="mode-blender"[^>]*>Blender editor<\/button>/);
   assert.match(html, /<button type="button" id="mode-glb"[^>]*>GLB preview<\/button>/);
-  assert.match(html, /Runs need cross-origin isolation[;,.].*Blender editor needs WebGPU/i);
+  assert.match(html, /Runs require cross-origin isolation\. The Blender editor also needs WebGPU/i);
   assert.match(html, /id="mode-help"[^>]*>Checking whether Blender can run here\. GLB preview is ready\.<\/span>/);
   const metrics = html.match(/<dl class="run-metrics"[^>]*>([\s\S]*?)<\/dl>/)?.[1];
   assert.deepEqual([...metrics.matchAll(/<dd id="([^"]+)">—<\/dd>/g)].map(match => match[1]),

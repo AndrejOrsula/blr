@@ -1,7 +1,8 @@
 # Quarantined and unsupported Blender reproductions
 
 These minimal probes use pure `bpy` without `blr` in the repository's Docker `bpy` image, which runs
-Blender 5.2.2 with `PYO3_PYTHON` from the top-level Dockerfile.
+Blender 5.2.2 with `PYO3_PYTHON` from the top-level Dockerfile. The [root README](../../README.md)
+covers runtime and recovery contracts.
 
 ## Live-suite quarantine
 
@@ -14,7 +15,7 @@ The live suite excludes only `physics_fluid`. Its pure-`bpy` probe,
 "$PYO3_PYTHON" scripts/quarantine/mantaflow_fluid_crash.py
 ```
 
-`EVALUATION_REACHED` prints before shutdown; success requires exit 0 after shutdown. Remove the
+`EVALUATION_REACHED` prints before shutdown. Success requires exit 0 after shutdown. Remove the
 quarantine only after the restored test and full live suite also pass.
 
 ## Unsupported recursive raw document loading
@@ -34,13 +35,13 @@ BLR_TRUSTED_LOCAL=true BLR_CONTAINER_INTERACTIVE=false .docker/run.bash \
 ```
 
 On Blender 5.2.2, the probe prints `nested load entered` and `nested load returned`, then exits 139
-before `outer load returned`; those markers do not mean it passed. See the root README's
+before `outer load returned`. See the root README's
 [document loading contract](../../README.md#runtime-and-errors) for the safe facade boundary and
 recovery after non-crashing external loads.
 
 ## Unsupported replacement during library loading
 
-Blender invokes `blend_import_post` inside `bpy.data.libraries.load(...).__exit__`; reading the
+Blender invokes `blend_import_post` inside `bpy.data.libraries.load(...).__exit__`. Reading the
 home file there frees the document being finalized. The live suite keeps this case enabled. In two
 batches of 300 fresh Blender 5.2.2 processes, 3 and 4 crashed (exit 139, once 134), some after
 `load returned`. Mount

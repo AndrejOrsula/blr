@@ -189,8 +189,8 @@
     {
       "source": "site:app.js",
       "target": "app.js",
-      "size": 110008,
-      "sha256": "174f62d5388c5a2efd4b0dabcc03e9c47777e9b7cee358601038853088864098"
+      "size": 109909,
+      "sha256": "7954651197ad05f23176ec6e52ec5a002483cb73709510023dd31c607917c70d"
     },
     {
       "source": "site:blender-runner.js",
@@ -202,8 +202,8 @@
       "source": "guest:blr_demo.rs",
       "target": "blr_demo.rs",
       "publicHelper": true,
-      "size": 16652,
-      "sha256": "d3a0af8c68a639643d4a8ed2973d359ee6aa21119c64bd59318b76a56481774c"
+      "size": 16627,
+      "sha256": "6b717cab71ec0d4c4bfc2e30f6781b47ab44dbbd17601d3d3f89d509a5f4bfed"
     },
     {
       "source": "site:coi-serviceworker.js",
@@ -518,15 +518,15 @@
       "source": "guest:examples.json",
       "target": "examples.json",
       "publicHelper": false,
-      "size": 16124,
-      "sha256": "553800d9a18086cc081297306cdc7e8e98aa935666c843ff45472b65556bd46c"
+      "size": 16138,
+      "sha256": "28eebcf5ed7ee5d67ea18de9714652ce28af8812a46deed281181ea81fc8cbe8"
     },
     {
       "source": "guest:libblr.rlib",
       "target": "libblr.rlib",
       "publicAuthoringLibrary": true,
       "size": 551186,
-      "sha256": "99858ab98ac752689fc3fabe0a0ffbb6fc1b2c1bfe42efa48e200d20797c6f21"
+      "sha256": "ab7ffe497775d962ca0ff1d07fc8680aa72cfd7d6f5ee54401ca127e8277d85a"
     },
     {
       "source": "site:gui-capability-worker.js",
@@ -561,8 +561,8 @@
     {
       "source": "site:index.html",
       "target": "index.html",
-      "size": 11486,
-      "sha256": "ad358042d630a8beeeed6854e0727d00a01063e79abfcfcc8c0e254726f23a9f"
+      "size": 11514,
+      "sha256": "527f3cab65fc8a2989982ad58ace25fe10ccd4db98a190f4b722f458bdc6bad7"
     },
     {
       "source": "site:isolation.js",
@@ -1599,8 +1599,8 @@
     {
       "source": "site:scene-viewer.js",
       "target": "scene-viewer.js",
-      "size": 17891,
-      "sha256": "d58974263b06ce6864bed234a118d8708f6f42fe3788675008a4f1dcd6be5238"
+      "size": 17895,
+      "sha256": "219ffb9edb9775e5d2fd6890a93d176d4479856e3c70250ee8837448b53d1e79"
     },
     {
       "source": "site:showcase/index.html",

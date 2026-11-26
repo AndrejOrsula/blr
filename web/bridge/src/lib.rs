@@ -54,7 +54,7 @@ static MODULE_OWNER_THREAD: Mutex<Option<ThreadId>> = Mutex::new(None);
 /// Registers this built-in module before Blender initializes its existing Python interpreter.
 ///
 /// Call this function from the upstream startup shim before `Py_Initialize`. It returns zero on
-/// success and -1 on failure; it does not initialize Python or create another interpreter.
+/// success and -1 on failure. The caller still owns Python initialization.
 ///
 /// # Safety
 ///

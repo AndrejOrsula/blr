@@ -1,7 +1,7 @@
 # RNA schema tools
 
 Consumers use the committed bindings. Re-dumping the schema requires Blender's real `bpy` module
-and network access to build Blender; dumper and provider runs use local inputs.
+and network access to build Blender. Dumper and provider runs use local inputs.
 
 - `dump_rna.py` calls `_rna_info.BuildRNAInfo()` and exits on introspection errors. It imports
   `_rna_info` from `bpy`'s script paths or `$BLR_BLENDER_SOURCE_DIR/scripts/modules`.
@@ -13,7 +13,7 @@ and network access to build Blender; dumper and provider runs use local inputs.
   files hold canonical versions.
 
 `dump_rna.py` writes `rna_dump.json` by default or accepts one output path. `--help`/`-h` prints
-usage; invalid arguments fail before it imports `bpy`. Prefix a leading-dash path with `--`.
+usage. Invalid arguments fail before it imports `bpy`. Prefix a leading-dash path with `--`.
 
 ## Producing the pinned dump
 

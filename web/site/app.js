@@ -820,7 +820,7 @@ function openExample(example) {
   $("#example-description").textContent = example.description;
   updateEditorLanguageLabels();
   updateGutter();
-  if (!sourceWithinLimit(editor.value)) runtimeNote.textContent = "This saved draft is over the 256 KiB limit. Shorten it before running; the draft is still here.";
+  if (!sourceWithinLimit(editor.value)) runtimeNote.textContent = "This saved draft is over the 256 KiB limit. Shorten the saved draft before running.";
   markResultStale();
 }
 
@@ -925,7 +925,7 @@ function availableBlenderModeHelpText(guiReady) {
 }
 
 function blenderModeHelpText(guiReady) {
-  if (guiDocumentInvalidated) return "Blender document changed. Reconnecting; its previous GLB snapshot is out of date.";
+  if (guiDocumentInvalidated) return "Blender document changed. Reconnecting. Its previous GLB snapshot is out of date.";
   if (guiFatal) return `${guiFailure || "The Blender runtime stopped."} Scene state is uncertain. The last validated GLB snapshot, if present, is out of date.`;
   return availableBlenderModeHelpText(guiReady);
 }
@@ -1067,7 +1067,7 @@ function updateGuiState(state, { statusAllowed = true } = {}) {
       if (state.lastSnapshotStale || guiSnapshotPresent) guiSnapshotFresh = false;
       if (guiSnapshotPresent) previewBadge.textContent = "GLB snapshot · previous document";
       else if (previewMode === "blender") previewBadge.textContent = "Blender document changed · no generated scene";
-      if (statusAllowed) runtimeNote.textContent = "The Blender document changed. Waiting for the editor to reconnect; its previous GLB snapshot is out of date.";
+      if (statusAllowed) runtimeNote.textContent = "The Blender document changed. Waiting for the editor to reconnect. Its previous GLB snapshot is out of date.";
       appendDiagnostic("blender", "[Blender UI] Document changed; previous generated-scene lease cleared. Waiting for bridge recovery.");
     } else if ((state.state === "document-ready" || state.state === "ready") && state.ready === true && guiDocumentInvalidated && state.fatal !== true) {
       guiDocumentInvalidated = false;
@@ -1097,7 +1097,7 @@ function updateGuiState(state, { statusAllowed = true } = {}) {
       if (guiSnapshotPresent || state.lastSnapshotStale) guiSnapshotFresh = false;
       if (state.lastSnapshot?.scene) void showLastValidatedSnapshot(state.lastSnapshot);
       if (statusAllowed) runtimeNote.textContent = guiFatal
-        ? `${guiFailure} Blender scene state is uncertain. The editor is still open; close it to discard its contents.${guiSnapshotPresent || state.lastSnapshot?.scene ? " The last validated GLB snapshot is still available, but it may be out of date." : " No GLB snapshot is available."}`
+        ? `${guiFailure} Blender scene state is uncertain. Close the editor to discard its contents.${guiSnapshotPresent || state.lastSnapshot?.scene ? " The last validated GLB snapshot is still available, but it may be out of date." : " No GLB snapshot is available."}`
         : `${guiFailure} The Blender editor is still open for inspection. Switch to GLB preview to keep running examples.`;
       appendDiagnostic("blender", `[Blender UI] ${guiFailure}`);
     }
@@ -1490,7 +1490,7 @@ function closeBlenderEditor() {
   guiFatal = false;
   guiDocumentInvalidated = false;
   previewBadge.textContent = guiSnapshotPresent ? "GLB snapshot · out of date after editor closed" : "Blender editor closed";
-  runtimeNote.textContent = "Blender editor closed. Unsaved edits are gone; any GLB snapshot remains available.";
+  runtimeNote.textContent = "Blender editor closed. Unsaved edits are gone. Any GLB snapshot remains available.";
   appendDiagnostic("blender", "[Blender UI] Editor closed after explicit confirmation.");
   updateGuiActions();
 }
@@ -1644,7 +1644,7 @@ async function runCurrentSource() {
   }
   if (!sourceWithinLimit(editor.value)) {
     setPhase("Source too large", "error");
-    runtimeNote.textContent = "This source is over the 256 KiB limit. Shorten it to run; your text is still here.";
+    runtimeNote.textContent = "This source is over the 256 KiB limit. Your text is still here. Shorten it to run.";
     appendDiagnostic("error", "[input error] Source exceeds the 256 KiB limit; no compiler or runtime started.");
     return;
   }
@@ -1919,25 +1919,25 @@ async function runCurrentSource() {
         }
         if (!fallback?.scene) throw new Error("Headless Blender returned no scene geometry.");
         startMetric(run, "preview");
-        if (!Array.isArray(fallback.scene.objects) || fallback.scene.objects.length === 0) {
+        const empty = !Array.isArray(fallback.scene.objects) || fallback.scene.objects.length === 0;
+        if (empty) {
           clearScene("Blender editor could not start. Headless Blender completed with an empty scene.");
           glbSummary = { objects: 0, vertices: 0, triangles: 0 };
           glbIdentity = fallback.identity;
           hasRunResult = true;
-          setPhase("Run complete · GLB preview ready", "ready");
-          setStage("blender", "complete", "Headless Blender fallback completed");
           setStage("preview", "complete", "Empty scene returned");
         } else {
           const summary = await preview.show(fallback.scene);
           if (activeRun !== run || run.controller.signal.aborted) return;
           recordSize(run, "glb", preview.artifact()?.size);
           setSceneSummary(summary, fallback.identity);
-          setPhase("Run complete · GLB preview ready", "ready");
-          setStage("blender", "complete", "Headless Blender fallback completed");
           setStage("preview", "complete", "GLB fallback preview ready");
         }
-        runtimeNote.textContent = `Blender editor could not start (${reason}). The example ran in headless Blender, and its GLB preview is ready.`;
-        appendDiagnostic("fallback", `[fallback] Headless Blender GLB preview ready after GUI startup failed · ${run.language}.`);
+        const result = empty ? "Empty scene" : "GLB preview ready";
+        setPhase(`Run complete · ${result}`, "ready");
+        setStage("blender", "complete", "Headless Blender fallback completed");
+        runtimeNote.textContent = `Blender editor could not start (${reason}). Headless Blender finished. ${result}.`;
+        appendDiagnostic("fallback", `[fallback] Headless Blender finished · ${result} · ${run.language}.`);
         updateGuiActions();
         updateEditorLanguageLabels();
         return;
@@ -2002,7 +2002,9 @@ function cancelRun() {
     ? "Python stopped when Blender closed. Unsaved editor changes were discarded. You can try again."
     : previewMode === "blender"
       ? "Run canceled. Blender edits and the previous generated scene are unchanged. You can try again."
-      : "Run canceled. The previous GLB preview is still available; you can try again.";
+      : preview.artifact()
+        ? "Run canceled. The previous GLB preview is still available."
+        : "Run canceled. You can try again.";
   runPanel.setAttribute("aria-busy", "false");
   cancelButton.hidden = true;
   cancelButton.textContent = "Cancel run";
@@ -2164,7 +2166,7 @@ editor.addEventListener("input", () => {
   }
   if (withinLimit && ready && !activeRun) {
     runtimeNote.textContent = hadResult
-      ? "Source changed. The preview still shows the previous run; run again to update it."
+      ? "Source changed. Run again to update the preview from the previous run."
       : `Draft updated. Press ${activeLanguage === "python" ? "Run Python" : "Run Rust"} when ready.`;
   }
   clearTimeout(draftTimer);

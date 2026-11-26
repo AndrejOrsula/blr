@@ -45,7 +45,7 @@ validated snapshot stale and leaves the editor open. It cannot confirm that in-f
 Rust examples use `blr::domain` recipes with `pub fn scene() -> Result<SceneRecipe, RecipeError>`. Native
 startup instantiates them through `access`. The browser adapter emits bounded scene commands. The
 entrypoint may instead select a full `main` program. Legacy `blr::Scene`/`blr::Object` builders and
-`mod blr_demo;` support saved full-program drafts, not Blender handles. Browser recipes allow 64 objects
+`mod blr_demo;` let saved full-program drafts build recipes without Blender handles. Browser recipes allow 64 objects
 of six kinds: cube, UV sphere, cylinder, cone, torus and plane. Native types support more. The adapter
 rejects unsupported kinds and options, and browser bounds do not limit native recipes. Fixtures define
 parity after defaults expand. Color is preview tint metadata, not a Blender material.

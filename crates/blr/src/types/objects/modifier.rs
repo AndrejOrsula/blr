@@ -2,7 +2,7 @@
 //!
 //! [`ObjectExt::add_modifier`](super::object::ObjectExt::add_modifier) returns a wrapper around the
 //! concrete modifier subtype. Downcast it to call subtype setters, for example
-//! `m.as_subsurf(access)?.set_levels(py, 3)?`. Downcasts use checked [`SessionAccess`]; generated
+//! `m.as_subsurf(access)?.set_levels(py, 3)?`. Downcasts use checked [`SessionAccess`]. Generated
 //! setters take `PyO3`'s Python token, and subtype method traits are in the prelude. A downcast to the
 //! wrong subtype returns an error without panicking.
 use crate::result::Result;

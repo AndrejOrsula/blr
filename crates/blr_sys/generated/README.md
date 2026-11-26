@@ -10,17 +10,17 @@ mismatched provenance.
 In a source checkout, maintainers run `../tools/build_schema_ir.py` to reduce
 `../schema/rna_5_3.json` to a versioned `SchemaIr` envelope (`{"schema_version": 1, "schema": {...}}`)
 for pinned `pyo3_bindgen`. The audited `USED_TYPES` set and ancestors retain the hand-layer and test
-surface; missing entries fail unless on the reviewed absence allowlist. Use
+surface. Missing entries fail unless on the reviewed absence allowlist. Use
 `--allow-absent-used-types` only in synthetic tests.
 
 The provider requires non-null `fixed_type`, `collection_srna`, and `nested` identities.
 Omitted declared types become `PyAny`/`Any` or `list[Any]`. Bindings cover `bpy.data`, `bpy.context`, class
-properties, methods, and enums; operators remain dynamic hand-layer calls. Nullable pointers use
-`Option<T>` unless `is_never_none`. Enum names use the pinned ASCII mirror; non-ASCII identifiers
+properties, methods, and enums. Operators remain dynamic hand-layer calls. Nullable pointers use
+`Option<T>` unless `is_never_none`. Enum names use the pinned ASCII mirror. Non-ASCII identifiers
 fail, and `self` becomes `VSelf`. Add required classes to `USED_TYPES`, then regenerate and verify
 all targets.
 
-[INDEX.md](INDEX.md) provides generated navigation; `tests/generated_index.rs` checks it. Regenerate
+[INDEX.md](INDEX.md) lists the generated items. `tests/generated_index.rs` checks it. Regenerate
 after changing binding bytes:
 
 ```bash
@@ -43,14 +43,14 @@ cargo run --locked -p blr_sys --example generate -- --check
 BLR_CHECK_GENERATED=1 cargo test --locked -p blr_sys --test generated_drift -- --test-threads=1
 ```
 
-Regeneration takes no arguments; freshness checks accept only `--check`. `--help`/`-h` prints usage.
+Regeneration takes no arguments. Freshness checks accept only `--check`. `--help`/`-h` prints usage.
 Unknown or extra arguments fail before work or output.
 
 `PYO3_PYTHON` selects the interpreter (default `python3`). The child reads PyO3 from provenance and
 builds `--locked` in a private target. `PYO3_BINDGEN_BIN` bypasses checkout verification only with
-`PYO3_BINDGEN_BIN_UNPINNED_OK=1`; such runs are not pinned release evidence.
+`PYO3_BINDGEN_BIN_UNPINNED_OK=1`. Release evidence requires a pinned run.
 
-Update provenance hashes, counts, and sizes with input or output byte changes. Review diffs. Changed emissions require all-target compilation, host tests, enforced drift, and the isolated Blender suite; ordinary host tests can skip regeneration.
+Update provenance hashes, counts, and sizes with input or output byte changes. Review diffs. Changed emissions require all-target compilation, host tests, enforced drift, and the isolated Blender suite. Ordinary host tests can skip regeneration.
 
 ## Output durability
 
@@ -60,7 +60,7 @@ output. The provider and dumper use the same pattern. With `--reserved-output`, 
 to the caller's exclusive 0600 IR reservation and preserves its checked device and inode. The tools
 remove temporary IR and reports on exit.
 
-JSON publication requires `O_NOFOLLOW`, `O_DIRECTORY`, and directory fsync; unsupported platforms
+JSON publication requires `O_NOFOLLOW`, `O_DIRECTORY`, and directory fsync. Unsupported platforms
 fail closed. Interrupted serialization may leave a staging file but preserves the old destination.
 A directory-sync error after replacement may leave new bytes without proven durability. Same-UID
 interference after checks is outside the trust boundary.

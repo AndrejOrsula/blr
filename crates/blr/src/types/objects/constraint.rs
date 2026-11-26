@@ -3,7 +3,7 @@
 //! [`ObjectExt::add_constraint`](super::object::ObjectExt::add_constraint) returns a wrapper around
 //! the concrete constraint subtype. Downcast it to call subtype setters, for example
 //! `c.as_track_to(access)?.set_target(py, Some(target.clone_ref(py)))?`. Downcasts use checked
-//! [`SessionAccess`]; generated setters take `PyO3`'s Python token, and subtype method traits are in
+//! [`SessionAccess`]. Generated setters take `PyO3`'s Python token, and subtype method traits are in
 //! the prelude. A downcast to the wrong subtype returns an error without panicking.
 use crate::result::Result;
 use crate::runtime::SessionAccess;

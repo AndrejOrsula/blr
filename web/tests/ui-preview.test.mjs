@@ -208,6 +208,10 @@ test("WebGL fallback and empty scenes complete without claiming an interactive p
   assert.equal(empty.document.querySelector("#phase").dataset.state, "ready");
   assert.equal(empty.document.querySelector("#stat-objects").textContent, "0");
   assert.equal(empty.document.querySelector("#download-scene").disabled, true);
+  const pending = empty.app.run();
+  empty.document.querySelector("#cancel-button").click();
+  await pending;
+  assert.doesNotMatch(empty.document.querySelector("#runtime-note").textContent, /preview.*available/i);
 });
 
 test("cancel clears a pending generation and ignores its late load event", async () => {
@@ -335,6 +339,7 @@ test("metrics reset only for accepted runs and freeze on failure and cancellatio
   const pending = app.run();
   assert.deepEqual(metrics(document), ["—", "—", "—", "—"]);
   document.querySelector("#cancel-button").click();
+  assert.match(document.querySelector("#runtime-note").textContent, /previous GLB preview is still available/i);
   const canceled = metrics(document);
   assert.match(canceled[0], duration);
   assert.deepEqual(canceled.slice(1), ["—", "—", "—"]);

@@ -9,7 +9,7 @@ import path from 'node:path';
 import { comparePublishedDemoKitManifest, validateDemoKitRecord } from './demo-kit.mjs';
 
 const USAGE = 'usage: node web/build/demo-kit-manifest.mjs --lock FILE (--fetch | --manifest FILE)\n';
-// Reject oversized responses; the contract manifest is only a few hundred bytes.
+// The contract manifest takes only a few hundred bytes.
 const MAX_MANIFEST_BYTES = 64 * 1024;
 
 function parse(argv) {

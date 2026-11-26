@@ -1,7 +1,6 @@
 #!/usr/bin/env node
 // Rebuild the private browser authoring library with pinned rustc, then compare its library and
-// receipt with the committed files. The build and consumer probe run in scratch; committed files
-// are never written.
+// receipt with the committed files. The build and consumer probe use a temporary directory.
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { lstat, mkdtemp, readFile, realpath, rm } from 'node:fs/promises';

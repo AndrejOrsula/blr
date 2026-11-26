@@ -1,4 +1,4 @@
-//! Create a procedural asset; save `.blend`, export GLB, render CPU preview.
+//! Create a procedural asset, save it as `.blend`, export a GLB and render a CPU preview.
 
 use blr::gltf::{GlbConversionError, GlbExportReport, GlbPreset};
 use blr::prelude::{
@@ -30,8 +30,8 @@ pub(crate) fn help(program: &str, segments: &str, radius: &str, resolution: &str
   --height 0.5..6    Height in meters (default 2)\n\
   --resolution 64..1024  {resolution} (default 256)\n\
   --help            Show help without starting Blender\n\
-Create the parent directory first; output directories are never overwritten.\n\
-Failures may leave partial files; only manifest.json marks completion."
+Create the parent directory first. The output directory must be new.\n\
+Failures may leave partial files. Only manifest.json marks completion."
     )
 }
 

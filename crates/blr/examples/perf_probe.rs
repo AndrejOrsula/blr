@@ -1,7 +1,6 @@
 //! Run the repository's `BLR-PERF-*` probes.
 //!
-//! Standard checks compile only the inert entry point; they do not run measurements or type-check
-//! the opt-in implementation. Compile with `--cfg blr_perf_probe` to enable measurements, and
+//! Standard checks compile the entry point only. They skip measurements and the opt-in code. Compile with `--cfg blr_perf_probe` to enable measurements, and
 //! pass the revision being measured. Without both, this binary does not measure anything.
 //!
 //! ```text

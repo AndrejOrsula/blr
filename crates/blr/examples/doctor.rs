@@ -8,10 +8,10 @@ use std::process::ExitCode;
 
 const HELP: &str = "Usage: doctor [--help]\n\
 Report build, Python, Blender and startup details.\n\
-Fresh process required: initialization claims ownership and installs document handlers.\n\
+Use a fresh process. Initialization claims ownership and installs document handlers.\n\
 No install, environment change, document load or runtime reset.\n\
 Exit: 0 healthy, 1 runtime/diagnostic failure, 2 invalid arguments.\n\
-Set PYO3_PYTHON before building; changing it cannot relink a binary.";
+Set PYO3_PYTHON before building. Changing it requires a rebuild.";
 
 #[derive(Default)]
 struct Report {

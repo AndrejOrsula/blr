@@ -2,7 +2,7 @@
 
 Call `runWasiTool` to run a standalone WASI command module in a fresh module Worker. A coordinator
 owns the in-memory filesystem and `@bjorn3/browser_wasi_shim` 0.4.2 descriptor table. The compiler
-and child Workers make synchronous WASI calls through a `SharedArrayBuffer` RPC slot;
+and child Workers make synchronous WASI calls through a `SharedArrayBuffer` RPC slot.
 `wasi.thread-spawn` starts a child Worker with the same module and shared memory.
 
 ```js
@@ -21,8 +21,8 @@ const result = await runWasiTool({
 ```
 
 Input keys are root-relative virtual paths with no empty, `.` or `..` components. `/` is the only
-preopen; stdin is empty. Network, environment variables, host filesystem, and other host imports
-are unavailable. The tool exports `_start`; Rust thread modules also export `wasi_thread_start`.
+preopen. Stdin is empty. Network, environment variables, host filesystem, and other host imports
+are unavailable. The tool exports `_start`. Rust thread modules also export `wasi_thread_start`.
 Imported `env.memory` defaults to 399 initial and 16,384 maximum 64-KiB pages (inspected Rust
 compiler values); callers may override within bounds. Internal memory follows its module
 declaration. Shared memory requires COOP/COEP cross-origin isolation.

@@ -722,7 +722,7 @@ pub trait SceneExt: Sized {
     /// also fails.
     fn set_frame_range(&self, access: SessionAccess<'_, '_>, start: i32, end: i32) -> Result<()>;
     /// Returns the scene's [`World`]. If the scene has none, creates a node-based world and assigns
-    /// it; factory-empty scenes have no world. Use this before configuring the environment.
+    /// it. Factory-empty scenes have no world. Use this before configuring the environment.
     ///
     /// To assign the scene's active (rendered) camera, use [`Self::set_active_camera`].
     ///
