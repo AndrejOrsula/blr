@@ -1,28 +1,16 @@
-//! Generator for `blr_sys`: pinned RNA dump -> generic `SchemaIr` envelope -> `pyo3_bindgen` emit.
+//! Generates `blr_sys` bindings from the pinned Blender RNA dump.
 //!
-//! Pipeline:
-//! 1. `python3 tools/build_schema_ir.py schema/rna_5_3.json <tmp>/schema_ir.json` — the
-//!    Blender-RNA -> generic-IR translation, emitting the versioned external-IR
-//!    envelope (`{"schema_version": 1, "schema": {...}}`). Lives in blr so
-//!    `pyo3_bindgen` stays Blender-free. The provider validates pinned schema
-//!    invariants before emitting.
-//! 2. `pyo3_bindgen --ir <tmp>/schema_ir.json -o <private-tmp>/generated.rs --report ...` —
-//!    the generic `SchemaIr` -> Rust emit via the external schema-source seam. The owner then
-//!    stages that completed artifact beside `generated/blr.rs` and publishes it atomically.
+//! `build_schema_ir.py` validates the dump and writes a versioned `SchemaIr`.
+//! `pyo3_bindgen` writes Rust to a temporary file. The example then replaces `generated/blr.rs` atomically.
 //!
 //! ```bash
 //! cargo run -p blr_sys --example generate            # regenerate generated/blr.rs
 //! cargo run -p blr_sys --example generate -- --check # verify committed output is fresh
 //! ```
-//! The generator identity is PINNED by the committed `generated/provenance.json`
-//! manifest (shared rules in `tests/support/provenance.rs`): the resolved checkout —
-//! `PYO3_BINDGEN_MANIFEST_DIR` (a Cargo.toml path despite the legacy name), defaulting
-//! to `../../../pyo3_bindgen/Cargo.toml` — must be at exactly the manifest's recorded
-//! revision with a clean tree, and the child's `PYO3_BINDGEN_PYO3_VERSION` comes from
-//! the manifest. `PYO3_BINDGEN_BIN` still overrides the binary, but only together with
-//! the explicit `PYO3_BINDGEN_BIN_UNPINNED_OK=1` acknowledgment. After an intentional
-//! regeneration that changes inputs or output, update `generated/provenance.json` in
-//! the same change (the drift gate binds it to the artifact).
+//! `generated/provenance.json` pins the generator revision and `PyO3` version.
+//! `PYO3_BINDGEN_MANIFEST_DIR` defaults to `../../../pyo3_bindgen/Cargo.toml`.
+//! The checkout must be clean and at the pinned revision. A `PYO3_BINDGEN_BIN` override also requires
+//! `PYO3_BINDGEN_BIN_UNPINNED_OK=1`. Update provenance when regeneration changes bytes.
 
 #[path = "../tests/support/provenance.rs"]
 mod provenance;
@@ -94,12 +82,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     let temp = provenance::SecureTempDir::new("blr_sys_generate");
 
-    // Fail-closed provenance: the committed manifest is the canonical generator
-    // identity; resolving the generator below asserts the pinned revision + clean
-    // tree (or the acknowledged `PYO3_BINDGEN_BIN` escape). Unlike the drift gate,
-    // regeneration does NOT require the schema/provider hashes to match the
-    // manifest — regenerating after an intentional input change is this example's
-    // job — but the drift gate will fail until the manifest is updated to match.
+    // Inputs may change during regeneration. In check mode their hashes must match the manifest.
     let provenance = provenance::load(&root);
     if check {
         provenance.assert_inputs_fresh();
@@ -113,7 +96,6 @@ fn main() -> Result<(), Box<dyn Error>> {
     let generated_temp = (!check).then(|| temp.path("generated.rs"));
     let report = temp.path("report.json");
 
-    // Step 1 — RNA -> generic SchemaIr envelope (always runs; deterministic transform).
     let mut provider_cmd =
         Command::new(env::var_os("PYO3_PYTHON").unwrap_or_else(|| OsString::from("python3")));
     provider_cmd
@@ -135,14 +117,8 @@ fn main() -> Result<(), Box<dyn Error>> {
     provenance.assert_ir_bound(ir_out.path());
     eprintln!("[1/2] SchemaIr ready -> {}", ir_out.path().display());
 
-    // Step 2 — generic SchemaIr -> Rust via the pyo3_bindgen `--ir` seam.
-    //
-    // `-o`/`--report` are passed in BOTH modes: under `--check` the CLI uses the
-    // output path as the existing-file comparison target (it diffs, it does not
-    // write), and `--check` requires that target to be set. A normal regeneration
-    // emits into the private temporary directory, then the owner copies the
-    // completed artifact into a same-directory staging path and publishes it only
-    // after the child succeeds.
+    // Check mode compares the existing bindings. Regeneration writes to a temporary
+    // file so a failed generator leaves the existing bindings intact.
     let generated_for_emit = generated_temp.as_deref().unwrap_or(generated.as_path());
     let mut cmd = provenance.generator_command();
     cmd.env("CARGO_TARGET_DIR", temp.path("generator-target"));

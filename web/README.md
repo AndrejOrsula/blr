@@ -1,81 +1,80 @@
-# Private browser consumer
+# Browser playground
 
-`web/` is a private, experimental `blr` consumer. Rust examples use its checked domain API. Browser
-commands use a bounded protocol and private bridge. It adds no `blr` backend or public wire API.
+<a id="private-browser-consumer"></a>
 
-## Source map
+The playground runs Blender examples through the existing `blr` API. Its private bridge accepts a limited set of checked commands.
 
-- [`site/`](site/): browser UI, compiler and guest workers, runtime frame, preview and asset loading.
-- [`guest/`](guest/): editable Rust/Python examples, private adapter/build tooling and compiled
-  `libblr.rlib`, built from native `blr`'s PyO3-free domain files. The artifact includes only the
-  rlib and examples. `blr_demo.rs` supports saved drafts. The browser compiler targets
-  `wasm32-wasip1`.
-- [`bridge/`](bridge/): private PyO3 companion to workspace `blr` APIs. Native development uses Rust
-  1.92. Emscripten statically links it into the browser runtime. See the [bridge guide](bridge/README.md)
-  and [runtime recipe](runtime/README.md).
-- [`protocol/`](protocol/): consumer-local v1 command contract and shared JSON fixtures. The browser
-  validator, guest helper and native bridge share fields, defaults, bounds and errors. `spec.json` is
-  authoritative. `node web/build/protocol-limits.mjs --write` updates generated regions and
-  `--check` detects drift. Rebuild the authoring library after generated `blr_demo.rs` inputs change.
-  The native bridge validates before Blender mutation. Duplicate keys, including escaped spellings,
-  and unknown or inapplicable fields fail.
+<a id="source-map"></a>
+
+## Files
+
+- [`site/`](site/): UI, compiler/guest workers, runtime frame, previews and assets.
+
+- [`guest/`](guest/): Rust/Python examples, private tools and `libblr.rlib` built from `blr`'s
+  PyO3-free domain. The artifact contains only the library and examples. `blr_demo.rs` supports
+  saved drafts. The compiler targets `wasm32-wasip1`.
+
+- [`bridge/`](bridge/): private PyO3 companion to `blr`, developed with Rust 1.92 and statically
+  linked into the Emscripten runtime. See the [bridge guide](bridge/README.md) and
+  [runtime recipe](runtime/README.md).
+
+- [`protocol/`](protocol/): consumer-local v1 commands and JSON fixtures. `spec.json` is
+  authoritative. The browser validator, guest helper and bridge share fields, defaults, bounds and
+  errors. `node web/build/protocol-limits.mjs --write` updates generated regions. The `--check`
+  option detects drift. Rebuild the authoring library when `blr_demo.rs` inputs change. Before
+  Blender mutation, the bridge rejects duplicate keys, including escaped spellings, unknown fields
+  and inapplicable fields.
+
 - [`build/`](build/): pin checks, compiler-input acquisition and assembly. [`runtime/`](runtime/)
-  contains pinned headless Blender, CPython, Emscripten and bridge recipes.
-  [`runtime/gui/README.md`](runtime/gui/README.md) covers the editor build.
+  has pinned headless Blender, CPython, Emscripten and bridge recipes.
+  [`runtime/gui/README.md`](runtime/gui/README.md) describes the editor build.
+
 - [`tests/`](tests/): source, policy, assembly, guest and browser checks. [`notices/`](notices/)
   contains selected runtime/compiler/vendor notices.
 
-## Scene and runtime boundary
+<a id="scene-and-runtime-boundary"></a>
 
-Public browser artifacts use Blender 5.2.2. Native bridge development and parity checks use Blender
-5.3.0 with Rust 1.92. The pinned browser WASI compiler reports Rust 1.83.0-dev, which guest code
-must support. The guest cannot link the full native crate or arbitrary Cargo dependencies.
+## What runs in the browser
 
-Threaded startup needs cross-origin isolation. On a secure origin, `site/isolation.js` installs the
-`/blr/` service worker and permits one marked navigation after activation. The next document removes
-`__blr_coi_setup=1`. If isolation is unavailable, setup reports an error and a reload retries. Known
-nonisolated top-level ancestors are rejected. Opaque cross-origin ancestors get one attempt.
+Browser artifacts use Blender 5.2.2. Native bridge development and parity use Blender 5.3.0
+with Rust 1.92. The browser WASI compiler reports Rust 1.83.0-dev. Guest code must support it and
+cannot link the full native crate or arbitrary Cargo dependencies.
+
+Threaded startup requires cross-origin isolation. On a secure origin, `site/isolation.js` activates
+the `/blr/` service worker and allows one marked navigation. The next document removes
+`__blr_coi_setup=1`. Failure reports an error and reload retries. Known nonisolated top-level
+ancestors are rejected. Opaque cross-origin ancestors get one attempt.
 
 The page starts on GLB while a disposable worker checks for a WebGPU adapter and device. Failure
-keeps GLB and skips GUI loading. Success selects Blender unless the user chose GLB meanwhile. Before
-submission, failed editor startup can fall back to the same Rust commands or Python source headlessly.
-Submitted GUI work is never retried headlessly. Fatal GUI failure switches to GLB, marks the last
-validated snapshot stale and leaves the editor open. It cannot confirm that in-flight work stopped.
+keeps GLB and skips GUI loading. Success selects Blender unless the user chose GLB. If startup fails
+before submission, the same Rust commands or Python source can run headlessly. Submitted GUI work is
+never retried headlessly. Fatal GUI failure returns to GLB, marks the last validated snapshot stale
+and leaves the editor open. The page cannot confirm that in-flight work stopped.
 
-Rust examples use `blr::domain` recipes with `pub fn scene() -> Result<SceneRecipe, RecipeError>`. Native
-startup instantiates them through `access`. The browser adapter emits bounded scene commands. The
-entrypoint may instead select a full `main` program. Legacy `blr::Scene`/`blr::Object` builders and
-`mod blr_demo;` let saved full-program drafts build recipes without Blender handles. Browser recipes allow 64 objects
-of six kinds: cube, UV sphere, cylinder, cone, torus and plane. Native types support more. The adapter
-rejects unsupported kinds and options, and browser bounds do not limit native recipes. Fixtures define
-parity after defaults expand. Color is preview tint metadata, not a Blender material.
+Rust recipes use `blr::domain` and `pub fn scene() -> Result<SceneRecipe, RecipeError>`. Native
+startup uses `access`. The browser adapter emits bounded commands. An entrypoint may run full `main`.
+Legacy `blr::Scene`/`blr::Object` builders and `mod blr_demo;` let saved programs build recipes
+without Blender handles. Browser recipes allow 64 objects of six kinds: cube, UV sphere, cylinder,
+cone, torus and plane. Native types support more, and browser limits do not constrain them. The
+adapter rejects unsupported kinds/options. Fixtures define parity after defaults expand. Color is
+preview tint, not a Blender material.
 
-Headless runs snapshot geometry, remove their exact new identities and check baseline inventories.
-Uncertain cleanup poisons later scene calls. Cancel discards the active guest or runtime frame before
-retry. The editor leases generated meshes: successful runs stage replacements before retiring old
-leases, while failed validation, compilation or bounded creation keeps the old lease. Cleanup removes
-only owned identities. Shared leased data still in use is preserved and counted as `relinquished`.
-Uncertain cleanup is fatal. Stop cannot interrupt dispatched Python safely: closing the runtime
-discards it and unsaved edits, while declining confirmation leaves the run busy. Loading another
-document invalidates the lease. Snapshots and GLB exports include leased meshes only. Trusted `bpy`
-source runs on Blender's owner thread without a sandbox and can alter existing state or cause
-filesystem/process side effects. The [bridge guide](bridge/README.md) describes result envelopes and
-cleanup.
+Headless runs snapshot geometry and baseline inventories, then remove exact new IDs. Uncertain
+cleanup poisons later calls. Cancel discards the active guest/runtime frame before retry. The editor
+leases generated meshes. Successful runs stage replacements before retiring old leases. Validation,
+compilation or bounded-creation failures keep the old lease. Cleanup removes owned IDs only. In-use
+shared data is preserved and reported as `relinquished`. Uncertain cleanup is fatal. Dispatched Python
+cannot be interrupted safely. Closing the runtime discards the run and unsaved edits. Declining
+confirmation leaves it busy. Loading another document invalidates the lease. Snapshots and GLB exports
+include leased meshes only. Trusted `bpy` runs on Blender's owner thread without a sandbox and can
+change existing state or cause filesystem/process side effects.
+See the [bridge guide](bridge/README.md) for result envelopes and cleanup.
 
-Startup checks the examples manifest, library/helper SHA-256, byte count and compiler/sysroot
-identities. A digest mismatch gets one cache-bypassing refresh within the original deadline. Network,
-HTTP, size, UTF-8 and cancellation failures do not retry. Only verified inputs are cached. Supplied
-library bytes are copied and rechecked. Drafts remain intact. Rust drafts pair source with entrypoint.
-Older raw drafts migrate as full programs without parsing.
+Startup verifies the examples manifest, library/helper SHA-256 and size, and compiler/sysroot identities. One digest mismatch gets a cache-bypassing refresh within the original deadline. Network, HTTP, size, UTF-8 and cancellation failures do not retry. Only verified inputs are cached. Supplied bytes are copied and rechecked. Drafts stay intact. Rust drafts pair source and entrypoint. Old raw drafts migrate as full programs without parsing.
 
-The assembler derives a deterministic `blr_app` revision from verified source hashes for supported scripts, modules, workers, runtime frames and stylesheets. Unsupported loading edges fail. The isolation bootstrap stays byte-pinned and opaque, while runtime/compiler payloads retain separate integrity checks. New documents load the current revision. Open documents keep theirs until navigation. Drafts persist.
+The assembler derives a deterministic `blr_app` revision from verified hashes for supported scripts, modules, workers, runtime frames and stylesheets. Unsupported loading edges fail. The isolation bootstrap is byte-pinned and opaque. Runtime/compiler payloads have separate integrity checks. New documents load the current revision. Open documents keep theirs until navigation. Drafts persist.
 
-Diagnostics retain the newest 48 Ki UTF-16 code units, folding only known startup notices and the
-`wasm-ld` command. Monotonic timings freeze at completion, failure or cancellation. Progress tracks
-download, verification, decoding, unpacking, initialization, compilation and execution. Unmeasured
-phases remain indeterminate. Draft exports use `blr-playground-draft-v1` JSON. Imports validate the
-whole record and 256 KiB UTF-8 source limit before opening, require confirmation before overwriting an
-edited draft, and never run imported code. JSON escaping counts toward the limit.
+Diagnostics retain the newest 48 Ki UTF-16 units and fold only known startup notices and `wasm-ld`. Monotonic timings stop at completion, failure or cancellation. Progress covers download, verification, decoding, unpacking, initialization, compilation and execution. Unmeasured phases stay indeterminate. Drafts use `blr-playground-draft-v1` JSON. Imports validate the whole record and 256 KiB UTF-8 source before opening, ask before replacing an edited draft and never run imported code. Escaping counts toward the limit.
 
 The workflows do not cover EEVEE, Cycles, F12 rendering, general `.blend` round trips, the full native API, other browsers or mobile. Canvas wheel handling remains under review.
 
@@ -90,9 +89,9 @@ npm ci --prefix web/build --ignore-scripts --no-audit --no-fund
 RUSTUP_TOOLCHAIN=1.92.0 node web/check.mjs
 ```
 
-The source gate checks JavaScript, protocol limits, asset locks, examples/fixtures, adapter tests, the
-authoring receipt, offline runtime fixtures, bridge fmt/check/test/strict Clippy and dependency-deny.
-It excludes Emscripten Blender builds and browser execution.
+Checks cover JavaScript, protocol limits, asset locks, examples/fixtures, adapter tests, the
+authoring receipt, offline runtime fixtures, bridge formatting/checks/tests/strict Clippy and
+dependency-deny. They do not build Blender with Emscripten or run a browser.
 
 Build the private authoring library with an acquired compiler cache and installed Playwright:
 
@@ -102,16 +101,15 @@ node web/guest/tools/build_authoring_library.mjs --check
 python3 web/guest/tools/build_examples_manifest.py
 ```
 
-The builder runs the pinned WASI compiler and guest link/run probe. `--check` verifies recorded source
-and asset pins without compiling. After rebuilding, regenerate `examples.json`. Refresh lock pins only
-when public bytes change, rebuild, and confirm identical rlib bytes. CI rebuilds in fresh scratch and
-requires byte-identical library/receipt outputs without writing `web/guest/`:
+The builder runs the pinned WASI compiler and guest link/run probe. `--check` validates source and asset pins without compiling. Regenerate `examples.json` after rebuilding. When public bytes change, update lock pins, rebuild and compare rlib bytes. CI rebuilds in fresh scratch and requires byte-identical library/receipt outputs without writing `web/guest/`:
 
 ```bash
 node web/build/verify-authoring-library.mjs --compiler-cache /absolute/compiler-cache --node-modules /absolute/node_modules --chrome-executable /usr/bin/google-chrome
 ```
 
-### Verify artifact pins
+<a id="verify-artifact-pins"></a>
+
+### Check file hashes
 
 Verify maintained files against the asset lock:
 
@@ -140,14 +138,11 @@ Follow the [runtime guide](runtime/README.md). Use its pinned Blender, Cargo and
 For the GUI editor, pass its four-file output and receipt from the [GUI recipe](runtime/gui/README.md)
 with `--gui-runtime-input` and `--gui-build-receipt`. `--runtime-input` remains the headless runtime.
 
-## Assemble and accept an artifact
+<a id="assemble-and-accept-an-artifact"></a>
 
-Assembly takes explicit site, guest, protocol, notices, verified compiler-cache and runtime roots. It
-checks inventories, hashes, receipt, raw/gzip agreement and public paths. The runtime root must contain
-exactly `blender.js`, `blender.wasm`, `blender.wasm.gz` and `runtime-input.json`. Output must be new.
-Assembly stages beside it and publishes only complete artifacts. It removes stale staging only when the
-owner record confirms the process stopped and the empty output still matches its claim. Ambiguous paths
-remain for manual removal.
+## Build and test the site
+
+Assembly checks site, guest, protocol, notices, compiler-cache and runtime roots, including inventories, hashes, receipts, raw/gzip agreement and public paths. Runtime must contain exactly `blender.js`, `blender.wasm`, `blender.wasm.gz` and `runtime-input.json`. Output must be new. Assembly stages beside it and publishes complete artifacts only. It removes stale staging only when the owner record confirms the process stopped and the empty output matches its claim. Ambiguous paths need manual cleanup.
 
 ```bash
 node web/build/assemble.mjs \
@@ -165,8 +160,8 @@ Artifacts include readable frontend/helper sources and notices, but omit the pri
 Cargo/build files, repository metadata and source maps. This is not a reverse-engineering guarantee.
 GLB preview uses the pinned local model-viewer module.
 
-Run acceptance with installed Playwright and the pinned headless Chromium image. The runner isolates
-network access and verifies cleanup of its container:
+Run with installed Playwright and the pinned headless Chromium image. The runner blocks network
+access and verifies container cleanup:
 
 ```bash
 node web/tests/browser/run.mjs \
@@ -176,10 +171,12 @@ node web/tests/browser/run.mjs \
   --evidence /absolute/path/to/external/browser-evidence
 ```
 
-Inspect the report and desktop/mobile captures. Results apply only to the tested Chromium configuration and viewport. Assembly/source checks alone are not acceptance.
+Inspect the report and desktop/mobile captures. Results apply only to the tested Chromium
+configuration and viewport. Assembly/source checks alone do not qualify browser behavior.
 
-## Distribution boundary
+## Source release and licensing
 
-The deployed runtime statically combines modified GPL Blender with this private bridge. Blender's
-corresponding-source obligation remains outstanding. Notices and an artifact allowlist do not
-resolve that gap.
+The deployed runtime statically combines modified GPL Blender with this private bridge, and
+Blender's corresponding-source obligation remains outstanding. Notices and an artifact allowlist do
+not resolve it. Do not describe this integration as a public source release or claim it satisfies
+corresponding-source terms.

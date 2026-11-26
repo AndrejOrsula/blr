@@ -385,7 +385,7 @@ test('private marker audit scans NUL-containing text files', async (t) => {
   assert.match(rejected.stderr, /private marker in artifact: notices\/NOTICE\.txt/);
 });
 
-test('regular file inventory uses byte-order path sorting', async (t) => {
+test('regular file paths sort by UTF-8 byte order', async (t) => {
   const root = await mkdtemp(path.join(os.tmpdir(), 'blr-byte-order-inventory-'));
   t.after(() => rm(root, { recursive: true, force: true }));
   await writeFile(path.join(root, 'z.txt'), 'z');
@@ -530,7 +530,7 @@ test('public path exceptions stay exact and the rlib must contain WebAssembly ob
   assert.doesNotThrow(() => verifyWasmRlib(wasmRlibFixture()));
 });
 
-test('accepts the current receipt-bound rustc WebAssembly rlib structure', async () => {
+test('accepts the current Rust WebAssembly library structure verified by its receipt', async () => {
   const root = path.resolve(import.meta.dirname, '../guest');
   const receipt = JSON.parse(await readFile(path.join(root, 'libblr.build.json'), 'utf8'));
   const library = await readPinnedAuthoringLibrary(path.join(root, 'libblr.rlib'), {
@@ -602,7 +602,7 @@ test('assembly rejects gallery records without a gallery input or output', async
   await assert.rejects(lstat(f.output), { code: 'ENOENT' });
 });
 
-test('assembly fails closed on a missing locked application module edge', async (t) => {
+test('assembly rejects a missing locked application module', async (t) => {
   const f = await fixture();
   t.after(() => rm(f.root, { recursive: true, force: true }));
   const source = 'import "./missing.js";\n';
@@ -740,7 +740,7 @@ test('assembles a separate GUI runtime without publishing its raw Wasm or receip
   assert.equal(artifact.files.some((entry) => entry.path.includes('build-receipt') || entry.path === 'runtime/gui/blender.wasm'), false);
 });
 
-test('GUI assembly fails closed on changed, missing, or extra runtime inputs and on receipt or compression drift', async (t) => {
+test('GUI assembly rejects changed, missing, or extra runtime inputs and receipt or compression drift', async (t) => {
   const f = await fixture({ gui: true });
   t.after(() => rm(f.root, { recursive: true, force: true }));
   const jsPath = path.join(f.paths.guiRuntime, 'blender.js');

@@ -576,10 +576,7 @@ impl EvaluatedMesh {
     /// returns `Ok(())` without touching Python. A `to_mesh_clear` error is terminal and is not
     /// retried by a later close or by [`Drop`]. If the document epoch has changed, the stale
     /// temporary is abandoned without touching a potentially pointer-reused Blender object. For
-    /// a live handle, a wrong-owner access is rejected before any Python operation. Blender's native
-    /// `Object.to_mesh_clear()` API has a void return, so the error path is only directly
-    /// injectable through the fake Python objects used by host tests; live Blender coverage
-    /// exercises unsupported-object `to_mesh` failures and recovery instead.
+    /// a live handle, a wrong-owner access is rejected before any Python operation.
     ///
     /// # Errors
     ///
@@ -1897,7 +1894,7 @@ impl MeshSnapshot {
     }
 }
 
-/// Session-gated geometry reads for generated [`Mesh`] values and [`EvaluatedMesh`] temporaries.
+/// Reads generated [`Mesh`] values and [`EvaluatedMesh`] temporaries through a live session.
 pub trait MeshGeometryExt: Sized {
     /// Copy mesh topology, optional normals, and requested attributes into Rust-owned values.
     ///

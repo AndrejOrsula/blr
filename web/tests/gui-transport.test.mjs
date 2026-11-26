@@ -514,7 +514,7 @@ test('queued cancellation removes a request before MEMFS publication', async t =
   assert.equal(browser.fs.analyzePath('/blr_gui/requests/2.json').exists, false);
 });
 
-test('mismatched correlation fails closed and invalidates pending work', async t => {
+test('mismatched response ID rejects the request and invalidates pending work', async t => {
   const browser = installBrowser(t);
   const { createBlenderGui } = await loadTransport();
   const states = [];
@@ -641,7 +641,7 @@ for (const [name, operation, result] of [
   });
 }
 
-test('invalid successful create response fails closed without inventing a lease', async t => {
+test('invalid successful create response rejects without inventing a lease', async t => {
   const browser = installBrowser(t);
   const { createBlenderGui } = await loadTransport();
   const controller = createBlenderGui({ host: browser.host });

@@ -117,7 +117,7 @@ test('GLB parsing reports per-mesh bounds and topology and rejects other bytes',
   assert.throws(() => parseGlb(overrun), /overruns the file/);
 });
 
-test('the evidence audit fails closed on unverified, incomplete or erroring traffic', () => {
+test('the evidence audit rejects unverified, incomplete or erroring traffic', () => {
   const served = [{ url: '/blr/', status: 200, inventoryMatch: true, complete: true }];
   const clean = () => ({ console: [{ type: 'log', text: 'ok' }], pageErrors: [], badResponses: [], requestFailures: [{ url: '/blr/x', failure: 'net::ERR_ABORTED' }] });
   assert.equal(auditEvidence(served, clean()).verified, 1);

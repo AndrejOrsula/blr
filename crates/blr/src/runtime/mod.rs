@@ -1,6 +1,6 @@
 //! Runtime adapters for executing domain requests.
 //!
-//! [`OperatorExecutor`] supports custom adapters for recording, policy, tests, and telemetry.
+//! [`OperatorExecutor`] supports custom adapters for recording, policy, and telemetry.
 //! [`BlenderOperatorExecutor`] dispatches through `PyO3`.
 
 mod blender_operator_executor;

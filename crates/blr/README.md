@@ -4,12 +4,13 @@ Create and edit Blender scenes in Rust. Use `blr::raw` for direct Python binding
 
 ## Runtime requirements
 
-Build against Blender 5.3.0's `bpy` and set `PYO3_PYTHON` to its CPython 3.10+ interpreter. Tested
-installations use 3.13. Depend on local `crates/blr` until 0.2.0 ships.
+Use CPython 3.10 or newer with an ABI matching Blender 5.3.0's `bpy`. Set `PYO3_PYTHON` to that
+interpreter. CPython 3.13 is the tested runtime. Until 0.2.0 ships, use local `crates/blr` as a path
+dependency.
 
 ## Example
 
-Create a cube and save it as `scene.blend`.
+Create and save a cube as `scene.blend`.
 
 ```rust,no_run
 use blr::prelude::*;
@@ -35,7 +36,7 @@ fn main() -> BlResult<()> {
 }
 ```
 
-Sessions share the first session's thread and process runtime. Other threads get
+The first session owns the process runtime and its thread. Other threads get
 `BlError::ValueError`. Use `SessionAccess` for checked calls.
 
 ## Importing and exporting
@@ -60,9 +61,9 @@ fn transfer(project: &BlendProject, input: &Path, output: &Path) -> BlResult<()>
 
 ## Choosing options
 
-- Parse operator tokens with `FromStr` and pass typed values such as `GltfFormat::Glb` to builders.
-- Place `MeshPrimitive` with `PrimitivePlacement`. Fill circles, cylinders and cones with `PrimitiveFill`, and set torus sizes with `TorusRadii`.
-- Add named `MeshRecipe` values to `SceneRecipe` to validate name, placement and color before Blender access. `instantiate` checks primitives and tries to remove created objects after failure.
+- Parse operator tokens with `FromStr` and use typed options such as `GltfFormat::Glb`.
+- Use `PrimitivePlacement`, `PrimitiveFill` and `TorusRadii` to configure mesh primitives.
+- `SceneRecipe` validates names, placement and color before Blender access. It checks primitives and attempts cleanup if creation fails.
 
 ## Features
 

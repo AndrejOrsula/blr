@@ -20,7 +20,7 @@ const lineLimitFailure = {
   boundary: { termination: "output-limit", workerTerminated: true },
 };
 
-test("panic oracle requires both the fixture marker and its trap", () => {
+test("panic check requires both the fixture marker and its trap", () => {
   assert.doesNotThrow(() => assertPanicFixtureFailure(panicFailure));
   assert.throws(() => assertPanicFixtureFailure({
     ...panicFailure,

@@ -1,4 +1,4 @@
-//! Compile-only smoke test for the ported, `blr_sys`-wired public API (G5).
+//! Compile-time check for the public API wired through `blr_sys` (G5).
 //!
 //! The functions that touch Blender's Python runtime are never executed by host CI (there is no
 //! Blender runtime there); they exist purely to type-check that the wired API composes. A small set
@@ -144,7 +144,7 @@ fn smoke_object(py: Python<'_>) -> BlResult<()> {
         "required lookup must return a value error for a missing object"
     );
     let _same_object = optional_by_name;
-    // Smoke: Mesh::from_name compiles and accepts the same lookup key type as Object::from_name.
+    // Check that Mesh::from_name accepts the same key type as Object::from_name.
     let _mesh_by_name = Mesh::from_name(access, "Cube")?;
     Ok(())
 }

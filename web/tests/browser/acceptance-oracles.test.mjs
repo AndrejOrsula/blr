@@ -15,7 +15,7 @@ const guestPolicyEvidence = { ...guestFailureEvidence, guestWorkerDelta: 0 };
 const sceneOutputEvidence = { state: 'error', label: 'Rust compile: Scene-command output was invalid', pinnedCompilerVersion: 'rustc 1.83.0-dev' };
 const bridgeValidationEvidence = { state: 'complete', label: 'Rust compile: Rust rustc 1.83.0-dev succeeded', pinnedCompilerVersion: 'rustc 1.83.0-dev', runtimeRequestDelta: 0 };
 
-test('successful run toolchain oracle requires Rust compiler or Python runtime evidence by language', () => {
+test('successful run check requires Rust compiler or Python runtime evidence by language', () => {
   assert.deepEqual(assertSuccessfulRunToolchainEvidence('Rust', 'rust', '[compile] Success · rustc 1.83.0-dev', null), {
     language: 'rust', compilerLine: '[compile] Success · rustc 1.83.0-dev',
   });
@@ -41,7 +41,7 @@ test('injected failure waits for the exact captured run ID before release', asyn
     () => ({ startRequestId: 13, runId: null }), 10), /not captured/);
 });
 
-test('fixture oracle requires each fixture failure at its claimed phase', () => {
+test('fixture check requires each fixture failure at its expected phase', () => {
   assert.doesNotThrow(() => assertRustFixtureDiagnostics('syntax', 'compile-failure', compileFailure, /unclosed delimiter/i, compileFailureEvidence));
   assert.throws(() => assertRustFixtureDiagnostics('syntax negative', 'compile-failure',
     '[stderr] error: unrelated failure\n[error] Rust compilation failed with exit code 1.', /unclosed delimiter/i, compileFailureEvidence));
@@ -79,7 +79,7 @@ test('fixture oracle requires each fixture failure at its claimed phase', () => 
     compileFailure, /unclosed delimiter/, sceneOutputEvidence), /successful pinned compile/);
 });
 
-test('abort oracle binds expected cancellations to one request, run, frame, or document', () => {
+test('abort check matches expected cancellations to one request, run, frame, or document', () => {
   const canceled = { requestId: 7, url: 'http://local/runtime/blender.js', frameId: 4, runtimeRunId: 'runtime-A', failure: 'net::ERR_ABORTED' };
   expectAbortedRequest(canceled, { kind: 'run-cancel', frameId: 4, runId: 12, runtimeRunId: 'runtime-A' });
   assert.doesNotThrow(() => assertRequestFailure(canceled));
@@ -187,7 +187,7 @@ test('only the exact injected 503 request can explain its failed fetch abort', (
     { token: routeToken.token, status: 503 }), /only once/);
 });
 
-test('reader ERR_ABORTED needs one exact completed pinned-input consumer', () => {
+test('reader ERR_ABORTED needs one complete read by the pinned input reader', () => {
   const record = {
     requestId: 41, url: 'http://local/compiler/assets/rustc_opt.wasm.br', method: 'GET', resourceType: 'fetch',
     frameId: 1, documentGeneration: 5, runId: 9, captureStartRequestId: 40,
@@ -214,7 +214,7 @@ test('reader ERR_ABORTED needs one exact completed pinned-input consumer', () =>
   rejects({ fetchCandidateCount: 2 }, /one instrumented fetch/);
   rejects({ readCompletionCount: 0, readCompleted: false }, /one full reader completion/);
   rejects({ bytesRead: proof.bytesRead - 1 }, /exact pinned byte count/);
-  rejects({ consumerCount: 2 }, /one successful pinned-input consumer/);
+  rejects({ consumerCount: 2 }, /one successful pinned input reader/);
   rejects({ frameId: 2 }, /exact frame/);
   rejects({ documentGeneration: 4 }, /exact document/);
   rejects({ runId: 10 }, /exact app run/);
@@ -259,7 +259,7 @@ test('completed pinned-input proof builder rejects ambiguous and incomplete requ
   assert.equal(buildCompletedPinnedInputProof({ ...record, expectedAbort: { kind: 'run-cancel' } }, evidence), null);
 });
 
-test('startup abort proof requires exact manifest/helper/library EOF and same-document ready', () => {
+test('startup abort proof requires complete manifest/helper/library reads and same-document ready', () => {
   const sha256 = 'a'.repeat(64);
   const librarySha256 = 'b'.repeat(64);
   const expectedInputs = {
@@ -297,7 +297,7 @@ test('startup abort proof requires exact manifest/helper/library EOF and same-do
   rejects(value => ({ ...value, expectedInputs: { ...expectedInputs, 'blr-library': undefined } }));
 });
 
-test('decoder Worker proof binds the complete two-request and two-consumer set', () => {
+test('decoder Worker proof matches both requests to their two readers', () => {
   const record = { requestId: 51, url: 'http://local/blr/compiler/brotli-dec-wasm/pkg/brotli_dec_wasm_bg.wasm', method: 'GET', resourceType: 'fetch', responseStatus: 200, fromServiceWorker: true, failure: 'net::ERR_ABORTED', settled: true, frameId: 1, documentGeneration: 5, runId: 9, captureStartRequestId: 40 };
   const worker = {
     id: 'decoder-worker-1', name: 'blr-pinned-toolchain-decoder|decoder-worker-1', scriptUrl: 'http://local/blr/compiler/decode-worker.js?v=abc', targetUrl: 'http://local/blr/compiler/decode-worker.js?v=abc',
@@ -469,7 +469,7 @@ test('runtime asset proof binds one iframe request to verified same-run Blender 
   rejects(value => ({ ...value, phases: [{ runtimeEvents: phase.runtimeEvents.map(event => ({ ...event, __acceptanceSourceUrl: 'http://local/other-frame' })) }] }));
 });
 
-test('canceled-run manifest proof binds a pinned EOF read to the recorded cancellation', () => {
+test('canceled-run manifest proof matches a complete pinned read to the recorded cancellation', () => {
   const frame = 'http://local/blr/runtime-frame.html?run=runtime-1';
   const runtimeRunId = 'runtime-1';
   const assets = {

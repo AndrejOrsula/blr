@@ -56,7 +56,7 @@ pub enum OperatorValue {
     String(String),
     /// Unordered set of string tokens.
     StringSet(HashSet<String>),
-    /// Filesystem path, converted to Blender's required UTF-8 string at the runtime seam.
+    /// Filesystem path, converted to Blender's required UTF-8 string during dispatch.
     Path(PathBuf),
 }
 
@@ -289,7 +289,7 @@ impl OperatorOutcome {
     ///
     /// The iterator represents the already-extracted contents of Blender's Python `set`. The
     /// returned statuses are sorted by their wire token so an unordered Python set remains
-    /// deterministic for tracing, tests, and error messages.
+    /// deterministic for tracing and error messages.
     ///
     /// # Errors
     ///

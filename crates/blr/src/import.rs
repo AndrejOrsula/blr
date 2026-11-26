@@ -51,7 +51,7 @@ pub trait BlendImport: Sized {
     ///
     /// The default accepts configurations without extra validation. Concrete importers override
     /// this method for Blender enum, numeric, or cross-field constraints; builders call the same
-    /// check so direct struct literals cannot bypass it at the runtime request seam.
+    /// check so direct struct literals cannot bypass it while building a runtime request.
     ///
     /// # Errors
     ///

@@ -163,7 +163,7 @@ pub trait ImageExt: Sized {
     fn resize(&self, access: SessionAccess<'_, '_>, width: u32, height: u32) -> Result<()>;
 }
 
-/// Measurement seam for the `BLR-PERF-01` write path.
+/// Measurement helper for the `BLR-PERF-01` write path.
 ///
 /// Compiled only under `--cfg blr_perf_probe`. Image pixels are the largest bulk write the crate
 /// performs, so this is where the `foreach_set` argument shape is cheapest to compare honestly.

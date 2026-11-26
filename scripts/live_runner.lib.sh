@@ -3,8 +3,8 @@
 # An embedded `bpy` stays bound to its first OS thread, while libtest creates a
 # fresh thread for each test. Each ignored test therefore needs its own process.
 #
-# scripts/run_live_tests.sh (fail-fast gate) and scripts/collect_live_tests.sh
-# (non-aborting triage) both run every ignored live test through blr_live_test, so the
+# scripts/run_live_tests.sh (fail-fast runner) and scripts/collect_live_tests.sh
+# (failure collector) both run every ignored live test through blr_live_test, so the
 # deadline, measurements, private temporary directory and concurrency rules cannot
 # drift between them. Enumeration, quarantine and baseline policy stay in the runners
 # and scripts/live_quarantine.lib.sh.

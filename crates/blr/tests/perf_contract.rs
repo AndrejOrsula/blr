@@ -1,4 +1,4 @@
-//! Repository contract for the `BLR-PERF-*` measurement seams.
+//! Repository contract for the `BLR-PERF-*` measurement entry points.
 //!
 //! This test measures nothing. It exists so the probe cannot become a hidden cost or a hidden
 //! authority: the seams must stay behind `--cfg blr_perf_probe`, no gate may set that flag or run

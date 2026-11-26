@@ -47,9 +47,8 @@ jobs:
 
       # Preserve shared runner toolchains and Docker caches.
 
-      ## The image build IS the live gate: the Dockerfile test stage runs the host suite
-      ## and then the quarantine-aware live bpy suite (scripts/run_live_tests.sh,
-      ## unfiltered). Public image publication is not enabled.
+      # The image build runs the host tests and all live bpy tests outside quarantine.
+      # It does not publish an image.
       - name: Build (without push)
         id: build
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
@@ -62,7 +61,7 @@ jobs:
           push: false
 
       ## Distinct live outcome: pass/fail/skip row that
-      ## cannot be confused with the host/drift/advisory gates in rust.yml. Per-test
+      ## separately from the host/drift/advisory checks in rust.yml. Per-test
       ## timing and the per-binary category breakdown live in the build log
       ## (run_live_tests.sh) and in scripts/collect_live_tests.sh triage runs.
       - name: Live suite outcome → step summary

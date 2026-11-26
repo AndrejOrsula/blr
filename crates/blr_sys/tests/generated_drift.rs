@@ -1,32 +1,23 @@
-//! Codegen drift gate.
+//! Generated binding freshness checks.
 //!
-//! When `BLR_CHECK_GENERATED` is set, verify the committed `generated/blr.rs` is
-//! byte-identical to a fresh emit from the pinned `schema/rna_5_3.json`. This makes
-//! the "drift-checked codegen" convention enforceable from `cargo test` / CI.
+//! With `BLR_CHECK_GENERATED`, compare committed `generated/blr.rs` byte-for-byte
+//! with output from the pinned `schema/rna_5_3.json`.
 //!
-//! Opt-in (env-gated) because a full emit is slow (~150k lines). Offline-safe: it
-//! needs only `python3`, the pinned schema, and a `pyo3_bindgen` checkout at the
-//! exact revision pinned by `generated/provenance.json` — never a live Blender.
+//! Opt-in because emission is slow (~150k lines). Needs only `python3`, the pinned
+//! schema, and the exact `pyo3_bindgen` revision in `generated/provenance.json`.
 //!
-//! Provenance is fail-closed (see `tests/support/provenance.rs`): the committed
-//! `generated/provenance.json` manifest is the canonical generator identity, and
-//! both tests refuse to run when the manifest is missing/unparseable, when the
-//! schema/provider on disk drifted from the recorded hashes, when the generator
-//! checkout is at the wrong revision or dirty, or when a `PYO3_BINDGEN_BIN`
-//! override is not explicitly acknowledged via `PYO3_BINDGEN_BIN_UNPINNED_OK=1`.
+//! Both checks fail closed on missing or invalid provenance, changed schema or
+//! provider hashes, a dirty or wrong-revision generator checkout, or an
+//! unacknowledged `PYO3_BINDGEN_BIN` override (`PYO3_BINDGEN_BIN_UNPINNED_OK=1`).
 //!
-//! NOTE: because it is opt-in, ordinary `cargo test` and PR CI do NOT verify drift. A skipped
-//! gate still passes, so each test writes a `SKIPPED` line straight to the process stderr, which
-//! libtest does not capture, to keep a local run from reading as freshness proof.
-//! The separate drift workflow checks trusted pushes to `main` and `dev` (and manual
-//! dispatch); release CI also checks it. A mis-regenerated `generated/blr.rs` is therefore
-//! caught on trusted branch pushes and at release, but not on every PR.
+//! Ordinary `cargo test` and PR CI skip the checks. Each skipped test writes
+//! `SKIPPED` to process stderr, which libtest does not capture, so a skip cannot
+//! look like freshness evidence. The drift workflow checks trusted pushes to
+//! `main` and `dev` and manual dispatch; release CI checks too.
 //!
-//! It deliberately mirrors the two-step pipeline of `examples/generate.rs` instead
-//! of shelling `cargo run -p blr_sys --example generate`: a nested `cargo` against
-//! THIS workspace's target dir would deadlock on the build lock the test runner
-//! already holds. Nesting into a private temporary Cargo target dir is safe and
-//! leaves the pinned generator checkout free of ignored build products.
+//! It mirrors `examples/generate.rs` directly. Running nested Cargo against this
+//! workspace would deadlock on the test runner's build lock; a private temporary
+//! target avoids that and keeps build products out of the pinned checkout.
 
 #[path = "support/provenance.rs"]
 mod provenance;
@@ -35,22 +26,21 @@ use std::path::PathBuf;
 use std::process::Command;
 use std::{env, fs, io};
 
-/// Reports a skipped opt-in gate on the process stderr. libtest captures `eprintln!` output from a
-/// passing test, which would make a skipped gate look the same as a verified one.
-fn report_skipped(gate: &str) {
+/// Reports a skipped opt-in check on process stderr, outside libtest's capture.
+fn report_skipped(check: &str) {
     use std::io::Write as _;
 
     // A failed diagnostic write must not fail the skipped test; the skip itself is the result.
     let _ = writeln!(
         io::stderr().lock(),
-        "SKIPPED {gate}: generated freshness was NOT verified; set BLR_CHECK_GENERATED=1 to enforce it"
+        "SKIPPED {check}. Set BLR_CHECK_GENERATED=1 to run it."
     );
 }
 
 #[test]
 fn committed_blr_rs_matches_pinned_schema() {
     if env::var_os("BLR_CHECK_GENERATED").is_none() {
-        report_skipped("drift gate");
+        report_skipped("generated binding comparison");
         return;
     }
 
@@ -106,26 +96,26 @@ fn committed_blr_rs_matches_pinned_schema() {
     );
 }
 
-/// Fixture gate for the `sanitize_variant` mirror (`build_schema_ir.py`) vs `pyo3_bindgen`'s
+/// Checks the `sanitize_variant` mirror (`build_schema_ir.py`) against `pyo3_bindgen`'s
 /// `enum_variant_ident`. The provider must drop/dedup exactly the members the generator would,
 /// because the enum builder HARD-REJECTS a colliding or unrepresentable member (aborting the whole
 /// emit) rather than silently dropping it. If the mirror diverged it would either lose a variant the
 /// generator keeps or feed it one it rejects.
 ///
-/// Routes an adversarial enum through the REAL provider + the real pinned generator end to end:
+/// Routes an adversarial enum through the provider and pinned generator:
 /// members that collide after sanitizing (`AL_PHA`/`al_pha`), a leading digit (`3GAMMA`), and
 /// members that sanitize to nothing (`!!!`, `@#$`). The provider's kept set must be exactly what
-/// the generator emits, without error. Env-gated like the drift gate (it needs the generator +
-/// `python3`) and provenance-checked like it too (same manifest, same pinned checkout).
+/// the generator emits. Like the freshness check, this requires the pinned generator,
+/// `python3`, and valid provenance.
 #[test]
 fn enum_variant_mirror_matches_generator() {
     if env::var_os("BLR_CHECK_GENERATED").is_none() {
-        report_skipped("enum-mirror gate");
+        report_skipped("generated enum name comparison");
         return;
     }
 
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    // Same fail-closed provenance rules as the drift gate (shared support module);
+    // Same fail-closed provenance rules as the freshness check (shared support module);
     // `assert_output_bound` is not relevant here — this test emits a synthetic
     // fixture, not the committed artifact.
     let provenance = provenance::load(&root);
@@ -147,7 +137,7 @@ fn enum_variant_mirror_matches_generator() {
     // Step 1 — the REAL provider (this is where sanitize_variant dedups/drops).
     // The synthetic dump deliberately contains only "Camera", so every other real
     // USED_TYPES entry is absent — which the provider hard-rejects by default. This
-    // fixture passes the explicit test-only escape hatch; the drift gate above still
+    // fixture passes the explicit test-only escape hatch; the freshness check above still
     // runs the provider strict against the real schema.
     let step1 = Command::new(provenance::python_interpreter())
         .arg(&provenance.provider_path)

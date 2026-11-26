@@ -9,7 +9,7 @@ The current runtime pins Blender 5.3.0 `02f0899d78e374b63e7181d9061e1f7ab03419cc
 Emscripten 7.0.1, Rust `nightly-2026-11-24` and Node v24.19.0. The emdawnwebgpu port is
 `v20261105.214757`. Shader candidates are shaderc v2026.4 and Dawn/Tint
 `01940842b667a7812d0e4ca0ef4367fbec294241`. Toolchain and port/compression pins are in `../pins.json`,
-shader pins in `dependencies/pins.json`. The 63-archive shader closure and Node smoke passed. Blender
+shader pins in `dependencies/pins.json`. Checks passed for 63 shader archives and Node. Blender
 GUI linking is unverified.
 
 No GUI source freeze exists for Blender 5.3.0. The 5.2.2 freeze/bridge is incompatible with current `blr`,
@@ -90,7 +90,7 @@ Build in this order:
 1. Supply dependency root, shaderc/Tint receipts and 63 archives. The verifier checks four uncombined
    shaderc/glslang, 48 Tint, nine Abseil and two matching SPIRV-Tools archives. It rejects
    `shaderc_combined`. See the [shader recipe](dependencies/README.md) for acquisition/order. Shader
-   Wasm smoke does not verify the GUI.
+   The Wasm test does not verify the GUI.
 
 1. Run `configure-gui.sh`. `build-gui.sh` rechecks receipts, preset cache and creator link flags. Set `--jobs`. `--reuse-build-dir` requires the same source. Changed sysroots evict old-root cache
    entries.

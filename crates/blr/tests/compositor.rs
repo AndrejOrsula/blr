@@ -1,5 +1,4 @@
-//! Runtime integration for the compositor + texture slice: build a compositor node group on the
-//! node core, assign it to the scene via `SceneExt`, and smoke-test texture-tree creation.
+//! Builds and assigns a compositor tree, then checks texture-tree creation.
 //!
 //! `#[ignore]`d because it needs a live embedded `bpy`; run with
 //! `bash scripts/run_live_tests.sh --only compositor` in the bpy container.
@@ -114,7 +113,7 @@ mod tests {
             compositor_group.input(access, "Image")?;
             compositor_group.output(access, "Image")?;
 
-            // Texture-tree smoke: creation + a node via the generic core (legacy tech, no ergonomics).
+            // Create a texture tree and add a node through the generic core.
             let texture = TextureNodeTree::try_new(access, "Tex")?;
             texture.add_node_by_name(access, "TextureNodeChecker")?;
             assert_eq!(

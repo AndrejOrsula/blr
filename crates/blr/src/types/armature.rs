@@ -213,7 +213,7 @@ pub(crate) fn validate_bone_plan(
     Ok(())
 }
 
-/// Private adapter used to run the identical mutation plan against Blender and recording tests.
+/// Private adapter for running the mutation plan against Blender or a recording executor.
 trait BoneMutationBackend {
     type Bone;
 

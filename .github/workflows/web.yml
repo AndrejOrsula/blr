@@ -6,8 +6,7 @@ name: Private web source checks
 # library and receipt to match the rebuild byte-for-byte. It downloads the size/SHA-256-pinned
 # compiler inputs and drives Google Chrome when present, otherwise Playwright's locked Chromium.
 # Trusted private main/dev pushes may use either Linux pool; PRs use hosted ubuntu-24.04.
-# Neither job builds or runs the Emscripten Blender runtime; that remains an explicit manual
-# acceptance gate.
+# Building and testing the Emscripten Blender runtime takes a separate manual run.
 
 on:
   push:

@@ -1,33 +1,17 @@
 #!/usr/bin/env bash
-#
-# Run the repository Docker image.
 # Usage: run.bash [--trusted-local-confirm I_UNDERSTAND] [-v HOST_DIR:DOCKER_DIR[:OPTIONS]] [-e ENV=VALUE] [TAG] [CMD...]
+# The container runs as a non-root user with private network and IPC namespaces,
+# no Linux capabilities, and no-new-privileges. Its only default host mount is /etc/localtime (read-only).
 #
-# Safe defaults use private network and IPC namespaces, drop all Linux capabilities,
-# enable no-new-privileges, run as a non-root UID, and expose no host devices or X11.
-# The read-only /etc/localtime bind is the only safe default host bind. Every other
-# bind (including ordinary directories, sockets, and sensitive files), host namespace,
-# GPU, GUI, or arbitrary Docker option is a trusted-local capability.
-# They require BLR_TRUSTED_LOCAL=true plus either a fresh interactive confirmation
-# after the warning or the one-shot `--trusted-local-confirm I_UNDERSTAND` option.
-# An exported confirmation variable is never accepted.
+# Extra mounts, environment overrides, Docker options, host namespaces, devices, and X11
+# require BLR_TRUSTED_LOCAL=true. Confirm at the prompt or pass --trusted-local-confirm
+# I_UNDERSTAND for this run. Exported confirmation is rejected.
 #
-# Environment knobs:
-#   ENABLE_GPU=true|false       Default false; GPU access requires trusted-local mode.
-#   ENABLE_GUI=true|false       Default false; X11 access requires trusted-local mode.
-#   ENABLE_HOST_NETWORK=true    Default false; host network requires trusted-local mode.
-#   ENABLE_HOST_IPC=true        Default false; host IPC requires trusted-local mode.
-#   BLR_TRUSTED_LOCAL=true      Enables an explicitly confirmed trusted-local run.
-#   --trusted-local-confirm I_UNDERSTAND
-#                                One-shot noninteractive trusted-local confirmation.
-#   DOCKER_RUN_OPTS             Optional whitespace-separated extra Docker options;
-#                                supplying it requires trusted-local confirmation.
-#   BLR_CONTAINER_UID/GID        Optional positive non-root numeric identity;
-#                                defaults to the image account 1000:1000.
-#   BLR_CONTAINER_INTERACTIVE    true (default) allocates stdin and a TTY; false
-#                                runs a noninteractive command without either.
-#   BLR_WRAPPER_DRY_RUN=true    Print the assembled Docker argv and exit without
-#                                contacting Docker or a registry.
+# ENABLE_GPU, ENABLE_GUI, ENABLE_HOST_NETWORK, and ENABLE_HOST_IPC default to false.
+# DOCKER_RUN_OPTS accepts space-separated Docker options. BLR_CONTAINER_UID and
+# BLR_CONTAINER_GID must be positive and default to 1000 each. Set
+# BLR_CONTAINER_INTERACTIVE=false to run without stdin or a TTY.
+# BLR_WRAPPER_DRY_RUN=true prints one argument per line without contacting Docker.
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" &>/dev/null && pwd)"
@@ -72,9 +56,7 @@ if [[ -n "${ENABLE_GPU_FORCE_NVIDIA:-}" ]]; then
     validate_bool ENABLE_GPU_FORCE_NVIDIA "$ENABLE_GPU_FORCE_NVIDIA"
 fi
 
-## Confirmation is deliberately a command-line capability, not a reusable exported
-## environment value. Extract it anywhere in the leading wrapper-option section so
-## `-v`/`-e` may precede it without letting the token reach the container command.
+# Consume confirmation before forwarding options so it cannot reach the container command.
 TRUSTED_LOCAL_CONFIRM_ARGUMENT=""
 WRAPPER_ARGS=()
 while (( $# > 0 )); do
@@ -113,7 +95,6 @@ done
 set -- "${WRAPPER_ARGS[@]}"
 reject_control_chars BLR_TRUSTED_LOCAL_CONFIRM_ARGUMENT "$TRUSTED_LOCAL_CONFIRM_ARGUMENT"
 
-## Parse wrapper-owned options before any Docker or host-device query.
 CUSTOM_VOLUMES=("/etc/localtime:/etc/localtime:ro")
 CUSTOM_ENVS=()
 while getopts ":v:e:" opt; do
@@ -134,11 +115,7 @@ for entry in "${CUSTOM_ENVS[@]}"; do
     reject_control_chars environment-value "$entry"
 done
 
-## Host binds are a deliberately narrow capability.  The one default bind is the
-## read-only local timezone file; every caller-supplied bind requires the explicit
-## trusted-local confirmation below, including ordinary directories, sockets, and
-## sensitive files.  Canonicalize before applying the allowlist so a symlink cannot
-## disguise a sensitive source as an innocuous path.
+# Resolve symlinks before checking a host mount. Every caller-supplied mount needs confirmation.
 VALIDATED_CUSTOM_VOLUMES=()
 validate_bind_volume() {
     local volume="$1"
@@ -170,9 +147,7 @@ validate_bind_volume() {
         die "host bind source does not resolve: $source"
     [[ "$canonical" == /* ]] || die 'canonical host bind source must be absolute'
 
-    ## Keep the safe default read-only and exact.  `/etc/localtime` is commonly a
-    ## symlink into `/usr/share/zoneinfo`, so validate both its requested path and
-    ## its canonical destination.  No caller-supplied spelling enters this branch.
+    # On many hosts /etc/localtime points into /usr/share/zoneinfo. Check both paths.
     if [[ "$source" == /etc/localtime && "$target" == /etc/localtime &&
         "$options" == ro &&
         ( "$canonical" == /etc/localtime || "$canonical" == /usr/share/zoneinfo/* ) ]]; then
@@ -219,10 +194,7 @@ if [[ "$TRUSTED_LOCAL" == true || "$TRUSTED_LOCAL" == TRUE ||
     TRUST_REQUIRED=true
 fi
 
-## An unqualified image name resolves through Docker's mutable `latest` behavior
-## when it is absent locally.  Permit that local-development boundary only after
-## the same explicit trusted-local confirmation used for host capabilities.  Dry
-## runs never contact Docker and therefore do not require the confirmation.
+# An image tag can change. Require confirmation for a real run unless the digest is pinned.
 if [[ "$DRY_RUN" != true && "$DRY_RUN" != TRUE &&
     ! "${IMAGE_NAME:-}" =~ @sha256:[0-9a-fA-F]{64}$ ]]; then
     TRUST_REQUIRED=true
@@ -261,8 +233,6 @@ if [[ "$ENABLE_HOST_IPC" == true || "$ENABLE_HOST_IPC" == TRUE ]]; then
     IPC_MODE=host
 fi
 
-## Keep the safe baseline even when trusted callers add options.  User overrides are
-## rejected above, then this is the only user selection sent to Docker.
 DOCKER_RUN_OPT_ARGS=()
 if [[ "$CONTAINER_INTERACTIVE" == true || "$CONTAINER_INTERACTIVE" == TRUE ]]; then
     DOCKER_RUN_OPT_ARGS+=(--interactive --tty)
@@ -276,10 +246,7 @@ DOCKER_RUN_OPT_ARGS+=(
     "${CUSTOM_RUN_OPTS[@]}"
 )
 
-## Use the image's conventional non-root account by default.  An explicit root UID
-## is rejected rather than silently rewritten, so callers cannot mistake a privileged
-## request for a safe one.  The development wrapper supplies the host UID explicitly
-## for its read/write bind and is subject to the same check.
+# The development wrapper supplies the host IDs for its writable mount. Reject zero in either ID.
 if [[ -n "${BLR_CONTAINER_UID+x}" ]]; then
     CONTAINER_UID="$BLR_CONTAINER_UID"
 else
@@ -296,7 +263,6 @@ fi
     die 'BLR_CONTAINER_GID must be a positive non-root integer'
 DOCKER_RUN_OPT_ARGS+=(--user "$CONTAINER_UID:$CONTAINER_GID")
 
-## Image names are validated before they reach Docker. No registry lookup occurs.
 DEFAULT_DOCKERHUB_USER=andrejorsula
 DEFAULT_REPOSITORY_NAME=blr
 DOCKERHUB_USER="${DOCKERHUB_USER:-$DEFAULT_DOCKERHUB_USER}"
@@ -340,7 +306,7 @@ if [[ "$CONTAINER_NAME_EXPLICIT" == false && "$DRY_RUN" != true && "$DRY_RUN" !=
 fi
 DOCKER_RUN_OPT_ARGS+=(--name "$CONTAINER_NAME")
 
-## Recognize a tag only from local Docker metadata. Dry-run never contacts Docker.
+# Treat the first argument as a tag only if Docker has it locally.
 CMD=()
 if [[ "$#" -gt 0 ]]; then
     TAG_MATCH=false
@@ -362,7 +328,6 @@ if [[ "$#" -gt 0 ]]; then
     fi
 fi
 
-## GPU access is opt-in and trusted-local gated above.
 GPU_OPTS=()
 GPU_ENVS=()
 if [[ "$ENABLE_GPU" == true || "$ENABLE_GPU" == TRUE ]]; then
@@ -389,8 +354,6 @@ if [[ "$ENABLE_GPU" == true || "$ENABLE_GPU" == TRUE ]]; then
     fi
 fi
 
-## GUI/X11 access is opt-in and trusted-local gated above. The private Xauth file
-## never embeds host shell text from DISPLAY or TMPDIR.
 GUI_VOLUMES=()
 GUI_ENVS=()
 XAUTH=
@@ -429,8 +392,7 @@ if [[ "$ENABLE_GUI" == true || "$ENABLE_GUI" == TRUE ]]; then
     GUI_ENVS=("DISPLAY=$DISPLAY" "XAUTHORITY=$XAUTH")
 fi
 
-## GUI paths are generated only after the opt-in check above.  They still pass
-## through the same canonicalization seam before becoming Docker arguments.
+# Check X11 mounts the same way as other host mounts.
 VALIDATED_GUI_VOLUMES=()
 for volume in "${GUI_VOLUMES[@]}"; do
     VALIDATED_CUSTOM_VOLUMES=()

@@ -7,7 +7,7 @@
 mod animation;
 mod armature_ops;
 mod context;
-/// `BLR-PERF-04` measurement seam; compiled only under `--cfg blr_perf_probe`.
+/// `BLR-PERF-04` measurement helper; compiled only under `--cfg blr_perf_probe`.
 #[cfg(blr_perf_probe)]
 #[doc(hidden)]
 pub mod context_perf_probe {

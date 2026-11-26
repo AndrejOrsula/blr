@@ -86,19 +86,19 @@ def check_source_receipt_rejections(
             "current shaderc with historical Tint",
             shader_pins,
             HISTORICAL_TINT_PINS,
-            "supported coherent source pin set",
+            "unsupported pair of shaderc and Tint revisions",
         ),
         (
             "historical shaderc with current Tint",
             HISTORICAL_SHADER_PINS,
             tint_pins,
-            "supported coherent source pin set",
+            "unsupported pair of shaderc and Tint revisions",
         ),
         (
             "unknown pin record shape",
             shader_pins,
             {**tint_pins, "unknown": {"revision": "unknown-format"}},
-            "supported coherent source pin set",
+            "unsupported pair of shaderc and Tint revisions",
         ),
     )
     for label, shader_source_pins, tint_source_pins, reason in cases:
@@ -132,7 +132,7 @@ def check_source_receipt_rejections(
         must_reject(
             invocation,
             label,
-            reason="unified shaderc-to-Tint semantic smoke did not pass",
+            reason="shaderc receipt lacks a passing shader translation test",
         )
     shader_receipt["combined_link_probe"] = {
         "runtime_exit": 0,
@@ -207,7 +207,7 @@ def check_archive_rejections(invocation, lists, tint_path, tint_receipt):
         invocation,
         "cross-group duplicate archive path",
         duplicate,
-        "GUI link closure must have exactly 63 unique ordered archives",
+        "GUI linker requires exactly 63 distinct archives",
     )
     tint_record["path_base"] = original_path_base
     tint_record["path"] = original_path

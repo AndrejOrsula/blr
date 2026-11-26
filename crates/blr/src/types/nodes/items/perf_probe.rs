@@ -1,8 +1,7 @@
-//! Python-free generation map measurement seam for `BLR-PERF-06`.
+//! Python-free measurements of the `BLR-PERF-06` generation map.
 //!
-//! Compiled only under `--cfg blr_perf_probe`, so ordinary builds, the published package, and
-//! every repository gate are byte-identical without it. The probe reaches the real generation map
-//! and the real mutex; it never touches Python, so its cells can run on any thread.
+//! Compiled only with `--cfg blr_perf_probe`. It uses the production generation map and mutex,
+//! without Python, so its cells can run on any thread.
 
 use super::identity;
 use super::identity::{
@@ -39,7 +38,7 @@ fn node(epoch: u64, owner_session_uid: i64, node_pointer: u64) -> NodeIdentity {
     }
 }
 
-/// Acquires the generation cell for a synthetic identity through the production path.
+/// Acquires the generation cell for a synthetic identity using the production lookup.
 pub fn acquire(
     epoch: u64,
     owner_session_uid: i64,

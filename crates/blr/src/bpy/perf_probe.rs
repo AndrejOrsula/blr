@@ -1,4 +1,4 @@
-//! Measurement seam for `BLR-PERF-05`, separating dynamic lookup from operator execution.
+//! Measurement helper for `BLR-PERF-05`, separating dynamic lookup from operator execution.
 //!
 //! Compiled only under `--cfg blr_perf_probe`; its timing helps determine whether resolution
 //! caching could materially affect operator calls.
@@ -29,7 +29,7 @@ pub fn resolve_only<'py>(
 
 /// Calls an already resolved Blender operator, including the production invalidation fence.
 ///
-/// Resolution and status parsing deliberately stay outside this seam so the probe can account
+/// Resolution and status parsing deliberately stay outside this function so the probe can account
 /// for the dispatch boundary independently while retaining production adapter errors.
 pub fn call_resolved<'py>(
     access: SessionAccess<'_, 'py>,

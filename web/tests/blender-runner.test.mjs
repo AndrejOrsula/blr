@@ -322,7 +322,7 @@ test('runBlenderScene ignores messages from other sources, origins, channels and
   assertCleanedUp(runtime, 'ignored messages');
 });
 
-test('runBlenderScene fails closed on protocol violations from its own runtime frame', async t => {
+test('runBlenderScene rejects protocol violations from its own runtime frame', async t => {
   const runtime = installRunner(t, { autoReady: false });
   const { runBlenderScene } = await import('../site/blender-runner.js');
   const message = (type, values = {}) => ({ channel: CHANNEL, runId: runtime.runId(), type, ...values });

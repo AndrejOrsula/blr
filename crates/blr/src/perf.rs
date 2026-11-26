@@ -1,10 +1,9 @@
-//! Measurement seams for the performance program (`BLR-PERF-*`).
+//! Performance measurements for the `BLR-PERF-*` program.
 //!
-//! This module is compiled only under `--cfg blr_perf_probe`. Without that flag the crate, the
-//! published package, and every repository gate are unchanged, so an ordinary `cargo test`,
-//! `cargo clippy`, `cargo package`, or live Blender run cannot execute a measurement by accident.
+//! Compiled only with `--cfg blr_perf_probe`, so regular builds cannot run measurements.
 //!
-//! The probes call the real production seams.
+//! Probes call production code. Keep experimental caching, buffer reuse and algorithms here until
+//! measurements justify changing production code.
 use std::fs;
 
 /// Resident memory of this process, in kibibytes.
@@ -85,7 +84,7 @@ pub mod perf07 {
     use crate::library;
     use std::path::Path;
 
-    /// Validates requested names through the production library-load diagnostic path.
+    /// Validates requested names using the production library-load diagnostic.
     pub fn validate_names(
         attr: &str,
         requested: &[&str],
@@ -95,7 +94,7 @@ pub mod perf07 {
         library::validate_requested_names(attr, requested, available, filepath)
     }
 
-    /// The production search, reached through its real crate-internal seam.
+    /// The production search for requested names missing from the available list.
     #[must_use]
     pub fn baseline<'a>(requested: &'a [&str], available: &[String]) -> Vec<&'a str> {
         library::missing_requested_names(requested, available)
@@ -128,8 +127,8 @@ pub mod perf01 {
     };
     use crate::utils::python_helpers;
 
-    /// The production native-array `foreach_get` plumbing, reached through the real utility
-    /// implementation. The probe owns only the prior Python-list comparison path.
+    /// Reads floats through the production native-array `foreach_get` implementation.
+    /// The probe also retains the prior Python-list path for comparison.
     pub fn production_f32_read(
         collection: &Bound<'_, PyAny>,
         access: SessionAccess<'_, '_>,

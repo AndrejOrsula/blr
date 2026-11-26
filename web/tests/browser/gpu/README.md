@@ -52,7 +52,7 @@ All 21 phases run in order, each recorded in `acceptance-report.json`:
 
 Exit 0 means all phases passed and cleanup left no residue; 1 means phase or cleanup failure; 2
 means refused precondition or subset. `acceptance-exit.txt` records driver status and, when the
-trap runs, final launcher status. Malformed PNG or GLB captures fail. The pure oracle tests
+trap runs, final launcher status. Malformed PNG or GLB captures fail. The offline behavior tests
 (`oracles.test.mjs`) run in `web/check.mjs`; acceptance phases require a physical NVIDIA GPU.
 
 Captures use raw CDP `Page.captureScreenshot` clips. Real mouse input gives Blender focus. Frame
@@ -61,8 +61,7 @@ duplicates, document-load, device-loss, and recovery captures with the report. E
 only that GPU, driver, Chrome build, and display. The race uses visible controls. Orbit checks for a
 changed frame.
 
-Replay an observation and verify the cone oracle rejects missing native error, changed identity or
-changed geometry:
+Replay an observation; cone checks reject a missing native error or changed identity or geometry:
 
 ```sh
 BLR_CONE_OBSERVATION=/absolute/path/to/cone-native-observation.json \

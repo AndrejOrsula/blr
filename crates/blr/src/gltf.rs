@@ -491,7 +491,7 @@ fn validate_export<E: BlendExport>(exporter: &E, filepath: &Path) -> Result<Path
     Ok(path)
 }
 
-/// Exports one observed GLB through the established Blender operator seam.
+/// Exports a GLB and observes Blender's output and scene state.
 pub(crate) fn export_glb_observed(
     access: SessionAccess<'_, '_>,
     exporter: &GltfExporter,

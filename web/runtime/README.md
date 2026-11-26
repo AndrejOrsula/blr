@@ -91,7 +91,7 @@ web/runtime/acquire-blender-source.sh \
 Build a new external sysroot and CPython with system Expat (up to four jobs), or reuse a fully verified
 sysroot. The [dependency recipes](dependencies/README.md) using `em_cmake` remap cache paths.
 Brotli, Pystring and zlib do not. The [CPython recipe](python/README.md) installs at `/assets` through private staging and normalizes
-generated paths. Source-gate fixtures cover these recipes. Rebuilt inputs still need archive, prefix,
+generated paths. Fixtures check these recipes. Rebuilt inputs still need archive, prefix,
 import and Blender-startup checks. The [shader dependency recipe](gui/dependencies/README.md)
 describes GUI remaps.
 

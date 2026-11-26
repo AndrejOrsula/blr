@@ -269,7 +269,7 @@ test("one cache reload recovers a wrong versioned body and reports one verificat
   }
 });
 
-test("persistent versioned mismatch fails closed and a later manual retry reloads", async () => {
+test("persistent version mismatch rejects startup and a later manual retry reloads", async () => {
   const previousFetch = globalThis.fetch;
   const helper = new TextEncoder().encode("current helper");
   const staleHelper = new TextEncoder().encode("persistently stale helper");

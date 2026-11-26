@@ -259,7 +259,7 @@ export function expectCompletedPinnedInputAbort(record, proof) {
   assert.equal(proof?.requestCandidateCount, 1, 'fetch observer must map to exactly one Playwright Request');
   assert.equal(proof?.fetchCandidateCount, 1, 'one instrumented fetch must map to the Request');
   assert.equal(proof?.readCompletionCount, 1, 'one full reader completion must map to the fetch');
-  assert.equal(proof?.consumerCount, 1, 'one successful pinned-input consumer must map to the Request run');
+  assert.equal(proof?.consumerCount, 1, 'one successful pinned input reader must match the request run');
   assert.equal(proof?.url, record.url, 'pinned input proof must identify the exact full URL');
   assert.equal(proof?.frameId, record.frameId, 'pinned input proof must identify the exact frame');
   assert.equal(proof?.documentGeneration, record.documentGeneration, 'pinned input proof must identify the exact document');

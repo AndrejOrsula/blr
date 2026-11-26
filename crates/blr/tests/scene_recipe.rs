@@ -401,7 +401,7 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "requires live Blender bpy; run with the native Blender test gate"]
+    #[ignore = "requires live Blender bpy. Run scripts/run_live_tests.sh"]
     #[expect(
         clippy::too_many_lines,
         reason = "linear live-Blender recipe scenario checks each instantiated object in sequence"
@@ -523,7 +523,7 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "requires live Blender bpy; run with the native Blender test gate"]
+    #[ignore = "requires live Blender bpy. Run scripts/run_live_tests.sh"]
     fn later_invalid_primitive_fails_before_any_object_or_mesh_creation() -> BlResult<()> {
         Python::initialize();
         Python::attach(|py| -> BlResult<()> {
@@ -552,7 +552,7 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "requires live Blender bpy; run with the native Blender test gate"]
+    #[ignore = "requires live Blender bpy. Run scripts/run_live_tests.sh"]
     fn over_budget_grid_fails_before_any_object_or_mesh_creation() -> BlResult<()> {
         Python::initialize();
         Python::attach(|py| -> BlResult<()> {
