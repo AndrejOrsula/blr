@@ -2,8 +2,8 @@
 //!
 //! Compiled only with `--cfg blr_perf_probe`, so regular builds cannot run measurements.
 //!
-//! Probes call production code. Keep experimental caching, buffer reuse and algorithms here until
-//! measurements justify changing production code.
+//! Measurements call production code. Keep experimental caching, buffer reuse, and algorithms here
+//! until measurements show that production code should change.
 use std::fs;
 
 /// Resident memory of this process, in kibibytes.

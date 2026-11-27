@@ -8,62 +8,47 @@ dependency archive hashes and the staged runtime asset lock.
 
 ## GUI request transport
 
-The GUI keeps a long-lived session. Headless v1 remains transient. The browser controller holds at
-most eight plain JSON requests in a FIFO, with one in flight. It atomically publishes request files
-in legacy MEMFS. Create JSON and Python source use separate sidecars. A `bpy.app.timers` callback in
-`web/runtime/gui/session_driver.py` consumes one request at a time on Blender's Python owner thread,
-dispatching Rust creation, `bpy` execution, snapshot or reset. Results use temp-file rename. Python and
-Rust objects never cross threads.
+Headless v1 is transient; the GUI keeps a long-lived session. Its FIFO holds at most eight plain JSON
+requests, with one in flight. The browser controller atomically writes request files in legacy MEMFS;
+create JSON and Python source use separate sidecars. `web/runtime/gui/session_driver.py` handles
+`create`, `run_python`, `snapshot` and `reset` on Blender's owner thread. IDs increase strictly;
+create/Python inputs are limited to 256 KiB,
+and scene results to 32 MiB plus an envelope. The driver and controller reject duplicate keys,
+unsupported fields, malformed envelopes and stale/repeated IDs. The bridge validates scenes and
+protects object identity.
+Python runs trusted `bpy` code without a sandbox.
 
-On document replacement, `load_pre` invalidates the Rust lease, marks the document unavailable and
-emits `document-invalidated`. The driver drops pending requests and returns correlated stale results.
-It dispatches nothing until `load_post` registers the timer, rechecks Blender/Rust/WebGPU identity and
-confirms the lease is clear, then emits `document-ready`. The browser rejects queued old-document
-requests and drains dispatched stale results without applying them. It keeps `ready` false until `document-ready`, then resumes the same frame without a lease. Registration or identity failures are
-fatal and never emit recovery. Failure after `load_pre` or a failed lease invalidation inside `load_pre` is fatal. `load_post_fail`
-emits `fatal`. The old lease stays invalid, the driver stops and recovery requires a new runtime.
+Loading a document invalidates the Rust lease. The driver waits for `load_post`, timer registration,
+identity checks and a clear lease before resuming. Stale results are discarded. Registration, identity,
+lease or result-validation failures are fatal; the lease stays invalid and recovery needs a new runtime.
+Cancellation removes a request only before dispatch. After dispatch, it reports cancellation while
+work finishes on Blender's owner thread and drains by a finite deadline. Uncertain cleanup and invalid
+results are fatal; the frame stays mounted until close and shows only the last validated scene as stale
+GLB. Safe preflight refusals do not poison cleanup. Explicit exit or unrecoverable
+corruption disposes the runtime. The [GUI guide](gui/README.md) covers its build and lifecycle checks.
 
-Requests have strictly increasing integer IDs and four operations: `create`, `run_python`, `snapshot` and
-`reset`. Create and `run_python` accept at most 256 KiB of scene JSON or Python source. Sidecars are
-atomically published. Python uses Blender's current `bpy` session and the bridge's replacement lease.
-Source limits do not sandbox side effects. Results allow 32 MiB of scene JSON plus a small envelope.
-The driver and controller reject duplicate keys, unsupported fields/operations, malformed envelopes
-and stale or repeated IDs. The bridge validates scenes and protects identity.
-`GuiRuntimeUncertainError` marks poisoned cleanup, distinct from safe preflight errors such as Edit
-Mode reset refusal. Invalid results after a successful bridge call are fatal because lease ownership
-and cleanup cannot be proven. Fatal responses stop dispatch, clear the lease, keep the editor mounted
-until close and expose only the last validated scene as stale GLB. Deadlines are finite. Cancellation
-before dispatch removes the queued request. After dispatch it reports cancellation while the owner
-thread finishes and its result drains by a finite deadline. Reset remains an explicit owner-thread operation. UI mode changes
-keep the frame and edits. Explicit exit or unrecoverable corruption disposes the runtime.
+The GUI exports `FS`, `ccall` and `cwrap`, and acquires WebGPU in Blender's proxied owner pthread.
+The filesystem probe passed on Emscripten 6.0.1; the current build pin is 7.0.1. It used
+`-pthread`, `-sPROXY_TO_PTHREAD=1`, `-sFORCE_FILESYSTEM=1` and isolated `EM_CACHE`, but did not test
+Blender GUI behavior. Device acquisition failure or loss triggers the fatal callback.
 
-A minimal Chrome probe on Emscripten 6.0.1 (current pin 7.0.1) checked shared filesystem access: a
-browser-thread `Module.FS.writeFile` and rename were read by a `PROXY_TO_PTHREAD` C thread, whose
-own write and rename were read back on the browser thread. It used `-pthread`,
-`-sPROXY_TO_PTHREAD=1`, `-sFORCE_FILESYSTEM=1` and isolated `EM_CACHE`. This does not test the
-Blender GUI. Keep `FS`, `ccall` and `cwrap` exported with the GUI filesystem settings. The loader and
-driver live in `web/site/gui-frame.js` and `web/runtime/gui/session_driver.py`.
-
-The GUI loader checks `navigator.gpu` before loading. Startup requests the adapter/device in
-Blender's proxied owner pthread, assigns that realm's `Module.preinitializedWebGPUDevice` and resumes
-initialization. In Emscripten 6.0.1, `emscripten_webgpu_get_device()` imports this property rather than
-requesting a device. Pthread structured cloning cannot pass a parent-realm `GPUDevice`. This avoids
-creating devices for unused pool workers. Acquisition failure and device loss must trigger the runtime
-fatal callback. The frame stays mounted until close.
-
-Use external source, cache, sysroot, build, receipt and output roots. Build/output paths must be absent.
-Entrypoints set `umask 077`, mark owned caches and never install global tools or remove existing trees.
-Keep pinned tools read-only and `$CACHE/wasm-sysroot` inside its marked cache. CPython and bridge
-enforce this. Verified sysroots may be read-only.
+Use disjoint external source, cache, sysroot, build, receipt and output roots; build/output paths must
+not exist. Entrypoints set `umask 077`, mark owned caches and do not install global tools or remove
+existing trees. Keep pinned tools read-only and `$CACHE/wasm-sysroot` inside its marked cache.
+CPython and bridge enforce this; verified sysroots may be read-only.
 
 ## Build order
 
 Use absolute, disjoint external roots for `SOURCE`, `CACHE`, `RUST`, SDK, assets and writable `EM_CACHE`.
 Compiler entrypoints reselect the cache after SDK activation and verify `em-config CACHE`.
-`--native-only` CPython needs no cache. Keep SDK and accepted hashes read-only. Install the pinned Rust
-toolchain with `rustup toolchain install nightly-2026-11-24 --profile minimal --component rust-src --component llvm-tools`. Set `RUST` to `$RUSTUP_HOME/toolchains/nightly-2026-11-24-x86_64-unknown-linux-gnu`. Tree pins ignore
-rustup records and hash modes independently of umask, so extra executable-only components do not
-affect them.
+`--native-only` CPython needs no cache. Keep SDK and accepted hashes read-only. Install pinned Rust:
+
+```sh
+rustup toolchain install nightly-2026-11-24 --profile minimal --component rust-src --component llvm-tools
+```
+
+Set `RUST` to `$RUSTUP_HOME/toolchains/nightly-2026-11-24-x86_64-unknown-linux-gnu`. Tree pins ignore
+rustup records and hash modes, so extra executable-only components do not affect them.
 
 Install the pinned emsdk in a new external directory. Verification normalizes modes, excludes only
 `__pycache__` and `emscripten/cache/sanity.txt`, and rejects unsafe skipped entries. Keep the SDK
@@ -88,12 +73,11 @@ web/runtime/acquire-blender-source.sh \
   --receipt "$CACHE/blender-source-receipt.json"
 ```
 
-Build a new external sysroot and CPython with system Expat (up to four jobs), or reuse a fully verified
-sysroot. The [dependency recipes](dependencies/README.md) using `em_cmake` remap cache paths.
-Brotli, Pystring and zlib do not. The [CPython recipe](python/README.md) installs at `/assets` through private staging and normalizes
-generated paths. Fixtures check these recipes. Rebuilt inputs still need archive, prefix,
-import and Blender-startup checks. The [shader dependency recipe](gui/dependencies/README.md)
-describes GUI remaps.
+Build a new sysroot and CPython with system Expat (up to four jobs), or reuse a verified sysroot.
+The [dependency recipes](dependencies/README.md) remap `em_cmake` cache paths; Brotli, Pystring and
+zlib bypass that helper. The [CPython recipe](python/README.md) stages `/assets` and normalizes paths.
+Fixtures cover both recipes. Rebuilt inputs still need archive, prefix, import and Blender-startup
+checks. GUI shader remaps are in the [shader dependency recipe](gui/dependencies/README.md).
 
 ```sh
 EM_CACHE="$EM_CACHE" web/runtime/build-dependencies.sh \
@@ -105,7 +89,7 @@ EM_CACHE="$EM_CACHE" web/runtime/python/build-cpython.sh \
 ```
 
 Cold builds matched pinned archive, header and sysroot hashes across caches. `build_jpeg.sh` fixes
-libjpeg's build date. The [CPython guide](python/README.md) covers `/assets` path normalization and relocation failures.
+libjpeg's build date; the [CPython guide](python/README.md) covers `/assets` relocation failures.
 
 After source/sysroot acquisition, the stager hash-checks and publishes locked Blender 5.3 scripts,
 datafiles, license and Python assets. It rejects existing output and pin/manifest mismatches. Use
@@ -117,8 +101,7 @@ web/runtime/stage-runtime-assets.py \
   --output "$CACHE/runtime-assets"
 ```
 
-Build the host shader generator in the pinned GCC 14.4 Dockerfile `bpy-build` stage
-([Dockerfile](../../Dockerfile#L28)). Native CPython uses GCC 11. Its receipt binds producer, revision
+Build the host shader generator in the [Dockerfile](../../Dockerfile) stage `bpy-build` with GCC 14.4. Native CPython uses GCC 11. Its receipt binds producer, revision
 and executable (`host-shader-tool-receipt-fixture-test.py`). Bridge builds use private Cargo home/target
 and locked dependencies. Use a new `--build-id` after Rust changes. Resume only the same owned
 incomplete build.
@@ -134,8 +117,8 @@ EM_CACHE="$EM_CACHE" web/runtime/build-bridge-staticlib.sh \
   --sysroot "$SYSROOT" --jobs 4 --build-id frozen
 ```
 
-`verify-dependencies.sh` checks source, toolchains, CPython, sysroot, assets, bridge and shader receipts.
-Configure/build repeat these checks. The preset and `web/tests/runtime-module-api.test.mjs` enforce
+`verify-dependencies.sh` checks source, toolchains, CPython, sysroot, assets, bridge and shader receipts;
+configure/build repeat those checks. The preset and `web/tests/runtime-module-api.test.mjs` enforce
 the frame's `-sINCOMING_MODULE_JS_API` contract.
 
 `--reconfigure` requires the same source and SDK because CMake retains compiler paths. A moved SDK
@@ -143,7 +126,7 @@ needs a new build tree. Reconfigure refreshes inputs, and sysroot changes evict 
 `reconfigure-sysroot-cache.py`. GUI `--reuse-build-dir` follows the same rule.
 
 Pass isolated `EM_CACHE` with `--em-cache` or the environment. Configure/build select the SDK's
-`.emscripten` and verify `em-config CACHE`. The verifier isolates its `emcc --version` probe.
+`.emscripten` and verify `em-config CACHE`; the verifier isolates its `emcc --version` probe.
 
 ```sh
 web/runtime/configure-blender.sh \

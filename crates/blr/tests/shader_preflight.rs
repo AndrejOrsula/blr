@@ -63,7 +63,7 @@ sys.modules['bpy.types'] = fake_types
         let assert_value_error = |result: BlResult<()>| {
             assert!(
                 matches!(&result, Err(BlError::ValueError(message)) if message == "shader input values must be finite"),
-                "non-finite shader request must be rejected during preflight: {result:?}"
+                "non-finite shader request must be rejected before Blender is called: {result:?}"
             );
         };
         let invalid = [f64::NAN, f64::INFINITY, f64::NEG_INFINITY];

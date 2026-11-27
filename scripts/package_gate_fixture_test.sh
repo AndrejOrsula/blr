@@ -843,7 +843,7 @@ cleanup_failure_target="${FIXTURE_ROOT}/cleanup failure target"
 mkdir -p "${cleanup_failure_target}"
 run_gate cleanup-failure 73 "${cleanup_failure_target}"
 FAKE_RM_FAIL_SUFFIX=''
-grep -Fq 'package-stage cleanup failed (status 73)' "${FIXTURE_ROOT}/cleanup-failure.output" || {
+grep -Fq 'staging cleanup failed (status 73)' "${FIXTURE_ROOT}/cleanup-failure.output" || {
   echo 'package gate suppressed successful-run cleanup failure' >&2
   exit 1
 }

@@ -352,51 +352,48 @@ fn packaged_readme_links_resolve_inside_the_package() {
 }
 
 #[test]
-fn public_release_manifests_bind_registry_and_documentation() {
-    let workspace = common::read("Cargo.toml");
-    assert!(
-        workspace.contains("repository = \"https://github.com/AndrejOrsula/blr\""),
-        "workspace repository must identify the approved public source"
-    );
-    assert!(
-        workspace.contains("homepage = \"https://andrejorsula.github.io/blr/\""),
-        "workspace homepage must identify the approved public homepage"
-    );
+fn public_release_manifests_bind_registry_and_defer_docs_to_crates_io() {
+    let cargo = env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
+    let python = env::var_os("PYO3_PYTHON").unwrap_or_else(|| "python3".into());
+    let check = r#"
+import json
+import subprocess
+import sys
 
-    for (manifest, documentation) in [
-        (
-            "crates/blr/Cargo.toml",
-            "documentation = \"https://docs.rs/blr\"",
-        ),
-        (
-            "crates/blr_sys/Cargo.toml",
-            "documentation = \"https://docs.rs/blr_sys\"",
-        ),
-    ] {
-        let source = common::read(manifest);
-        assert!(
-            source
-                .lines()
-                .any(|line| line.trim() == "publish = [\"crates-io\"]"),
-            "{manifest} must publish only to crates.io"
-        );
-        assert!(
-            source
-                .lines()
-                .any(|line| line.trim() == "repository.workspace = true"),
-            "{manifest} must inherit the approved public repository"
-        );
-        assert!(
-            source
-                .lines()
-                .any(|line| line.trim() == "homepage.workspace = true"),
-            "{manifest} must inherit the approved public homepage"
-        );
-        assert!(
-            source.contains(documentation),
-            "{manifest} must name its public documentation path"
-        );
-    }
+result = subprocess.run(
+    [sys.argv[1], "metadata", "--locked", "--offline", "--no-deps", "--format-version", "1"],
+    check=True,
+    capture_output=True,
+    text=True,
+)
+metadata = json.loads(result.stdout)
+packages = {package["name"]: package for package in metadata["packages"]}
+expected = {"blr", "blr_sys"}
+assert set(packages) == expected, f"expected packages {expected}, got {set(packages)}"
+for name, package in packages.items():
+    assert package["documentation"] is None, f"{name} overrides docs.rs before a docs build exists"
+    assert package["homepage"] == "https://andrejorsula.github.io/blr/", f"{name} homepage changed"
+    assert package["repository"] == "https://github.com/AndrejOrsula/blr", f"{name} repository changed"
+    assert package["publish"] == ["crates-io"], f"{name} registry scope changed"
+print("package metadata contract: PASS (blr, blr_sys)")
+"#;
+    let python_output = Command::new(python)
+        .arg("-I")
+        .arg("-c")
+        .arg(check)
+        .arg(cargo)
+        .current_dir(common::repo_root())
+        .output()
+        .expect("failed to spawn Python for public package metadata assertions");
+    assert!(
+        python_output.status.success()
+            && String::from_utf8_lossy(&python_output.stdout)
+                .contains("package metadata contract: PASS (blr, blr_sys)"),
+        "package metadata contract failed ({}):\n{}\n{}",
+        python_output.status,
+        String::from_utf8_lossy(&python_output.stdout),
+        String::from_utf8_lossy(&python_output.stderr),
+    );
 }
 
 #[test]

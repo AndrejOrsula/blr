@@ -1,35 +1,28 @@
 # blr_sys
 
 Raw [PyO3](https://pyo3.rs) bindings for Blender 5.3.0, generated from RNA by
-[`pyo3_bindgen`](https://github.com/AndrejOrsula/pyo3_bindgen). For checked editing, use
-[`blr`](https://github.com/AndrejOrsula/blr).
+[`pyo3_bindgen`](https://github.com/AndrejOrsula/pyo3_bindgen). For checked scene editing, use the
+`blr` crate.
 
-## Features
+## Features and coverage
 
-Enable `python` for bindings. Without it, builds need no Python toolchain.
+Enable `python` for bindings. Without it, the crate needs no Python toolchain. Bindings expose 215
+classes and 428 enums. `blr` dynamically calls 2,552 RNA operators.
 
-## Coverage
+When moving raw calls from Blender 5.2.2 to 5.3.0:
 
-The bindings expose 215 classes and 428 enums. `blr` calls 2,552 RNA operators dynamically.
-
-When migrating raw calls from Blender 5.2.2 to 5.3.0:
-
-- Replace `Brush::use_inverse_smooth_pressure` with `use_smooth_pressure`.
-- `Node::internal_links` now returns `Vec<Bound<PyAny>>` in place of `PyCollection<NodeLink>`.
-- Pass `p_size_written_high` and `p_size_written_low` to `Window::asset_library_status_ping_asset_file_progress`.
+- Rename `Brush::use_inverse_smooth_pressure` to `use_smooth_pressure`.
+- `Node::internal_links` returns `Vec<Bound<PyAny>>` instead of `PyCollection<NodeLink>`.
+- Pass `p_size_written_high` and `p_size_written_low` to
+  `Window::asset_library_status_ping_asset_file_progress`.
 - Pass `p_auto_keymap` to `Window::popover_begin__internal`.
 
-## Generated code
+## Generated files
 
 The [provenance record](generated/provenance.json) identifies the schema and generator for
-`generated/blr.rs`. The [regeneration guide](generated/README.md) covers updates and the
-`BLR_CHECK_GENERATED` freshness check.
-
-## Package boundary
-
-Unpublished 0.1.0 includes compile checks for typed collections, inherited methods, casts, fixed-size
-arrays and flag sets. Use the source checkout to regenerate and compare bindings. Its
-`crates/blr_sys/tools/README.md` explains how to dump RNA.
+`generated/blr.rs`. Follow the [regeneration guide](generated/README.md) to update bindings or run
+the `BLR_CHECK_GENERATED` freshness check. Schema dump and generation tools are available in the
+source checkout. Consumers build committed bindings without them.
 
 ## License
 

@@ -10,7 +10,6 @@ license.workspace = true
 readme = "README.md"
 repository.workspace = true
 homepage.workspace = true
-documentation = "https://docs.rs/blr"
 rust-version.workspace = true
 version = "0.2.0"
 # These repository contracts inspect workflows, Docker/tooling files, the RNA schema and workspace

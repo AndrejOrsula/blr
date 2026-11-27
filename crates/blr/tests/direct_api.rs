@@ -117,7 +117,7 @@ mod tests {
                 .expect_err("reversed frame ranges must be rejected before mutation");
             assert!(
                 matches!(error, BlError::ValueError(_)),
-                "reversed range error must be a preflight value error: {error:?}"
+                "reversed range must be rejected before any Blender mutation: {error:?}"
             );
             assert_eq!(
                 (scene.frame_start(py)?, scene.frame_end(py)?),

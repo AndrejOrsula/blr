@@ -45,7 +45,7 @@ missing_docs = "warn"
 [workspace.lints.clippy]
 # No workspace pedantic exceptions: local findings use reasoned `#[expect]`, generated bindings
 # scope theirs by module. Clippy 1.92 flags float comparisons inside assertions, unlike 1.99+;
-# those sites use `#[allow]` so all gated toolchains accept them. Bare `==` retains `#[expect]`.
+# those sites use `#[allow]` so both Rust versions accept them. Bare `==` retains `#[expect]`.
 pedantic = { level = "warn", priority = -1 }
 
 # Current library code is clean under these restrictions. Integration tests

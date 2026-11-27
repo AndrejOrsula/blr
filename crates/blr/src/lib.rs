@@ -33,18 +33,19 @@
 //!   Blender/Python runtime is always required, so this feature does not change the dependency
 //!   graph.
 //!
-//! # Facade tiers
+//! <a id="facade-tiers"></a>
 //!
-//! - The recommended hand-written tier lives in named modules such as [`types`], [`project`],
-//!   [`import`], and [`export`]. The pre-release API may change.
-//! - The convenience tier is the crate-root re-export list and [`prelude`]. The root names each
-//!   re-exported hand-layer item explicitly, with no glob re-exports, so a new item reaches the
-//!   root only through a reviewed change to that list. Submodules of [`types`] and [`enums`] are
-//!   reachable only through those module paths.
-//! - The explicit escape hatch is [`raw`], which groups generated `blr_sys`, `PyO3`, and dynamic
-//!   [`bpy`] access. Root-level `blr_sys`, `pyo3`, and `bpy` paths remain available for compatibility.
-//!   The prelude also retains generated property traits. Their methods take a raw Python token;
-//!   importing them does not give them the hand layer's session or document checks.
+//! # API layers
+//!
+//! - Use the hand-written modules such as [`types`], [`project`], [`import`], and [`export`] for
+//!   checked operations. This pre-release API may change.
+//! - The crate root and [`prelude`] re-export selected hand-written items. The root lists each item
+//!   explicitly, so adding an item to a module does not also add it to the root. Reach nested
+//!   items through [`types`] or [`enums`].
+//! - Use [`raw`] for generated `blr_sys`, `PyO3`, and dynamic [`bpy`] access. Root-level
+//!   `blr_sys`, `pyo3`, and `bpy` paths remain available for compatibility. The prelude also
+//!   includes generated property traits. Their methods take a raw Python token and do not perform
+//!   the session or document checks provided by the hand-written API.
 //!
 //! # Dependency re-exports
 //!
@@ -101,12 +102,12 @@ pub mod runtime;
 pub mod types;
 pub mod utils;
 
-/// Common hand-layer items and compatibility imports for generated Blender properties.
+/// Common checked API items and generated Blender property traits.
 ///
 /// Checked extension methods take [`SessionAccess`]. Generated `*Methods`
-/// traits and dynamic [`bpy`] helpers use raw Python access and retain the limits of
-/// that tier. For selective imports, keep checked traits under [`types`] and import
-/// a generated property trait explicitly, for example
+/// traits and dynamic [`bpy`] helpers use raw Python access, without the hand-written
+/// API's session and document checks. For selective imports, use checked traits under
+/// [`types`] and import a generated property trait explicitly, for example
 /// `blr::raw::blr_sys::bpy::types::IDMethods` for generated ID properties such as `name`.
 pub mod prelude {
     pub use crate::bmesh::{

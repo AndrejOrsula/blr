@@ -1,8 +1,5 @@
-//! Ergonomics for the generated [`Scene`] newtype — the build-scene → render-to-file workflow.
-//!
-//! These helpers drive `scene.render` (a [`RenderSettings`](blr_sys::bpy::types::RenderSettings))
-//! and the `bpy.ops.render.render` operator so callers can configure output and produce image
-//! files in a few typed calls, e.g. for capturing renders as observations.
+//! Configure a [`Scene`] and render images or animations.
+//! Blender exposes its `RenderSettings` through `scene.render`.
 use crate::bpy;
 use crate::error::BlError;
 use crate::result::Result;

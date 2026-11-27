@@ -1,8 +1,8 @@
 # Generated bindings
 
-Edit generator inputs to regenerate `blr.rs`; `build.rs` stages it in `OUT_DIR` with `python`.
-[provenance.json](provenance.json) records Blender, schema/provider, generator revision, PyO3, flags, IR version, and output
-hashes/counts. Generation and freshness checks reject malformed, stale, or mismatched provenance.
+Edit generator inputs, then regenerate `blr.rs`; `build.rs` stages it in `OUT_DIR` with `python`.
+[provenance.json](provenance.json) records pinned inputs and output hashes/counts. Generation and
+freshness checks reject malformed, stale, or mismatched provenance.
 
 ## Surface and ownership
 
@@ -18,15 +18,8 @@ unless `is_never_none`. Enum names use the pinned ASCII mirror; non-ASCII identi
 `self` becomes `VSelf`. Add required classes to `USED_TYPES`, then regenerate and verify all
 targets.
 
-### Blender 5.3.0 API changes
-
-Compared with the previous 5.2.2 schema, the generated surface renames `Brush::use_inverse_smooth_pressure` to `use_smooth_pressure`;
-changes `Node::internal_links` from `PyCollection<NodeLink>` to `Vec<Bound<PyAny>>`; replaces the `p_size_written` parameter of `Window::asset_library_status_ping_asset_file_progress`
-with `p_size_written_high` and `p_size_written_low`; and adds `p_auto_keymap` to `Window::popover_begin__internal`. These changes come from
-Blender's RNA metadata. The checked-in `blr` hand layer does not call these members.
-
-[INDEX.md](INDEX.md) is derived navigation checked by `tests/generated_index.rs`. After changing binding bytes, refresh it
-through the generator:
+[INDEX.md](INDEX.md) is derived navigation checked by `tests/generated_index.rs`. After binding
+bytes change, regenerate it:
 
 ```bash
 BLR_REGEN_INDEX=1 cargo test --locked -p blr_sys --test generated_index
@@ -34,10 +27,10 @@ BLR_REGEN_INDEX=1 cargo test --locked -p blr_sys --test generated_index
 
 ## Regeneration
 
-From the repository root, set `PYO3_BINDGEN_MANIFEST_DIR` to a clean scratch clone’s `Cargo.toml` at the exact
-`pyo3_bindgen` revision in `provenance.json`. Its tracked root manifest and lockfile must resolve the recorded
-PyO3 version; dirty or ahead clones fail. The default is `../pyo3_bindgen/Cargo.toml`. Despite its name, the variable
-takes a manifest path, not a directory. Then run:
+From the repository root, set `PYO3_BINDGEN_MANIFEST_DIR` to the `Cargo.toml` of a clean scratch
+clone at the exact `pyo3_bindgen` revision in `provenance.json`. Its tracked manifest and lockfile
+must resolve the recorded PyO3 version; dirty or ahead clones fail. The default is
+`../pyo3_bindgen/Cargo.toml`. Despite its name, the variable takes a manifest path. Run:
 
 ```bash
 cargo run --locked -p blr_sys --example generate
@@ -52,7 +45,9 @@ usage. Unknown or extra arguments fail before work or output.
 builds `--locked` in a private target. `PYO3_BINDGEN_BIN` skips checkout verification only with `PYO3_BINDGEN_BIN_UNPINNED_OK=1`;
 release evidence requires a pinned run.
 
-When input or output bytes change, update provenance hashes, counts, and sizes. Review the diffs. For changed bindings, run all-target compilation, host tests, enforced generated-binding tests, and the isolated Blender suite. Ordinary host tests can skip regeneration.
+When input or output bytes change, update provenance hashes, counts, and sizes. For changed
+bindings, run all-target compilation, host tests, enforced generated binding tests, and the isolated
+Blender suite. Ordinary host tests can skip regeneration.
 
 ## Output durability
 

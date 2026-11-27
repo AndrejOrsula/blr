@@ -12,7 +12,6 @@ license.workspace = true
 readme = "README.md"
 repository.workspace = true
 homepage.workspace = true
-documentation = "https://docs.rs/blr_sys"
 rust-version.workspace = true
 version.workspace = true
 # Consumers need the committed `generated/blr.rs`, not its schema or regeneration tools.
@@ -27,8 +26,8 @@ exclude = [
 ]
 
 [dependencies]
-# Optional runtime dependency for generated bindings; without `python`, the workspace builds
-# without a Python toolchain. The 1.92 MSRV is workspace policy, not a `blr_sys` requirement.
+# Optional runtime dependency for generated bindings. Without `python`, this crate does not need
+# PyO3. Workspace builds still follow the 1.92 MSRV.
 #
 # Do not inherit `auto-initialize`: PyO3 rejects it with Blender's static-only `libpython3.13.a`.
 # Runtime tests call `Python::initialize()` before `Python::attach`; retain `abi3-py310`.

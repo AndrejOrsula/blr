@@ -1,13 +1,13 @@
-# Physical-GPU GUI acceptance
+# Physical-GPU GUI test
 
-This harness tests the assembled artifact's Blender editor on a named physical NVIDIA GPU,
-separately from the [headless suite](../README.md). It drives host Chrome through ANGLE/Vulkan on a
-private authenticated Xvfb display, not the active desktop. The inventory-checking
+This test runs the assembled artifact's Blender editor on a named physical NVIDIA GPU, separately
+from the [headless suite](../README.md). It drives host Chrome through ANGLE/Vulkan on a private
+authenticated Xvfb display, not the active desktop. The inventory-checking
 [`server.mjs`](../server.mjs) installs nothing, changes no artifact bytes, and evaluates no Blender
 frames. Only `deferred-preview-race` and `gui-startup-503` add network routes. Main-page evaluation
-reads capabilities; worker probes read adapter identity. `rust-cone-rejection` alone writes a Python
-probe into frame MEMFS; real keyboard input runs it in Blender's owner-thread console, then removes
-temporary files and restores the area.
+reads capabilities; worker probes read adapter identity. Only `rust-cone-rejection` writes a Python
+probe into frame MEMFS. Keyboard input runs it in Blender's owner-thread console; that phase then
+removes temporary files and restores the area.
 
 Requires an NVIDIA GPU and Vulkan ICD, host `google-chrome`, `Xvfb`, `xauth`, `mcookie`, `curl`,
 `nvidia-smi`, Node and installed Playwright. From the repository root, pass the assembled
@@ -21,8 +21,7 @@ web/tests/browser/gpu/run.sh \
   --evidence /absolute/path/to/external/gpu-evidence
 ```
 
-Pass the digest recorded for the accepted artifact. The launcher refuses a changed artifact.
-Optional
+Pass the digest recorded for the artifact. The launcher refuses a changed artifact. Optional
 `--gpu REGEX` (default `RTX 4090`), `--chrome PATH` (default `/usr/bin/google-chrome`) and
 `--phases a,b` go to `acceptance.mjs`; a subset is exploratory and exits 2. `VK_DRIVER_FILES`
 overrides the NVIDIA ICD.
@@ -50,16 +49,16 @@ All 21 phases run in order, each recorded in `acceptance-report.json`:
 1. `python-cancel`, `close-cancel-confirm-retry`, `device-loss`: cancellation closes and restart works; dismissed Close keeps editor, confirmed Close removes it and Retry works; killing this Chrome GPU process marks state uncertain, disables controls, and close/restart recovers.
 1. `evidence-audit`: all served bytes match inventory; no unexpected page, console, HTTP or request failures. Only the exact GUI manifest 503 and its matching Chromium console error in `gui-startup-503` are allowed. Route-fulfilled bytes are not treated as served responses; aborts require exact matching evidence.
 
-Exit 0 means all phases passed and cleanup left no residue; 1 means phase or cleanup failure; 2
-means refused precondition or subset. `acceptance-exit.txt` records driver status and, when the
-trap runs, final launcher status. Malformed PNG or GLB captures fail. The offline behavior tests
-(`oracles.test.mjs`) run in `web/check.mjs`; acceptance phases require a physical NVIDIA GPU.
+Exit 0 means all phases passed and cleanup left no residue; 1 means a phase or cleanup failed; 2
+means a precondition failed or a subset was refused. `acceptance-exit.txt` records driver status and, when the
+trap runs, final launcher status. Malformed PNG or GLB captures fail. Offline behavior tests
+(`oracles.test.mjs`) run in `web/check.mjs`; physical-GPU phases require an NVIDIA GPU.
 
-Captures use raw CDP `Page.captureScreenshot` clips. Real mouse input gives Blender focus. Frame
+Captures use raw CDP `Page.captureScreenshot` clips. Mouse input gives Blender focus. Frame
 screenshots and evaluation do not return while Blender runs. Inspect editor, tower, edited tower,
-duplicates, document-load, device-loss, and recovery captures with the report. Evidence qualifies
-only that GPU, driver, Chrome build, and display. The race uses visible controls. Orbit checks for a
-changed frame.
+duplicates, document-load, device-loss, and recovery captures with the report. Results apply only
+to that GPU, driver, Chrome build and display. The race uses visible controls; orbit checks that
+the frame changes.
 
 Replay an observation; cone checks reject a missing native error or changed identity or geometry:
 

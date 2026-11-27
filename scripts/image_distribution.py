@@ -1646,9 +1646,15 @@ def parser() -> argparse.ArgumentParser:
     )
     ver = sub.add_parser("verify")
     ver.add_argument("--bundle-dir", required=True)
-    smk = sub.add_parser("smoke")
-    smk.add_argument("--bundle-dir", required=True)
-    smk.add_argument(
+    test_help = "Load the image and run its offline Blender doctor check."
+    test_cmd = sub.add_parser(
+        "test",
+        aliases=["smoke"],
+        help=test_help,
+        description=test_help,
+    )
+    test_cmd.add_argument("--bundle-dir", required=True)
+    test_cmd.add_argument(
         "--command-timeout-seconds",
         type=positive_finite_timeout,
         default=DEFAULT_COMMAND_TIMEOUT_SECONDS,

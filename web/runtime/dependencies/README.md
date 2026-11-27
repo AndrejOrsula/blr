@@ -1,7 +1,7 @@
 # Ordinary dependency path remapping
 
-`scripts/dep_common.sh` adds quoted `-ffile-prefix-map` flags to `em_cmake`, mapping the owned cache
-to `/blr-runtime` and preserving caller flags. Unverified external paths remain unmapped.
+`scripts/dep_common.sh` adds quoted `-ffile-prefix-map` flags to `em_cmake`: the owned cache maps to
+`/blr-runtime`, caller flags stay intact, and unverified external paths remain unmapped.
 
 ## Blender 5.3 source identities
 
@@ -15,20 +15,19 @@ OpenImageIO 3.1.16.0. Recipes use Blender's source URLs and verify each download
 | OpenEXR 3.4.10 | `https://github.com/AcademySoftwareFoundation/openexr/archive/v3.4.10.tar.gz` | `b61ae2d0fa4872c5f5fc45618f107945df37c0eba4853263091b949c513d3319` |
 | OpenImageIO 3.1.16.0 | `https://github.com/AcademySoftwareFoundation/OpenImageIO/archive/refs/tags/v3.1.16.0.tar.gz` | `5af7221be05bbe69d7ec4eb74b5656c6d15b8d1a332410d6af937b1df48647c0` |
 
-Minizip-ng provides OpenColorIO `.ocioz` support with `MZ_PPMD=OFF`. A Wasm consumer round-tripped
-a deflated archive.
+Minizip-ng provides OpenColorIO `.ocioz` support with `MZ_PPMD=OFF`; a Wasm consumer round-tripped a
+deflated archive.
 
-Blender pins OpenJPH 0.25.2. This runtime uses 0.33.0 from
+Blender pins OpenJPH 0.25.2; this runtime uses 0.33.0 from
 `https://github.com/aous72/OpenJPH/archive/refs/tags/0.33.0.tar.gz` (SHA-256
 `3437f296ff8531b35558650b0ed7fde45cad39394329eef4064a3d4900cf101f`). OpenEXR 3.4.10 uses its
 standalone target. The pair passed pthread-Wasm HTJ2K and downstream link checks, but not full sysroot
 or Blender verification.
 
-`build_brotli.sh`, `build_pystring.sh` and `build_zlib.sh` bypass `em_cmake`, so their paths are not
-remapped. Archive path leakage remains. Fixes require rebuilding and rechecking the
-sysroot/runtime.
+`build_brotli.sh`, `build_pystring.sh` and `build_zlib.sh` bypass `em_cmake`; their paths are not
+remapped. Archive path leakage remains. Fixes require a sysroot/runtime rebuild.
 
-Run the fast source/macro fixture with pinned Emscripten 7.0.1. It owns an external cache and isolated
+Run the source/macro fixture with pinned Emscripten 7.0.1; it owns an external cache and isolated
 `EM_CACHE`:
 
 ```sh

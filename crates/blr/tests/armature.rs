@@ -363,7 +363,7 @@ mod tests {
                         ..Default::default()
                     }],
                 )
-                .expect("distinct tiny endpoints pass preflight");
+                .expect("distinct tiny endpoints must be accepted");
             assert!(
                 armature
                     .bone(access, "tiny_distinct")
@@ -386,7 +386,7 @@ mod tests {
             );
             assert!(
                 matches!(rounded, Err(BlError::ValueError(_))),
-                "coincident stored endpoints must fail preflight: {rounded:?}"
+                "coincident stored endpoints must be rejected: {rounded:?}"
             );
             assert_eq!(
                 armature.bones(access).expect("bones after rejection").len(),

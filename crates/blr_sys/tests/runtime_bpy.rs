@@ -50,15 +50,14 @@ fn run(py: Python<'_>) -> PyResult<()> {
 
     println!("\n================ blr_sys RUNTIME PROOF (real bpy) ================");
 
-    // --- 0. Cross-check (NOT through generated bindings): `bpy.app` is a special
-    // module, not an RNA `bpy.types.*` struct, so it is intentionally absent from the
-    // generated bindings. Read it via direct getattr to anchor the running version.
+    // --- 0. Check the running Blender version directly, without generated bindings. `bpy.app`
+    // is a special module, so this also makes version mismatches easy to diagnose.
     let bpy_mod = py.import("bpy")?;
     let app = bpy_mod.getattr("app")?;
     let version_string: String = app.getattr("version_string")?.extract()?;
     let app_version: (u64, u64, u64) = app.getattr("version")?.extract()?;
-    println!("[cross-check] bpy.app.version_string = {version_string:?}");
-    println!("[cross-check] bpy.app.version        = {app_version:?}");
+    println!("[Blender version] bpy.app.version_string = {version_string:?}");
+    println!("[Blender version] bpy.app.version        = {app_version:?}");
     let (major, minor, _) = blr_sys::BLENDER_VERSION;
     let expected_prefix = format!("{major}.{minor}.");
     assert!(
@@ -132,9 +131,9 @@ fn run(py: Python<'_>) -> PyResult<()> {
     println!("[typed-enum] generated from_py_name -> type = {cube_type:?}, mode = {cube_mode:?}");
     assert_eq!(cube_type, Object_type::Mesh, "type parses");
     assert_eq!(cube_mode, Object_mode::Object, "mode parses");
-    // Round-trip back to the wire value through the generated `as_py_name`.
-    assert_eq!(cube_type.as_py_name(), "MESH", "type wire name");
-    assert_eq!(cube_mode.as_py_name(), "OBJECT", "mode wire name");
+    // Convert back to the Python enum name through the generated `as_py_name` method.
+    assert_eq!(cube_type.as_py_name(), "MESH", "Python type name");
+    assert_eq!(cube_mode.as_py_name(), "OBJECT", "Python mode name");
 
     // FIXED: the generated `Object::type` / `Object::mode` accessors now read RNA enum
     // properties directly (string-first `FromPyObject` + Python-enum-instance fallback),

@@ -235,7 +235,7 @@ jobs:
       - name: Host outcome → step summary
         if: ${{ always() }}
         run: |
-          echo "host (${{ matrix.toolchain }}): **${{ job.status == 'success' && 'PASS' || 'FAIL' }}** — fmt/check/test/doc on the host toolchain; live bpy, generated drift, and advisories are separate gates" >> "$GITHUB_STEP_SUMMARY"
+          echo "host (${{ matrix.toolchain }}): **${{ job.status == 'success' && 'PASS' || 'FAIL' }}** — fmt/check/test/doc on the host toolchain; live bpy, generated drift, and advisories run separately" >> "$GITHUB_STEP_SUMMARY"
           df -h . | tee -a "$GITHUB_STEP_SUMMARY"
 
   # docs.rs builds each crate from its `[package.metadata.docs.rs]` table on nightly with
@@ -594,7 +594,7 @@ jobs:
           echo "::warning title=drift skipped::credential-bearing drift runs only on trusted main/dev refs; generated bindings were NOT verified in this PR run"
           echo "drift: **SKIP** — trusted drift workflow is separate and does not receive PR credentials" >> "$GITHUB_STEP_SUMMARY"
 
-  # Advisory gate: scripts/check_deny.sh requires exit 0, all four
+  # Advisory check: scripts/check_deny.sh requires exit 0, all four
   # per-check verdicts, and no parser/database failure text.
   deny:
     runs-on: ${{ github.repository == 'AndrejOrsula/blr' && github.event.repository.private == true && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev') && fromJSON('["self-hosted","Linux"]') || fromJSON('["ubuntu-24.04"]') }}
@@ -656,7 +656,7 @@ jobs:
           tool: cargo-deny@${{ env.CARGO_DENY_VERSION }}
           checksum: true
           fallback: none
-      - name: Advisory gate (pinned cargo-deny, parse-failure-distinct oracle)
+      - name: Check advisories (pinned cargo-deny)
         run: bash scripts/check_deny.sh --cargo-home "${CARGO_HOME:?}"
       - name: Check that advisory database errors fail the run
         run: bash scripts/check_deny.sh --expect-parse-failure --cargo-home "${CARGO_HOME:?}"

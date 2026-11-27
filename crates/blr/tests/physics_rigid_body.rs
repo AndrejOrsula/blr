@@ -297,7 +297,7 @@ fn invalid_rigid_body_numbers_fail_before_role_or_world_creation() {
 
         let error = object
             .enable_rigid_body(access, &RigidBodySpec::default().mass(f64::INFINITY))
-            .expect_err("invalid rigid-body mass must fail during preflight");
+            .expect_err("invalid rigid-body mass must be rejected before Blender is called");
         assert!(
             matches!(error, BlError::ValueError(_)),
             "infinite rigid-body mass is rejected as a value error"
@@ -315,7 +315,7 @@ fn invalid_rigid_body_numbers_fail_before_role_or_world_creation() {
                 &object,
                 &other,
             )
-            .expect_err("invalid constraint threshold must fail during preflight");
+            .expect_err("invalid constraint threshold must be rejected before Blender is called");
         assert!(
             matches!(error, BlError::ValueError(_)),
             "oversized constraint threshold is rejected as a value error"
@@ -328,7 +328,7 @@ fn invalid_rigid_body_numbers_fail_before_role_or_world_creation() {
         assert_eq!(world_before.is_none(), world_after.is_none());
         Ok(())
     })
-    .expect("rigid-body numeric preflight proof must complete");
+    .expect("rigid-body numeric validation checks must complete");
 }
 
 #[test]

@@ -105,7 +105,7 @@ try {
   assertOutputLimitFixtureFailure(cases.outputLimit);
   assertLineLimitFixtureFailure(cases.lineLimit);
   for (const key of ["host-import", "filesystem-import", "unbounded-memory", "over-cap-memory", "shared-memory", "memory64"]) {
-    assert.match(cases[key], /^guest rejected:/, `${key} must fail preflight`);
+    assert.match(cases[key], /^guest rejected:/, `${key} must be rejected before guest code runs`);
   }
   assert.deepEqual(pageErrors, []);
   assert.deepEqual(consoleErrors, []);

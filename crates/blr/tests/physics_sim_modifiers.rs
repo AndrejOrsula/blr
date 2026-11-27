@@ -304,21 +304,21 @@ fn invalid_sim_numbers_fail_before_modifier_or_shared_settings_mutation() {
 
         let error = object
             .enable_cloth(access, &ClothSpec::default().mass(f64::NAN))
-            .expect_err("invalid cloth mass must fail during preflight");
+            .expect_err("invalid cloth mass must be rejected before Blender is called");
         assert!(
             matches!(error, BlError::ValueError(_)),
             "invalid cloth mass must return a value error"
         );
         let error = object
             .enable_collision(access, &CollisionSpec::default().damping(f64::MAX))
-            .expect_err("overflowing collision damping must fail during preflight");
+            .expect_err("overflowing collision damping must be rejected before Blender is called");
         assert!(
             matches!(error, BlError::ValueError(_)),
             "overflowing collision damping must return a value error"
         );
         let error = object
             .enable_soft_body(access, &SoftBodySpec::default().speed(f64::NEG_INFINITY))
-            .expect_err("non-finite soft-body speed must fail during preflight");
+            .expect_err("non-finite soft-body speed must be rejected before Blender is called");
         assert!(
             matches!(error, BlError::ValueError(_)),
             "non-finite soft-body speed must return a value error"
@@ -339,7 +339,7 @@ fn invalid_sim_numbers_fail_before_modifier_or_shared_settings_mutation() {
         );
         Ok(())
     })
-    .expect("simulation numeric preflight proof must complete");
+    .expect("simulation numeric validation checks must complete");
 }
 
 #[test]

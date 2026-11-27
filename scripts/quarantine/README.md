@@ -1,6 +1,6 @@
 # Quarantined and unsupported Blender reproductions
 
-These probes use pure `bpy` without `blr` in the repository’s Docker image, running Blender 5.2.2 with `PYO3_PYTHON` from the top-level Dockerfile.
+These probes use pure `bpy` without `blr` in the repository Docker image, running Blender 5.2.2 with the top-level Dockerfile’s `PYO3_PYTHON`.
 
 ## Live-suite quarantine
 

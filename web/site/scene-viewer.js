@@ -264,7 +264,7 @@ export function createScenePreview(host, { loadViewer = () => import(new URL("./
     removeViewer();
     const summary = currentSummary;
     const counts = summary ? `${summary.objects} objects, ${summary.vertices} vertices, ${summary.triangles} triangles.` : "";
-    status.textContent = `${message} ${counts} You can still download the GLB.`;
+    status.textContent = `${message} ${counts} Download the GLB to view it elsewhere.`;
   };
   const settlePending = (state) => {
     const settle = pendingShow;
@@ -295,9 +295,9 @@ export function createScenePreview(host, { loadViewer = () => import(new URL("./
       downloadLink.href = objectUrl;
       downloadLink.hidden = false;
       currentSummary = summary;
-      status.textContent = `Scene ready. ${summary.objects} object${summary.objects === 1 ? "" : "s"}, ${summary.vertices} vertices, ${summary.triangles} triangles.`;
+      status.textContent = `${summary.objects} object${summary.objects === 1 ? "" : "s"}, ${summary.vertices} vertices, ${summary.triangles} triangles.`;
       if (summary.objects === 0) {
-        status.textContent = "This scene has no geometry: 0 objects, 0 vertices, 0 triangles. You can download the empty GLB.";
+        status.textContent = "Empty scene: 0 objects, 0 vertices, 0 triangles. Download the GLB.";
         return summary;
       }
       if (!supportsWebGl(win)) {
@@ -338,13 +338,13 @@ export function createScenePreview(host, { loadViewer = () => import(new URL("./
         element.style.flex = "1 1 auto";
         element.addEventListener("load", () => {
           if (!disposed && token === generation) {
-            status.textContent = `Scene preview ready. ${summary.objects} objects, ${summary.triangles} triangles. Neutral lighting with contact shadows.`;
+            status.textContent = `Preview ready. ${summary.objects} objects, ${summary.triangles} triangles. Neutral lighting, contact shadows.`;
             settlePending("ready");
           }
         }, { once: true });
         element.addEventListener("error", () => {
           if (!disposed && token === generation) {
-            failPreview("Interactive preview failed to load.");
+            failPreview("Preview failed to load.");
             settlePending("unavailable");
           }
         }, { once: true });

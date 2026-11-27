@@ -1,4 +1,4 @@
-//! Native E08 pass-buffer semantic oracle. Run this ignored test in the pinned Blender process.
+//! Native E08 test for rendered pass-buffer values. Run this ignored test in the pinned Blender process.
 
 use blr::observation::{ObservationPasses, RenderObservationOptions};
 use blr::prelude::PyObjectBase;
