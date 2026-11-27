@@ -30,21 +30,7 @@ blr_load_live_baseline "${REPO_ROOT}" || exit $?
 # starting tests after failures.
 blr_live_init false || exit $?
 
-ONLY=()
-while [[ $# -gt 0 ]]; do
-  case "$1" in
-    --only)
-      [[ $# -ge 2 ]] || { echo "ERROR: --only requires a test-binary name" >&2; exit 2; }
-      ONLY+=("$2")
-      shift 2
-      ;;
-    *)
-      echo "ERROR: unknown argument: $1 (usage: $0 [--only <test_binary>]...)" >&2
-      exit 2
-      ;;
-  esac
-done
-blr_validate_only_filters "${REPO_ROOT}" "${ONLY[@]}" || exit $?
+blr_live_parse_only_filters "${REPO_ROOT}" "$0" "$@" || exit $?
 if [[ ${#ONLY[@]} -gt 0 ]]; then
   echo "NOTE: --only filter active (${ONLY[*]}) — running only the named test binaries."
 fi
@@ -53,20 +39,12 @@ DISCOVERED_COUNT=0
 RUNNABLE_COUNT=0
 QUARANTINED_COUNT=0
 
-selected() {
-  [[ ${#ONLY[@]} -eq 0 ]] && return 0
-  local o
-  for o in "${ONLY[@]}"; do
-    [[ "${o}" == "$1" ]] && return 0
-  done
-  return 1
-}
-
 FAILED=()
 PASSED=()
 QUARANTINED=()
 FIRST_FAILURE_STATUS=0
 TIMINGS=() # "<seconds> <pkg>::<bin>::<test> <peak_rss>" rows for the timing table
+# Per-binary category aggregation (insertion-ordered via BIN_ORDER).
 declare -A BIN_SEEN=() BIN_PASS=() BIN_FAIL=() BIN_SECS=() BIN_DISCOVERED=() BIN_QUARANTINED=() BIN_STATUS=()
 BIN_ORDER=()
 
@@ -91,6 +69,7 @@ record_failure() {
   fi
 }
 
+# Called by scripts/live_runner.lib.sh for every finished test, in completion order.
 blr_live_on_result() {
   local pkg="$1" bin="$2" name="$3" test_status="$4" outcome="$5" dt="$6" rss="$7"
   local key="${pkg}::${bin}" label="${pkg}::${bin}::${name}" next_secs timing_status
@@ -137,6 +116,7 @@ blr_live_on_result() {
   TIMINGS+=("${dt} ${label} ${rss}")
 }
 
+# Run every ignored test in test binary $2 of package $1, one process per test.
 run_bin() {
   local pkg="$1" bin="$2" quarantined="${3:-false}" key="$1::$2"
   # `lib` selects the package unit-test target (ignored live tests under src/);
@@ -231,6 +211,7 @@ run_bin() {
       record_failure "${invocation_status}"
     fi
   done
+  return 0
 }
 
 # Compile every live test binary up front so an empty enumeration below can only
@@ -251,58 +232,8 @@ else
   exit "${compile_status}"
 fi
 
-# blr crate: discover and run every integration-test binary.
-shopt -s nullglob
-found_any=false
-for path in crates/blr/tests/*.rs; do
-  found_any=true
-  bin="$(basename "${path}" .rs)"
-  selected "${bin}" || continue
-  SELECTED_MATCHED=$((SELECTED_MATCHED + 1))
-  if blr_is_quarantined "${bin}"; then
-    run_bin blr "${bin}" true
-  else
-    run_bin blr "${bin}" false
-  fi
-done
-if [[ "${found_any}" != true ]]; then
-  echo "ERROR: no test files found under crates/blr/tests/*.rs (wrong CWD or moved dir?)" >&2
-  exit 1
-fi
-
-# Lib-target ignored tests (unit live tests under crates/blr/src) are invisible to the
-# tests/*.rs discovery above; enumerate the package unit-test target explicitly.
-if selected "lib"; then
-  SELECTED_MATCHED=$((SELECTED_MATCHED + 1))
-  run_bin blr lib false
-fi
-
-# blr_sys crate: discover and run every integration-test binary the same way as `blr`
-# (the `runtime_bpy` generated-bindings-vs-real-`bpy` proof lives here, not in `blr`).
-# The embed-nopie knob in `crates/blr_sys/build.rs` covers the whole package build, so any
-# blr_sys live test links the same way; a host-only file (e.g. the drift test)
-# enumerates no ignored tests and is skipped with a visible note.
-found_any_sys=false
-for path in crates/blr_sys/tests/*.rs; do
-  found_any_sys=true
-  bin="$(basename "${path}" .rs)"
-  selected "${bin}" || continue
-  SELECTED_MATCHED=$((SELECTED_MATCHED + 1))
-  if blr_is_quarantined "${bin}"; then
-    run_bin blr_sys "${bin}" true
-  else
-    run_bin blr_sys "${bin}" false
-  fi
-done
-if [[ "${found_any_sys}" != true ]]; then
-  echo "ERROR: no test files found under crates/blr_sys/tests/*.rs (wrong CWD or moved dir?)" >&2
-  exit 1
-fi
-
-if selected "lib"; then
-  SELECTED_MATCHED=$((SELECTED_MATCHED + 1))
-  run_bin blr_sys lib false
-fi
+# Both packages run integration binaries before their lib target, preserving the live suite order.
+blr_live_run_packages || exit $?
 
 # Collect every in-flight test (BLR_LIVE_TEST_JOBS>1), then settle per-binary status.
 blr_live_wait_all

@@ -39,21 +39,7 @@ blr_load_live_baseline "${REPO_ROOT}" || exit $?
 # Validate timeout and concurrency settings and require GNU timeout before Cargo runs.
 blr_live_init true || exit $?
 
-ONLY=()
-while [[ $# -gt 0 ]]; do
-  case "$1" in
-    --only)
-      [[ $# -ge 2 ]] || { echo "ERROR: --only requires a test-binary name" >&2; exit 2; }
-      ONLY+=("$2")
-      shift 2
-      ;;
-    *)
-      echo "ERROR: unknown argument: $1 (usage: $0 [--only <test_binary>]...)" >&2
-      exit 2
-      ;;
-  esac
-done
-blr_validate_only_filters "${REPO_ROOT}" "${ONLY[@]}" || exit $?
+blr_live_parse_only_filters "${REPO_ROOT}" "$0" "$@" || exit $?
 if [[ ${#ONLY[@]} -gt 0 ]]; then
   echo "NOTE: --only filter active (${ONLY[*]}) — running only the named test binaries."
 fi
@@ -61,16 +47,6 @@ SELECTED_MATCHED=0
 DISCOVERED_COUNT=0
 RUNNABLE_COUNT=0
 QUARANTINED_COUNT=0
-
-# Return 0 when $1 is covered by the --only filter (or no filter is active).
-selected() {
-  [[ ${#ONLY[@]} -eq 0 ]] && return 0
-  local o
-  for o in "${ONLY[@]}"; do
-    [[ "${o}" == "$1" ]] && return 0
-  done
-  return 1
-}
 
 # Run every ignored test in test binary $2 of package $1, one process per test.
 run_bin() {
@@ -80,8 +56,8 @@ run_bin() {
   local target=(--test "${bin}")
   [[ "${bin}" == "lib" ]] && target=(--lib)
   local names=()
-  # Capture the list before stripping the `: test` suffix. Process substitution hides
-  # failures from `set -e`.
+  # `--list` emits names ending in `: test`; strip that suffix for exact filters.
+  # Capture it explicitly because process substitution hides command status from `set -e`.
   local list_output
   local list_status
   if list_output="$(cargo test --locked -p "${pkg}" --features python "${target[@]}" -- --ignored --list 2>/dev/null)"; then
@@ -91,7 +67,7 @@ run_bin() {
     echo "!! live suite: ${pkg}::${bin} — failed to enumerate ignored tests" >&2
     return "${list_status}"
   fi
-  # Check the parser status before passing its output to mapfile.
+    # Check the parser status before passing its output to mapfile.
   local names_output
   local names_status
   if names_output="$(printf '%s\n' "${list_output}" | sed -n 's/: test$//p')"; then
@@ -138,53 +114,8 @@ echo "== live suite: compiling all test binaries =="
 cargo test --locked -p blr --features python --no-run
 cargo test --locked -p blr_sys --features python --no-run
 
-# Discover each integration-test binary in `blr`.
-shopt -s nullglob
-found_any=false
-for path in crates/blr/tests/*.rs; do
-  found_any=true
-  bin="$(basename "${path}" .rs)"
-  selected "${bin}" || continue
-  SELECTED_MATCHED=$((SELECTED_MATCHED + 1))
-  if blr_is_quarantined "${bin}"; then
-    run_bin blr "${bin}" true || blr_live_abort $?
-  else
-    run_bin blr "${bin}" false || blr_live_abort $?
-  fi
-done
-if [[ "${found_any}" != true ]]; then
-  echo "ERROR: no test files found under crates/blr/tests/*.rs (wrong CWD or moved dir?)" >&2
-  exit 1
-fi
-
-# Unit tests under `crates/blr/src` need explicit `--lib` discovery.
-if selected "lib"; then
-  SELECTED_MATCHED=$((SELECTED_MATCHED + 1))
-  run_bin blr lib false || blr_live_abort $?
-fi
-
-# The blr_sys build applies embed-nopie to all its live tests, including runtime_bpy.
-found_any_sys=false
-for path in crates/blr_sys/tests/*.rs; do
-  found_any_sys=true
-  bin="$(basename "${path}" .rs)"
-  selected "${bin}" || continue
-  SELECTED_MATCHED=$((SELECTED_MATCHED + 1))
-  if blr_is_quarantined "${bin}"; then
-    run_bin blr_sys "${bin}" true || blr_live_abort $?
-  else
-    run_bin blr_sys "${bin}" false || blr_live_abort $?
-  fi
-done
-if [[ "${found_any_sys}" != true ]]; then
-  echo "ERROR: no test files found under crates/blr_sys/tests/*.rs (wrong CWD or moved dir?)" >&2
-  exit 1
-fi
-
-if selected "lib"; then
-  SELECTED_MATCHED=$((SELECTED_MATCHED + 1))
-  run_bin blr_sys lib false || blr_live_abort $?
-fi
+# Both packages run integration binaries before their lib target, preserving the live gate order.
+blr_live_run_packages || blr_live_abort $?
 
 # Collect every in-flight test (BLR_LIVE_TEST_JOBS>1) before judging the inventory.
 blr_live_wait_all || exit $?

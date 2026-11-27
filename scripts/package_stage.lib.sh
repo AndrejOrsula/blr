@@ -37,6 +37,22 @@ blr_package_stage_error() {
   return 1
 }
 
+# TOML basic-string quoting for Cargo --config values. Keep paths as one argument while escaping
+# syntax significant to TOML; reject control bytes that the string format cannot represent.
+blr_package_stage_toml_quote() {
+  local value="$1"
+  if [[ "${value//[$'\n\t\r']/}" == *[[:cntrl:]]* ]]; then
+    blr_package_stage_error 'path contains a control character that a TOML basic string cannot carry'
+    return 1
+  fi
+  value="${value//\\/\\\\}"
+  value="${value//\"/\\\"}"
+  value="${value//$'\n'/\\n}"
+  value="${value//$'\t'/\\t}"
+  value="${value//$'\r'/\\r}"
+  printf '\"%s\"' "${value}"
+}
+
 blr_package_stage_copy_path() {
   local repo_root="$1"
   local stage_root="$2"
@@ -121,7 +137,9 @@ blr_package_stage_create() {
   local cargo_bin="$4"
   local allow_dirty="$5"
   local mode="${6:-verify}"
+  local target_input="$2"
   local stage_root="${work_dir}/blr-stage"
+  local quoted_patch quote_status
   local -a package_args=()
   local status_output
 
@@ -137,6 +155,14 @@ blr_package_stage_create() {
     blr_package_stage_error "work directory is missing or a symlink: ${work_dir}"
     return 1
   }
+  # Cargo resolves --target-dir from each command's working directory. Canonicalize once so the
+  # checkout package and staged package always share the caller-selected target directory.
+  if target_dir="$(cd -- "${target_dir}" && pwd)"; then
+    :
+  else
+    blr_package_stage_error "failed to resolve package target directory: ${target_input}"
+    return 1
+  fi
   [[ -x "${cargo_bin}" ]] || {
     blr_package_stage_error "cargo executable is missing or not executable: ${cargo_bin}"
     return 1
@@ -226,9 +252,16 @@ blr_package_stage_create() {
 
   # The manifest rewrite is intentional. A plain staging root has no VCS dirty state; retain the
   # flag only for the caller's explicit local WIP mode so the release path stays locked down.
+  if quoted_patch="$(blr_package_stage_toml_quote "${repo_root}/crates/blr_sys")"; then
+    :
+  else
+    quote_status=$?
+    blr_package_stage_cleanup_after_failure
+    return "${quote_status}"
+  fi
   package_args=(
     "${cargo_bin}"
-    --config "patch.crates-io.blr_sys.path=\"${repo_root}/crates/blr_sys\""
+    --config "patch.crates-io.blr_sys.path=${quoted_patch}"
     package
     --locked
     --package blr

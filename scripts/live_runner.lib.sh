@@ -5,12 +5,21 @@
 #
 # scripts/run_live_tests.sh (fail-fast runner) and scripts/collect_live_tests.sh
 # (failure collector) both run every ignored live test through blr_live_test, so the
-# deadline, measurements, private temporary directory and concurrency rules cannot
-# drift between them. Enumeration, quarantine and baseline policy stay in the runners
-# and scripts/live_quarantine.lib.sh.
+# deadline, measurements, private temporary directory, CLI filters and binary discovery
+# cannot drift between them. Quarantine and baseline policy stay in
+# scripts/live_quarantine.lib.sh.
 #
 # Source scripts/live_quarantine.lib.sh first: both settings reuse its
 # blr__valid_positive_int64 validator.
+#
+# blr_live_parse_only_filters <repo_root> <runner_name> [args...]
+#   Parses repeated --only options into ONLY, then validates names in the repository.
+#   The runner name preserves the calling script's usage text.
+# blr_live_selected <binary_name>
+#   Returns success when the name is covered by ONLY or no filter is active.
+# blr_live_run_packages
+#   Calls the runner's run_bin <package> <binary> <quarantined:true|false> for each
+#   selected integration binary, then that package's lib target. Empty discovery is an error.
 #
 # blr_live_init <fail_fast:true|false>
 #   Validates BLR_LIVE_TEST_TIMEOUT_SECONDS (per-test deadline, default 300) and
@@ -121,6 +130,62 @@ if os.WIFSIGNALED(wait_status):
     raise SystemExit(128 + signum)
 raise SystemExit(os.WEXITSTATUS(wait_status))
 '
+
+blr_live_parse_only_filters() {
+  local repo_root="$1" runner_name="$2"
+  shift 2
+  ONLY=()
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --only)
+        [[ $# -ge 2 ]] || { echo "ERROR: --only requires a test-binary name" >&2; return 2; }
+        ONLY+=("$2")
+        shift 2
+        ;;
+      *)
+        echo "ERROR: unknown argument: $1 (usage: ${runner_name} [--only <test_binary>]...)" >&2
+        return 2
+        ;;
+    esac
+  done
+  blr_validate_only_filters "${repo_root}" "${ONLY[@]}"
+}
+
+blr_live_selected() {
+  local name="$1" selected_name
+  [[ ${#ONLY[@]} -eq 0 ]] && return 0
+  for selected_name in "${ONLY[@]}"; do
+    [[ "${selected_name}" == "${name}" ]] && return 0
+  done
+  return 1
+}
+
+blr_live_run_packages() {
+  local package directory path bin quarantined
+  local -a paths=()
+  shopt -s nullglob
+  for package in blr blr_sys; do
+    directory="crates/${package}/tests"
+    paths=("${directory}"/*.rs)
+    if [[ ${#paths[@]} -eq 0 ]]; then
+      echo "ERROR: no test files found under ${directory}/*.rs (wrong CWD or moved dir?)" >&2
+      return 1
+    fi
+    for path in "${paths[@]}"; do
+      bin="${path##*/}"
+      bin="${bin%.rs}"
+      blr_live_selected "${bin}" || continue
+      SELECTED_MATCHED=$((SELECTED_MATCHED + 1))
+      quarantined=false
+      blr_is_quarantined "${bin}" && quarantined=true
+      run_bin "${package}" "${bin}" "${quarantined}" || return $?
+    done
+    if blr_live_selected lib; then
+      SELECTED_MATCHED=$((SELECTED_MATCHED + 1))
+      run_bin "${package}" lib false || return $?
+    fi
+  done
+}
 
 blr_live_init() {
   local fail_fast="$1"

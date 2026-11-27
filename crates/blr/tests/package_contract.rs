@@ -141,14 +141,18 @@ fn staged_readmes_are_the_checkout_readmes() {
 #[test]
 fn blr_sys_repository_generator_targets_are_excluded() {
     let manifest = common::read("crates/blr_sys/Cargo.toml");
+    let excludes = manifest_excludes(&manifest);
     for target in [
-        "\"examples/generate.rs\"",
-        "\"tests/codegen_contract.rs\"",
-        "\"tests/generated_drift.rs\"",
-        "\"tests/support/provenance.rs\"",
+        "schema/",
+        "tools/",
+        "generated/blr.report.json",
+        "examples/generate.rs",
+        "tests/codegen_contract.rs",
+        "tests/generated_drift.rs",
+        "tests/support/provenance.rs",
     ] {
         assert!(
-            manifest.contains(target),
+            excludes.iter().any(|exclude| exclude == target),
             "blr_sys package must exclude repository-only target {target}"
         );
     }
@@ -157,15 +161,18 @@ fn blr_sys_repository_generator_targets_are_excluded() {
 #[test]
 fn blr_repository_contract_targets_are_excluded() {
     let manifest = common::read("crates/blr/Cargo.toml");
+    let excludes = manifest_excludes(&manifest);
     for target in [
+        "examples/perf_probe.rs",
         "tests/ci_contract.rs",
         "tests/package_contract.rs",
+        "tests/perf_contract.rs",
         "tests/schema_parity.rs",
         "tests/tooling_contract.rs",
         "tests/tracing_contract.rs",
     ] {
         assert!(
-            manifest.contains(&format!("\"{target}\"")),
+            excludes.iter().any(|exclude| exclude == target),
             "blr package must exclude repository-only target {target}"
         );
     }
@@ -215,10 +222,31 @@ fn markdown_link_targets(markdown: &str) -> Vec<String> {
         .collect()
 }
 
-/// Problems a crates.io reader or an offline extracted package would hit: a relative link whose
-/// target the package does not ship, or a link into private source.
+/// Resolves a Markdown path against its document within a package.
+fn package_link_path(document: &str, path: &str) -> Option<String> {
+    if path.starts_with('/') {
+        return None;
+    }
+    let mut parts: Vec<_> = document
+        .rsplit_once('/')
+        .map(|(parent, _)| parent.split('/').collect())
+        .unwrap_or_default();
+    for part in path.split('/') {
+        match part {
+            "" | "." => {}
+            ".." => {
+                parts.pop()?;
+            }
+            part => parts.push(part),
+        }
+    }
+    Some(parts.join("/"))
+}
+
+/// Reports private links and relative targets that readers cannot reach in the extracted crate.
 fn packaged_readme_link_problems(
     readme: &str,
+    document: &str,
     excludes: &[String],
     exists: impl Fn(&str) -> bool,
 ) -> Vec<String> {
@@ -232,13 +260,16 @@ fn packaged_readme_link_problems(
             continue;
         }
         let path = target.split('#').next().unwrap_or_default();
-        if path.starts_with('/') || path.split('/').any(|part| part == "..") {
+        let Some(package_path) = package_link_path(document, path) else {
             problems.push(format!("{target}: leaves the package"));
-        } else if excludes.iter().any(|excluded| {
-            path == excluded || (excluded.ends_with('/') && path.starts_with(excluded.as_str()))
+            continue;
+        };
+        if excludes.iter().any(|excluded| {
+            &package_path == excluded
+                || (excluded.ends_with('/') && package_path.starts_with(excluded))
         }) {
             problems.push(format!("{target}: excluded from the package"));
-        } else if !exists(path) {
+        } else if !exists(&package_path) {
             problems.push(format!("{target}: missing"));
         }
     }
@@ -251,7 +282,7 @@ fn packaged_readme_link_checker_reports_each_problem() {
         [d](../README.md) [e](gone.md#part) [f](#features) [g](https://pyo3.rs)\n\
         [ref]: generated/README.md \"title\"\n";
     let excludes = vec!["tools/".to_owned()];
-    let problems = packaged_readme_link_problems(readme, &excludes, |path| {
+    let problems = packaged_readme_link_problems(readme, "README.md", &excludes, |path| {
         ["LICENSE-MIT", "generated/README.md", "tools/README.md"].contains(&path)
     });
     assert_eq!(
@@ -267,6 +298,27 @@ fn packaged_readme_link_checker_reports_each_problem() {
         manifest_excludes("[package]\nexclude = [\n    \"schema/\",\n    \"a.rs\", # note\n]\n"),
         ["schema/", "a.rs"]
     );
+    assert_eq!(
+        packaged_readme_link_problems(
+            "[schema](../schema/rna.json) [tools](../tools/README.md)",
+            "generated/README.md",
+            &["schema/".to_owned(), "tools/".to_owned()],
+            |_| true,
+        ),
+        [
+            "../schema/rna.json: excluded from the package",
+            "../tools/README.md: excluded from the package",
+        ]
+    );
+    assert_eq!(
+        packaged_readme_link_problems(
+            "[parent](../generated/README.md) [prefix](../toolshed/file.md) [escape](../../outside.md)",
+            "generated/README.md",
+            &["tools/".to_owned()],
+            |path| ["generated/README.md", "toolshed/file.md"].contains(&path),
+        ),
+        ["../../outside.md: leaves the package"]
+    );
 }
 
 /// crates.io renders each crate README, and the extracted `.crate` is read offline, so every
@@ -275,18 +327,27 @@ fn packaged_readme_link_checker_reports_each_problem() {
 #[test]
 fn packaged_readme_links_resolve_inside_the_package() {
     let root = common::repo_root();
-    for krate in ["blr", "blr_sys"] {
+    for (krate, documents) in [
+        ("blr", &["README.md"][..]),
+        (
+            "blr_sys",
+            &["README.md", "generated/README.md", "generated/INDEX.md"][..],
+        ),
+    ] {
         let directory = root.join("crates").join(krate);
         let excludes = manifest_excludes(&common::read(&format!("crates/{krate}/Cargo.toml")));
-        let problems = packaged_readme_link_problems(
-            &common::read(&format!("crates/{krate}/README.md")),
-            &excludes,
-            |path| directory.join(path).is_file(),
-        );
-        assert!(
-            problems.is_empty(),
-            "crates/{krate}/README.md: {problems:#?}"
-        );
+        for document in documents {
+            let problems = packaged_readme_link_problems(
+                &common::read(&format!("crates/{krate}/{document}")),
+                document,
+                &excludes,
+                |path| directory.join(path).is_file(),
+            );
+            assert!(
+                problems.is_empty(),
+                "crates/{krate}/{document}: {problems:#?}"
+            );
+        }
     }
 }
 

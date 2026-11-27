@@ -6,6 +6,8 @@
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# shellcheck source=scripts/package_stage.lib.sh
+source "${REPO_ROOT}/scripts/package_stage.lib.sh"
 ORIGINAL_PATH="${PATH}"
 # The same interpreter choice as scripts/package_gate.sh.
 LOCK_PYTHON="${PYO3_PYTHON:-python3}"
@@ -14,6 +16,17 @@ if ! "${LOCK_PYTHON}" -c \
   echo 'package gate fixture requires PYO3_PYTHON (or python3) with Python 3.11+ and tomllib' >&2
   exit 1
 fi
+read_manifest_excludes() {
+  "${LOCK_PYTHON}" - "$1" <<'PY'
+import sys
+import tomllib
+
+with open(sys.argv[1], "rb") as manifest_file:
+    package = tomllib.load(manifest_file).get("package", {})
+for path in package.get("exclude", []):
+    print(path)
+PY
+}
 FIXTURE_ROOT="$(mktemp -d -t blr-package-gate-fixture.XXXXXX)"
 trap 'rm -rf -- "${FIXTURE_ROOT}"' EXIT
 
@@ -23,6 +36,11 @@ mkdir -p "${FAKE_BIN}"
 cat >"${FAKE_BIN}/cargo" <<'EOF'
 #!/usr/bin/env bash
 set -euo pipefail
+if [[ -n "${FAKE_EXPECT_TOOLCHAIN:-}" && "${RUSTUP_TOOLCHAIN:-}" != "${FAKE_EXPECT_TOOLCHAIN}" ]]; then
+  echo "Cargo saw toolchain '${RUSTUP_TOOLCHAIN:-}', expected '${FAKE_EXPECT_TOOLCHAIN}'" >&2
+  exit 95
+fi
+[[ -z "${FAKE_EXPECT_TOOLCHAIN:-}" ]] || printf 'T:%s\n' "${RUSTUP_TOOLCHAIN}" >>"${FAKE_CARGO_LOG}"
 is_package=0
 if [[ "${1:-}" == package || ( "${FAKE_ARCHIVE_DYNAMIC:-0}" == 1 && " $* " == *' package '* ) ]]; then
   is_package=1
@@ -73,6 +91,9 @@ if ((is_package)); then
     fi
   done
   [[ -n "${target_dir}" ]]
+  if [[ -n "${FAKE_PACKAGE_TARGET_LOG:-}" ]]; then
+    printf '%s\n' "$(cd -- "${target_dir}" && pwd)" >>"${FAKE_PACKAGE_TARGET_LOG}"
+  fi
   mkdir -p "${target_dir}/package"
   if [[ "${FAKE_ARCHIVE_DYNAMIC:-0}" == 1 ]]; then
     crate=blr
@@ -88,6 +109,18 @@ if ((!is_package)); then
 fi
 EOF
 chmod 0755 "${FAKE_BIN}/cargo"
+
+cat >"${FAKE_BIN}/rustup" <<'EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+[[ "${1:-}" == show && "${2:-}" == active-toolchain ]]
+if [[ "$PWD" == "${FAKE_RUSTUP_CHECKOUT}" ]]; then
+  printf 'fixture-root-pinned (overridden by rust-toolchain.toml)\n'
+else
+  printf 'fixture-directory-default (default)\n'
+fi
+EOF
+chmod 0755 "${FAKE_BIN}/rustup"
 
 cat >"${FAKE_BIN}/forbidden-cargo" <<'EOF'
 #!/usr/bin/env bash
@@ -128,6 +161,15 @@ cat >"${FAKE_BIN}/tar" <<'FAKE_TAR_EOF'
 set -euo pipefail
 
 printf 'x' >>"${FAKE_TAR_LOG}"
+if [[ "${1:-}" == -tzf ]]; then
+  listing="${FAKE_TAR_LIST:-}"
+  [[ "${2:-}" != *blr_sys* ]] || listing="${FAKE_TAR_LIST_SYS:-${listing}}"
+  [[ "${2:-}" == *blr_sys* ]] || listing="${FAKE_TAR_LIST_BLR:-${listing}}"
+  if [[ -n "${listing}" ]]; then
+    printf '%s\n' "${listing}"
+    exit 0
+  fi
+fi
 if [[ "${1:-}" == -xzf ]]; then
   archive="${2}"
   extraction_dir=''
@@ -213,6 +255,12 @@ for ((index = 1; index <= $#; index++)); do
   fi
 done
 [[ -n "${target_dir}" ]]
+if [[ -n "${BLR_STAGE_TARGET_RECORD:-}" ]]; then
+  printf '%s\t%s\n' "$PWD" "$(cd -- "${target_dir}" && pwd)" >>"${BLR_STAGE_TARGET_RECORD}"
+fi
+if [[ -n "${BLR_STAGE_CARGO_RECORD:-}" ]]; then
+  printf '%s\n' "$*" >>"${BLR_STAGE_CARGO_RECORD}"
+fi
 mkdir -p "${target_dir}/package"
 printf 'deterministic-%s-archive-v1\n' "${crate}" \
   >"${target_dir}/package/${crate}-0.1.0.crate"
@@ -294,6 +342,33 @@ if [[ "${deterministic_first}" != "${deterministic_second}" ]]; then
 fi
 echo 'deterministic staged packaging: PASS — two clean staging runs selected identical archive hashes'
 
+# Exercise the shared seam with a real checkout path containing spaces, a quote and a backslash.
+# The captured Cargo argument must carry the absolute path as one TOML basic string.
+quoted_repo="${FIXTURE_ROOT}/checkout space \" quoted \\ segment"
+quoted_target="${FIXTURE_ROOT}/quoted-target"
+quoted_work="${FIXTURE_ROOT}/quoted-work"
+mkdir -p "${quoted_repo}/crates" "${quoted_target}" "${quoted_work}"
+cp -- "${REPO_ROOT}/Cargo.toml" "${REPO_ROOT}/Cargo.lock" \
+  "${REPO_ROOT}/README.md" "${REPO_ROOT}/LICENSE-MIT" "${REPO_ROOT}/LICENSE-APACHE" \
+  "${quoted_repo}/"
+cp -a -- "${REPO_ROOT}/crates/blr" "${quoted_repo}/crates/blr"
+quoted_record="${FIXTURE_ROOT}/quoted-cargo-record"
+PATH="${DETERMINISTIC_BIN}:${ORIGINAL_PATH}" BLR_STAGE_CARGO_RECORD="${quoted_record}" bash -c '
+    set -euo pipefail
+    source "$1/scripts/package_stage.lib.sh"
+    blr_package_stage_create "$2" "$3" "$4" "$5" 1
+    blr_package_stage_cleanup
+  ' _ "${REPO_ROOT}" "${quoted_repo}" "${quoted_target}" "${quoted_work}" "${DETERMINISTIC_BIN}/cargo"
+quoted_path="${quoted_repo}/crates/blr_sys"
+quoted_escaped="${quoted_path//\\/\\\\}"
+quoted_escaped="${quoted_escaped//\"/\\\"}"
+grep -Fq -- "patch.crates-io.blr_sys.path=\"${quoted_escaped}\"" "${quoted_record}" || {
+  echo 'staged package patch failed to TOML-quote the path containing a quote and backslash' >&2
+  cat "${quoted_record}" >&2
+  exit 1
+}
+echo 'path quoting: PASS — staged Cargo argument preserves real space, quote and backslash path'
+
 run_gate() {
   local label="$1" expected_status="$2" target_dir="$3"
   local cargo_log="${FIXTURE_ROOT}/${label}.cargo"
@@ -308,6 +383,9 @@ run_gate() {
     FAKE_ARCHIVE_PATH="${FAKE_ARCHIVE_PATH}" \
     FAKE_ARCHIVE_DYNAMIC="${FAKE_ARCHIVE_DYNAMIC:-0}" \
     FAKE_CARGO_LOG="${cargo_log}" \
+    FAKE_EXPECT_TOOLCHAIN="${FAKE_EXPECT_TOOLCHAIN:-}" \
+    FAKE_RUSTUP_CHECKOUT="${REPO_ROOT}" \
+    FAKE_PACKAGE_TARGET_LOG="${FAKE_PACKAGE_TARGET_LOG:-}" \
     FAKE_CONSUMER_LOG="${consumer_log}" \
     FAKE_CONSUMER_FAIL_FEATURES="${FAKE_CONSUMER_FAIL_FEATURES:-}" \
     FAKE_CONSUMER_FAIL_TEST_FEATURES="${FAKE_CONSUMER_FAIL_TEST_FEATURES:-}" \
@@ -320,6 +398,9 @@ run_gate() {
     FAKE_FIND_STATUS="${FAKE_FIND_STATUS}" \
     FAKE_NON_PACKAGE_STATUS=0 \
     FAKE_TAR_LOG="${tar_log}" \
+    FAKE_TAR_LIST="${FAKE_TAR_LIST:-}" \
+    FAKE_TAR_LIST_SYS="${FAKE_TAR_LIST_SYS:-}" \
+    FAKE_TAR_LIST_BLR="${FAKE_TAR_LIST_BLR:-}" \
     FAKE_TAR_STATUS="${FAKE_TAR_STATUS}" \
     FAKE_RM_LOG="${FIXTURE_ROOT}/${label}.rm" \
     FAKE_RM_FAIL_SUFFIX="${FAKE_RM_FAIL_SUFFIX:-}" \
@@ -339,6 +420,121 @@ run_gate() {
     return 1
   fi
 }
+
+# Exercise the public gate entry point with a checkout-relative --target-dir. Its two package
+# commands must resolve the same directory even though the staged command changes working root.
+gate_relative_target="${FIXTURE_ROOT}/relative-gate-target"
+gate_relative_arg="$(realpath --relative-to="${REPO_ROOT}" "${gate_relative_target}")"
+mkdir -p "${gate_relative_target}"
+FAKE_ARCHIVE_PATH="${gate_relative_target}/package/fixture.crate"
+FAKE_ARCHIVE_DYNAMIC=1
+FAKE_FIND_FAILURE_CALL=99
+FAKE_FIND_OUTPUT_PATH=''
+FAKE_FIND_STATUS=0
+FAKE_TAR_STATUS=0
+FAKE_TAR_LIST_SYS=''
+FAKE_TAR_LIST_BLR=''
+gate_target_record="${FIXTURE_ROOT}/relative-gate-target-record"
+FAKE_PACKAGE_TARGET_LOG="${gate_target_record}"
+if [[ -v RUSTUP_TOOLCHAIN ]]; then
+  had_rustup_toolchain=1
+  saved_rustup_toolchain="${RUSTUP_TOOLCHAIN}"
+else
+  had_rustup_toolchain=0
+fi
+unset RUSTUP_TOOLCHAIN
+FAKE_EXPECT_TOOLCHAIN='fixture-root-pinned'
+run_gate relative-gate-target 0 "${gate_relative_arg}"
+grep -Fq 'fixture-root-pinned' "${FIXTURE_ROOT}/relative-gate-target.cargo" || {
+  echo 'Cargo fixture did not record checkout-selected toolchain evidence' >&2
+  exit 1
+}
+unset FAKE_EXPECT_TOOLCHAIN
+unset FAKE_PACKAGE_TARGET_LOG
+if ((had_rustup_toolchain)); then
+  export RUSTUP_TOOLCHAIN="${saved_rustup_toolchain}"
+else
+  unset RUSTUP_TOOLCHAIN
+fi
+mapfile -t gate_target_rows <"${gate_target_record}"
+[[ "${#gate_target_rows[@]}" -eq 2 && "${gate_target_rows[0]}" == "${gate_target_rows[1]}" ]] || {
+  echo 'package gate relative --target-dir did not resolve consistently' >&2
+  cat "${gate_target_record}" >&2
+  exit 1
+}
+echo 'package gate relative target: PASS — both archive builds used the same absolute directory'
+echo 'package gate toolchain: PASS — rustup selection from checkout carried across staged roots'
+
+override_target="${FIXTURE_ROOT}/explicit-toolchain-target"
+mkdir -p "${override_target}"
+FAKE_ARCHIVE_PATH="${override_target}/package/fixture.crate"
+RUSTUP_TOOLCHAIN='fixture-explicit-override'
+export RUSTUP_TOOLCHAIN
+FAKE_EXPECT_TOOLCHAIN="${RUSTUP_TOOLCHAIN}"
+run_gate explicit-toolchain-override 0 "${override_target}"
+unset FAKE_EXPECT_TOOLCHAIN RUSTUP_TOOLCHAIN
+echo 'explicit Rustup override: PASS — caller-selected toolchain preserved'
+
+# Every manifest exclusion is independently injected into its matching fake archive. This keeps
+# the fixture aligned with Cargo's source of truth without copying path names into gate scripts.
+for crate in blr_sys blr; do
+  manifest="${REPO_ROOT}/crates/${crate}/Cargo.toml"
+  if manifest_excludes="$(read_manifest_excludes "${manifest}")"; then
+    :
+  else
+    echo "could not read exclusions from ${manifest}" >&2
+    exit 1
+  fi
+  mapfile -t excluded_paths <<<"${manifest_excludes}"
+  for excluded_path in "${excluded_paths[@]}"; do
+    exclusion_target="${FIXTURE_ROOT}/exclusion target"
+    /bin/rm -rf -- "${exclusion_target}"
+    mkdir -p "${exclusion_target}"
+    FAKE_ARCHIVE_PATH="${exclusion_target}/package/fixture.crate"
+    FAKE_ARCHIVE_DYNAMIC=1
+    FAKE_FIND_FAILURE_CALL=99
+    FAKE_FIND_OUTPUT_PATH=''
+    FAKE_FIND_STATUS=0
+    FAKE_TAR_STATUS=0
+    FAKE_TAR_LIST_SYS=''
+    FAKE_TAR_LIST_BLR=''
+    archive_entry="${excluded_path}"
+    [[ "${excluded_path}" != */ ]] || archive_entry+="fixture.file"
+    if [[ "${crate}" == blr_sys ]]; then
+      FAKE_TAR_LIST_SYS="blr_sys-fixture/${archive_entry}"
+    else
+      FAKE_TAR_LIST_BLR="blr-fixture/${archive_entry}"
+    fi
+    exclusion_label="exclude-${crate}-${excluded_path//\//-}"
+    run_gate "${exclusion_label}" 1 "${exclusion_target}"
+    grep -Fq "contains repository-only path ${excluded_path}" \
+      "${FIXTURE_ROOT}/${exclusion_label}.output" || {
+      echo "archive exclusion fixture did not reject ${crate}/${excluded_path}" >&2
+      cat "${FIXTURE_ROOT}/${exclusion_label}.output" >&2
+      exit 1
+    }
+  done
+done
+FAKE_TAR_LIST=''
+FAKE_TAR_LIST_SYS=''
+FAKE_TAR_LIST_BLR=''
+echo 'archive exclusions: PASS — every exclusion from both package manifests rejected'
+
+boundary_target="${FIXTURE_ROOT}/archive-boundary-target"
+mkdir -p "${boundary_target}"
+FAKE_ARCHIVE_PATH="${boundary_target}/package/fixture.crate"
+sys_excludes="$(read_manifest_excludes "${REPO_ROOT}/crates/blr_sys/Cargo.toml")"
+blr_excludes="$(read_manifest_excludes "${REPO_ROOT}/crates/blr/Cargo.toml")"
+sys_boundary_path="${sys_excludes%%$'\n'*}"
+blr_boundary_path="${blr_excludes%%$'\n'*}"
+[[ "${blr_boundary_path}" != */ ]] || blr_boundary_path="${blr_boundary_path%/}"
+FAKE_TAR_LIST_SYS="wrong-blr_sys-fixture/${sys_boundary_path}"
+FAKE_TAR_LIST_BLR="blr-fixture/${blr_boundary_path}.backup"
+FAKE_TAR_LIST_BLR+=$'\n'"other/blr-fixture/${blr_boundary_path}"
+run_gate archive-exclusion-boundaries 0 "${boundary_target}"
+FAKE_TAR_LIST_SYS=''
+FAKE_TAR_LIST_BLR=''
+echo 'archive exclusion boundaries: PASS — mismatched roots and file-prefix variants accepted'
 
 consumer_target="${FIXTURE_ROOT}/standalone consumer target"
 mkdir -p "${consumer_target}"
