@@ -423,7 +423,6 @@ mod tests {
     use crate::runtime::BlenderSession;
     use crate::utils::{test_child, test_tracing};
     use std::cell::RefCell;
-    use std::env;
     use std::ffi::CString;
     use std::rc::Rc;
 
@@ -851,13 +850,9 @@ sys.modules['bpy.types'] = fake_types
 
     #[test]
     fn production_view_layer_creation_uses_exact_identity_and_pairs_inverse_failures() {
-        const CHILD: &str = "BLR_VIEW_LAYER_PRODUCTION_IDENTITY_CHILD";
-        if env::var_os(CHILD).is_none() {
-            test_child::run_exact_child(
-                "types::scene::view_layer::tests::production_view_layer_creation_uses_exact_identity_and_pairs_inverse_failures",
-                CHILD,
-                "1",
-            );
+        if test_child::run_if_parent(
+            "types::scene::view_layer::tests::production_view_layer_creation_uses_exact_identity_and_pairs_inverse_failures",
+        ) {
             return;
         }
 
@@ -933,13 +928,9 @@ sys.modules['bpy.types'] = fake_types
 
     #[test]
     fn production_view_layer_multi_create_removes_every_identified_layer() {
-        const CHILD: &str = "BLR_VIEW_LAYER_MULTI_CREATE_CHILD";
-        if env::var_os(CHILD).is_none() {
-            test_child::run_exact_child(
-                "types::scene::view_layer::tests::production_view_layer_multi_create_removes_every_identified_layer",
-                CHILD,
-                "1",
-            );
+        if test_child::run_if_parent(
+            "types::scene::view_layer::tests::production_view_layer_multi_create_removes_every_identified_layer",
+        ) {
             return;
         }
 

@@ -14,9 +14,9 @@ use blr::runtime::BlenderSession;
 use blr::types::Object;
 pub(crate) use procedural_asset::Options;
 use std::f64::consts::TAU;
+use std::fs;
 use std::path::Path;
 use std::process::ExitCode;
-use std::{env, fs};
 
 pub(crate) const FRAME_COUNT: i32 = 8;
 
@@ -182,27 +182,10 @@ fn main() -> ExitCode {
         "Bottom radius",
         "Square frame size",
     );
-    match Options::parse(env::args_os().skip(1)) {
-        Ok(None) => {
-            println!("{help}\nCreates eight keyed orbit frames at 8 fps.");
-            ExitCode::SUCCESS
-        }
-        Ok(Some(options)) => match run(&options) {
-            Ok(()) => {
-                println!("Created {}", options.output.display());
-                ExitCode::SUCCESS
-            }
-            Err(error) => {
-                eprintln!(
-                    "{error}\nPartial outputs remain in {}",
-                    options.output.display()
-                );
-                ExitCode::FAILURE
-            }
-        },
-        Err(error) => {
-            eprintln!("{error}\n{help}");
-            ExitCode::from(2)
-        }
-    }
+    procedural_asset::run_cli(
+        &help,
+        "\nCreates eight keyed orbit frames at 8 fps.",
+        "Partial outputs remain in",
+        run,
+    )
 }

@@ -495,7 +495,6 @@ mod tests {
     use pyo3::exceptions::{PyAssertionError, PyKeyError, PyRuntimeError};
     use pyo3::prelude::{Bound, PyResult, Python};
     use pyo3::types::{PyAnyMethods, PyDict, PyDictMethods};
-    use std::env;
     use std::ffi::CString;
 
     fn fake_layer_collections(py: Python<'_>) -> PyResult<Bound<'_, PyDict>> {
@@ -561,11 +560,9 @@ bad_tree = FakeLayerCollection('bad-root', target, [
     fn layer_collection_walk_is_iterative_ordered_and_eager() -> result::Result<()> {
         use blr_sys::bpy::types::LayerCollectionMethods;
 
-        const CHILD: &str = "BLR_COLLECTION_LAYER_WALK_CHILD";
-        if env::var_os(CHILD).is_none() {
-            let test_name =
-                "types::collection::tests::layer_collection_walk_is_iterative_ordered_and_eager";
-            test_child::run_exact_child(test_name, CHILD, "1");
+        if test_child::run_if_parent(
+            "types::collection::tests::layer_collection_walk_is_iterative_ordered_and_eager",
+        ) {
             return Ok(());
         }
 

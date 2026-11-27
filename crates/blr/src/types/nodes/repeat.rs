@@ -36,10 +36,10 @@
 //! }
 //! ```
 use super::items::{ItemKind, NodeItemCollection, NodeItemKey, SocketItemType};
+#[cfg(doc)]
 use crate::error::BlError;
 use crate::result::Result;
 use crate::runtime::SessionAccess;
-use blr_sys::PyObjectBase;
 use blr_sys::bpy::types::{
     GeometryNodeRepeatInputMethods, GeometryNodeRepeatOutputMethods, GeometryNodeTree, NodeTree,
     NodeTreeMethods, ShaderNodeTree,
@@ -121,15 +121,11 @@ impl<T: GeometryNodeRepeatInputMethods> GeometryNodeRepeatInputExt for T {
         access: SessionAccess<'_, '_>,
     ) -> Result<GeometryNodeRepeatOutput> {
         let py = access.checked_python()?;
-        Ok(self
-            .paired_output(py)?
-            .ok_or_else(|| {
-                BlError::ValueError(
-                    "GeometryNodeRepeatInput is not paired with a GeometryNodeRepeatOutput"
-                        .to_string(),
-                )
-            })?
-            .downcast::<GeometryNodeRepeatOutput>(py)?)
+        tree::downcast_paired_output(
+            self.paired_output(py)?,
+            py,
+            "GeometryNodeRepeatInput is not paired with a GeometryNodeRepeatOutput",
+        )
     }
 }
 

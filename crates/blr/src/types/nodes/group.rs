@@ -467,7 +467,6 @@ mod tests {
     use crate::utils::{test_child, test_tracing};
     use pyo3::types::{PyDict, PyDictMethods, PyModule};
     use std::cell::RefCell;
-    use std::env;
     use std::ffi::CString;
     use std::rc::Rc;
 
@@ -811,13 +810,9 @@ def make_case(mode, old_present=True):
         reason = "the embedded Python fixture and its ordered traversal-log checks form one sequence"
     )]
     fn tree_reference_walk_is_iterative_lazy_and_ordered() {
-        const CHILD: &str = "BLR_NODE_GROUP_REFERENCE_WALK_CHILD";
-        if env::var_os(CHILD).is_none() {
-            test_child::run_exact_child(
-                "types::nodes::group::tests::tree_reference_walk_is_iterative_lazy_and_ordered",
-                CHILD,
-                "1",
-            );
+        if test_child::run_if_parent(
+            "types::nodes::group::tests::tree_reference_walk_is_iterative_lazy_and_ordered",
+        ) {
             return;
         }
 

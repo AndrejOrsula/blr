@@ -584,31 +584,39 @@ fn io_builder_facades_return_results_without_panicking() {
 
 #[test]
 fn removed_collada_x3d_report_unsupported() {
-    assert!(
-        DaeExporter::default().operator().is_err(),
-        "collada export must be unsupported"
+    fn assert_value_error(result: BlResult<impl Sized>, expected: &str) {
+        let error = result.err().expect("expected unsupported format error");
+        match error {
+            BlError::ValueError(detail) => assert_eq!(detail, expected),
+            error => panic!("expected ValueError({expected:?}), got {error:?}"),
+        }
+    }
+
+    assert_value_error(
+        DaeExporter::default().operator(),
+        "COLLADA export is unavailable",
     );
-    assert!(
-        X3dExporter::default().operator().is_err(),
-        "x3d export must be unsupported"
+    assert_value_error(
+        X3dExporter::default().operator(),
+        "X3D export is unavailable",
     );
-    assert!(
-        DaeImporter::default().operator().is_err(),
-        "collada import must be unsupported"
+    assert_value_error(
+        DaeImporter::default().operator(),
+        "COLLADA import is unavailable",
     );
-    assert!(
-        X3dImporter::default().operator().is_err(),
-        "x3d import must be unsupported"
+    assert_value_error(
+        X3dImporter::default().operator(),
+        "X3D import is unavailable",
     );
 
-    for path in ["scene.dae", "scene.x3d"] {
-        assert!(
-            BlendExporter::from_filepath_extension(path).is_err(),
-            "removed-format export path must be rejected"
+    for (path, format) in [("scene.dae", "COLLADA"), ("scene.x3d", "X3D")] {
+        assert_value_error(
+            BlendExporter::from_filepath_extension(path),
+            &format!("{format} export is unavailable"),
         );
-        assert!(
-            BlendImporter::from_filepath_extension(path).is_err(),
-            "removed-format import path must be rejected"
+        assert_value_error(
+            BlendImporter::from_filepath_extension(path),
+            &format!("{format} import is unavailable"),
         );
     }
 }
@@ -1231,7 +1239,7 @@ fn operator_arguments_preserve_config_fields_and_wire_values() {
 }
 
 #[test]
-fn ply_importer_exposes_blender_52_options_and_wire_values() {
+fn ply_importer_exposes_options_and_wire_values() {
     let importer = PlyImporter::builder()
         .global_scale(2.5)
         .use_scene_unit(true)
@@ -1538,7 +1546,7 @@ fn smoke_exporter_dispatch_and_operators() {
         OperatorId::new("import_curve", "svg")
     );
 
-    // COLLADA / X3D were removed in Blender 5.2 and are reported as unsupported.
+    // COLLADA / X3D have no matching Blender operators and are reported as unavailable.
     assert!(
         DaeExporter::default().operator().is_err(),
         "collada export must be unsupported"

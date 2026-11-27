@@ -16,19 +16,14 @@ use crate::domain::{MeshRecipe, PrimitivePlacement, SceneRecipe};
 use crate::error::BlError;
 use crate::result::Result;
 use crate::runtime::SessionAccess;
+use crate::types::objects::creation::{self, DatablockIdentity};
 use crate::types::objects::primitives::mesh;
-use crate::types::objects::{creation, mesh_geometry, object};
+use crate::types::objects::{mesh_geometry, object};
 use crate::utils::{python_helpers, transaction};
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-struct DatablockWitness {
-    pointer: usize,
-    session_uid: i64,
-}
 
 struct OwnedDatablock {
     raw: Py<PyAny>,
-    witness: DatablockWitness,
+    identity: DatablockIdentity,
 }
 
 #[derive(Clone, Copy)]
@@ -36,15 +31,6 @@ enum MeshCleanupState {
     Unknown,
     Owned,
     Preexisting,
-}
-
-fn datablock_witness(value: &Bound<'_, PyAny>) -> Result<DatablockWitness> {
-    Ok(DatablockWitness {
-        pointer: python_helpers::rna_pointer(value)?,
-        session_uid: value
-            .getattr(intern!(value.py(), "session_uid"))?
-            .extract()?,
-    })
 }
 
 fn mesh_session_uids(meshes: &Bound<'_, PyAny>) -> Result<BTreeSet<i64>> {
@@ -56,10 +42,6 @@ fn mesh_session_uids(meshes: &Bound<'_, PyAny>) -> Result<BTreeSet<i64>> {
                 .extract()?)
         })
         .collect()
-}
-
-fn require_document_epoch(access: SessionAccess<'_, '_>, expected: u64) -> Result<()> {
-    access.ensure_document_epoch(expected)
 }
 
 fn recipe_primitive_placement(placement: PrimitivePlacement) -> PrimitivePlacement {
@@ -78,7 +60,7 @@ fn configure_recipe_object(
 ) -> Result<()> {
     use crate::types::objects::object::ObjectExt;
 
-    if let Err(error) = require_document_epoch(access, document_epoch) {
+    if let Err(error) = access.ensure_document_epoch(document_epoch) {
         invalidate_runtime();
         return Err(error);
     }
@@ -167,7 +149,7 @@ impl SceneRecipe {
 
         transaction::run("instantiate scene recipe", |runner| {
             for mesh_recipe in self.meshes() {
-                require_document_epoch(access, document_epoch)?;
+                access.ensure_document_epoch(document_epoch)?;
                 let existing_mesh_uids = mesh_session_uids(&meshes)?;
                 let creation_placement = recipe_primitive_placement(mesh_recipe.placement);
                 let object = Object::try_new_mesh_primitive(
@@ -181,7 +163,7 @@ impl SceneRecipe {
                 // or object scale is applied. The mesh ID is populated after its fresh identity
                 // is checked against the pre-operator collection snapshot.
                 runner.irreversible_step(|| Ok(()))?;
-                if let Err(error) = require_document_epoch(access, document_epoch) {
+                if let Err(error) = access.ensure_document_epoch(document_epoch) {
                     invalidate_runtime();
                     return Err(error);
                 }
@@ -189,27 +171,27 @@ impl SceneRecipe {
                 let rollback_mesh = Rc::clone(&owned_mesh);
                 let mesh_cleanup_state = Rc::new(Cell::new(MeshCleanupState::Unknown));
                 let rollback_mesh_cleanup_state = Rc::clone(&mesh_cleanup_state);
-                let object_witness = Rc::new(Cell::new(None::<DatablockWitness>));
-                let rollback_object_witness = Rc::clone(&object_witness);
+                let object_identity = Rc::new(Cell::new(None::<DatablockIdentity>));
+                let rollback_object_identity = Rc::clone(&object_identity);
                 let rollback_object = object.bind(py).as_any().clone().unbind();
                 let rollback_objects = &objects;
                 let rollback_meshes = &meshes;
                 let rollback_invalidate_runtime = &invalidate_runtime;
                 runner.register_rollback(move || {
-                    let current_epoch = match require_document_epoch(access, document_epoch) {
+                    let current_epoch = match access.ensure_document_epoch(document_epoch) {
                         Ok(()) => document_epoch,
                         Err(error) => {
                             rollback_invalidate_runtime();
                             return Err(error);
                         }
                     };
-                    let Some(expected_object) = rollback_object_witness.get() else {
+                    let Some(expected_object) = rollback_object_identity.get() else {
                         rollback_invalidate_runtime();
                         return Err(BlError::ValueError(
                             "created object identity was unavailable during rollback".to_owned(),
                         ));
                     };
-                    let actual_object = match datablock_witness(rollback_object.bind(py)) {
+                    let actual_object = match creation::datablock_identity(rollback_object.bind(py)) {
                         Ok(witness) => witness,
                         Err(error) => {
                             rollback_invalidate_runtime();
@@ -243,7 +225,7 @@ impl SceneRecipe {
                         rollback_invalidate_runtime();
                         return Err(error);
                     }
-                    if let Err(error) = require_document_epoch(access, document_epoch) {
+                    if let Err(error) = access.ensure_document_epoch(document_epoch) {
                         rollback_invalidate_runtime();
                         return Err(error);
                     }
@@ -256,18 +238,18 @@ impl SceneRecipe {
                                         .to_owned(),
                                 ));
                             };
-                            let actual_mesh = match datablock_witness(mesh.raw.bind(py)) {
-                                Ok(witness) => witness,
+                            let actual_mesh = match creation::datablock_identity(mesh.raw.bind(py)) {
+                                Ok(identity) => identity,
                                 Err(error) => {
                                     rollback_invalidate_runtime();
                                     return Err(error);
                                 }
                             };
-                            if actual_mesh != mesh.witness {
+                            if actual_mesh != mesh.identity {
                                 rollback_invalidate_runtime();
                                 return Err(BlError::ValueError(format!(
                                     "owned primitive mesh identity changed before rollback: expected {:?}, got {actual_mesh:?}",
-                                    mesh.witness
+                                    mesh.identity
                                 )));
                             }
                             let users = match mesh
@@ -314,23 +296,23 @@ impl SceneRecipe {
                 });
 
                 runner.non_restorable_step(|| {
-                    if let Err(error) = require_document_epoch(access, document_epoch) {
+                    if let Err(error) = access.ensure_document_epoch(document_epoch) {
                         invalidate_runtime();
                         return Err(error);
                     }
-                    object_witness.set(Some(datablock_witness(object.bind(py))?));
+                    object_identity.set(Some(creation::datablock_identity(object.bind(py))?));
                     let raw_mesh = object.bind(py).getattr(intern!(py, "data"))?;
-                    let witness = datablock_witness(&raw_mesh)?;
-                    if existing_mesh_uids.contains(&witness.session_uid) {
+                    let identity = creation::datablock_identity(&raw_mesh)?;
+                    if existing_mesh_uids.contains(&identity.session_uid) {
                         mesh_cleanup_state.set(MeshCleanupState::Preexisting);
                         return Err(BlError::ValueError(format!(
                             "primitive constructor reused preexisting mesh session_uid {}",
-                            witness.session_uid
+                            identity.session_uid
                         )));
                     }
                     *owned_mesh.borrow_mut() = Some(OwnedDatablock {
                         raw: raw_mesh.unbind(),
-                        witness,
+                        identity,
                     });
                     mesh_cleanup_state.set(MeshCleanupState::Owned);
                     Ok(())
@@ -344,7 +326,7 @@ impl SceneRecipe {
                         document_epoch,
                         invalidate_runtime.as_ref(),
                     );
-                    let integrity = require_document_epoch(access, document_epoch);
+                    let integrity = access.ensure_document_epoch(document_epoch);
                     if integrity.is_err() {
                         invalidate_runtime();
                     }
@@ -352,7 +334,7 @@ impl SceneRecipe {
                 })?;
                 created.push(object);
             }
-            require_document_epoch(access, document_epoch)?;
+            access.ensure_document_epoch(document_epoch)?;
             Ok(created)
         })
     }

@@ -17,15 +17,15 @@ use pyo3::PyResult;
 use std::collections::BTreeSet;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-struct DatablockIdentity {
+pub(super) struct DatablockIdentity {
     pointer: usize,
-    session_uid: i64,
+    pub(super) session_uid: i64,
 }
 
-/// Captures the two stable identity witnesses available on Blender ID values before a typed
-/// generated wrapper is extracted.  The raw Python value is the ownership witness; these fields
-/// let rollback re-find only that exact ID if Blender has refreshed the collection wrapper.
-fn datablock_identity(value: &Bound<'_, PyAny>) -> Result<DatablockIdentity> {
+/// Stable identity for a Blender ID across refreshed Python wrappers.
+///
+/// The pointer and session UID must both match before cleanup treats an ID as the owned value.
+pub(super) fn datablock_identity(value: &Bound<'_, PyAny>) -> Result<DatablockIdentity> {
     Ok(DatablockIdentity {
         pointer: python_helpers::rna_pointer(value)?,
         session_uid: value

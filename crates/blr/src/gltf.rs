@@ -1,6 +1,6 @@
 //! Focused GLB presets and owned observations around Blender's existing glTF operators.
 
-use crate::domain::OperatorValue;
+use crate::domain::{OperatorArguments, OperatorValue};
 use crate::enums::{GltfAnimationMode, GltfFormat, GltfMaterialMode};
 use crate::error::BlError;
 use crate::export::{BlendExport, ExportRequest, GltfExporter};
@@ -312,17 +312,8 @@ fn import_epoch_failure(
     })
 }
 
-fn options<E: BlendExport>(exporter: &E) -> Vec<(String, String)> {
-    exporter
-        .operator_arguments()
-        .iter()
-        .map(|(name, value)| (name.to_owned(), operator_value(value)))
-        .collect()
-}
-
-fn import_options<E: BlendImport>(importer: &E) -> Vec<(String, String)> {
-    importer
-        .operator_arguments()
+fn options(arguments: &OperatorArguments) -> Vec<(String, String)> {
+    arguments
         .iter()
         .map(|(name, value)| (name.to_owned(), operator_value(value)))
         .collect()
@@ -513,13 +504,10 @@ fn export_glb_observed_with_dispatch(
     dispatch: impl FnOnce(&GltfExporter, &Path) -> Result<PathBuf>,
     ensure_live: impl FnOnce() -> Result<()>,
 ) -> result::Result<GlbExportReport, GlbConversionError<GlbExportReport>> {
-    let path = validate_export(exporter, filepath)
-        .map_err(|source| error(GlbConversionStage::Preflight, source))?;
-    let effective_options = options(exporter);
-    let scene_unit_scale =
-        observe_scene_scale(py).map_err(|source| error(GlbConversionStage::Preflight, source))?;
-    let selected_candidates =
-        observe_selection(py).map_err(|source| error(GlbConversionStage::Preflight, source))?;
+    let path = validate_export(exporter, filepath).map_err(preflight_error)?;
+    let effective_options = options(&exporter.operator_arguments());
+    let scene_unit_scale = observe_scene_scale(py).map_err(preflight_error)?;
+    let selected_candidates = observe_selection(py).map_err(preflight_error)?;
     let mut report = GlbExportReport {
         effective_options,
         path: path.clone(),
@@ -698,20 +686,14 @@ pub(crate) fn import_glb_observed(
     importer: &GltfImporter,
     filepath: impl AsRef<Path>,
 ) -> result::Result<GlbImportReport, GlbConversionError<GlbImportReport>> {
-    let path = validate_import_path(filepath.as_ref())
-        .map_err(|source| error(GlbConversionStage::Preflight, source))?;
-    importer
-        .validate()
-        .map_err(|source| error(GlbConversionStage::Preflight, source))?;
-    let source_before =
-        source_fingerprint(&path).map_err(|source| error(GlbConversionStage::Preflight, source))?;
-    let effective_options = import_options(importer);
+    let path = validate_import_path(filepath.as_ref()).map_err(preflight_error)?;
+    importer.validate().map_err(preflight_error)?;
+    let source_before = source_fingerprint(&path).map_err(preflight_error)?;
+    let effective_options = options(&importer.operator_arguments());
     let py = access.checked_python().map_err(preflight_error)?;
     let expected_epoch = access.temp_override_epoch().map_err(preflight_error)?;
-    let scene_unit_scale_before =
-        observe_scene_scale(py).map_err(|source| error(GlbConversionStage::Preflight, source))?;
-    let before =
-        observe_objects(py).map_err(|source| error(GlbConversionStage::Preflight, source))?;
+    let scene_unit_scale_before = observe_scene_scale(py).map_err(preflight_error)?;
+    let before = observe_objects(py).map_err(preflight_error)?;
     let report = GlbImportReport {
         effective_options,
         path: path.clone(),
@@ -819,6 +801,19 @@ mod tests {
     #[test]
     fn static_preset_sets_reviewed_glb_fields() {
         let exporter = GlbPreset::StaticMeshInterchange.exporter();
+        let effective_options = options(&exporter.operator_arguments());
+        let texcoords = effective_options
+            .iter()
+            .position(|(name, value)| name == "export_texcoords" && value == "true")
+            .expect("effective options retain enabled texture coordinates");
+        let selection = effective_options
+            .iter()
+            .position(|(name, value)| name == "use_selection" && value == "true")
+            .expect("effective options retain selected-object export");
+        assert!(
+            texcoords < selection,
+            "effective options retain operator order"
+        );
         assert_eq!(
             exporter.export_format,
             GltfFormat::Glb,

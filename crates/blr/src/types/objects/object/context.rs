@@ -976,7 +976,7 @@ mod tests {
     use blr_sys::PyTypeMarker;
     use pyo3::prelude::PyModule;
     use std::ffi::CString;
-    use std::{env, result, thread};
+    use std::{result, thread};
 
     fn test_guard() -> MutexGuard<'static, ()> {
         static TEST_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
@@ -1233,13 +1233,9 @@ mod tests {
 
     #[test]
     fn poisoned_mode_snapshot_fails_preflight_before_context_mutation() {
-        const CHILD: &str = "BLR_MODE_SNAPSHOT_POISON_CHILD";
-        if env::var_os(CHILD).is_none() {
-            test_child::run_exact_child(
-                "types::objects::object::context::tests::poisoned_mode_snapshot_fails_preflight_before_context_mutation",
-                CHILD,
-                "1",
-            );
+        if test_child::run_if_parent(
+            "types::objects::object::context::tests::poisoned_mode_snapshot_fails_preflight_before_context_mutation",
+        ) {
             return;
         }
 
@@ -1901,13 +1897,9 @@ sys.modules['bpy.types'] = fake_types
         reason = "the receiver fault matrix runs each injected fault against one shared fake"
     )]
     fn production_receiver_context_faults_restore_exactly_and_retain_dual_errors() {
-        const CHILD: &str = "BLR_CONTEXT_FAULT_MATRIX_CHILD";
-        if env::var_os(CHILD).is_none() {
-            test_child::run_exact_child(
-                "types::objects::object::context::tests::production_receiver_context_faults_restore_exactly_and_retain_dual_errors",
-                CHILD,
-                "1",
-            );
+        if test_child::run_if_parent(
+            "types::objects::object::context::tests::production_receiver_context_faults_restore_exactly_and_retain_dual_errors",
+        ) {
             return;
         }
 
@@ -2066,13 +2058,9 @@ sys.modules['bpy.types'] = fake_types
         reason = "one case matrix reads clearest in sequence; each case carries its own context string"
     )]
     fn production_receiver_context_enter_and_exit_fault_fails_closed() {
-        const CHILD: &str = "BLR_CONTEXT_ENTER_EXIT_FAULT_CHILD";
-        if env::var_os(CHILD).is_none() {
-            test_child::run_exact_child(
-                "types::objects::object::context::tests::production_receiver_context_enter_and_exit_fault_fails_closed",
-                CHILD,
-                "1",
-            );
+        if test_child::run_if_parent(
+            "types::objects::object::context::tests::production_receiver_context_enter_and_exit_fault_fails_closed",
+        ) {
             return;
         }
 
@@ -2182,13 +2170,9 @@ sys.modules['bpy.types'] = fake_types
 
     #[test]
     fn production_receiver_context_exit_fault_fails_closed() {
-        const CHILD: &str = "BLR_CONTEXT_EXIT_FAULT_CHILD";
-        if env::var_os(CHILD).is_none() {
-            test_child::run_exact_child(
-                "types::objects::object::context::tests::production_receiver_context_exit_fault_fails_closed",
-                CHILD,
-                "1",
-            );
+        if test_child::run_if_parent(
+            "types::objects::object::context::tests::production_receiver_context_exit_fault_fails_closed",
+        ) {
             return;
         }
 
@@ -2308,13 +2292,9 @@ sys.modules['bpy.types'] = fake_types
 
     #[test]
     fn production_mode_exit_fault_does_not_resave_deferred_snapshot() {
-        const CHILD: &str = "BLR_CONTEXT_MODE_EXIT_FAULT_CHILD";
-        if env::var_os(CHILD).is_none() {
-            test_child::run_exact_child(
-                "types::objects::object::context::tests::production_mode_exit_fault_does_not_resave_deferred_snapshot",
-                CHILD,
-                "1",
-            );
+        if test_child::run_if_parent(
+            "types::objects::object::context::tests::production_mode_exit_fault_does_not_resave_deferred_snapshot",
+        ) {
             return;
         }
 

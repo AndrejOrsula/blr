@@ -5,35 +5,22 @@
 //! `#[ignore]`d because they need a live embedded `bpy`; run with
 //! `bash scripts/run_live_tests.sh --only nodes_simulation` in the bpy container.
 
+#[path = "support/node_workflow.rs"]
+mod node_workflow;
+
 #[cfg(test)]
 mod tests {
+    use super::node_workflow;
     use blr::blr_sys::bpy::types::GeometryNodeSetPosition;
     use blr::bpy;
     use blr::project::BlendProject;
     use blr::result::BlResult;
-    use blr::runtime::{BlenderSession, SessionAccess};
+    use blr::runtime::BlenderSession;
     use blr::types::{
-        DataLayers, Depsgraph, GeometryNodeSimulationOutput, GeometryNodeTree, NodeGroupInput,
-        NodeGroupOutput, Object, PrimitiveUvs, SimulationStateItem_attribute_domain,
-        SocketItemType,
+        GeometryNodeSimulationOutput, GeometryNodeTree, NodeGroupInput, NodeGroupOutput, Object,
+        PrimitiveUvs, SimulationStateItem_attribute_domain, SocketItemType,
     };
     use pyo3::Python;
-
-    fn evaluated_max_z(
-        object: &Object,
-        access: SessionAccess<'_, '_>,
-        depsgraph: &Depsgraph,
-    ) -> BlResult<f32> {
-        use blr::types::{MeshGeometryExt, ObjectExt};
-
-        object.with_evaluated_mesh(access, depsgraph, DataLayers::Minimal, |access, mesh| {
-            Ok(mesh
-                .positions(access)?
-                .iter()
-                .map(|position| position[2])
-                .fold(f32::NEG_INFINITY, f32::max))
-        })
-    }
 
     #[test]
     #[ignore = "requires a live bpy runtime; run with `--ignored` inside the bpy container"]
@@ -228,7 +215,8 @@ mod tests {
 
             // Baseline: the cube's own max-Z before any geometry-nodes modifier is attached.
             let baseline_depsgraph = bpy::evaluated_depsgraph_get(py)?;
-            let baseline_max_z = evaluated_max_z(&cube, access, &baseline_depsgraph)?;
+            let baseline_max_z =
+                node_workflow::evaluated_max_z(&cube, access, &baseline_depsgraph)?;
 
             let tree = GeometryNodeTree::try_new(access, "SimZoneE2E")?;
             let node_tree_interface = tree.interface(py)?.expect("node tree interface");
@@ -278,7 +266,7 @@ mod tests {
                 // A fresh depsgraph is fetched after every `set_frame` (the baseline one, and any
                 // from a prior frame, predate this frame's evaluation).
                 let depsgraph = bpy::evaluated_depsgraph_get(py)?;
-                let max_z = evaluated_max_z(&cube, access, &depsgraph)?;
+                let max_z = node_workflow::evaluated_max_z(&cube, access, &depsgraph)?;
                 match frame {
                     1 => max_z_frame1 = Some(max_z),
                     5 => max_z_frame5 = Some(max_z),
