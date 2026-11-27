@@ -36,6 +36,8 @@ output_dir="$(blr_runtime_require_outside_checkout "$output_dir" output-dir "$RE
 blr_runtime_require_not_within "$output_dir" output-dir "$build_dir" >/dev/null
 [[ "$jobs" =~ ^[1-4]$ ]] || { echo 'jobs must be between 1 and 4' >&2; exit 2; }
 [[ -f "$build_dir/Makefile" && -f "$build_dir/CMakeCache.txt" ]] || { echo 'build-dir is not a configured CMake tree' >&2; exit 2; }
+recorded_recipe="$(sed -n 's/^BLR_RUNTIME_RECIPE_FINGERPRINT_SHA256:INTERNAL=//p' "$build_dir/CMakeCache.txt")"
+python3 "$SCRIPT_DIR/recipe_identity.py" verify headless "$recorded_recipe" "$SCRIPT_DIR" || exit 2
 node_version="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["emscripten"]["node_version"])' "$SCRIPT_DIR/pins.json")"
 node_install_path="$(python3 -c 'import json,sys; version=json.load(open(sys.argv[1]))["emscripten"]["node_version"]; print("node/" + version.removeprefix(chr(118)) + "_64bit")' "$SCRIPT_DIR/pins.json")"
 node="$emsdk/$node_install_path/bin/node"
@@ -242,6 +244,7 @@ payload = {
     "blender_revision": subprocess.check_output(["git", "-C", str(source), "rev-parse", "HEAD"], text=True).strip(),
     "blender_tracked_diff_sha256": hashlib.sha256(tracked_diff).hexdigest(),
     "build_script_sha256": sha(script),
+    "recipe_fingerprint_sha256": cache_value("BLR_RUNTIME_RECIPE_FINGERPRINT_SHA256"),
     "bridge_archive": {"name": archive.name, "size": archive.stat().st_size, "sha256": sha(archive)},
     "emscripten_cache_path": cache_value("BLR_RUNTIME_EM_CACHE"),
     "verification_receipt_sha256": sha(verification),

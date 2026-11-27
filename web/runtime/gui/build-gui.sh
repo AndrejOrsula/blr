@@ -41,6 +41,13 @@ case "$em_cache/" in "$sdk_cache/"*) echo 'em-cache must not be the SDK cache or
 case "$sdk_cache/" in "$em_cache/"*) echo 'em-cache must not contain the SDK cache' >&2; exit 2 ;; esac
 configure_receipt="${build_dir}.configure-receipt.json"
 [[ -f "$configure_receipt" ]] || { echo "configure receipt missing: $configure_receipt" >&2; exit 2; }
+recorded_recipe="$(python3 - "$configure_receipt" <<'PY'
+import json
+import sys
+print(json.load(open(sys.argv[1], encoding="utf-8")).get("recipe_fingerprint_sha256", ""))
+PY
+)"
+python3 "$TOOLS_DIR/../recipe_identity.py" verify gui "$recorded_recipe" "$TOOLS_DIR/.." || exit 2
 source_dir="$(sed -n 's/^CMAKE_HOME_DIRECTORY:INTERNAL=//p' "$build_dir/CMakeCache.txt")"
 source_dir="$(realpath -e -- "$source_dir")"
 base_revision="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["blender"]["revision"])' "$TOOLS_DIR/../pins.json")"
@@ -346,7 +353,7 @@ archive_records = [
 ]
 bridge_record = file_record(bridge_archive)
 payload = {
-    "schema": "blr-blender-gui-build-v1",
+    "schema": "blr-blender-gui-build-v2",
     "source_revision": subprocess.check_output(["git", "-C", str(source), "rev-parse", "HEAD"], text=True).strip(),
     "source_inventory_sha256": source_inventory["inventory_sha256"],
     "source_patch_sha256": configure_metadata["source_draft_patch_sha256"],
@@ -363,6 +370,7 @@ payload = {
     "archive_count": configure_metadata["webgpu_archive_count"],
     "emdawnwebgpu": configure_metadata["emdawnwebgpu"],
     "build_script_sha256": sha(build_script),
+    "recipe_fingerprint_sha256": configure_metadata["recipe_fingerprint_sha256"],
     "build_log": {"size_bytes":log.stat().st_size,"sha256":sha(log)},
     "outputs": {name: {"size_bytes": (output / name).stat().st_size, "sha256": sha(output / name)} for name in ("blender.js", "blender.wasm", "blender.wasm.gz", "runtime-input.json")},
 }
@@ -371,7 +379,7 @@ required = {
     "source_draft_receipt_sha256", "source_acquisition_receipt_sha256", "configure_receipt_sha256",
     "bridge_archive_sha256", "bridge_archive_size_bytes", "bridge_receipt_sha256",
     "bridge_attestation_sha256", "runtime_assets_manifest_sha256", "compiled_lfs_hydration_receipt_sha256",
-    "webgpu_archives", "archive_count", "emdawnwebgpu", "build_script_sha256", "build_log", "outputs",
+    "webgpu_archives", "archive_count", "emdawnwebgpu", "build_script_sha256", "recipe_fingerprint_sha256", "build_log", "outputs",
 }
 if set(payload) != required:
     raise SystemExit(f"GUI build receipt fields differ from the accepted assembler contract: {sorted(set(payload) ^ required)}")

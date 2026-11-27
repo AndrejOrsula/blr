@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { sameKeys } from './lib.mjs';
 
 // The portfolio publishes the demo kit's contract from `static/demo-kit/v1/` in its repository.
 // `web/assets.lock.json` records the manifest the vendored `web/site/demo-kit/` copy matches.
@@ -10,10 +11,6 @@ const RECORD_FIELDS = ['manifest', 'manifestSha256', 'manifestUrl', 'sourceCommi
 const HASH = /^[a-f0-9]{64}$/;
 
 function digest(bytes) { return createHash('sha256').update(bytes).digest('hex'); }
-function sameKeys(value, expected) {
-  return value !== null && typeof value === 'object' && !Array.isArray(value)
-    && JSON.stringify(Object.keys(value).sort()) === JSON.stringify([...expected].sort());
-}
 
 // The published manifest is its two-space JSON plus a newline, so the lock can hold the parsed
 // manifest and still prove the exact bytes it was copied from; reordered keys change the bytes.

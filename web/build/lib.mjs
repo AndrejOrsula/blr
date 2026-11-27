@@ -11,6 +11,30 @@ import path from 'node:path';
 export const MAX_ARTIFACT_FILE = 100 * 1024 * 1024;
 export const DOWNLOAD_TIMEOUT_MS = 5 * 60 * 1000;
 export const MAX_AUTHORING_LIBRARY = 16 * 1024 * 1024;
+export const DETERMINISTIC_GZIP_FIELDS = Object.freeze([
+  'tool', 'node_version', 'zlib_version', 'level', 'mtime', 'command', 'raw_sha256', 'gzip_sha256',
+]);
+
+export function hasDeterministicGzipSettings(compression, rawSha256, gzipSha256) {
+  return Boolean(compression && typeof compression === 'object'
+    && compression.tool === 'node' && compression.level === 9 && compression.mtime === 0
+    && compression.command === 'node zlib.gzipSync(level=9,mtime=0)'
+    && compression.raw_sha256 === rawSha256 && compression.gzip_sha256 === gzipSha256);
+}
+
+export function sameKeys(value, expected) {
+  return value !== null && typeof value === 'object' && !Array.isArray(value)
+    && JSON.stringify(Object.keys(value).sort()) === JSON.stringify([...expected].sort());
+}
+
+export function validateGuiCompressionPin(compression, rawSha256, gzipSha256) {
+  if (!sameKeys(compression, DETERMINISTIC_GZIP_FIELDS)
+    || typeof compression.node_version !== 'string' || !compression.node_version
+    || typeof compression.zlib_version !== 'string' || !compression.zlib_version
+    || !hasDeterministicGzipSettings(compression, rawSha256, gzipSha256)) {
+    throw new Error('GUI deterministic gzip receipt pin is missing or malformed');
+  }
+}
 
 export function compareText(left, right) { return left < right ? -1 : left > right ? 1 : 0; }
 
@@ -271,7 +295,11 @@ export function verifyWasmRlib(bytes, label = 'libblr.rlib') {
   return { members: members.length, wasmObjects: objects.length, metadata: metadata.length };
 }
 
-export function parseArgs(argv, required) {
+function requireArgs(args, names) {
+  for (const name of names) if (!args[name]) throw new Error(`missing --${name}`);
+}
+
+export function parseArgs(argv, required = []) {
   const result = {};
   for (let i = 0; i < argv.length; i += 1) {
     const key = argv[i];
@@ -282,8 +310,28 @@ export function parseArgs(argv, required) {
     if (Object.hasOwn(result, name)) throw new Error(`duplicate argument: ${key}`);
     result[name] = argv[++i];
   }
-  for (const name of required) if (!result[name]) throw new Error(`missing --${name}`);
+  requireArgs(result, required);
   return result;
+}
+
+// With --web-root, the lock must resolve inside that directory.
+export async function parseWebLayoutArgs(argv, required = []) {
+  const args = parseArgs(argv);
+  const individual = ['lock', ...SOURCE_KINDS.map((kind) => `${kind}-root`)];
+  if (!Object.hasOwn(args, 'web-root')) {
+    requireArgs(args, [...individual, ...required]);
+    args.lock = path.resolve(args.lock);
+    return args;
+  }
+
+  if (!args['web-root']) throw new Error('empty --web-root');
+  const mixed = individual.find((name) => Object.hasOwn(args, name));
+  if (mixed) throw new Error(`--web-root cannot be combined with --${mixed}`);
+  requireArgs(args, required);
+  const root = await assertRealDirectory(args['web-root'], 'web root');
+  args.lock = await assertNoSymlinkPath(root, 'assets.lock.json');
+  for (const kind of SOURCE_KINDS) args[`${kind}-root`] = path.join(root, kind);
+  return args;
 }
 
 export function safeRelative(value) {

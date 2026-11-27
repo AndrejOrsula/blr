@@ -103,12 +103,15 @@ pub(crate) fn run_with_checkpoint(
             .setattr("fps", FRAME_COUNT)?;
         Ok(())
     })?;
-    project.export(
-        &GltfExporter {
-            use_selection: true,
-            ..GltfExporter::default()
-        },
-        output.join("asset.glb"),
+    let exporter = GltfExporter {
+        use_selection: true,
+        ..GltfExporter::default()
+    };
+    procedural_asset::export_with_checker_image(
+        &session,
+        &texture,
+        &output.join("checker.png"),
+        || project.export(&exporter, output.join("asset.glb")),
     )?;
     let mut matrices = Vec::<Vec<Vec<f64>>>::new();
     for frame in 1..=FRAME_COUNT {
@@ -133,7 +136,7 @@ pub(crate) fn run_with_checkpoint(
     session.with_python(|access| {
         scene.set_frame(access, 1)?;
         scene.set_render_filepath(access, Path::new("//frames/frame-####"))?;
-        texture.set_filepath(access.raw_python(), "//checker.png")?;
+        texture.set_filepath_raw(access.raw_python(), "//checker.png")?;
         Ok(())
     })?;
     project.save(output.join("asset.blend"))?;

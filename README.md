@@ -4,7 +4,8 @@
 The separate [experimental browser demo](https://andrejorsula.github.io/blr/) currently runs
 Blender 5.2.2.
 
-`blr` 0.2.0 and `blr_sys` 0.1.0 remain unpublished. `blr` 0.2.0 breaks source compatibility with public 0.1.0. [CHANGELOG.md](CHANGELOG.md) records changes.
+`blr` 0.2.0 and `blr_sys` 0.1.0 remain unpublished. `blr` 0.2.0 breaks source compatibility with
+published 0.1.0. See the [migration notes](CHANGELOG.md#changed-breaking-changes).
 
 ## Using blr
 
@@ -69,14 +70,16 @@ The playground runs Blender 5.2.2 with Rust/Python examples, bounded Rust recipe
 Workbench editor when WebGPU is available. It lacks the full native API, EEVEE/Cycles rendering and
 general `.blend` round trips.
 
-Rust recipes allow six primitive kinds and up to 64 objects, with transforms and display colors. Python runs trusted code and can leave scene changes after a failed run.
+Rust recipes support six primitive kinds, transforms, display colors and up to 64 objects. Python
+runs trusted code and can leave scene changes after a failed run. See the
+[browser guide](web/README.md#what-runs-in-the-browser) for drafts, cancellation and recovery.
 
 ### Examples and outputs
 
 <a id="procedural-asset"></a> **Procedural asset.** The
 [example](crates/blr/examples/procedural_asset.rs) writes a textured prism, `.blend`, GLB, CPU
 preview and manifest to a new directory. Its seed fixes recipe choices. Output bytes and pixels may
-vary across platforms. A failure may leave partial output. See also the [Geometry Nodes](crates/blr/examples/geometry_nodes.rs)
+vary across platforms. A failure may leave partial output. See the [Geometry Nodes](crates/blr/examples/geometry_nodes.rs)
 and [camera turntable](crates/blr/examples/camera_turntable.rs) examples. `--help` lists options.
 
 <a id="render-observation"></a> **Render observation.** The
@@ -116,8 +119,12 @@ dependency types follow pinned versions ([compatibility policy](CHANGELOG.md#com
 
 <a id="files-and-libraries"></a> **Files and libraries.**
 
-Importer and exporter configurations are borrowed, reusable and inspectable.
-`BlendProject::save` adds `.blend` when absent, accepts case variants and rejects other extensions. See the
+Importer and exporter settings are borrowed, reusable and inspectable. `operator_request` validates
+them into an owned request without dispatch. `BlendProject::save` adds `.blend` when absent, accepts
+case variants and rejects other extensions. Path checks validate shape. `OperatorArguments` preserves key order and
+uses the latest replacement value. It supports owned and borrowed iteration, `Extend` and
+`FromIterator`. `BlendImporter` and `BlendExporter` implement `Clone` and `Debug`. Append/link names
+borrow string-like slices. `OperatorValue` accepts `i64`, `u64` and `f64` without narrowing. See the
 [crate guide](crates/blr/README.md#importing-and-exporting) and
 [library tests](crates/blr/tests/library.rs) for project save/load and reusable names.
 
@@ -125,45 +132,65 @@ Importer and exporter configurations are borrowed, reusable and inspectable.
 
 Create primitives with `MeshPrimitive` and `PrimitivePlacement`. `PrimitiveFill` sets circle,
 cylinder and cone fills. `TorusRadii` sets torus sizes. `SceneRecipe` stores validated `MeshRecipe`
-values without Blender handles and instantiates them through checked session access. See
+values without Blender handles, preserves insertion order and instantiates through checked access.
+It supports all ten primitive kinds. Torus placement requires unit scale. Recipes create fresh
+objects, set scale after creation and set display color without a material. `try_extend` restores
+the original recipe and stops at the first invalid item. Owned and borrowed iterators preserve
+order. Direct adders use `PrimitiveUvs`. Poly and Bézier adders use `SplineCycle`. See
 [recipe tests](crates/blr/tests/scene_recipe.rs) for validation and instantiation.
 
 ### Modeling and editing
 
 <a id="curves-objects-and-transforms"></a> **Curves, objects and transforms.**
 
-`NurbsOptions` defaults to Blender's order-4, non-cyclic spline without endpoints. Weighted splines
-use `add_nurbs_spline_with_weights`. Parenting selects `KeepWorld` or `Inherit`. Checked extensions
-edit shape keys, view-layer membership and the scene camera. See
+`NurbsOptions` defaults to order 4, non-cyclic, without endpoints. Weighted splines use
+`add_nurbs_spline_with_weights`. Parenting selects `KeepWorld` or `Inherit`. Checked extensions edit
+shape keys, view-layer membership and the scene camera. `ObjectExt::try_from_name` and `SceneExt::try_world` return
+`None` when absent and preserve access errors. See
 [curve](crates/blr/tests/curve.rs), [object](crates/blr/tests/object_facade.rs) and
 [workflow](docs/site/workflows.html).
 
+Parenting, shape-key source and spline-cycle choices use explicit enums.
+
 <a id="nodes-and-materials"></a> **Nodes and materials.**
 
-Use typed node lookup or `set_input_at` when socket names repeat. Material colors use validated
-scene-linear RGBA. `set_base_color_image` connects the first Principled BSDF.
-`ImageExt::pack_into_blend` embeds image data. See [shader](crates/blr/tests/shader.rs),
+Use `input_at_as` or `set_input_at` to address repeated socket names by index. Typed node/socket
+operations need generated traits. Repeat and closure zones support geometry, shader and base tree
+handles. Simulation zones support geometry and base handles. Material colors validate scene-linear
+RGBA and are checked by readback. Failed or mismatched writes attempt exact restoration.
+`set_base_color_image` borrows an image, connects the first Principled BSDF and leaves an occupied
+Base Color unchanged. `ImageExt::pack_into_blend` packs image data for a later project save. See the
+[Geometry Nodes example](crates/blr/examples/geometry_nodes.rs) and [shader](crates/blr/tests/shader.rs),
 [image](crates/blr/tests/image.rs) and [node workflow](crates/blr/tests/nodes_workflow.rs) tests.
 
 <a id="physics-settings"></a> **Physics settings.**
 
-Physics specs separate enabled state from configured value. Enabling a force-field distance limit
-preserves its distance. See [force-field tests](crates/blr/tests/physics_force_field.rs).
+Physics specs separate an option's enabled state from its configured value. Enabling a force-field
+distance limit preserves its value. Mutations validate finite Blender-float values and signed 32-bit
+integers. Blender applies property-specific ranges. Fluid remains quarantined. See
+[force-field tests](crates/blr/tests/physics_force_field.rs).
 
 <a id="bmesh-editing"></a> **BMesh editing.**
 
-`BMesh::with` consumes the handle and lends `BMeshScope` to its callback. It checks coordinates for
-non-finite values and Blender float overflow. See [BMesh tests](crates/blr/tests/bmesh.rs).
+`BMesh::with` consumes the handle and lends `BMeshScope` only during its callback. It checks for
+non-finite coordinates and Blender float overflow. It does not save changes automatically. Call
+`to_mesh` explicitly. Writes invalidate evaluated-mesh reservations and may partially mutate on
+failure. See [BMesh tests](crates/blr/tests/bmesh.rs).
 
 <a id="mesh-replacement"></a> **Mesh replacement.**
 
-`MeshExt::set_geometry` borrows vertex, edge and face slices. Failures after writes begin report
-partial mutation. Blender does not promise rollback. See [mesh tests](crates/blr/tests/mesh.rs).
+`MeshExt::set_geometry` replaces geometry on the existing mesh from borrowed vertex, edge and face
+slices and returns `Result<()>`. A failure after writes begin reports partial mutation. Blender
+does not guarantee rollback. `from_data` retains owned inputs and returns a clone of the receiver. See
+[mesh tests](crates/blr/tests/mesh.rs).
 
 <a id="owned-mesh-reads"></a> **Owned mesh reads.**
 
 `MeshGeometryExt::snapshot` copies local geometry. `ObjectExt::mesh_snapshot` selects original or
-evaluated geometry and local or world coordinates. Owned snapshots outlive the Python callback. See
+evaluated geometry and local or world coordinates. Snapshots outlive the Python callback. Evaluated
+reads sync before borrowing temporary meshes. Original reads reject Edit Mode. Snapshots preserve
+topology order. World snapshots transform positions and requested normals. Typed attribute reads
+report storage and domain, and reject unsupported representations. See
 [snapshot tests](crates/blr/tests/mesh_snapshots.rs) and
 [attribute-read tests](crates/blr/tests/mesh_attribute_reads.rs).
 
@@ -171,34 +198,48 @@ evaluated geometry and local or world coordinates. Owned snapshots outlive the P
 
 <a id="rotation-aware-keyframes"></a> **Rotation-aware keyframes.**
 
-`keyframe_transform_for_rotation_mode` selects properties for the active rotation mode.
-[Rotation-keyframe tests](crates/blr/tests/rotation_keyframes.rs) cover quaternion animation.
+`keyframe_transform_for_rotation_mode` inserts properties for the active rotation mode. It leaves
+rotation mode and interpolation unchanged. A supplied frame marks the insertion destination. Scene
+evaluation remains a separate operation. Results report the active mode and each channel's insertion
+outcome. Dispatch is sequential, so earlier keys may remain after a later insertion fails. See the
+[turntable example](crates/blr/examples/camera_turntable.rs) and
+[rotation-keyframe tests](crates/blr/tests/rotation_keyframes.rs) for quaternion animation.
 
 <a id="camera-calibration"></a> **Camera calibration.**
 
 `CameraCalibration::from_object` owns evaluated parameters and projection matrices. Projection
-uses render percentage, aspect ratios, sensor fit, lens shift and camera type. See
-[calibration tests](crates/blr/tests/camera_calibration.rs).
+accounts for render percentage, aspect ratios, sensor fit, lens shift and camera type. Perspective
+and orthographic models work. Panoramic models and render borders are rejected. CPU observations
+use top-left pixel centers, scene-linear color, camera-axis depth and world normals. See
+[calibration tests](crates/blr/tests/camera_calibration.rs) and the
+[render observation example](crates/blr/examples/render_observation.rs).
 
 <a id="observed-glb-conversion"></a> **Observed GLB conversion.**
 
 GLB conversion reports observed objects, transforms and unsupported options. It uses scene
-`scale_length`. glTF import applies its inverse to meters. See
-[observation](crates/blr/tests/glb_observations.rs) and [animation](crates/blr/tests/glb_animation.rs).
+`scale_length`. glTF import converts meters using its inverse. Import reports identify new objects
+without reusable RNA handles. Export candidates are separate from observed output. Imports check
+source identity before and after opening. Exports reject existing destinations and may leave partial
+output. They offer no atomic-write guarantee. Successful conversion gives no guarantee of fidelity
+or safe retry. See
+[observation](crates/blr/tests/glb_observations.rs)
+and [animation](crates/blr/tests/glb_animation.rs) for conversion and animation behavior.
 
 ### Runtime and errors
 
 <a id="checked-object-editing"></a> **Checked object editing.**
 
-`inventory_objects` returns owned snapshots. Unique-name selection reports missing or ambiguous
-matches. `set_object_transform` checks the current transform before applying and reading back an
-absolute target. See the [object_edit example](crates/blr/examples/object_edit.rs) and
-[tests](crates/blr/tests/object_edit_workflow.rs).
+`inventory_objects` returns bounded snapshots. Unique-name selection reports missing or ambiguous
+matches. `set_object_transform` checks the current transform, applies an absolute target and reads
+it back. Opaque selectors bind document and object identity and become stale after document
+replacement. Inspect current state before retrying a failed dispatched transform. See the
+[object_edit example](crates/blr/examples/object_edit.rs) and
+[workflow tests](crates/blr/tests/object_edit_workflow.rs).
 
 <a id="runtime"></a> **Runtime.**
 
 The first `BlenderSession` owns the process runtime on its thread. Later sessions share it there.
-Other threads cannot initialize it. It cannot be reset, so use a fresh process for clean runs. Safe
+Other threads cannot initialize it. It cannot be reset, so clean runs need a fresh process. Safe
 calls require owner-checked `SessionAccess`. Raw Python values and generated handles may expire when
 Blender replaces a document.
 
@@ -209,11 +250,10 @@ cleanup. Panic safety does not rely on panic cleanup.
 
 <a id="observability"></a> **Observability.**
 
-Errors are non-exhaustive: match stable kinds and inspect structured causes. `PartialMutation`
-reports completed steps, but a failed step may still have effects. Tracing emits structured
-lifecycle and operator spans. See [error tests](crates/blr/tests/operator_adapter_error_contract.rs)
-for paired causes and partial effects, and [tracing tests](crates/blr/tests/tracing_contract.rs)
-for emitted spans.
+Errors are non-exhaustive. Match stable kinds and inspect structured causes.
+`PartialMutation` reports completed steps, but a failed step may still have effects. Tracing emits
+structured lifecycle and operator spans. See [error contract tests](crates/blr/tests/operator_adapter_error_contract.rs)
+and [tracing contract](crates/blr/tests/tracing_contract.rs).
 
 ### Example
 
@@ -244,11 +284,13 @@ fn main() -> BlResult<()> {
 
 ## Docker
 
-Run `.docker/build.bash latest` to build the source image with Blender’s bundled CPython. The [installation guide](docs/site/getting-started.html) has steps to build and run the wheel image under your user ID.
+Run `.docker/build.bash latest` to build the source image with Blender’s bundled CPython. The
+[installation guide](docs/site/getting-started.html) shows how to build and run the wheel image
+under your user ID.
 
 ### Running and testing containers
 
-By default, the run wrapper uses a non-root user, private network and IPC namespaces, dropped
+The run wrapper defaults to a non-root user, private network and IPC namespaces, dropped
 capabilities, `no-new-privileges` and a read-only timezone bind. Extra binds, host namespaces,
 devices, custom environment and arbitrary Docker options need fresh trusted-local confirmation.
 Docker daemon access is effectively host-root access. Keep credentials and sensitive data out of
@@ -272,8 +314,8 @@ python3 scripts/image_distribution.py verify --bundle-dir /absolute/path/to/new-
 python3 scripts/image_distribution.py smoke --bundle-dir /absolute/path/to/new-bundle
 ```
 
-Repeat with `--kind wheel` and its test image ID. Review each image's license and source separately.
-No public image reference exists. An approved registry image must use its verified manifest digest.
+Repeat with `--kind wheel` and its test image ID. Review each image's license and source. If approved,
+use its verified registry manifest digest. The project has no public image reference.
 
 ### Build the complete docs and showcase
 
@@ -288,8 +330,9 @@ binding types. The freshness check regenerates files and compares them with comm
 
 ## Status
 
-Current qualification covers Linux/amd64, source-built and official-wheel Blender 5.3.0, and CPU
-rendering. `physics_fluid` remains quarantined.
+Native tests cover Blender 5.3.0 with CPU rendering on Linux/amd64. The Ubuntu 26.10 source image
+uses bundled CPython 3.13.13. The Debian 13 image uses the official wheel with CPython 3.13.18.
+The live suite excludes [`physics_fluid`](scripts/quarantine/README.md).
 
 DAE and X3D remain compatibility variants but return unsupported errors because Blender removed
 their operators.

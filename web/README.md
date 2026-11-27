@@ -68,15 +68,18 @@ cannot be interrupted safely. Closing the runtime discards the run and unsaved e
 confirmation leaves it busy. Loading another document invalidates the lease. Snapshots and GLB exports
 include leased meshes only. Trusted `bpy` runs on Blender's owner thread without a sandbox and can
 change existing state or cause filesystem/process side effects.
+Each Python attempt is limited to 4,096 new Blender IDs. Capture includes only new mesh objects, and
+failed attempts clean up only their new IDs.
 See the [bridge guide](bridge/README.md) for result envelopes and cleanup.
 
 Startup verifies the examples manifest, library/helper SHA-256 and size, and compiler/sysroot identities. One digest mismatch gets a cache-bypassing refresh within the original deadline. Network, HTTP, size, UTF-8 and cancellation failures do not retry. Only verified inputs are cached. Supplied bytes are copied and rechecked. Drafts stay intact. Rust drafts pair source and entrypoint. Old raw drafts migrate as full programs without parsing.
 
 The assembler derives a deterministic `blr_app` revision from verified hashes for supported scripts, modules, workers, runtime frames and stylesheets. Unsupported loading edges fail. The isolation bootstrap is byte-pinned and opaque. Runtime/compiler payloads have separate integrity checks. New documents load the current revision. Open documents keep theirs until navigation. Drafts persist.
 
-Diagnostics retain the newest 48 Ki UTF-16 units and fold only known startup notices and `wasm-ld`. Monotonic timings stop at completion, failure or cancellation. Progress covers download, verification, decoding, unpacking, initialization, compilation and execution. Unmeasured phases stay indeterminate. Drafts use `blr-playground-draft-v1` JSON. Imports validate the whole record and 256 KiB UTF-8 source before opening, ask before replacing an edited draft and never run imported code. Escaping counts toward the limit.
+Python source is limited to 256 KiB. Stdout, stderr and traceback are limited to 64 KiB UTF-8 each. The editor retains the newest 48 Ki (49,152) UTF-16 units, folding only known startup notices and `wasm-ld`. Errors, warnings, guest-boundary lines and compiler diagnostics stay visible. Monotonic timings stop at completion, failure or cancellation and exclude editor startup from Blender execution. The textarea remains source beneath a syntax overlay. Excess tokens in dense drafts stay unstyled. Size reports guest Wasm, validated command JSON and preview GLB. Progress covers download, verification, decoding, unpacking, initialization, compilation and execution. Unmeasured phases stay indeterminate. Drafts use `blr-playground-draft-v1` JSON. Imports validate the whole record and 256 KiB UTF-8 source before opening, ask before overwriting an edited draft and never run imported code. Escaping counts toward the limit.
 
-The workflows do not cover EEVEE, Cycles, F12 rendering, general `.blend` round trips, the full native API, other browsers or mobile. Canvas wheel handling remains under review.
+These workflows do not qualify EEVEE, Cycles, F12 rendering, general `.blend` round trips, the full
+native API, other browsers or mobile. Canvas wheel handling remains a qualification question.
 
 ## Source checks
 
@@ -111,18 +114,17 @@ node web/build/verify-authoring-library.mjs --compiler-cache /absolute/compiler-
 
 ### Check file hashes
 
-Verify maintained files against the asset lock:
+From the checkout root, check maintained files against the lock and four source roots under `web/`:
 
 ```bash
-node web/build/verify-lock.mjs \
-  --lock web/assets.lock.json \
-  --site-root web/site \
-  --guest-root web/guest \
-  --protocol-root web/protocol \
-  --notices-root web/notices
+node web/build/verify-lock.mjs --web-root web
 ```
 
-The lock includes the demo kit manifest. `--fetch` reports differences from its published copy:
+For a custom layout, pass all five options together: `--lock`, `--site-root`, `--guest-root`,
+`--protocol-root` and `--notices-root`. `--web-root` cannot be combined with those options.
+
+The lock includes the demo kit contract manifest. `--fetch` compares it with the published copy
+over the network (report only):
 
 ```bash
 node web/build/demo-kit-manifest.mjs --lock web/assets.lock.json --fetch
@@ -146,15 +148,14 @@ Assembly checks site, guest, protocol, notices, compiler-cache and runtime roots
 
 ```bash
 node web/build/assemble.mjs \
-  --lock web/assets.lock.json \
-  --site-root "$PWD/web/site" \
-  --guest-root "$PWD/web/guest" \
-  --protocol-root "$PWD/web/protocol" \
-  --notices-root "$PWD/web/notices" \
+  --web-root web \
   --compiler-input /absolute/path/to/compiler-cache \
-  --runtime-input /absolute/path/to/runtime-output \
+  --runtime-input /absolute/path/to/headless-runtime \
   --out /absolute/path/to/new-web-artifact
 ```
+
+Use either `--web-root` or the five custom-layout options above. `--runtime-input` names the
+headless runtime. If the lock includes GUI runtime pins, also pass `--gui-runtime-input /absolute/path/to/gui-runtime` and `--gui-build-receipt /absolute/path/to/gui-build-receipt.json`. Both are required together. The receipt is the runtime root's sibling build receipt.
 
 Artifacts include readable frontend/helper sources and notices, but omit the private native crate,
 Cargo/build files, repository metadata and source maps. This is not a reverse-engineering guarantee.

@@ -2,20 +2,19 @@
 import path from 'node:path';
 import { readFile } from 'node:fs/promises';
 import {
-  MAX_ARTIFACT_FILE, assertNoSymlinkPath, assertRealDirectory, listRegularFiles, parseArgs, parseSourceSelector, readJson, safeRelative,
+  MAX_ARTIFACT_FILE, assertNoSymlinkPath, assertRealDirectory, hasDeterministicGzipSettings, listRegularFiles, parseWebLayoutArgs, parseSourceSelector, readJson, safeRelative, sameKeys, validateGuiCompressionPin,
   readPinnedAuthoringLibrary, validateAuthoringLibraryEntry, validatePublicArtifactPath, validatePublicSourcePath,
   verifyFile, verifyWasmRlib,
 } from './lib.mjs';
 import { validateLockDemoKit } from './demo-kit.mjs';
 
 const GUI_FILES = ['blender.js', 'blender.wasm', 'blender.wasm.gz'];
-const GUI_COMPRESSION_FIELDS = ['tool', 'node_version', 'zlib_version', 'level', 'mtime', 'command', 'raw_sha256', 'gzip_sha256'];
 const SHA256 = /^[a-f0-9]{64}$/;
 const GUI_BUILD_RECEIPT_MAX = 1024 * 1024;
 
 function validateGuiPins(gui) {
   if (!gui || typeof gui !== 'object' || Array.isArray(gui)) throw new Error('GUI runtime pins are missing or malformed');
-  if (JSON.stringify(Object.keys(gui).sort()) !== JSON.stringify([...GUI_FILES, 'compression', 'buildReceipt'].sort())) {
+  if (!sameKeys(gui, [...GUI_FILES, 'compression', 'buildReceipt'])) {
     throw new Error('GUI runtime pin inventory mismatch');
   }
   for (const name of GUI_FILES) {
@@ -30,21 +29,12 @@ function validateGuiPins(gui) {
     || buildReceipt.size > GUI_BUILD_RECEIPT_MAX || !SHA256.test(buildReceipt.sha256 ?? '')) {
     throw new Error('GUI build receipt pin missing or malformed');
   }
-  const compression = gui.compression;
-  if (!compression || JSON.stringify(Object.keys(compression).sort()) !== JSON.stringify([...GUI_COMPRESSION_FIELDS].sort())
-    || compression.tool !== 'node' || typeof compression.node_version !== 'string' || !compression.node_version
-    || typeof compression.zlib_version !== 'string' || !compression.zlib_version
-    || compression.level !== 9 || compression.mtime !== 0
-    || compression.command !== 'node zlib.gzipSync(level=9,mtime=0)'
-    || compression.raw_sha256 !== gui['blender.wasm'].sha256
-    || compression.gzip_sha256 !== gui['blender.wasm.gz'].sha256) {
-    throw new Error('GUI deterministic gzip receipt pin is missing or malformed');
-  }
+  validateGuiCompressionPin(gui.compression, gui['blender.wasm'].sha256, gui['blender.wasm.gz'].sha256);
 }
 
 async function main() {
-  const args = parseArgs(process.argv.slice(2), ['lock', 'site-root', 'guest-root', 'protocol-root', 'notices-root']);
-  const lock = await readJson(path.resolve(args.lock));
+  const args = await parseWebLayoutArgs(process.argv.slice(2));
+  const lock = await readJson(args.lock);
   if (lock.schema !== 'blr-web-assets-v1' || !Array.isArray(lock.files) || !Array.isArray(lock.downloads)) throw new Error('unsupported assets lock schema');
   const roots = {
     site: await assertRealDirectory(args['site-root']), guest: await assertRealDirectory(args['guest-root']),
@@ -88,7 +78,7 @@ async function main() {
     const manifestLibrary = examples.authoringLibrary;
     const metadataFields = ['compilerVersion', 'file', 'rustcAssetSha256', 'sha256', 'sysrootAssetSha256', 'target', 'bytes'];
     if (examples.schema !== 'blr-rust-demo-examples-v2'
-      || !manifestLibrary || JSON.stringify(Object.keys(manifestLibrary).sort()) !== JSON.stringify(metadataFields.sort())
+      || !sameKeys(manifestLibrary, metadataFields)
       || manifestLibrary.file !== 'libblr.rlib' || manifestLibrary.bytes !== pin?.size || manifestLibrary.sha256 !== pin?.sha256
       || manifestLibrary.compilerVersion !== 'rustc 1.83.0-dev' || manifestLibrary.target !== 'wasm32-wasip1'
       || !/^[a-f0-9]{64}$/.test(manifestLibrary.rustcAssetSha256 ?? '')
@@ -156,11 +146,8 @@ async function main() {
     if (!pin || !Number.isSafeInteger(pin.size) || pin.size <= 0 || !/^[a-f0-9]{64}$/.test(pin.sha256)) throw new Error(`runtime pin missing or malformed: ${name}`);
   }
   const compression = runtime.compression;
-  if (!compression || compression.tool !== 'node' || compression.level !== 9 || compression.mtime !== 0
-    || compression.command !== 'node zlib.gzipSync(level=9,mtime=0)'
-    || typeof compression.node_version !== 'string' || typeof compression.zlib_version !== 'string'
-    || compression.raw_sha256 !== runtime['blender.wasm'].sha256
-    || compression.gzip_sha256 !== runtime['blender.wasm.gz'].sha256) {
+  if (!compression || typeof compression.node_version !== 'string' || typeof compression.zlib_version !== 'string'
+    || !hasDeterministicGzipSettings(compression, runtime['blender.wasm'].sha256, runtime['blender.wasm.gz'].sha256)) {
     throw new Error('runtime deterministic gzip receipt pin is missing or malformed');
   }
   const guiEnabled = Object.hasOwn(lock.inputs, 'guiRuntime');
