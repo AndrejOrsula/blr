@@ -55,9 +55,7 @@ async function main() {
 
   run(process.execPath, ['web/build/protocol-limits.mjs', '--check']);
   run(process.execPath, ['web/guest/tools/build_authoring_library.mjs', '--check']);
-  run(process.execPath, ['web/build/verify-lock.mjs', '--lock', 'web/assets.lock.json',
-    '--site-root', 'web/site', '--guest-root', 'web/guest',
-    '--protocol-root', 'web/protocol', '--notices-root', 'web/notices']);
+  run(process.execPath, ['web/build/verify-lock.mjs', '--web-root', 'web']);
   run('bash', ['web/runtime/activate-emsdk-fixture-test.sh']);
   run('bash', ['web/runtime/headless-recipe-guards-fixture-test.sh']);
   run('bash', ['web/runtime/python/normalize-sysconfig-fixture-test.sh']);
@@ -68,6 +66,7 @@ async function main() {
   run('bash', ['web/runtime/tracked-diff-hash-fixture-test.sh']);
   run(selectedPython, ['web/runtime/verify-blender-preset-cache-fixture-test.py']);
   run(selectedPython, ['web/runtime/reconfigure-sysroot-cache-fixture-test.py']);
+  run(selectedPython, ['web/runtime/recipe_identity_fixture_test.py']);
   run(selectedPython, ['web/runtime/verify-dependencies-fixture-test.py']);
   run(selectedPython, ['web/runtime/host-shader-tool-receipt-fixture-test.py']);
   run(selectedPython, ['web/runtime/stage-runtime-assets-fixture-test.py']);

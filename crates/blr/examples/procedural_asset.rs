@@ -356,6 +356,54 @@ pub(crate) fn author_geometry(
     Ok((scene, image))
 }
 
+// Export the saved sRGB PNG, then restore the packed float image before rendering or saving.
+pub(crate) fn export_with_checker_image<T>(
+    session: &BlenderSession,
+    source_image: &Image,
+    checker_path: &Path,
+    export: impl FnOnce() -> BlResult<T>,
+) -> BlResult<T> {
+    let export_image = session.with_python(|access| -> BlResult<_> {
+        let py = access.raw_python();
+        let images = py.import("bpy")?.getattr("data")?.getattr("images")?;
+        let kwargs = PyDict::new(py);
+        kwargs.set_item("check_existing", false)?;
+        let checker_path = checker_path
+            .to_str()
+            .ok_or_else(|| invalid("checker texture path must be UTF-8"))?;
+        Ok(images
+            .call_method("load", (checker_path,), Some(&kwargs))?
+            .unbind())
+    })?;
+    let result = session
+        .with_python(|access| {
+            source_image
+                .bind(access.raw_python())
+                .call_method1("user_remap", (export_image.bind(access.raw_python()),))?;
+            Ok(())
+        })
+        .and_then(|()| export());
+    let cleanup = session.with_python(|access| {
+        let py = access.raw_python();
+        export_image
+            .bind(py)
+            .call_method1("user_remap", (source_image.bind(py),))?;
+        py.import("bpy")?
+            .getattr("data")?
+            .getattr("images")?
+            .call_method1("remove", (export_image.bind(py),))?;
+        Ok(())
+    });
+    match (result, cleanup) {
+        (result, Ok(())) => result,
+        (Ok(_), Err(cleanup)) => Err(cleanup),
+        (Err(primary), Err(cleanup)) => Err(BlError::PrimaryAndCleanup {
+            primary: Box::new(primary),
+            cleanup: Box::new(cleanup),
+        }),
+    }
+}
+
 pub(crate) fn sha256(py: Python<'_>, bytes: &[u8]) -> BlResult<String> {
     Ok(py
         .import("hashlib")?
@@ -618,12 +666,15 @@ pub(crate) fn run_with_checkpoint(
     let session = BlenderSession::initialize()?;
     let project = BlendProject::empty(&session)?;
     let (scene, texture) = session.with_python(|access| author_scene(access, options, &output))?;
-    let glb_report = project
-        .export_glb_observed(
-            &GlbPreset::StaticMeshInterchange.exporter(),
-            output.join("asset.glb"),
-        )
-        .map_err(observed_glb_error)?;
+    let glb_report =
+        export_with_checker_image(&session, &texture, &output.join("checker.png"), || {
+            project
+                .export_glb_observed(
+                    &GlbPreset::StaticMeshInterchange.exporter(),
+                    output.join("asset.glb"),
+                )
+                .map_err(observed_glb_error)
+        })?;
     before_render(&output)?;
     session.with_python(|access| scene.render_to_file(access, &output.join("preview.png")))?;
     session.with_python(|access| {

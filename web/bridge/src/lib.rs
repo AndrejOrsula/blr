@@ -1108,9 +1108,7 @@ fn white() -> [f32; 4] {
     [1.0, 1.0, 1.0, 1.0]
 }
 
-/// Execute a bounded JSON scene recipe. The returned JSON contains owned world-space mesh data.
-#[pyfunction]
-fn run_scene(py: Python<'_>, json_text: &str) -> PyResult<String> {
+fn parse_scene_command(json_text: &str) -> PyResult<ValidatedScene> {
     if json_text.len() > MAX_SCENE_TEXT {
         return Err(PyRuntimeError::new_err(
             "scene command text exceeds 262144 bytes",
@@ -1118,8 +1116,13 @@ fn run_scene(py: Python<'_>, json_text: &str) -> PyResult<String> {
     }
     let command: SceneCommand = serde_json::from_str(json_text)
         .map_err(|error| PyRuntimeError::new_err(format!("invalid scene command: {error}")))?;
-    let scene =
-        normalize_scene(&command).map_err(|error| PyRuntimeError::new_err(error.to_string()))?;
+    normalize_scene(&command).map_err(|error| PyRuntimeError::new_err(error.to_string()))
+}
+
+/// Execute a bounded JSON scene recipe. The returned JSON contains owned world-space mesh data.
+#[pyfunction]
+fn run_scene(py: Python<'_>, json_text: &str) -> PyResult<String> {
+    let scene = parse_scene_command(json_text)?;
     match panic::catch_unwind(AssertUnwindSafe(|| run_scene_inner(py, &scene))) {
         Ok(result) => result.map_err(Into::into),
         Err(payload) => {
@@ -1134,25 +1137,13 @@ fn run_scene(py: Python<'_>, json_text: &str) -> PyResult<String> {
 
 /// Creates the persistent scene lease used by the interactive Blender UI.
 #[pyfunction]
-#[expect(
-    clippy::too_many_lines,
-    reason = "the lease replacement keeps every validation, rollback and epoch check in one order"
-)]
 fn create_gui_scene(py: Python<'_>, json_text: &str) -> PyResult<String> {
     if RUNTIME_CLEANUP_UNCERTAIN.load(Ordering::Acquire) {
         return Err(gui_runtime_uncertain(
             "previous scene cleanup was uncertain; restart Blender",
         ));
     }
-    if json_text.len() > MAX_SCENE_TEXT {
-        return Err(PyRuntimeError::new_err(
-            "scene command text exceeds 262144 bytes",
-        ));
-    }
-    let command: SceneCommand = serde_json::from_str(json_text)
-        .map_err(|error| PyRuntimeError::new_err(format!("invalid scene command: {error}")))?;
-    let scene =
-        normalize_scene(&command).map_err(|error| PyRuntimeError::new_err(error.to_string()))?;
+    let scene = parse_scene_command(json_text)?;
     let _operation = GuiOperationGuard::acquire()?;
     let epoch = GUI_LEASE_EPOCH.load(Ordering::Acquire);
     let previous = GUI_LEASE

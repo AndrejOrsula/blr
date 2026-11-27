@@ -7,7 +7,7 @@ import { generatedPins } from './cache-pins.mjs';
 import { transformApplicationGraph } from './app-graph.mjs';
 import { validateLockDemoKit } from './demo-kit.mjs';
 import {
-  MAX_ARTIFACT_FILE, assertRealDirectory, compareText, createOwnedStage, digestFile, listRegularFiles, parseArgs, parseSourceSelector, publishOwnedStage, readJson,
+  DETERMINISTIC_GZIP_FIELDS, MAX_ARTIFACT_FILE, assertRealDirectory, compareText, createOwnedStage, digestFile, hasDeterministicGzipSettings, listRegularFiles, parseWebLayoutArgs, parseSourceSelector, publishOwnedStage, readJson, sameKeys, validateGuiCompressionPin,
   readPinnedFile, recoverStaleStages, requireNewOutput, safeRelative, verifyFile, verifyGzipExpansion,
   readPinnedAuthoringLibrary, validateAuthoringLibraryEntry, validatePublicArtifactPath,
   validatePublicSourcePath, verifyWasmRlib,
@@ -67,14 +67,17 @@ async function auditArtifact(root, lock) {
 
 const GUI_RUNTIME_FILES = ['blender.js', 'blender.wasm', 'blender.wasm.gz'];
 const APPLICATION_GRAPH_BINARY_ASSETS = new Set(['demo-kit/Inter4.woff2']);
-const GUI_COMPRESSION_FIELDS = ['tool', 'node_version', 'zlib_version', 'level', 'mtime', 'command', 'raw_sha256', 'gzip_sha256'];
 const SHA256 = /^[a-f0-9]{64}$/;
 const SHA512 = /^[a-f0-9]{128}$/;
 const GUI_BUILD_RECEIPT_MAX = 1024 * 1024;
 const GUI_RUNTIME_RECEIPT_MAX = 64 * 1024;
 
+function isDigest(value, pattern = SHA256) {
+  return typeof value === 'string' && pattern.test(value);
+}
+
 function validPin(pin, label, maxSize = Number.MAX_SAFE_INTEGER) {
-  if (!pin || !Number.isSafeInteger(pin.size) || pin.size <= 0 || pin.size > maxSize || !SHA256.test(pin.sha256 ?? '')) {
+  if (!pin || !Number.isSafeInteger(pin.size) || pin.size <= 0 || pin.size > maxSize || !isDigest(pin.sha256)) {
     throw new Error(`invalid GUI runtime pin: ${label}`);
   }
 }
@@ -82,52 +85,46 @@ function validPin(pin, label, maxSize = Number.MAX_SAFE_INTEGER) {
 function validateGuiPins(gui) {
   if (!gui || typeof gui !== 'object' || Array.isArray(gui)) throw new Error('GUI runtime pins are missing or malformed');
   const pinFields = [...GUI_RUNTIME_FILES, 'compression', 'buildReceipt'].sort();
-  if (JSON.stringify(Object.keys(gui).sort()) !== JSON.stringify(pinFields)) throw new Error('GUI runtime pin inventory mismatch');
+  if (!sameKeys(gui, pinFields)) throw new Error('GUI runtime pin inventory mismatch');
   for (const name of GUI_RUNTIME_FILES) {
     const maximum = name === 'blender.wasm' ? 200 * 1024 * 1024 : name === 'blender.wasm.gz' ? MAX_ARTIFACT_FILE - 1 : MAX_ARTIFACT_FILE;
     validPin(gui[name], name, maximum);
   }
   validPin(gui.buildReceipt, 'build receipt', GUI_BUILD_RECEIPT_MAX);
-  const compression = gui.compression;
-  if (!compression || typeof compression !== 'object'
-    || JSON.stringify(Object.keys(compression).sort()) !== JSON.stringify([...GUI_COMPRESSION_FIELDS].sort())
-    || GUI_COMPRESSION_FIELDS.some((field) => !Object.hasOwn(compression, field))
-    || compression.tool !== 'node' || typeof compression.node_version !== 'string' || !compression.node_version
-    || typeof compression.zlib_version !== 'string' || !compression.zlib_version
-    || compression.level !== 9 || compression.mtime !== 0
-    || compression.command !== 'node zlib.gzipSync(level=9,mtime=0)'
-    || compression.raw_sha256 !== gui['blender.wasm'].sha256
-    || compression.gzip_sha256 !== gui['blender.wasm.gz'].sha256) {
-    throw new Error('GUI deterministic gzip receipt pin is missing or malformed');
-  }
+  validateGuiCompressionPin(gui.compression, gui['blender.wasm'].sha256, gui['blender.wasm.gz'].sha256);
 }
 
 function validateGuiBuildReceipt(receipt, gui) {
-  const fields = [
+  const commonFields = [
     'source_revision', 'source_patch_sha256', 'source_draft_receipt_sha256',
     'source_acquisition_receipt_sha256', 'source_inventory_sha256', 'configure_receipt_sha256',
     'bridge_archive_sha256', 'bridge_archive_size_bytes', 'bridge_receipt_sha256', 'bridge_attestation_sha256',
     'runtime_assets_manifest_sha256', 'compiled_lfs_hydration_receipt_sha256', 'archive_count',
     'webgpu_archives', 'emdawnwebgpu', 'build_script_sha256', 'build_log', 'outputs',
   ];
-  if (!receipt || receipt.schema !== 'blr-blender-gui-build-v1'
-    || JSON.stringify(Object.keys(receipt).sort()) !== JSON.stringify([...fields, 'schema'].sort())) throw new Error('invalid GUI build receipt schema or fields');
+  const recipeV2 = receipt?.schema === 'blr-blender-gui-build-v2';
+  const fields = recipeV2 ? [...commonFields, 'recipe_fingerprint_sha256'] : commonFields;
+  if (!receipt || !['blr-blender-gui-build-v1', 'blr-blender-gui-build-v2'].includes(receipt.schema)
+    || !sameKeys(receipt, [...fields, 'schema'])) throw new Error('invalid GUI build receipt schema or fields');
   for (const field of [
     'source_patch_sha256', 'source_draft_receipt_sha256', 'source_acquisition_receipt_sha256',
     'source_inventory_sha256', 'configure_receipt_sha256', 'bridge_archive_sha256',
     'bridge_receipt_sha256', 'bridge_attestation_sha256', 'runtime_assets_manifest_sha256',
     'compiled_lfs_hydration_receipt_sha256', 'build_script_sha256',
-  ]) if (!SHA256.test(receipt[field] ?? '')) throw new Error(`invalid GUI build receipt hash: ${field}`);
+  ]) if (!isDigest(receipt[field])) throw new Error(`invalid GUI build receipt hash: ${field}`);
+  if (recipeV2 && !isDigest(receipt.recipe_fingerprint_sha256)) {
+    throw new Error('invalid GUI build receipt recipe fingerprint');
+  }
   if (!Number.isSafeInteger(receipt.bridge_archive_size_bytes) || receipt.bridge_archive_size_bytes <= 0) throw new Error('invalid GUI build receipt bridge archive size');
   if (typeof receipt.source_revision !== 'string' || !receipt.source_revision) throw new Error('invalid GUI build receipt source revision');
-  if (!receipt.build_log || JSON.stringify(Object.keys(receipt.build_log).sort()) !== JSON.stringify(['size_bytes', 'sha256'].sort())) {
+  if (!sameKeys(receipt.build_log, ['size_bytes', 'sha256'])) {
     throw new Error('invalid GUI build log pin fields');
   }
   validPin({ size: receipt.build_log?.size_bytes, sha256: receipt.build_log?.sha256 }, 'build log');
   const emdawn = receipt.emdawnwebgpu;
-  if (!emdawn || JSON.stringify(Object.keys(emdawn).sort()) !== JSON.stringify(['version', 'package_sha512', 'script_sha512'].sort())
+  if (!sameKeys(emdawn, ['version', 'package_sha512', 'script_sha512'])
     || typeof emdawn.version !== 'string' || !emdawn.version
-    || !SHA512.test(emdawn.package_sha512 ?? '') || !SHA512.test(emdawn.script_sha512 ?? '')) {
+    || !isDigest(emdawn.package_sha512, SHA512) || !isDigest(emdawn.script_sha512, SHA512)) {
     throw new Error('invalid GUI build receipt emdawnwebgpu identity');
   }
   const archiveGroups = [['shaderc', 4], ['tint', 48], ['abseil', 9], ['spirv-tools', 2]];
@@ -136,7 +133,7 @@ function validateGuiBuildReceipt(receipt, gui) {
   let archiveIndex = 0;
   for (const [group, count] of archiveGroups) for (let index = 0; index < count; index += 1) {
     const archive = receipt.webgpu_archives[archiveIndex];
-    if (!archive || JSON.stringify(Object.keys(archive).sort()) !== JSON.stringify(['group', 'index', 'path', 'size_bytes', 'sha256'].sort())
+    if (!sameKeys(archive, ['group', 'index', 'path', 'size_bytes', 'sha256'])
       || archive.index !== index || archive.group !== group
       || typeof archive.path !== 'string' || !path.isAbsolute(archive.path) || archive.path.includes('\\')
       || archive.path.includes('\0') || path.normalize(archive.path) !== archive.path) throw new Error(`invalid GUI build receipt archive: ${group}/${index}`);
@@ -146,18 +143,17 @@ function validateGuiBuildReceipt(receipt, gui) {
     archiveIndex += 1;
   }
   const outputNames = [...GUI_RUNTIME_FILES, 'runtime-input.json'].sort();
-  if (!receipt.outputs || typeof receipt.outputs !== 'object'
-    || JSON.stringify(Object.keys(receipt.outputs).sort()) !== JSON.stringify(outputNames)) {
+  if (!sameKeys(receipt.outputs, outputNames)) {
     throw new Error('GUI build receipt output inventory mismatch');
   }
   for (const name of GUI_RUNTIME_FILES) {
     const pin = gui[name];
     const output = receipt.outputs[name];
-    if (!output || JSON.stringify(Object.keys(output).sort()) !== JSON.stringify(['size_bytes', 'sha256'].sort())
+    if (!sameKeys(output, ['size_bytes', 'sha256'])
       || output.size_bytes !== pin.size || output.sha256 !== pin.sha256) throw new Error(`GUI build receipt output pin mismatch: ${name}`);
   }
   const runtimeInputOutput = receipt.outputs['runtime-input.json'];
-  if (JSON.stringify(Object.keys(runtimeInputOutput).sort()) !== JSON.stringify(['size_bytes', 'sha256'].sort())) throw new Error('invalid GUI runtime-input output pin fields');
+  if (!sameKeys(runtimeInputOutput, ['size_bytes', 'sha256'])) throw new Error('invalid GUI runtime-input output pin fields');
   validPin({ size: runtimeInputOutput.size_bytes, sha256: runtimeInputOutput.sha256 }, 'runtime-input.json', GUI_RUNTIME_RECEIPT_MAX);
 }
 
@@ -180,26 +176,23 @@ async function verifyRuntimeInput(runtimeRoot, runtimePins, label) {
   const file = path.join(runtimeRoot, 'runtime-input.json');
   const receipt = await readJsonBounded(file, GUI_RUNTIME_RECEIPT_MAX, `${label} runtime input receipt`);
   if (receipt.schema !== 'blr-runtime-input-v1'
-    || JSON.stringify(Object.keys(receipt).sort()) !== JSON.stringify(['schema', 'files', 'compression'].sort())
-    || JSON.stringify(Object.keys(receipt.files ?? {}).sort()) !== JSON.stringify([...GUI_RUNTIME_FILES].sort())) {
+    || !sameKeys(receipt, ['schema', 'files', 'compression'])
+    || !sameKeys(receipt.files ?? {}, GUI_RUNTIME_FILES)) {
     throw new Error(`invalid ${label === 'GUI' ? 'GUI ' : ''}runtime input receipt schema or file inventory`);
   }
   for (const name of GUI_RUNTIME_FILES) {
     const pin = runtimePins[name];
     const runtimePin = receipt.files[name];
-    if (!pin || !runtimePin || JSON.stringify(Object.keys(runtimePin).sort()) !== JSON.stringify(['size', 'sha256'].sort())
+    if (!pin || !sameKeys(runtimePin, ['size', 'sha256'])
       || runtimePin.size !== pin.size || runtimePin.sha256 !== pin.sha256) {
       throw new Error(`${label === 'GUI' ? 'GUI ' : ''}runtime receipt pin mismatch: ${name}`);
     }
     await verifyFile(path.join(runtimeRoot, name), pin, `${label === 'GUI' ? 'runtime/gui' : 'runtime'}/${name}`);
   }
   const compression = receipt.compression;
-  if (!compression || JSON.stringify(Object.keys(compression).sort()) !== JSON.stringify([...GUI_COMPRESSION_FIELDS].sort())
-    || GUI_COMPRESSION_FIELDS.some((field) => compression[field] !== runtimePins.compression?.[field])
-    || compression.tool !== 'node' || compression.level !== 9 || compression.mtime !== 0
-    || compression.command !== 'node zlib.gzipSync(level=9,mtime=0)'
-    || compression.raw_sha256 !== runtimePins['blender.wasm'].sha256
-    || compression.gzip_sha256 !== runtimePins['blender.wasm.gz'].sha256) {
+  if (!sameKeys(compression, DETERMINISTIC_GZIP_FIELDS)
+    || DETERMINISTIC_GZIP_FIELDS.some((field) => compression[field] !== runtimePins.compression?.[field])
+    || !hasDeterministicGzipSettings(compression, runtimePins['blender.wasm'].sha256, runtimePins['blender.wasm.gz'].sha256)) {
     throw new Error(`${label === 'GUI' ? 'GUI ' : ''}deterministic gzip receipt does not match lock pins`);
   }
   await verifyGzipExpansion(path.join(runtimeRoot, 'blender.wasm.gz'), runtimePins['blender.wasm'],
@@ -237,9 +230,8 @@ async function verifyGuiRuntime(guiRoot, buildReceiptPath, guiPins, stage, lock)
 }
 
 async function main() {
-  const args = parseArgs(process.argv.slice(2), ['lock', 'site-root', 'guest-root', 'protocol-root', 'notices-root', 'compiler-input', 'runtime-input', 'out']);
-  const lockPath = path.resolve(args.lock);
-  const lock = await readJson(lockPath);
+  const args = await parseWebLayoutArgs(process.argv.slice(2), ['compiler-input', 'runtime-input', 'out']);
+  const lock = await readJson(args.lock);
   if (lock.schema !== 'blr-web-assets-v1' || !Array.isArray(lock.files) || !lock.inputs) throw new Error('unsupported assets lock schema');
   const guiEnabled = Object.hasOwn(lock.inputs, 'guiRuntime');
   if (guiEnabled !== Object.hasOwn(args, 'gui-runtime-input') || guiEnabled !== Object.hasOwn(args, 'gui-build-receipt')) {

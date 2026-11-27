@@ -162,7 +162,7 @@ async function snapshotTree(root) {
   return result;
 }
 
-async function fixture({ gui = false } = {}) {
+async function fixture({ gui = false, guiSchema = 'v1' } = {}) {
   const root = await mkdtemp(path.join(os.tmpdir(), 'blr-assembly-fixture-'));
   const paths = Object.fromEntries(['site', 'guest', 'protocol', 'notices', 'compiler', 'runtime', 'guiRuntime'].map((name) => [name, path.join(root, name)]));
   for (const dir of Object.values(paths)) await mkdir(dir, { recursive: true });
@@ -266,7 +266,7 @@ async function fixture({ gui = false } = {}) {
     const guiRuntimeReceiptBytes = Buffer.from(JSON.stringify(guiRuntimeReceipt));
     await writeFile(path.join(paths.guiRuntime, 'runtime-input.json'), guiRuntimeReceiptBytes);
     const buildReceipt = {
-      schema: 'blr-blender-gui-build-v1', source_revision: 'fixture-revision',
+      schema: `blr-blender-gui-build-${guiSchema}`, source_revision: 'fixture-revision',
       source_patch_sha256: sha('patch'), source_draft_receipt_sha256: sha('draft-receipt'),
       source_acquisition_receipt_sha256: sha('acquisition-receipt'), source_inventory_sha256: sha('source-inventory'),
       configure_receipt_sha256: sha('configure-receipt'), bridge_archive_sha256: sha('bridge-archive'), bridge_archive_size_bytes: 1,
@@ -280,7 +280,9 @@ async function fixture({ gui = false } = {}) {
         ...Array.from({ length: 2 }, (_, index) => ({ group: 'spirv-tools', index, path: `/fixture/spirv-tools-${index}.a`, size_bytes: 1, sha256: sha(`spirv-tools-${index}`) })),
       ],
       emdawnwebgpu: { version: 'fixture', package_sha512: 'a'.repeat(128), script_sha512: 'b'.repeat(128) },
-      build_script_sha256: sha('build-script'), build_log: { size_bytes: 1, sha256: sha('log') },
+      build_script_sha256: sha('build-script'),
+      ...(guiSchema === 'v2' ? { recipe_fingerprint_sha256: sha('recipe-fingerprint') } : {}),
+      build_log: { size_bytes: 1, sha256: sha('log') },
       outputs: {
         ...Object.fromEntries(['blender.js', 'blender.wasm', 'blender.wasm.gz'].map((name) => [name, { size_bytes: guiPins[name].size, sha256: guiPins[name].sha256 }])),
         'runtime-input.json': { size_bytes: guiRuntimeReceiptBytes.length, sha256: sha(guiRuntimeReceiptBytes) },
@@ -298,16 +300,15 @@ async function fixture({ gui = false } = {}) {
   const lockPath = path.join(root, 'assets.lock.json');
   await writeFile(lockPath, `${JSON.stringify(lock, null, 2)}\n`);
   const output = path.join(root, 'out');
-  const args = ['--lock', lockPath, '--site-root', paths.site, '--guest-root', paths.guest,
-    '--protocol-root', paths.protocol, '--notices-root', paths.notices,
-    '--compiler-input', paths.compiler, '--runtime-input', paths.runtime];
-  if (gui) args.push('--gui-runtime-input', paths.guiRuntime, '--gui-build-receipt', `${paths.guiRuntime}.build-receipt.json`);
-  args.push('--out', output);
-  const run = () => spawnSync(process.execPath, [assemble, ...args], { encoding: 'utf8' });
   const lockArgs = ['--lock', lockPath, '--site-root', paths.site, '--guest-root', paths.guest,
     '--protocol-root', paths.protocol, '--notices-root', paths.notices];
-  const runLock = () => spawnSync(process.execPath, [verifyLock, ...lockArgs], { encoding: 'utf8' });
-  return { root, paths, content, lock, lockPath, output, args, run, runLock, gui };
+  const inputs = ['--compiler-input', paths.compiler, '--runtime-input', paths.runtime];
+  if (gui) inputs.push('--gui-runtime-input', paths.guiRuntime, '--gui-build-receipt', `${paths.guiRuntime}.build-receipt.json`);
+  const args = [...lockArgs, ...inputs, '--out', output];
+  const run = (argv = args) => spawnSync(process.execPath, [assemble, ...argv], { encoding: 'utf8' });
+  const runFromWebRoot = (out = output) => run(['--web-root', root, ...inputs, '--out', out]);
+  const runLock = (argv = lockArgs) => spawnSync(process.execPath, [verifyLock, ...argv], { encoding: 'utf8' });
+  return { root, paths, content, lock, lockPath, output, args, run, runFromWebRoot, runLock, gui };
 }
 
 test('showcase route offers an accessible playground link without static gallery content', async () => {
@@ -349,7 +350,7 @@ test('assembles pinned inputs into deterministic artifact and refuses dirty outp
   assert.ok(!manifest.files.some((entry) => /^(?:gallery(?:\/|\.json$)|build-provenance\.json|gallery\.js$)/.test(entry.path)));
   assert.equal(await readFile(path.join(f.output, 'showcase/index.html'), 'utf8').then((html) => html.includes('href="../#playground"')), true);
   const secondOutput = path.join(f.root, 'out-repeat');
-  const repeated = spawnSync(process.execPath, [assemble, ...f.args.slice(0, -1), secondOutput], { encoding: 'utf8' });
+  const repeated = f.runFromWebRoot(secondOutput);
   assert.equal(repeated.status, 0, repeated.stderr);
   assert.deepEqual(JSON.parse(repeated.stdout).applicationGraph, assemblyEvidence.applicationGraph);
   const repeatedManifest = await readFile(path.join(secondOutput, 'artifact-manifest.json'));
@@ -357,6 +358,11 @@ test('assembles pinned inputs into deterministic artifact and refuses dirty outp
   for (const record of manifest.files) {
     assert.deepEqual(await readFile(path.join(secondOutput, record.path)), await readFile(path.join(f.output, record.path)));
   }
+  const compactLock = f.runLock(['--web-root', f.root]);
+  assert.equal(compactLock.status, 0, compactLock.stderr);
+  const explicitLock = f.runLock();
+  assert.equal(explicitLock.status, 0, explicitLock.stderr);
+  assert.equal(compactLock.stdout, explicitLock.stdout);
   const second = spawnSync(process.execPath, [assemble, ...f.args], { encoding: 'utf8' });
   assert.notEqual(second.status, 0);
   assert.match(second.stderr, /refusing to overwrite existing output/);
@@ -367,6 +373,38 @@ test('assembles pinned inputs into deterministic artifact and refuses dirty outp
   assert.equal(mainRecord.size, transformedMain.length);
   assert.equal(mainRecord.sha256, sha(transformedMain));
   assert.equal((await readFile(path.join(f.output, 'leaf.js'), 'utf8')).toString(), f.content['site/leaf.js']);
+});
+
+test('web-root rejects empty and mixed layouts and preserves explicit required inputs', () => {
+  for (const [tool, args, expected] of [
+    [assemble, ['--web-root', ''], /empty --web-root/],
+    [verifyLock, ['--web-root', 'web', '--web-root', 'web'], /duplicate argument: --web-root/],
+    [verifyLock, ['--web-root', 'web', '--lock', 'web/assets.lock.json'], /cannot be combined with --lock/],
+    [assemble, ['--web-root', 'web'], /missing --compiler-input/],
+    [assemble, ['--lock', 'web/assets.lock.json'], /missing --site-root/],
+    [verifyLock, ['--site-root', 'web/site'], /missing --lock/],
+  ]) {
+    const result = spawnSync(process.execPath, [tool, ...args], { encoding: 'utf8' });
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, expected);
+  }
+});
+
+test('web-root requires a real directory and a non-symlink lock beneath it', async (t) => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'blr-web-root-symlink-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const rootAlias = path.join(root, 'root-alias');
+  await symlink(root, rootAlias);
+  const rootResult = spawnSync(process.execPath, [verifyLock, '--web-root', rootAlias], { encoding: 'utf8' });
+  assert.notEqual(rootResult.status, 0);
+  assert.match(rootResult.stderr, /input root must be a real directory/);
+
+  const lockPath = path.join(root, 'assets.lock.json');
+  await writeFile(path.join(root, 'alternate.json'), '{}');
+  await symlink('alternate.json', lockPath);
+  const lockResult = spawnSync(process.execPath, [verifyLock, '--web-root', root], { encoding: 'utf8' });
+  assert.notEqual(lockResult.status, 0);
+  assert.match(lockResult.stderr, /symlink path rejected: assets.lock.json/);
 });
 
 test('private marker audit scans NUL-containing text files', async (t) => {
@@ -726,7 +764,7 @@ test('headless runtime input receipt is bounded and rejects unknown keys', async
 test('assembles a separate GUI runtime without publishing its raw Wasm or receipt', async (t) => {
   const f = await fixture({ gui: true });
   t.after(() => rm(f.root, { recursive: true, force: true }));
-  const result = f.run();
+  const result = f.runFromWebRoot();
   assert.equal(result.status, 0, result.stderr);
   const manifest = JSON.parse(await readFile(path.join(f.output, 'runtime/gui/manifest.json'), 'utf8'));
   assert.deepEqual(Object.keys(manifest.files).sort(), ['blender.js', 'blender.wasm', 'blender.wasm.gz'].sort());
@@ -778,6 +816,25 @@ test('GUI assembly rejects changed, missing, or extra runtime inputs and receipt
   assert.match(f.run().stderr, /GUI build receipt/);
 });
 
+test('GUI compression pin shape rejects invalid types and missing or extra fields in both validators', async (t) => {
+  const f = await fixture({ gui: true });
+  t.after(() => rm(f.root, { recursive: true, force: true }));
+  const original = structuredClone(f.lock.inputs.guiRuntime.compression);
+  const cases = [
+    null,
+    [],
+    (compression) => { delete compression.node_version; return compression; },
+    (compression) => { compression.extra = true; return compression; },
+  ];
+  for (const malformed of cases) {
+    const compression = typeof malformed === 'function' ? malformed(structuredClone(original)) : malformed;
+    f.lock.inputs.guiRuntime.compression = compression;
+    await writeFile(f.lockPath, JSON.stringify(f.lock));
+    assert.match(f.run().stderr, /GUI deterministic gzip receipt pin is missing or malformed/);
+    assert.match(f.runLock().stderr, /GUI deterministic gzip receipt pin is missing or malformed/);
+  }
+});
+
 test('GUI assembly rejects raw and gzip pins that agree individually but not after expansion', async (t) => {
   const f = await fixture({ gui: true });
   t.after(() => rm(f.root, { recursive: true, force: true }));
@@ -802,6 +859,48 @@ test('GUI assembly rejects raw and gzip pins that agree individually but not aft
   Object.assign(gui.buildReceipt, { size: buildReceiptBytes.length, sha256: sha(buildReceiptBytes) });
   await writeFile(f.lockPath, JSON.stringify(f.lock));
   assert.match(f.run().stderr, /gzip expansion pin mismatch/);
+});
+
+test('GUI assembly checks the v2 recipe fingerprint and digest types', async (t) => {
+  const f = await fixture({ gui: true, guiSchema: 'v2' });
+  t.after(() => rm(f.root, { recursive: true, force: true }));
+  const receiptPath = f.args[f.args.indexOf('--gui-build-receipt') + 1];
+  const originalReceipt = JSON.parse(await readFile(receiptPath, 'utf8'));
+  assert.equal(f.run().status, 0, 'well-formed v2 receipt should assemble');
+  await rm(f.output, { recursive: true, force: true });
+  for (const [malformed, expected] of [
+    [(receipt) => { delete receipt.recipe_fingerprint_sha256; }, /invalid GUI build receipt schema or fields/],
+    [(receipt) => { receipt.recipe_fingerprint_sha256 = 'invalid'; }, /invalid GUI build receipt recipe fingerprint/],
+    [(receipt) => { receipt.recipe_fingerprint_sha256 = [receipt.recipe_fingerprint_sha256]; }, /invalid GUI build receipt recipe fingerprint/],
+    [(receipt) => { receipt.source_patch_sha256 = [receipt.source_patch_sha256]; }, /invalid GUI build receipt hash: source_patch_sha256/],
+    [(receipt) => { receipt.emdawnwebgpu.script_sha512 = [receipt.emdawnwebgpu.script_sha512]; }, /invalid GUI build receipt emdawnwebgpu identity/],
+    [(receipt) => { receipt.build_log.sha256 = [receipt.build_log.sha256]; }, /invalid GUI runtime pin: build log/],
+  ]) {
+    const receipt = structuredClone(originalReceipt);
+    malformed(receipt);
+    const bytes = Buffer.from(JSON.stringify(receipt));
+    await writeFile(receiptPath, bytes);
+    Object.assign(f.lock.inputs.guiRuntime.buildReceipt, { size: bytes.length, sha256: sha(bytes) });
+    await writeFile(f.lockPath, JSON.stringify(f.lock));
+    const result = f.run();
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, expected);
+  }
+});
+
+test('legacy GUI v1 receipt retains its exact accepted field set', async (t) => {
+  const f = await fixture({ gui: true, guiSchema: 'v1' });
+  t.after(() => rm(f.root, { recursive: true, force: true }));
+  assert.equal(f.run().status, 0, 'locked v1 receipt remains accepted');
+  await rm(f.output, { recursive: true, force: true });
+  const receiptPath = f.args[f.args.indexOf('--gui-build-receipt') + 1];
+  const receipt = JSON.parse(await readFile(receiptPath, 'utf8'));
+  receipt.recipe_fingerprint_sha256 = sha('unexpected-v2-field');
+  const bytes = Buffer.from(JSON.stringify(receipt));
+  await writeFile(receiptPath, bytes);
+  Object.assign(f.lock.inputs.guiRuntime.buildReceipt, { size: bytes.length, sha256: sha(bytes) });
+  await writeFile(f.lockPath, JSON.stringify(f.lock));
+  assert.match(f.run().stderr, /invalid GUI build receipt schema or fields/);
 });
 
 test('assembly rejects output nested in every maintained input before mutating any input', async (t) => {

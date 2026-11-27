@@ -161,6 +161,10 @@ if (( reconfigure )); then
 fi
 mkdir -p "$(dirname "$build_dir")"
 log="$(dirname "$build_dir")/configure$configure_suffix.log"
+recipe_fingerprint="$(python3 "$SCRIPT_DIR/recipe_identity.py" fingerprint headless "$SCRIPT_DIR")" || {
+  echo 'failed to fingerprint headless recipe inputs' >&2
+  exit 2
+}
 if PATH="$(dirname -- "$node"):$PATH" cmake \
   -S "$source_dir" \
   -B "$build_dir" \
@@ -193,6 +197,7 @@ if PATH="$(dirname -- "$node"):$PATH" cmake \
   -DBLR_RUNTIME_BRIDGE_RECEIPT:FILEPATH="$bridge_receipt" \
   -DBLR_RUNTIME_PYTHON_NATIVE_RECEIPT:FILEPATH="$python_native_receipt" \
   -DBLR_RUNTIME_EM_CACHE:PATH="$effective_em_cache" \
+  -DBLR_RUNTIME_RECIPE_FINGERPRINT_SHA256:INTERNAL="$recipe_fingerprint" \
   -DBLR_RUNTIME_VERIFICATION_RECEIPT:FILEPATH="$verification_receipt" \
   -DCMAKE_INSTALL_PREFIX="$build_dir/install" \
   > "$log" 2>&1; then

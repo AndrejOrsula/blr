@@ -139,18 +139,21 @@ pub(crate) fn run_with_checkpoint(
                 "evaluated UV and normal corner mappings disagree",
             ));
         }
-        project.export(
-            &GltfExporter::builder()
-                .use_selection(true)
-                .export_format(GltfFormat::Glb)
-                .build()?,
-            directory.join("asset.glb"),
+        let exporter = GltfExporter::builder()
+            .use_selection(true)
+            .export_format(GltfFormat::Glb)
+            .build()?;
+        procedural_asset::export_with_checker_image(
+            &session,
+            &texture,
+            &directory.join("checker.png"),
+            || project.export(&exporter, directory.join("asset.glb")),
         )?;
         before_render(&directory)?;
         session.with_python(|access| {
             scene.render_to_file(access, &directory.join("preview.png"))?;
             scene.set_render_filepath(access, Path::new("//preview.png"))?;
-            texture.set_filepath(access.raw_python(), "//checker.png")?;
+            texture.set_filepath_raw(access.raw_python(), "//checker.png")?;
             Ok(())
         })?;
         project.save(directory.join("asset.blend"))?;

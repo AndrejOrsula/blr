@@ -156,9 +156,7 @@ web/runtime/configure-blender.sh \
   --host-shader-tool "$HOST_SHADER_TOOL"
 ```
 
-Build up to four jobs into a new external output directory. The builder rechecks inputs and emits
-nonempty JS, Wasm and deterministic gzip (pinned Node, zlib level 9, `mtime=0`, checked twice).
-`runtime-input.json` and its sibling receipt bind hashes, provenance and verification.
+Build at most four jobs into a new external output directory. The builder verifies inputs again, selects the pinned Node and isolated Emscripten cache, then emits nonempty `blender.js`, `blender.wasm` and deterministic `blender.wasm.gz` (Node v24.19.0, zlib level 9, `mtime=0`, compressed twice for byte equality). `runtime-input.json` records sizes, hashes and compression attestation; its sibling build receipt binds outputs, Blender revision/patch, bridge, cache and pre-build verification receipt. Configure also records a SHA-256 fingerprint of the headless recipe in the CMake cache. Build checks it before compilation and includes it in the receipt; `recipe_identity.py` covers the configure/build scripts, preset, pins and verification code.
 
 ```sh
 web/runtime/build-blender.sh \

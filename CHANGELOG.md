@@ -31,13 +31,11 @@ Semantic Versioning covers the `blr` API. Before 1.0, breaking changes bump the 
 
 ## blr [0.2.0] - unreleased
 
-The native and headless-browser target is Blender 5.3.0, with bindings from RNA revision `1591037`.
-The frozen browser editor uses Blender 5.2.2. MSRV is 1.92. Workspace and bridge use edition 2024
-and resolver 3.
+The native library and headless build recipe target Blender 5.3.0. The bindings use its RNA schema and generator revision `1591037`. The deployed browser playground uses Blender 5.2.2. MSRV is 1.92. Workspace and bridge use edition 2024 and resolver 3.
 
 ### Changed
 
-- Shortened the operational handbook and changelog; named affected checks explicitly.
+- COLLADA and X3D import and export errors identify the unavailable format without naming an outdated Blender version.
 
 ### Changed (breaking changes)
 
@@ -55,15 +53,15 @@ and resolver 3.
   `BoundaryTear`, `SpinCopy`), tool/script registration (`ToolSeparator`, `ToolGrouping`,
   `ScriptReload`, `ScriptRefresh`), parenting/shape keys/evaluated meshes (`ParentTransform`,
   `ShapeKeySource`, `DataLayers`), spline cycles (`SplineCycle`) and primitive UVs (`PrimitiveUvs`).
-  Defaults preserve false choices. Torus sizes use `TorusRadii`; circle/cylinder/cone fills use
-  `PrimitiveFill`. `set_observation_passes` takes `ViewLayerPasses { depth, normal, object_index }`,
-  whose fields default to false.
-- Tuple returns become named records: `AxisAngle { angle, axis }`, `ElementCounts { vertices, edges, faces }`, `RegistrationFunctions { register, unregister }` and `ExportRequest { filepath, request }`.
-  `axis_angle_to` takes `&AxisAngle`.
-- Read-only records, `BlendExporter`, `BlendImporter`, `GlbPreset` and growing error/state enums
-  (`OperatorOutcomeError`, `RecipeError`, `GlbConversionStage`, `ObjectEditState`) become
-  `#[non_exhaustive]`. Read fields or destructure with `..`; do not construct returned records.
-  Downstream enum matches need a wildcard. See the [compatibility policy](#compatibility-policy).
+  Defaults preserve the former false choices. Torus and circle/cylinder/cone fill use `TorusRadii`
+  and `PrimitiveFill`. `set_observation_passes` takes `ViewLayerPasses { depth, normal, object_index }`, defaulting all fields to false.
+- Tuple returns become named records: `AxisAngle { angle, axis }`, `ElementCounts { vertices, edges, faces }`, `RegistrationFunctions { register, unregister }`, and
+  `ExportRequest { filepath, request }`. `axis_angle_to` now takes `&AxisAngle`.
+- Read-only result records, `BlendExporter`, `BlendImporter`, `GlbPreset`, and several growing
+  `OperatorOutcomeError`, `RecipeError`, `GlbConversionStage`, `ObjectEditState` and other
+  error/state enums become `#[non_exhaustive]`. Read fields or destructure with `..` instead of
+  constructing returned records. Downstream enum matches need a wildcard. See the
+  [compatibility policy](#compatibility-policy) for exhaustive and open families.
 - Project, extension-trait and observed GLB calls borrow configs; custom `BlendImport`/`BlendExport`
   implementations use `&self`. `FromStr` parses format, image, material, animation and PLY color enums.
   `FbxExporter::object_types` uses `HashSet<FbxObjectType>`. PLY shares `VertexColorMode` and aliases
@@ -92,10 +90,20 @@ and resolver 3.
 - Grid primitives cap vertices at 1,048,576 (2^20), down from 10,000,000. Split dense surfaces or
   use subdivision.
 - Blender 5.3 RNA changes include text `size`, brush smooth-pressure accessors, Python-object node
-  internal links, split high/low asset-library progress arguments and `auto_keymap` for
-  `popover_begin__internal`. Python support is unconditional; the `python` feature remains for
-  compatibility. DAE/COLLADA and X3D types remain source-compatible, but use and format discovery
-  return unsupported errors because Blender has no operators for them.
+  internal links, split high/low asset-library progress arguments, and `auto_keymap` for
+  `popover_begin__internal`. The `python` Cargo feature remains a no-op compatibility marker;
+  Python support is unconditional. DAE/COLLADA and X3D types remain source-compatible, but use and
+  format discovery return unsupported errors because Blender has no operators for them.
+- The browser assembler accepts `--web-root web` to supply the standard lock and four source
+  directories; custom layouts can still pass paths separately, and compiler/runtime/GUI receipt
+  paths remain explicit. Browser source checks run before artifact-pin checks. See the
+  [browser guide](web/README.md#verify-artifact-pins) and its [source checks](web/README.md#source-checks).
+- The workspace README leads with the runnable cube and groups API examples by task; examples share argument/exit
+  handling. Zone nodes validate paired outputs; the browser bridge uses one parser for headless and GUI creation.
+- Exporters share destination validation. Scene-recipe rollback checks exact Blender object identity;
+  mismatch diagnostics use `DatablockIdentity` for pointers and session UIDs. glTF uses the suffix
+  selected by its format.
+- Web checks use Node 26.13.1. Emscripten has its own Node pin.
 
 ### Added
 
@@ -127,16 +135,24 @@ and resolver 3.
 
 ### Fixed
 
-- `library_load_with_document_replaced_inside_exit_reports_stale_document` checks replacement after
-  `__exit__`; `library_load_invalidated_inside_exit_reports_partial_mutation` checks invalidation
-  while an override closes. Live runtimes return `BlError::StaleDocument`; invalidated runtimes report
-  partial mutation. Failed `__exit__` skips rollback. Loading avoids freed IDs and keeps paired errors;
-  nested/raw loads remain unsupported where Blender may crash.
-- Mutations validate finite/range-limited inputs and Blender enum tokens, use checked geometry/index
-  arithmetic, and report `BlError::PartialMutation` when writes may have changed data. Material/world
-  writes verify readback and restore prior values when possible. Vertex-group weights reject non-finite
-  values and retain Blender's `[0, 1]` clamp. `ShapeKeyExt::set_positions` reports dispatched
-  `foreach_set` failures as partial mutations.
+- A document-replacement regression failed 4 of 200 local runs (two wrong errors, two SIGSEGVs).
+  `library_load_with_document_replaced_inside_exit_reports_stale_document` checks that a live runtime
+  returns `BlError::StaleDocument`; `library_load_invalidated_inside_exit_reports_partial_mutation`
+  checks invalidation while an override closes. Failed `__exit__` skips rollback. Loading avoids freed
+  IDs and keeps paired errors; nested/raw loads remain unsupported where Blender may crash.
+- The package check preserves the selected Rust toolchain in temporary workspaces. Relative targets
+  and checkout paths containing spaces, quotes or backslashes work across both package stages;
+  archive checks cover excluded schema, generator and performance sources.
+- The browser notice marks the modified Blender runtime and linked Rust bridge as awaiting publication
+  review. Runtime docs cover document-replacement errors; workflow docs cover borrowed exporters,
+  Blender-image commands and the observation recipe's single JSON output.
+- Headless and GUI builds check recipe identity before compiling and record it in receipts. The
+  assembler accepts the pinned original GUI receipt format and validates new receipt fingerprints.
+- Mutations validate finite/range-limited inputs and Blender enum tokens before dispatch, use checked
+  geometry/index arithmetic, and report `BlError::PartialMutation` when dispatched writes may have
+  changed data. Material/world writes verify readback and restore prior values when possible;
+  vertex-group weights reject non-finite values and finite weights retain Blender's `[0, 1]` clamp.
+  `ShapeKeyExt::set_positions` reports a dispatched `foreach_set` failure as partial mutation.
 - Observed GLB import reports source-file replacement. Export/import token checks cover ABC, FBX,
   OBJ, PLY, STL, glTF and USD. Path validation checks shape only. Applications must confine
   untrusted paths themselves.
@@ -167,6 +183,8 @@ to a reviewed generator revision and matching PyO3.
   These methods no longer work through `?Sized` parameters.
 - Provenance records schema/provider hashes, generator revision, PyO3 version, flags and output
   identity. Schema IR sorts names; schema/output writes atomically replace and sync in the same
-  directory. Unsupported platforms fail closed. Post-replacement failure may leave new bytes without
-  proven durability.
+  directory. Unsupported platforms fail closed; a post-replacement failure may leave new bytes without
+  a durability guarantee.
+- The packaged generated-bindings guide identifies checkout-only schema and generator tools; its
+  links and generated index are checked by the package documentation check.
 - Package metadata targets crates.io, `AndrejOrsula/blr` and its docs.rs API documentation.

@@ -7,8 +7,9 @@
 #[path = "../examples/procedural_asset.rs"]
 mod procedural_asset;
 
-use blr::{BlError, BlResult, BlendProject, BlenderSession};
-use pyo3::types::PyDict;
+use blr::prelude::PyObjectBase;
+use blr::{BlError, BlResult, BlendProject, BlenderSession, Image, ImageExt};
+use pyo3::types::{PyAnyMethods, PyDict};
 use std::ffi::OsString;
 use std::io::ErrorKind;
 use std::path::Path;
@@ -160,6 +161,12 @@ assert any(link.from_node.as_pointer() == textures[0].as_pointer()
      textures[0].as_pointer()) for link in links
 ]
 
+encoded = bpy.data.images.load(str(root / 'checker.png.hidden'), check_existing=False)
+assert encoded.colorspace_settings.name == 'sRGB'
+png_pixels = list(encoded.pixels)
+assert len(png_pixels) == 64*64*4
+bpy.data.images.remove(encoded)
+
 if not gltf:
     scene = bpy.context.scene
     # The generated image must be the material's image; loading checker.png again would leave a
@@ -170,14 +177,10 @@ if not gltf:
     assert texture.name == 'CheckerSource', texture.name
     assert texture.is_float
     assert texture.colorspace_settings.name == 'Linear Rec.709'
-    encoded = bpy.data.images.load(str(root / 'checker.png.hidden'), check_existing=False)
-    assert encoded.colorspace_settings.name == 'sRGB'
-    png_pixels = list(encoded.pixels)
     packed_pixels = list(texture.pixels)
     assert len(png_pixels) == len(packed_pixels) == 64*64*4
     max_png_delta = max(abs(a-b) for a,b in zip(packed_pixels, png_pixels))
     assert max_png_delta <= 2e-5, max_png_delta
-    bpy.data.images.remove(encoded)
     assert scene.render.filepath == '//preview.png', scene.render.filepath
     assert texture.filepath == '//checker.png', texture.filepath
     assert scene.render.engine == 'CYCLES'
@@ -189,6 +192,23 @@ if not gltf:
     assert scene.camera.data.lens == manifest['camera_lens_mm']
     for actual, recorded in zip(scene.camera.matrix_world, manifest['camera_to_world']):
         assert all(abs(a-b) < 1e-6 for a,b in zip(actual,recorded))
+else:
+    # Compare linear values after converting RGB back to sRGB code values. This gives the
+    # 8-bit PNG's half-step quantization tolerance without a fixed linear-space epsilon.
+    def linear_to_srgb(value):
+        return 12.92 * value if value <= 0.0031308 else 1.055 * value ** (1 / 2.4) - 0.055
+
+    glb_pixels = texture.pixels
+    assert len(glb_pixels) == len(png_pixels) == 64*64*4
+    tolerance = 0.5 / 255 + 1e-6
+    for index, (actual, expected) in enumerate(zip(glb_pixels, png_pixels)):
+        actual = actual if index % 4 == 3 else linear_to_srgb(actual)
+        expected = expected if index % 4 == 3 else linear_to_srgb(expected)
+        delta = abs(actual - expected)
+        assert delta <= tolerance, (
+            f'GLB texture differs from checker.png at component {index}: '
+            f'{actual} vs {expected} (delta {delta}, tolerance {tolerance})'
+        )
 
 preview = bpy.data.images.load(str(root / 'preview.png'), check_existing=False)
 assert tuple(preview.size) == (64,64)
@@ -211,6 +231,108 @@ bpy.data.images.remove(preview)
     })
 }
 
+#[derive(Debug, PartialEq)]
+struct CheckerImageState {
+    material_pointer: u64,
+    image_count: usize,
+    packed: bool,
+    filepath: String,
+    source_pointer: u64,
+}
+
+fn checker_image_state(
+    session: &BlenderSession,
+    source_image: &Image,
+) -> BlResult<CheckerImageState> {
+    use pyo3::types::PyDictMethods;
+
+    session.with_python(|access| {
+        let py = access.raw_python();
+        let globals = PyDict::new(py);
+        globals.set_item("bpy", py.import("bpy")?)?;
+        globals.set_item("source_image", source_image.bind(py))?;
+        py.run(
+            c"
+material = bpy.data.materials['CheckerMaterial']
+texture = next(node for node in material.node_tree.nodes
+               if node.bl_idname == 'ShaderNodeTexImage')
+image = texture.image
+image_state = (
+    image.as_pointer() if image else 0,
+    len(bpy.data.images),
+    image.packed_file is not None if image else False,
+    image.filepath if image else '',
+    source_image.as_pointer(),
+)
+",
+            Some(&globals),
+            None,
+        )?;
+        let (material_pointer, image_count, packed, filepath, source_pointer) =
+            py.eval(c"image_state", Some(&globals), None)?.extract()?;
+        Ok(CheckerImageState {
+            material_pointer,
+            image_count,
+            packed,
+            filepath,
+            source_pointer,
+        })
+    })
+}
+
+fn verify_export_error_restores_checker(output: &Path) -> BlResult<()> {
+    let session = BlenderSession::initialize()?;
+    let _project = BlendProject::open(&session, output.join("asset.blend"))?;
+    let source_image = session.with_python(|access| {
+        Image::try_from_name(access, "CheckerSource")?
+            .ok_or_else(|| BlError::ValueError("missing CheckerSource image".to_owned()))
+    })?;
+    let checker_path = output.join("checker.png.hidden");
+    let before = checker_image_state(&session, &source_image)?;
+    assert_eq!(
+        before.material_pointer, before.source_pointer,
+        "the saved material must reference CheckerSource"
+    );
+    assert!(
+        before.packed,
+        "source image must remain packed before export"
+    );
+    assert_eq!(
+        before.filepath, "//checker.png",
+        "the packed checker path must be relative to the saved scene"
+    );
+    let export: BlResult<()> =
+        procedural_asset::export_with_checker_image(&session, &source_image, &checker_path, || {
+            let alternate = checker_image_state(&session, &source_image)?;
+            assert_ne!(
+                alternate.material_pointer, before.material_pointer,
+                "callback must see alternate image"
+            );
+            assert_eq!(
+                alternate.image_count,
+                before.image_count + 1,
+                "temporary PNG must be owned"
+            );
+            assert!(!alternate.packed, "alternate PNG must be file-backed");
+            assert_eq!(
+                Path::new(&alternate.filepath).canonicalize()?,
+                checker_path.canonicalize()?,
+                "the exporter must read the saved checker PNG"
+            );
+            Err(BlError::ValueError("sentinel exporter failure".to_owned()))
+        });
+    assert!(
+        matches!(export, Err(BlError::ValueError(ref message)) if message == "sentinel exporter failure"),
+        "export helper must return the original exporter error: {export:?}"
+    );
+    let after = checker_image_state(&session, &source_image)?;
+    assert_eq!(
+        after, before,
+        "packed image and datablock inventory must restore"
+    );
+    Ok(())
+}
+
 #[test]
 #[ignore = "requires a live bpy runtime; each recipe phase runs in a fresh child process"]
 fn asset_workflow_reopens_and_roundtrips_in_fresh_processes() -> BlResult<()> {
@@ -223,6 +345,7 @@ fn asset_workflow_reopens_and_roundtrips_in_fresh_processes() -> BlResult<()> {
             "create" => procedural_asset::run(&options(output)),
             "reopen" => verify_saved_asset(output, false),
             "gltf" => verify_saved_asset(output, true),
+            "export-failure" => verify_export_error_restores_checker(output),
             "failure" => {
                 let result = procedural_asset::run_with_checkpoint(&options(output), |directory| {
                     fs::create_dir(directory.join("preview.png"))?;
@@ -248,7 +371,7 @@ fn asset_workflow_reopens_and_roundtrips_in_fresh_processes() -> BlResult<()> {
     }
     let root = tempfile::tempdir()?;
     let output = root.path().join("asset");
-    for phase in ["create", "reopen", "gltf", "failure"] {
+    for phase in ["create", "reopen", "export-failure", "gltf", "failure"] {
         if phase == "reopen" {
             fs::rename(
                 output.join("checker.png"),

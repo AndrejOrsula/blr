@@ -87,39 +87,52 @@ Build in this order:
      --bridge-em-cache /absolute/path/to/new-bridge-em-cache --build-id "$ID"
    ```
 
-1. Supply dependency root, shaderc/Tint receipts and 63 archives. The verifier checks four uncombined
-   shaderc/glslang, 48 Tint, nine Abseil and two matching SPIRV-Tools archives. It rejects
-   `shaderc_combined`. See the [shader recipe](dependencies/README.md) for acquisition/order. Shader
-   The Wasm test does not verify the GUI.
+1. Supply the dependency root, shaderc/Tint receipts and 63 ordered archive paths. The verifier
+   checks four uncombined shaderc/glslang, 48 Tint, nine Abseil and two matching SPIRV-Tools
+   archives; it rejects legacy `shaderc_combined`. See the [shader recipe](dependencies/README.md)
+   for acquisition and archive ordering. The shader Wasm run does not qualify the GUI.
 
-1. Run `configure-gui.sh`. `build-gui.sh` rechecks receipts, preset cache and creator link flags. Set `--jobs`. `--reuse-build-dir` requires the same source. Changed sysroots evict old-root cache
-   entries.
+1. Run `configure-gui.sh` with explicit inputs; `build-gui.sh` rechecks receipts, preset cache and
+   creator link flags. Set `--jobs`. `--reuse-build-dir` requires the same source; changed sysroots
+   evict old-root cache entries.
 
-Configure passes shader `-ffile-prefix-map` as `BLR_SHADER_PATH_REMAP_FLAG`. Configure/build verify one
-occurrence in effective flags and the generated header. Fixtures: `python3 buildinfo-path-remap-fixture-test.py <candidate-source>`
-and `python3 dependencies/path-remap-fixture-test.py --guard-only`.
+Configure passes the selected shader `-ffile-prefix-map` as `BLR_SHADER_PATH_REMAP_FLAG`;
+configure/build verify it occurs once in effective flags and the generated header. Fixtures:
+`python3 buildinfo-path-remap-fixture-test.py <candidate-source>` and
+`python3 dependencies/path-remap-fixture-test.py --guard-only`.
 
-The preset enables `WITH_GHOST_WEB` and `WITH_WEBGPU_BACKEND`. Headless, SDL, X11, Wayland, OpenGL
-and Vulkan are disabled. Link settings keep pthreads, `PROXY_TO_PTHREAD`, 16 MiB main/4 MiB worker
-stacks, `EXIT_RUNTIME=0`, OffscreenCanvas transfer to `#canvas`, strict undefined symbols and legacy
-MEMFS. Exports remain `FS`, `ccall`, `cwrap` and `ENV`. Configure passes `-sDEFAULT_TO_CXX` because
-Emscripten 6.0.13's emdawnwebgpu port rejects `emcc`-driven links, including CMake `check_symbol_exists` probes such as Blender's Freetype Brotli check. It also passes
-`-sINCOMING_MODULE_JS_API` with exactly the `Module` keys in `gui-frame.js`. Emscripten 6.0.13 no longer reads `wasmBinary` by default.
-`web/tests/runtime-module-api.test.mjs` checks the frame and both recipes. Startup selects WebGPU and
-staged system datafiles, scripts and the GUI session driver.
+The preset enables `WITH_GHOST_WEB` and `WITH_WEBGPU_BACKEND`; headless, SDL, X11, Wayland,
+OpenGL, and Vulkan are disabled. The GUI source link settings keep pthreads, `PROXY_TO_PTHREAD`,
+16 MiB main and 4 MiB worker stacks, `EXIT_RUNTIME=0`, OffscreenCanvas transfer to `#canvas`,
+strict undefined symbols, and legacy MEMFS. `FS`, `ccall`, `cwrap`, and `ENV` remain exported.
+The configure-level linker flags also pass `-sDEFAULT_TO_CXX`: from Emscripten 6.0.13 the
+emdawnwebgpu port rejects a link driven by `emcc`, and CMake's C `check_symbol_exists` probes
+(Blender's Freetype Brotli check among them) link that way with the configure-level port flag.
+They also pass `-sINCOMING_MODULE_JS_API` with exactly the `Module` keys `gui-frame.js` supplies;
+Emscripten 6.0.13 no longer reads `wasmBinary` by default, and
+`web/tests/runtime-module-api.test.mjs` keeps the frame and both recipe checks in step.
+Startup selects WebGPU and the staged system datafiles, scripts, and GUI session driver.
 
-The output contains exactly `blender.js`, `blender.wasm`, `blender.wasm.gz` and
-`runtime-input.json`. The `blr-runtime-input-v1` record raw-Wasm size/SHA-256 and a pinned SDK Node/zlib gzip attestation.
-Gzip uses level 9 and `mtime=0`, is recomputed twice for byte equality and stays under 100 MiB for the
-artifact branch. `<output-dir>.build-receipt.json` binds draft/acquisition receipts, source inventory,
-bridge/attestation, staged assets, ordered archive hashes, configure receipt, build log, script and
-outputs. Assembly publishes JavaScript and compressed Wasm, checking gzip against raw-Wasm metadata.
+The external output directory contains exactly `blender.js`, `blender.wasm`, `blender.wasm.gz`,
+and `runtime-input.json`. The runtime input keeps the established `blr-runtime-input-v1` shape,
+including size and SHA-256 for raw Wasm and a pinned SDK Node/zlib gzip attestation. Gzip uses
+level 9 and `mtime=0`, is recomputed twice for byte equality, and must stay below 100 MiB for the
+artifact branch. The sibling `<output-dir>.build-receipt.json` binds the source draft and
+acquisition receipts, source inventory, current bridge and attestation, staged assets, all ordered
+archive hashes, configure receipt, build log, build script and each output. Configure records a
+single SHA-256 fingerprint over the GUI profile in `../recipe_identity.py`, including its CMake
+preset, pins and verification code. The builder checks that fingerprint before compilation and
+includes it in new `blr-blender-gui-build-v2` receipts. Assembly requires the fingerprint for v2
+and continues to validate the locked deployed artifact under the original v1 field set. Assembly
+publishes the JavaScript and compressed Wasm and uses raw Wasm metadata to verify gzip expansion.
 
-Keep source, SDK, sysroot, bridge, dependency, asset and receipt inputs fixed and exclusively owned
-throughout configure/build. Hash checks can miss an edit reverted between checkpoints. The runtime is
-outside the service-worker cache for its first release. A successful receipt records bytes/provenance,
-not browser pixels, editing or export. Those require visible interactive browser evidence. Do not call
-the private patch/artifact a complete Blender source distribution.
+Keep every source, SDK, sysroot, bridge, dependency, asset, and receipt input frozen and exclusively
+owned for the entire configure/build run. The recipe hashes inputs at multiple checkpoints, but a
+concurrent edit followed by restoration can race those checks; it does not make mutable inputs
+immutable. The runtime is outside the service-worker cache for its first release. A successful
+build receipt records bytes and provenance only; it does not qualify browser pixels, editing, or
+export. Those still require visible, interactive browser proof. Do not describe the private patch or
+artifact as a complete Blender source distribution.
 
 ## GUI document lifecycle
 

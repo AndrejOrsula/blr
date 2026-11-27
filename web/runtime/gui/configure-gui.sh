@@ -124,6 +124,7 @@ case "$em_cache/" in "$sdk_cache/"*) echo 'em-cache must not be the SDK cache or
 case "$sdk_cache/" in "$em_cache/"*) echo 'em-cache must not contain the SDK cache' >&2; exit 2 ;; esac
 [[ -f "$source_dir/CMakeLists.txt" && -f "$source_dir/.git/HEAD" ]] || { echo 'source-dir must be a Git checkout' >&2; exit 2; }
 base_revision="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["blender"]["revision"])' "$TOOLS_DIR/../pins.json")"
+recipe_fingerprint="$(python3 "$TOOLS_DIR/../recipe_identity.py" fingerprint gui "$TOOLS_DIR/..")"
 [[ "$(git -C "$source_dir" rev-parse HEAD)" = "$base_revision" ]] || { echo 'source base revision is not the pinned Blender revision' >&2; exit 1; }
 [[ -f "$emsdk/emsdk_env.sh" && -f "$emsdk/upstream/emscripten/tools/ports/emdawnwebgpu.py" ]] || { echo 'pinned Emscripten SDK or WebGPU port is missing' >&2; exit 2; }
 [[ -f "$sysroot/lib/libpython3.13.a" && -f "$sysroot/lib/libexpat.a" ]] || { echo 'verified wasm sysroot is missing CPython or Expat' >&2; exit 2; }
@@ -402,7 +403,7 @@ if receipt.get("inputs", {}).get("bridge_lib_rs_sha256") != bridge_source_sha:
 if attestation.get("emsdk", {}).get("source_commit") != json.loads((repo / "web/runtime/pins.json").read_text(encoding="utf-8"))["emscripten"]["emsdk_source_commit"] or Path(attestation.get("emsdk", {}).get("path", "")).resolve() != emsdk.resolve():
     raise SystemExit("GUI bridge attestation does not bind the selected exact SDK")
 PY
-GUI_SOURCE_FREEZE_RECEIPT="$source_freeze_receipt" GUI_RUST_ROOT="$rust_root" GUI_DEPENDENCIES_ROOT="$dependencies_root" python3 - "$TOOLS_DIR/blender-wasm-gui.cmake" "$source_dir" "$build_dir" "$log" "$em_cache" "$runtime_assets" "$rust_staticlib" "$bridge_receipt" "$host_shader_tool" "$shaderc_include" "$shaderc_libraries" "$tint_include" "$tint_libraries" "$dawn_include" "$spirv_include" "$spirv_libraries" "$abseil_include" "$abseil_libraries" "$port_version" "$port_package_sha512" "$port_script_sha512" "$source_inventory" "$source_draft_receipt" "$source_acquisition_receipt" "$shaderc_receipt" "$tint_receipt" "$python_native_receipt" "$bridge_attestation" "$hydration_receipt" <<'PY'
+GUI_RECIPE_FINGERPRINT="$recipe_fingerprint" GUI_SOURCE_FREEZE_RECEIPT="$source_freeze_receipt" GUI_RUST_ROOT="$rust_root" GUI_DEPENDENCIES_ROOT="$dependencies_root" python3 - "$TOOLS_DIR/blender-wasm-gui.cmake" "$source_dir" "$build_dir" "$log" "$em_cache" "$runtime_assets" "$rust_staticlib" "$bridge_receipt" "$host_shader_tool" "$shaderc_include" "$shaderc_libraries" "$tint_include" "$tint_libraries" "$dawn_include" "$spirv_include" "$spirv_libraries" "$abseil_include" "$abseil_libraries" "$port_version" "$port_package_sha512" "$port_script_sha512" "$source_inventory" "$source_draft_receipt" "$source_acquisition_receipt" "$shaderc_receipt" "$tint_receipt" "$python_native_receipt" "$bridge_attestation" "$hydration_receipt" <<'PY'
 import hashlib
 import json
 import os
@@ -486,6 +487,7 @@ payload = {
     "tint_receipt_sha256": sha(tint_receipt),
     "tint_receipt_path": str(tint_receipt),
     "preset_sha256": sha(preset),
+    "recipe_fingerprint_sha256": os.environ["GUI_RECIPE_FINGERPRINT"],
     "configure_log": file_record(log),
     "em_cache": str(em_cache),
     "runtime_assets_manifest_sha256": sha(runtime_assets / "MANIFEST.gui.json"),
