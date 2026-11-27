@@ -611,58 +611,23 @@ class Policy:
                         quote = None
                     index += 1
                     continue
-                if quote == '"':
-                    if char == "\\":
-                        escaped = True
-                    elif char == '"':
-                        quote = None
-                    elif text.startswith("$(", index):
-                        end = matching_substitution(text, index)
-                        spans.append(("command substitution", text[index:end]))
-                        index = end
-                        continue
-                    elif char == "`":
-                        end = index + 1
-                        while end < len(text):
-                            if text[end] == "`" and text[end - 1] != "\\":
-                                end += 1
-                                break
-                            end += 1
-                        spans.append(("backtick substitution", text[index:end]))
-                        index = end
-                        continue
-                    elif char == "$":
-                        if index + 1 < len(text) and text[index + 1] == "{":
-                            end = index + 2
-                            depth = 1
-                            while end < len(text) and depth:
-                                if text[end] == "{":
-                                    depth += 1
-                                elif text[end] == "}":
-                                    depth -= 1
-                                end += 1
-                            spans.append(("parameter expansion", text[index:end]))
-                            index = end
-                            continue
-                        match = re.match(
-                            r"\$[A-Za-z_][A-Za-z0-9_]*|\$[@*#?$!-]", text[index:]
-                        )
-                        if match:
-                            spans.append(("parameter expansion", match.group(0)))
-                            index += len(match.group(0))
-                            continue
-                    index += 1
-                    continue
-                if char in {"'", '"'}:
+                if quote is None and char in {"'", '"'}:
                     quote = char
                     index += 1
                     continue
+                if quote == '"' and char == '"':
+                    quote = None
+                    index += 1
+                    continue
+                # Remaining cases are shared by unquoted and double-quoted text.
                 if text.startswith("$(", index):
                     end = matching_substitution(text, index)
                     spans.append(("command substitution", text[index:end]))
                     index = end
                     continue
-                if text.startswith("<(", index) or text.startswith(">(", index):
+                if quote is None and (
+                    text.startswith("<(", index) or text.startswith(">(", index)
+                ):
                     end = matching_substitution(text, index)
                     spans.append(("process substitution", text[index:end]))
                     index = end

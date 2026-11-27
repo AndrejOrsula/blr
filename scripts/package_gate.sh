@@ -36,6 +36,7 @@ Package both crates, extract their archives, and run locked build/test/doc matri
 --no-default-features and --all-features. `--allow-dirty` is local WIP-only. An explicit
 --target-dir must name an empty directory so stale package output cannot be reused.
 Standalone consumer lock inspection uses PYO3_PYTHON (or python3) and requires Python 3.11+.
+Cargo and rustc use the toolchain selected from the checkout unless RUSTUP_TOOLCHAIN is set.
 EOF
 }
 
@@ -64,6 +65,25 @@ done
 # Resolve relative target paths against the repository root before inspecting them and before
 # Cargo uses them. This keeps the stale-output guard and the package commands on the same path.
 cd "${REPO_ROOT}"
+
+# Cargo is a rustup proxy on normal developer installations. It re-reads rust-toolchain.toml in
+# each working directory, so the staged and extracted roots could otherwise select a different
+# default. Freeze the checkout selection for every Cargo/rustc child; preserve an explicit override.
+if [[ -z "${RUSTUP_TOOLCHAIN:-}" ]]; then
+  if command -v rustup >/dev/null 2>&1; then
+    if active_toolchain="$(rustup show active-toolchain)"; then
+      RUSTUP_TOOLCHAIN="${active_toolchain%% *}"
+      if [[ -z "${RUSTUP_TOOLCHAIN}" ]]; then
+        echo "ERROR: rustup returned no active toolchain for ${REPO_ROOT}" >&2
+        exit 1
+      fi
+      export RUSTUP_TOOLCHAIN
+    else
+      echo "ERROR: failed to resolve the Rust toolchain selected from ${REPO_ROOT}" >&2
+      exit 1
+    fi
+  fi
+fi
 
 PYTHON_BIN="${PYO3_PYTHON:-python3}"
 if ! "${PYTHON_BIN}" -c 'import sys, tomllib; sys.exit(0 if sys.version_info >= (3, 11) else 1)' \
@@ -146,15 +166,36 @@ trap cleanup EXIT
 
 assert_archive_excludes() {
   local archive="$1"
-  shift
-  local entries
+  local manifest="$2"
+  local crate_root="${archive##*/}"
+  crate_root="${crate_root%.crate}"
+  local entries paths
+  local -a package_excludes=()
   entries="$(tar -tzf "${archive}")"
+  if paths="$("${PYTHON_BIN}" - "${manifest}" <<'PY'
+import sys
+import tomllib
+
+with open(sys.argv[1], "rb") as manifest_file:
+    package = tomllib.load(manifest_file).get("package", {})
+for path in package.get("exclude", []):
+    print(path)
+PY
+  )"; then
+    mapfile -t package_excludes <<<"${paths}"
+  else
+    echo "ERROR: failed to read package exclusions from ${manifest}" >&2
+    exit 1
+  fi
   local path
-  for path in "$@"; do
-    if grep -Fq "/${path}" <<<"${entries}"; then
-      echo "ERROR: ${archive} contains repository-only path ${path}" >&2
-      exit 1
-    fi
+  for path in "${package_excludes[@]}"; do
+    while IFS= read -r entry; do
+      if [[ "${entry}" == "${crate_root}/${path}" ]] \
+        || [[ "${path}" == */ && "${entry}" == "${crate_root}/${path}"* ]]; then
+        echo "ERROR: ${archive} contains repository-only path ${path}" >&2
+        exit 1
+      fi
+    done <<<"${entries}"
   done
 }
 
@@ -187,11 +228,17 @@ run_matrix() {
   local root="$2"
   local patch_path="${3:-}"
   local build_target="${WORK_DIR}/target-${crate}"
+  local quoted_patch
   local -a prefix=("${CARGO_BIN}")
   if [[ -n "${patch_path}" ]]; then
     # Cargo's config value is TOML, so quote the absolute path once for the parser. This patch
     # makes the extracted blr archive consume the already-verified extracted blr_sys archive.
-    prefix+=(--config "patch.crates-io.blr_sys.path=$(toml_quote "${patch_path}")")
+    if quoted_patch="$(blr_package_stage_toml_quote "${patch_path}")"; then
+      :
+    else
+      return $?
+    fi
+    prefix+=(--config "patch.crates-io.blr_sys.path=${quoted_patch}")
   fi
 
   echo "== extracted ${crate}: locked feature matrix =="
@@ -217,24 +264,6 @@ run_matrix() {
       RUSTDOCFLAGS="-D warnings" CARGO_TARGET_DIR="${build_target}" "${prefix[@]}" doc --locked --no-deps "${features}"
     )
   done
-}
-
-# TOML basic-string quoting for Cargo `--config` values, in shell so that no interpreter is
-# selected by a parameter expansion (the supply-chain policy rejects dynamic command words in
-# this script). Backslash, double quote, newline, tab and carriage return are escaped; any other
-# control character cannot appear in a TOML basic string and is rejected rather than passed on.
-toml_quote() {
-  local value="$1"
-  if [[ "${value//[$'\n\t\r']/}" == *[[:cntrl:]]* ]]; then
-    echo "ERROR: path contains a control character that a TOML basic string cannot carry" >&2
-    return 1
-  fi
-  value="${value//\\/\\\\}"
-  value="${value//\"/\\\"}"
-  value="${value//$'\n'/\\n}"
-  value="${value//$'\t'/\\t}"
-  value="${value//$'\r'/\\r}"
-  printf '"%s"' "${value}"
 }
 
 run_logged_cargo() {
@@ -269,7 +298,14 @@ run_consumer() {
   local blr_root="$1" sys_root="$2"
   local consumer_root="${WORK_DIR}/consumer app"
   local log_root="${WORK_DIR}/consumer-logs"
+  local quoted_blr quoted_sys
   local -a prefix=("${CARGO_BIN}")
+  if quoted_blr="$(blr_package_stage_toml_quote "${blr_root}")" \
+    && quoted_sys="$(blr_package_stage_toml_quote "${sys_root}")"; then
+    :
+  else
+    return 1
+  fi
   mkdir -p -- "${consumer_root}/src" "${log_root}"
   # The fixture manifest is its own workspace root (`[workspace]`), yet the gate still runs a copy:
   # the copy receives the extracted archive's Cargo.lock without writing a lockfile into the
@@ -286,11 +322,11 @@ run_consumer() {
   # direct dependency (`blr`). JSON string escaping is valid TOML basic-string escaping and keeps
   # spaces, quotes, backslashes and embedded newlines inside a single Cargo argument.
   prefix+=(
-    --config "patch.crates-io.blr.path=$(toml_quote "${blr_root}")"
-    --config "patch.crates-io.blr_sys.path=$(toml_quote "${sys_root}")"
+    --config "patch.crates-io.blr.path=${quoted_blr}"
+    --config "patch.crates-io.blr_sys.path=${quoted_sys}"
   )
   local -a seed_prefix=("${CARGO_BIN}")
-  seed_prefix+=(--config "patch.crates-io.blr_sys.path=$(toml_quote "${sys_root}")")
+  seed_prefix+=(--config "patch.crates-io.blr_sys.path=${quoted_sys}")
   run_logged_cargo seed-metadata "${log_root}/seed-metadata.json" "${log_root}/seed-metadata.stderr.log" \
     "${seed_prefix[@]}" metadata --offline --locked --all-features --format-version 1 \
     --manifest-path "${blr_root}/Cargo.toml"
@@ -334,21 +370,12 @@ else
   exit "${stage_status}"
 fi
 SYS_ARCHIVE="${BLR_PACKAGE_STAGE_SYS_ARCHIVE}"
-assert_archive_excludes "${SYS_ARCHIVE}" \
-  "examples/generate.rs" \
-  "tests/codegen_contract.rs" \
-  "tests/generated_drift.rs" \
-  "tests/support/provenance.rs"
+assert_archive_excludes "${SYS_ARCHIVE}" "${REPO_ROOT}/crates/blr_sys/Cargo.toml"
 SYS_ROOT="$(extract_archive "${SYS_ARCHIVE}" "${WORK_DIR}/sys")"
 run_matrix blr_sys "${SYS_ROOT}"
 SYS_ROOT="$(cd "${SYS_ROOT}" && pwd)"
 BLR_ARCHIVE="${BLR_PACKAGE_STAGE_BLR_ARCHIVE}"
-assert_archive_excludes "${BLR_ARCHIVE}" \
-  "tests/ci_contract.rs" \
-  "tests/package_contract.rs" \
-  "tests/schema_parity.rs" \
-  "tests/tooling_contract.rs" \
-  "tests/tracing_contract.rs"
+assert_archive_excludes "${BLR_ARCHIVE}" "${REPO_ROOT}/crates/blr/Cargo.toml"
 BLR_ROOT="$(extract_archive "${BLR_ARCHIVE}" "${WORK_DIR}/blr")"
 run_matrix blr "${BLR_ROOT}" "${SYS_ROOT}"
 run_consumer "${BLR_ROOT}" "${SYS_ROOT}"

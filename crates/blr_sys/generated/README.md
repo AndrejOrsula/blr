@@ -6,10 +6,10 @@ hashes/counts. Generation and freshness checks reject malformed, stale, or misma
 
 ## Surface and ownership
 
-In a source checkout, `../tools/build_schema_ir.py` reduces `../schema/rna_5_3.json` to the versioned `SchemaIr` envelope
-(`{"schema_version": 1, "schema": {...}}`) for pinned `pyo3_bindgen`. The audited `USED_TYPES` set and ancestors retain the hand-layer
-and test surface. Missing entries fail unless on the reviewed absence allowlist; `--allow-absent-used-types` is only
-for synthetic tests.
+The full RNA dump (`crates/blr_sys/schema/rna_5_3.json`, checkout-only) feeds `crates/blr_sys/tools/build_schema_ir.py` (checkout-only), which reduces it to
+the versioned generic `SchemaIr` envelope (`{"schema_version": 1, "schema": {...}}`) for pinned `pyo3_bindgen`. The audited `USED_TYPES`
+set plus ancestors retain the hand-layer and test surface. Missing entries fail except for reviewed
+absence-allowlist entries; `--allow-absent-used-types` is only for synthetic tests.
 
 The provider requires non-null `fixed_type`, `collection_srna`, and `nested` identities. Omitted declared
 types become `PyAny`/`Any` or `list[Any]`. Bindings cover `bpy.data`, `bpy.context`, properties,
@@ -18,7 +18,15 @@ unless `is_never_none`. Enum names use the pinned ASCII mirror; non-ASCII identi
 `self` becomes `VSelf`. Add required classes to `USED_TYPES`, then regenerate and verify all
 targets.
 
-[INDEX.md](INDEX.md) lists generated items; `tests/generated_index.rs` checks it. After changing binding bytes, regenerate it:
+### Blender 5.3.0 API changes
+
+Compared with the previous 5.2.2 schema, the generated surface renames `Brush::use_inverse_smooth_pressure` to `use_smooth_pressure`;
+changes `Node::internal_links` from `PyCollection<NodeLink>` to `Vec<Bound<PyAny>>`; replaces the `p_size_written` parameter of `Window::asset_library_status_ping_asset_file_progress`
+with `p_size_written_high` and `p_size_written_low`; and adds `p_auto_keymap` to `Window::popover_begin__internal`. These changes come from
+Blender's RNA metadata. The checked-in `blr` hand layer does not call these members.
+
+[INDEX.md](INDEX.md) is derived navigation checked by `tests/generated_index.rs`. After changing binding bytes, refresh it
+through the generator:
 
 ```bash
 BLR_REGEN_INDEX=1 cargo test --locked -p blr_sys --test generated_index
@@ -59,5 +67,6 @@ closed. Interrupted serialization may leave a staging file but preserves the old
 directory-sync error after replacement may leave new bytes without proven durability. Same-UID
 interference after checks is outside the trust boundary.
 
-`../schema/schema_ir.json` and `blr.report.json` are ignored legacy scratch, not evidence. Remove them after inspection.
-For schema re-dump instructions, see `crates/blr_sys/tools/README.md` in a source checkout.
+`../schema/schema_ir.json` and `blr.report.json` are ignored scratch, not evidence. Remove them after inspection. For
+schema re-dumps, see `crates/blr_sys/tools/README.md` in a source checkout; schema and tools are not in the published
+crate.
