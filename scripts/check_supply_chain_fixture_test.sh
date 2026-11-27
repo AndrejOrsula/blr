@@ -854,6 +854,16 @@ jobs:
       - run: echo 'cargo test'
 """,
 )
+accepted(
+    "single-quoted literal after double-quoted Cargo argument",
+    """\
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    steps:
+      - run: cargo test --locked "gltf_export_path" -- --skip '`literal`'
+""",
+)
 rejected(
     "opaque Cargo text piped into a shell",
     """\

@@ -311,6 +311,11 @@ async function fixture({ gui = false, guiSchema = 'v1' } = {}) {
   return { root, paths, content, lock, lockPath, output, args, run, runFromWebRoot, runLock, gui };
 }
 
+function assertCliRejects(result, expected) {
+  assert.notEqual(result.status, 0, result.stderr);
+  assert.match(result.stderr, expected);
+}
+
 test('showcase route offers an accessible playground link without static gallery content', async () => {
   const [html, css] = await Promise.all([readFile(showcase, 'utf8'), readFile(showcaseCss, 'utf8')]);
   assert.match(html, /<html lang="en">/);
@@ -482,7 +487,8 @@ test('lock verifier rejects unknown source selectors and external categories', a
 test('publishes only the exact pinned WASI authoring library and keeps its source inputs private', async (t) => {
   const f = await fixture();
   t.after(() => rm(f.root, { recursive: true, force: true }));
-  const { library, lockLibrary, manifest } = await addAuthoringLibraryFixture(f);
+  const { library, lockLibrary, manifest: originalManifest } = await addAuthoringLibraryFixture(f);
+  let manifest = structuredClone(originalManifest);
   const validLock = f.runLock();
   assert.equal(validLock.status, 0, validLock.stderr);
   lockLibrary.size = MAX_AUTHORING_LIBRARY + 1;
@@ -508,16 +514,22 @@ test('publishes only the exact pinned WASI authoring library and keeps its sourc
   await writeFile(libraryPath, library);
 
   const manifestEntry = f.lock.files.find((entry) => entry.source === 'guest:examples.json');
+  const writeManifest = async () => {
+    const bytes = Buffer.from(`${JSON.stringify(manifest, null, 2)}\n`);
+    Object.assign(manifestEntry, { size: bytes.length, sha256: sha(bytes) });
+    await writeFile(path.join(f.paths.guest, 'examples.json'), bytes);
+    await writeFile(f.lockPath, JSON.stringify(f.lock));
+  };
   manifest.authoringLibrary.compilerVersion = 'rustc 9.99.0';
-  let manifestBytes = Buffer.from(`${JSON.stringify(manifest, null, 2)}\n`);
-  Object.assign(manifestEntry, { size: manifestBytes.length, sha256: sha(manifestBytes) });
-  await writeFile(path.join(f.paths.guest, 'examples.json'), manifestBytes);
-  await writeFile(f.lockPath, JSON.stringify(f.lock));
+  await writeManifest();
   assert.match(f.runLock().stderr, /examples manifest authoring library pin or compiler identity mismatch/);
-  manifest.authoringLibrary.compilerVersion = 'rustc 1.83.0-dev';
-  manifestBytes = Buffer.from(`${JSON.stringify(manifest, null, 2)}\n`);
-  Object.assign(manifestEntry, { size: manifestBytes.length, sha256: sha(manifestBytes) });
-  await writeFile(path.join(f.paths.guest, 'examples.json'), manifestBytes);
+
+  manifest = structuredClone(originalManifest);
+  manifest.authoringLibrary.extra = true;
+  await writeManifest();
+  assertCliRejects(f.runLock(), /examples manifest authoring library pin or compiler identity mismatch/);
+  manifest = structuredClone(originalManifest);
+  await writeManifest();
 
   lockLibrary.target = 'other.rlib';
   await writeFile(f.lockPath, JSON.stringify(f.lock));
@@ -543,10 +555,7 @@ test('publishes only the exact pinned WASI authoring library and keeps its sourc
   Object.assign(lockLibrary, { size: invalidLibrary.length, sha256: sha(invalidLibrary) });
   manifest.authoringLibrary.bytes = invalidLibrary.length;
   manifest.authoringLibrary.sha256 = sha(invalidLibrary);
-  manifestBytes = Buffer.from(`${JSON.stringify(manifest, null, 2)}\n`);
-  Object.assign(manifestEntry, { size: manifestBytes.length, sha256: sha(manifestBytes) });
-  await writeFile(path.join(f.paths.guest, 'examples.json'), manifestBytes);
-  await writeFile(f.lockPath, JSON.stringify(f.lock));
+  await writeManifest();
   assert.match(f.runLock().stderr, /authoring library is not an ar archive/);
 });
 
@@ -759,6 +768,21 @@ test('headless runtime input receipt is bounded and rejects unknown keys', async
   receipt.extra = true;
   await writeFile(receiptPath, JSON.stringify(receipt));
   assert.match(f.run().stderr, /invalid runtime input receipt schema or file inventory/);
+
+  const originalCompression = structuredClone(f.lock.inputs.runtime.compression);
+  for (const [field, value] of [['node_version', 123], ['zlib_version', 123], ['level', 8]]) {
+    const compression = structuredClone(originalCompression);
+    compression[field] = value;
+    f.lock.inputs.runtime.compression = compression;
+    await writeFile(f.lockPath, JSON.stringify(f.lock));
+    assertCliRejects(f.runLock(), /runtime deterministic gzip receipt pin is missing or malformed/);
+  }
+
+  delete receipt.extra;
+  await writeFile(receiptPath, JSON.stringify(receipt));
+  delete f.lock.inputs.runtime.compression;
+  await writeFile(f.lockPath, JSON.stringify(f.lock));
+  assertCliRejects(f.run(), /deterministic gzip receipt does not match lock pins/);
 });
 
 test('assembles a separate GUI runtime without publishing its raw Wasm or receipt', async (t) => {
@@ -783,12 +807,14 @@ test('GUI assembly rejects changed, missing, or extra runtime inputs and receipt
   t.after(() => rm(f.root, { recursive: true, force: true }));
   const jsPath = path.join(f.paths.guiRuntime, 'blender.js');
   const originalJs = await readFile(jsPath);
+  const gzipPath = path.join(f.paths.guiRuntime, 'blender.wasm.gz');
+  const originalGzip = await readFile(gzipPath);
   await writeFile(jsPath, Buffer.from('changed-loader-payload'));
   assert.match(f.run().stderr, /input inventory mismatch|pin mismatch/);
   await writeFile(jsPath, originalJs);
-  await rm(path.join(f.paths.guiRuntime, 'blender.wasm.gz'));
+  await rm(gzipPath);
   assert.match(f.run().stderr, /input inventory mismatch/);
-  await writeFile(path.join(f.paths.guiRuntime, 'blender.wasm.gz'), f.lock.inputs.guiRuntime['blender.wasm.gz'].sha256);
+  await writeFile(gzipPath, originalGzip);
   await writeFile(path.join(f.paths.guiRuntime, 'unexpected.bin'), 'extra');
   assert.match(f.run().stderr, /input inventory mismatch/);
   await rm(path.join(f.paths.guiRuntime, 'unexpected.bin'));
@@ -804,6 +830,27 @@ test('GUI assembly rejects changed, missing, or extra runtime inputs and receipt
   f.args[receiptArg + 1] = f.paths.guiRuntime;
   assert.match(f.run().stderr, /build receipt path aliases runtime input directory/);
   f.args[receiptArg + 1] = `${f.paths.guiRuntime}.build-receipt.json`;
+
+  const runtimeReceiptPath = path.join(f.paths.guiRuntime, 'runtime-input.json');
+  const originalRuntimeReceipt = JSON.parse(await readFile(runtimeReceiptPath, 'utf8'));
+  const originalBuildReceipt = JSON.parse(await readFile(f.args[receiptArg + 1], 'utf8'));
+  const writeRuntimeReceipt = async (edit) => {
+    const runtimeReceipt = structuredClone(originalRuntimeReceipt);
+    edit(runtimeReceipt);
+    const runtimeBytes = Buffer.from(JSON.stringify(runtimeReceipt));
+    await writeFile(runtimeReceiptPath, runtimeBytes);
+    const buildReceipt = structuredClone(originalBuildReceipt);
+    Object.assign(buildReceipt.outputs['runtime-input.json'], { size_bytes: runtimeBytes.length, sha256: sha(runtimeBytes) });
+    const buildBytes = Buffer.from(JSON.stringify(buildReceipt));
+    await writeFile(f.args[receiptArg + 1], buildBytes);
+    Object.assign(f.lock.inputs.guiRuntime.buildReceipt, { size: buildBytes.length, sha256: sha(buildBytes) });
+    await writeFile(f.lockPath, JSON.stringify(f.lock));
+  };
+  await writeRuntimeReceipt((receipt) => { receipt.files['blender.js'].extra = true; });
+  assertCliRejects(f.run(), /GUI runtime receipt pin mismatch: blender\.js/);
+  await writeRuntimeReceipt((receipt) => { receipt.compression.node_version = 'other-node'; });
+  assertCliRejects(f.run(), /GUI deterministic gzip receipt does not match lock pins/);
+
   f.lock.inputs.guiRuntime.compression.level = 8;
   await writeFile(f.lockPath, JSON.stringify(f.lock));
   assert.match(f.run().stderr, /deterministic gzip receipt pin/);
@@ -824,14 +871,34 @@ test('GUI compression pin shape rejects invalid types and missing or extra field
     null,
     [],
     (compression) => { delete compression.node_version; return compression; },
+    (compression) => { compression.node_version = ''; return compression; },
+    (compression) => { compression.zlib_version = 123; return compression; },
+    (compression) => { compression.zlib_version = ''; return compression; },
     (compression) => { compression.extra = true; return compression; },
   ];
   for (const malformed of cases) {
     const compression = typeof malformed === 'function' ? malformed(structuredClone(original)) : malformed;
     f.lock.inputs.guiRuntime.compression = compression;
     await writeFile(f.lockPath, JSON.stringify(f.lock));
-    assert.match(f.run().stderr, /GUI deterministic gzip receipt pin is missing or malformed/);
-    assert.match(f.runLock().stderr, /GUI deterministic gzip receipt pin is missing or malformed/);
+    assertCliRejects(f.run(), /GUI deterministic gzip receipt pin is missing or malformed/);
+    assertCliRejects(f.runLock(), /GUI deterministic gzip receipt pin is missing or malformed/);
+  }
+});
+
+test('GUI runtime pins reject invalid values but defer the exact maximum to receipt validation', async (t) => {
+  const f = await fixture({ gui: true });
+  t.after(() => rm(f.root, { recursive: true, force: true }));
+  const original = structuredClone(f.lock.inputs.guiRuntime['blender.js']);
+  const cases = [
+    [null, /invalid GUI runtime pin: blender\.js/],
+    [{ ...original, size: '19' }, /invalid GUI runtime pin: blender\.js/],
+    [{ ...original, size: 0 }, /invalid GUI runtime pin: blender\.js/],
+    [{ ...original, size: 100 * 1024 * 1024 }, /GUI build receipt output pin mismatch: blender\.js/],
+  ];
+  for (const [pin, expected] of cases) {
+    f.lock.inputs.guiRuntime['blender.js'] = pin;
+    await writeFile(f.lockPath, JSON.stringify(f.lock));
+    assertCliRejects(f.run(), expected);
   }
 });
 
@@ -868,20 +935,28 @@ test('GUI assembly checks the v2 recipe fingerprint and digest types', async (t)
   const originalReceipt = JSON.parse(await readFile(receiptPath, 'utf8'));
   assert.equal(f.run().status, 0, 'well-formed v2 receipt should assemble');
   await rm(f.output, { recursive: true, force: true });
+  const writeReceipt = async (receipt) => {
+    const bytes = Buffer.from(JSON.stringify(receipt));
+    await writeFile(receiptPath, bytes);
+    Object.assign(f.lock.inputs.guiRuntime.buildReceipt, { size: bytes.length, sha256: sha(bytes) });
+    await writeFile(f.lockPath, JSON.stringify(f.lock));
+  };
+  await writeReceipt(null);
+  assertCliRejects(f.run(), /invalid GUI build receipt schema or fields/);
+
   for (const [malformed, expected] of [
+    [(receipt) => { receipt.schema = 'blr-blender-gui-build-v3'; }, /invalid GUI build receipt schema or fields/],
     [(receipt) => { delete receipt.recipe_fingerprint_sha256; }, /invalid GUI build receipt schema or fields/],
     [(receipt) => { receipt.recipe_fingerprint_sha256 = 'invalid'; }, /invalid GUI build receipt recipe fingerprint/],
     [(receipt) => { receipt.recipe_fingerprint_sha256 = [receipt.recipe_fingerprint_sha256]; }, /invalid GUI build receipt recipe fingerprint/],
     [(receipt) => { receipt.source_patch_sha256 = [receipt.source_patch_sha256]; }, /invalid GUI build receipt hash: source_patch_sha256/],
+    [(receipt) => { receipt.emdawnwebgpu.package_sha512 = 'short'; }, /invalid GUI build receipt emdawnwebgpu identity/],
     [(receipt) => { receipt.emdawnwebgpu.script_sha512 = [receipt.emdawnwebgpu.script_sha512]; }, /invalid GUI build receipt emdawnwebgpu identity/],
     [(receipt) => { receipt.build_log.sha256 = [receipt.build_log.sha256]; }, /invalid GUI runtime pin: build log/],
   ]) {
     const receipt = structuredClone(originalReceipt);
     malformed(receipt);
-    const bytes = Buffer.from(JSON.stringify(receipt));
-    await writeFile(receiptPath, bytes);
-    Object.assign(f.lock.inputs.guiRuntime.buildReceipt, { size: bytes.length, sha256: sha(bytes) });
-    await writeFile(f.lockPath, JSON.stringify(f.lock));
+    await writeReceipt(receipt);
     const result = f.run();
     assert.notEqual(result.status, 0);
     assert.match(result.stderr, expected);

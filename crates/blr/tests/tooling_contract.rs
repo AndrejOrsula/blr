@@ -9,7 +9,10 @@
 //! `cargo` job, which always runs on a full checkout where the guard cannot trigger.
 
 mod common;
+#[path = "../src/utils/test_child.rs"]
+mod test_child;
 
+use std::env;
 use std::fs;
 use std::path::Path;
 use std::process::Command;
@@ -17,12 +20,45 @@ use std::process::Command;
 #[cfg(unix)]
 use std::ffi::OsString;
 
-#[cfg(unix)]
-use std::env;
-
 use std::io::ErrorKind;
 use std::mem;
 use std::process::Output;
+
+const CHILD_ENV: &str = "BLR_TEST_CHILD_PATH";
+const CHILD_MARKER_ENV: &str = "BLR_TEST_CHILD_MARKER";
+const CHILD_DISPATCH_TEST: &str = "test_child_dispatch_runs_exact_child_body";
+
+/// The parent waits for one exact child test, and that child alone writes the marker.
+#[test]
+fn test_child_dispatch_runs_exact_child_body() {
+    let Some(marker) = env::var_os(CHILD_MARKER_ENV) else {
+        let marker_dir = tempfile::tempdir().expect("create child-dispatch marker directory");
+        let marker = marker_dir.path().join("child-ran");
+        let output = Command::new(env::current_exe().expect("test binary path"))
+            .args(["--exact", CHILD_DISPATCH_TEST])
+            .env(CHILD_MARKER_ENV, marker.as_os_str())
+            .env_remove(CHILD_ENV)
+            .output()
+            .expect("start controlled child-dispatch test");
+        test_child::assert_child_test_passed(&output, CHILD_DISPATCH_TEST);
+        assert!(
+            marker.is_file(),
+            "the exact child test body created its marker"
+        );
+        return;
+    };
+
+    if test_child::run_if_parent(CHILD_DISPATCH_TEST) {
+        return;
+    }
+
+    assert_eq!(
+        env::var(CHILD_ENV).as_deref(),
+        Ok(CHILD_DISPATCH_TEST),
+        "only the exact child invocation reaches the test body"
+    );
+    fs::File::create_new(marker).expect("the exact child creates the marker once");
+}
 
 /// The native Linux Docker build context intentionally excludes this host-only fixture;
 /// a full checkout must contain it so the deadline contract cannot silently skip.

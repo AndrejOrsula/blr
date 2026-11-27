@@ -37,7 +37,8 @@ The native library and headless build recipe target Blender 5.3.0. The bindings 
 
 - COLLADA and X3D import and export errors identify the unavailable format without naming an outdated Blender version.
 - Gallery GLB downloads preserve the checker texture’s colors. Full-site provenance records the original recipe manifest hashes.
-- Browser checks cover stale runtime inputs and gallery download names when the catalog fails.
+- Browser checks cover stale runtime inputs, gallery provenance and fallback download links.
+  Rust tests verify that isolated test bodies run in the intended child process.
 
 ### Changed (breaking changes)
 
