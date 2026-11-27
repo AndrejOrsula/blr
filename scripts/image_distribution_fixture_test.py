@@ -1723,16 +1723,20 @@ class ImageDistributionFixtures(unittest.TestCase):
         self.output = self.base / "inventory-unsafe"
         self.verify_mutated_inventory(unsafe, "unsafe archive path")
 
-    def test_smoke_checks_loaded_identity_and_offline_doctor_health(self) -> None:
+    def test_and_smoke_return_the_same_offline_doctor_result(self) -> None:
         self.prepared_bundle()
-        smoke = self.cli("smoke", "--bundle-dir", str(self.output))
-        self.assertEqual(smoke.returncode, 0, smoke.stderr or smoke.stdout)
-        result = json.loads(smoke.stdout)
+        tested = self.cli("test", "--bundle-dir", str(self.output))
+        self.assertEqual(tested.returncode, 0, tested.stderr or tested.stdout)
+        result = json.loads(tested.stdout)
         self.assertTrue(result["verified"])
         self.assertEqual(result["loaded_image_id"], self.image_id)
         self.assertTrue(
             any("doctor" in arg for call in self.docker_calls() for arg in call)
         )
+
+        legacy = self.cli("smoke", "--bundle-dir", str(self.output))
+        self.assertEqual(legacy.returncode, 0, legacy.stderr or legacy.stdout)
+        self.assertEqual(json.loads(legacy.stdout), result)
 
         self.state["loaded_id"] = "sha256:" + "b" * 64
         self.write_state()

@@ -116,7 +116,7 @@ mod tests {
     #[ignore = "requires a live bpy interpreter; run in the bpy container"]
     #[allow(
         clippy::float_cmp,
-        reason = "a rejected preflight must leave Blender's stored transform floats bit-identical"
+        reason = "rejecting the input must leave Blender's stored transform floats unchanged"
     )]
     fn transform_preflight_rejects_non_finite_and_overflow_without_mutation() -> BlResult<()> {
         Python::initialize();
@@ -169,7 +169,7 @@ mod tests {
             assert_eq!(
                 object.scale(py)?,
                 initial_scale,
-                "overflow preflight must leave object scale unchanged"
+                "rejecting the overflow must leave object scale unchanged"
             );
             Ok(())
         })
@@ -203,7 +203,7 @@ mod tests {
             let initial_mode = object.rotation_mode(py)?;
             let initial_quaternion = object.rotation_quaternion(py)?;
 
-            // A rejected preflight must not invalidate an outstanding evaluated-mesh lease.
+            // Rejecting the input must not invalidate an outstanding evaluated-mesh lease.
             let depsgraph = bpy::evaluated_depsgraph_get(py)?;
             let mut evaluated = object.evaluated_mesh(access, &depsgraph)?;
             for delta in [twice_max, -twice_max] {

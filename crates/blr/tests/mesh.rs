@@ -171,12 +171,12 @@ mod tests {
                 .expect_err("out-of-range edge must be rejected before Blender mutation");
             assert!(
                 matches!(error, BlError::ValueError(message) if message.contains("edge 0")),
-                "invalid edge must be rejected during preflight"
+                "invalid edge must be rejected before any Blender mutation"
             );
             assert_eq!(
                 mesh_counts(&mesh, py)?,
                 before,
-                "invalid edge preflight must preserve receiver geometry"
+                "rejecting the invalid edge must preserve the mesh geometry"
             );
             assert!(
                 mesh_is_present(&mesh, py)?,
@@ -198,12 +198,12 @@ mod tests {
                 .expect_err("too-short face must be rejected before Blender mutation");
             assert!(
                 matches!(error, BlError::ValueError(message) if message.contains("face 0")),
-                "invalid face must be rejected during preflight"
+                "invalid face must be rejected before any Blender mutation"
             );
             assert_eq!(
                 mesh_counts(&mesh, py)?,
                 before,
-                "invalid face preflight must preserve receiver geometry"
+                "rejecting the invalid face must preserve the mesh geometry"
             );
             assert!(
                 mesh_is_present(&mesh, py)?,
@@ -253,11 +253,11 @@ mod tests {
                 preflight_error,
                 BlError::ValueError(message)
                     if message == "face 0 repeats vertex index 0 at corner 2; face corners must form a simple cycle"
-            ), "repeated face index must be rejected during preflight");
+            ), "repeated face index must be rejected before any Blender mutation");
             assert_eq!(
                 evaluated.positions(access)?.len(),
                 3,
-                "rejected input preflight must preserve a held evaluated mesh"
+                "rejecting the input must preserve a held evaluated mesh"
             );
 
             mesh.from_data(
@@ -433,7 +433,7 @@ mod tests {
                 .expect_err("finite coordinates that overflow Blender f32 must be rejected");
             assert!(
                 matches!(error, BlError::ValueError(message) if message.contains("f32")),
-                "overflowing coordinate must be rejected during preflight"
+                "overflowing coordinate must be rejected before any Blender mutation"
             );
             assert_eq!(mesh_counts(&mesh, py)?, state_before);
             assert_eq!(mesh_positions(&mesh, py)?, positions_before);
@@ -475,7 +475,7 @@ mod tests {
                 .expect_err("knowable invalid input must be rejected before mutation");
             assert!(
                 matches!(error, BlError::ValueError(message) if message.contains("edge 0")),
-                "invalid existing geometry must be rejected during preflight"
+                "invalid existing geometry must be rejected before any Blender mutation"
             );
             assert_eq!(mesh_counts(&mesh, py)?, state_before);
             assert_eq!(
@@ -1054,7 +1054,7 @@ def load_linked_mesh(path, name):
             assert_eq!(
                 evaluated.positions(access)?.len(),
                 3,
-                "invalid borrowed geometry preflight must preserve held evaluation"
+                "rejecting invalid borrowed geometry must preserve the held evaluation"
             );
 
             let replacement_vertices = [[2.0, 0.0, 0.0], [3.0, 0.0, 0.0], [2.0, 1.0, 0.0]];

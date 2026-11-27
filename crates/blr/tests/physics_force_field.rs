@@ -420,7 +420,7 @@ fn force_field_invalid_seed_is_rejected_before_mutation() {
         field.set_type(py, &FieldSettings_type::Force)?;
         assert!(
             matches!(field.r#type(py)?, FieldSettings_type::Force),
-            "fixture must retain the Force kind before preflight"
+            "fixture must retain the Force kind before validation"
         );
         let texture_before = field
             .texture(py)?
@@ -435,7 +435,7 @@ fn force_field_invalid_seed_is_rejected_before_mutation() {
             .extract::<i32>()?;
         assert_eq!(
             users_before, 1,
-            "fixture texture must have one user before preflight"
+            "fixture texture must have one user before validation"
         );
 
         let strength_before = field.strength(py)?;
@@ -447,7 +447,7 @@ fn force_field_invalid_seed_is_rejected_before_mutation() {
                     .kind(FieldSettings_type::Wind)
                     .seed(i64::MAX),
             )
-            .expect_err("out-of-range seed must fail during numeric preflight");
+            .expect_err("out-of-range seed must be rejected before Blender is called");
         assert!(
             matches!(error, BlError::ValueError(_)),
             "out-of-range seed must be rejected as a value error"
@@ -458,17 +458,17 @@ fn force_field_invalid_seed_is_rejected_before_mutation() {
             .ok_or_else(|| BlError::ValueError("force-field settings disappeared".to_owned()))?;
         assert!(
             matches!(restored_field.r#type(py)?, FieldSettings_type::Force),
-            "preflight failure must preserve the original Force kind"
+            "rejected seed must preserve the original Force kind"
         );
         assert_eq!(
             restored_field.strength(py)?,
             strength_before,
-            "preflight failure must preserve force-field strength"
+            "rejected seed must preserve force-field strength"
         );
         assert_eq!(
             restored_field.seed(py)?,
             seed_before,
-            "preflight failure must preserve force-field seed"
+            "rejected seed must preserve force-field seed"
         );
         let restored_texture = restored_field
             .texture(py)?
@@ -483,15 +483,15 @@ fn force_field_invalid_seed_is_rejected_before_mutation() {
             .extract::<i32>()?;
         assert_eq!(
             pointer_after, pointer_before,
-            "preflight failure must preserve the assigned texture identity"
+            "rejected seed must preserve the assigned texture"
         );
         assert_eq!(
             users_after, users_before,
-            "preflight failure must preserve texture user count"
+            "rejected seed must preserve texture user count"
         );
         Ok(())
     })
-    .expect("force-field preflight proof must complete");
+    .expect("force-field validation checks must complete");
 }
 
 #[test]

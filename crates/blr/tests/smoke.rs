@@ -927,7 +927,7 @@ fn _keep_contract_in_use() {{
 }}
 "
     );
-    fs::write(&fixture, source).expect("the purity oracle fixture must be writable");
+    fs::write(&fixture, source).expect("the purity-check fixture must be writable");
 
     let rustc = env::var_os("RUSTC").unwrap_or_else(|| "rustc".into());
     Command::new(rustc)
@@ -939,13 +939,13 @@ fn _keep_contract_in_use() {{
         .arg("-o")
         .arg(&output)
         .output()
-        .expect("rustc must be available for the domain purity oracle")
+        .expect("rustc must be available for the domain purity check")
 }
 
 #[test]
 fn domain_operator_and_executor_compile_without_external_crates() {
     let temporary =
-        tempfile::tempdir().expect("operator seam compile oracle needs a temporary directory");
+        tempfile::tempdir().expect("operator seam compile check needs a temporary directory");
     let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     let operator_path = format!(
         "{:?}",
@@ -994,7 +994,7 @@ fn _keep_contract_in_use() {{
 }}
 "
     );
-    fs::write(&fixture, source).expect("operator seam oracle source must be written");
+    fs::write(&fixture, source).expect("operator seam compile-check source must be written");
     let compiled = Command::new(env::var_os("RUSTC").unwrap_or_else(|| "rustc".into()))
         .arg("--edition=2024")
         .arg("--crate-name")
@@ -1004,7 +1004,7 @@ fn _keep_contract_in_use() {{
         .arg("-o")
         .arg(&output)
         .output()
-        .expect("rustc must be available for the operator seam oracle");
+        .expect("rustc must be available for the operator seam compile check");
     assert!(
         compiled.status.success(),
         "operator seam oracle failed:\nstdout:\n{}\nstderr:\n{}",
@@ -1036,7 +1036,7 @@ fn every_domain_module_and_the_executor_compile_without_external_crates() {
         "the domain directory must still hold its modules: {modules:?}"
     );
 
-    // Every file in the directory is part of the module tree the oracle compiles.
+    // Every file in the directory is part of the module tree compiled by this check.
     let root = fs::read_to_string(domain.join("mod.rs")).expect("domain/mod.rs is readable");
     for module in &modules {
         assert!(
@@ -1045,7 +1045,7 @@ fn every_domain_module_and_the_executor_compile_without_external_crates() {
                 line == format!("mod {module};") || line == format!("pub(crate) mod {module};")
             }),
             "domain/mod.rs must declare `mod {module};` (or `pub(crate) mod {module};`) so the \
-             purity oracle compiles it"
+             purity check compiles it"
         );
     }
 
@@ -1053,12 +1053,12 @@ fn every_domain_module_and_the_executor_compile_without_external_crates() {
     let pure = compile_domain_oracle(&domain, &executor, temporary.path());
     assert!(
         pure.status.success(),
-        "standalone domain purity oracle failed:\nstdout:\n{}\nstderr:\n{}",
+        "standalone domain purity check failed:\nstdout:\n{}\nstderr:\n{}",
         String::from_utf8_lossy(&pure.stdout),
         String::from_utf8_lossy(&pure.stderr)
     );
 
-    // Negative control: an external crate in any one domain file must fail the oracle.
+    // An external crate in any domain file must make the check fail.
     let files = modules.iter().map(String::as_str).chain(["mod"]);
     for file in files {
         let scratch = temporary.path().join(format!("impure_{file}"));
@@ -1071,7 +1071,7 @@ fn every_domain_module_and_the_executor_compile_without_external_crates() {
         let impure = compile_domain_oracle(&copy, &executor, &scratch);
         assert!(
             !impure.status.success(),
-            "the purity oracle must reject an external crate in domain/{file}.rs"
+            "the purity check must reject an external crate in domain/{file}.rs"
         );
     }
 }

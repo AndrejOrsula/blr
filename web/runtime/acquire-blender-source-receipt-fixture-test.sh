@@ -75,7 +75,7 @@ else
   status=$?
 fi
 [[ "$status" -eq 71 && -e "$BLR_RECEIPT_FIXTURE_MARKER" ]] || {
-  printf 'valid external cache receipt did not pass preflight: status=%s\n%s\n' "$status" "$output" >&2
+  printf 'valid external cache receipt did not pass validation: status=%s\n%s\n' "$status" "$output" >&2
   exit 1
 }
 [[ ! -e "$source_dir" && ! -e "$cache_root" ]] || {

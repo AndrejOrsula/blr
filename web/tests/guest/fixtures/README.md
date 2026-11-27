@@ -1,19 +1,25 @@
 # Browser guest fixtures
 
-Native Rust builds these `wasm32-wasip1` fixtures. `browser-test.mjs` runs the binaries in a
-browser Worker. The panic fixture uses `panic=abort`. Its hook writes
-`BLR_WASI_PANIC=expected` to stderr before the runner receives `guest failed: unreachable`.
-The test requires both messages. Separate tests check total output and line limits.
+These Rust fixtures compile to `wasm32-wasip1`; `browser-test.mjs` runs them in a browser Worker.
+The panic fixture uses `panic=abort`. Its hook writes `BLR_WASI_PANIC=expected` to stderr before
+the runner reports `guest failed: unreachable`. The test requires both messages. Other fixtures
+check total output and line limits.
 
-The 150 ms timeout bounds the run after synchronous preflight and Worker construction. It can
-expire while Wasm loads or compiles, before the loop in `infinite.wasm` starts.
+The 150 ms timeout starts after synchronous preflight and Worker construction. It may expire while
+Wasm loads or compiles, before `infinite.wasm` begins its loop.
 
-Build each fixture with Rust 1.99.0 (`b940084d7`, target `wasm32-wasip1`) using:
+Build the regular fixtures with Rust 1.99.0 (`b940084d7`) and target `wasm32-wasip1`:
 
 ```sh
 rustc --edition=2021 --target wasm32-wasip1 -C panic=abort \
-  -C link-arg=--max-memory=268435456 <fixture>.rs -o ../wasm/<fixture>.wasm
+  -C link-arg=--max-memory=268435456 -C strip=debuginfo \
+  <fixture>.rs -o ../wasm/<fixture>.wasm
 ```
+
+`-C strip=debuginfo` removes debug sections. The `panic.wasm` replacement uses the pinned browser
+compiler `rustc 1.83.0-dev` and sysroot, with `--remap-path-prefix=/src=blr-fixture`; this keeps the
+source path in its panic message independent of the build workspace. The trap and stderr marker remain
+unchanged.
 
 Fixture SHA-256 values:
 

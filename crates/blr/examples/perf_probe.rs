@@ -1,7 +1,8 @@
-//! Run the repository's `BLR-PERF-*` probes.
+//! Run the repository's `BLR-PERF-*` measurements.
 //!
-//! Standard checks compile the entry point only. They skip measurements and the opt-in code. Compile with `--cfg blr_perf_probe` to enable measurements, and
-//! pass the revision being measured. Without both, this binary does not measure anything.
+//! Standard checks compile only the entry point. To run measurements, compile with
+//! `--cfg blr_perf_probe` and pass the revision being measured. Without both, this binary
+//! measures nothing.
 //!
 //! ```text
 //! RUSTFLAGS="--cfg blr_perf_probe" cargo run --release --example perf_probe -- perf07

@@ -1,4 +1,4 @@
-//! Native projection-to-pass pixel oracles. Run each ignored test in a fresh Blender process.
+//! Native checks that camera projections match rendered pass pixels. Run each ignored test in a fresh Blender process.
 
 use blr::blr_sys::PyObjectBase;
 use blr::observation::{ObservationPasses, RenderObservationOptions};

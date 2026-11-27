@@ -189,8 +189,8 @@
     {
       "source": "site:app.js",
       "target": "app.js",
-      "size": 109909,
-      "sha256": "7954651197ad05f23176ec6e52ec5a002483cb73709510023dd31c607917c70d"
+      "size": 109300,
+      "sha256": "34b6a1014cd6ae3566068a0244071148b1af68cfd1880bcdda22247db1b3c192"
     },
     {
       "source": "site:blender-runner.js",
@@ -561,8 +561,8 @@
     {
       "source": "site:index.html",
       "target": "index.html",
-      "size": 11484,
-      "sha256": "fda2280b9a71227aca9a43f206fb0543eb7b4ea2c7c81ae6a48e604e468170b9"
+      "size": 11449,
+      "sha256": "cef2a0314a91d3c03b266d18bc14032e8a641eaa9272e69ebe88ee47cd9dfd02"
     },
     {
       "source": "site:isolation.js",
@@ -1599,8 +1599,8 @@
     {
       "source": "site:scene-viewer.js",
       "target": "scene-viewer.js",
-      "size": 17895,
-      "sha256": "219ffb9edb9775e5d2fd6890a93d176d4479856e3c70250ee8837448b53d1e79"
+      "size": 17838,
+      "sha256": "0228241e8df4b3e7c21e2b905c326a9b6ba743d69974cd12a7b806101a6f578b"
     },
     {
       "source": "site:showcase/index.html",

@@ -1,11 +1,11 @@
 # RNA schema tools
 
-Consumers use committed bindings. Re-dumping needs Blender’s real `bpy` module and network
-access to build Blender; dumper and provider runs use local inputs.
+Consumers use committed bindings. Re-dumping needs Blender’s real `bpy` module and network access
+to build Blender; dumper and provider runs use local inputs.
 
 - `dump_rna.py` calls `_rna_info.BuildRNAInfo()`, exits on introspection errors, and imports `_rna_info` from `bpy` script paths or `$BLR_BLENDER_SOURCE_DIR/scripts/modules`.
 - `build_schema_ir.py` reduces the dump for the generic generator. [generated/README.md](../generated/README.md) covers its keep-set, validation, reserved output, and publication.
-- `Dockerfile.blr` builds on amd64 with gcc-14. Match its base, signed apt snapshot, packages, and installer pins to the root Dockerfile; contract tests enforce this. Recipe files hold canonical versions.
+- `Dockerfile.blr` builds on amd64 with gcc-14. Match its base, signed apt snapshot, packages, and installer pins to the root Dockerfile; contract tests enforce this. Recipes hold canonical versions.
 
 `dump_rna.py` writes `rna_dump.json` by default or accepts one output path. `--help`/`-h` prints
 usage. Invalid arguments fail before importing `bpy`; prefix a leading-dash path with
@@ -61,6 +61,6 @@ python3 "$WS/blr/crates/blr_sys/tools/build_schema_ir.py" \
   "$WS/blr/crates/blr_sys/schema/rna_5_3.json" "$schema_output/schema_ir.json"
 ```
 
-After updating the schema, regenerate bindings and provenance, then run generator freshness checks
-and enforced generated-binding tests, all-target compilation, and the isolated Blender suite.
-Freshness checks use the committed dump; they do not rebuild Blender.
+After updating the schema, regenerate bindings and provenance. Run freshness checks, enforced
+generated-binding tests, all-target compilation, and the isolated Blender suite. Freshness checks
+use the committed dump; they do not rebuild Blender.

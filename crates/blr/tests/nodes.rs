@@ -355,8 +355,8 @@ mod tests {
                 (second - 2.0).abs() < 1e-6,
                 "indexed setter reaches second input"
             );
-            // Lookup and Rust-to-Python conversion failures are preflight; a dispatched Python
-            // assignment invalidates held evaluated-mesh reservations even when Blender rejects it.
+            // Lookup and conversion failures happen before Blender is called. A Python assignment
+            // invalidates held evaluated-mesh reservations even when Blender rejects it.
             let cube = Object::try_new_mesh_primitive_cube(
                 access,
                 2.0,
@@ -1012,13 +1012,13 @@ mod tests {
             let _blend = BlendProject::empty(&session)?;
             let access = session.access(py)?;
 
-            // Group preflight failures must not leave a newly-created orphan node behind.
+            // Rejecting an invalid group must not leave a newly-created orphan node behind.
             let tree = GeometryNodeTree::try_new(access, "NodeFailureMatrix")?;
             let interface = tree.group_interface(access)?.expect("node tree interface");
             let before = node_tree_state(py, &tree, &interface)?;
             assert!(
                 tree.add_group::<GeometryNodeGroup>(access, &tree).is_err(),
-                "group preflight rejects assigning a tree to itself"
+                "assigning a node tree to itself must be rejected"
             );
             assert_eq!(node_tree_state(py, &tree, &interface)?, before);
 
@@ -1035,11 +1035,11 @@ mod tests {
             assert!(
                 tree.add_group::<GeometryNodeGroup>(access, &forged_geometry_tree)
                     .is_err(),
-                "group preflight rejects a wrong-family tree"
+                "a node group from the wrong family must be rejected"
             );
             assert_eq!(node_tree_state(py, &tree, &interface)?, before);
 
-            // A same-family foreign object passes Rust's family preflight but Blender rejects it
+            // A same-family foreign object passes Rust's family check but Blender rejects it
             // only at the generated setter. This is the post-create failure that must remove the
             // exact new group node rather than leave an unassigned orphan behind.
             let globals = PyDict::new(py);
@@ -1192,7 +1192,7 @@ foreign_geometry_tree = FakeGeometryTree()
             );
 
             // Every item family uses the same checked collection mutation seam. An out-of-range
-            // remove is a preflight failure, so nodes, links, interface items, and item count all
+            // remove fails before Blender is called, so nodes, links, interface items, and item count all
             // remain unchanged. This is the Blender 5.2 state-delta matrix for the shared helper.
             let combine = tree.add_node::<NodeCombineBundle>(access)?;
             combine.add_bundle_item(access, SocketItemType::Float, "combine")?;

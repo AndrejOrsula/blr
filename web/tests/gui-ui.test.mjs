@@ -887,7 +887,7 @@ test("GUI runs replace the prior generated lease and preserve separate user Blen
   await app.clearGeneratedObjects();
   assert.equal(gui.state.resets, 1);
   assert.equal(gui.state.lease, null);
-  assert.match(document.querySelector("#runtime-note").textContent, /Kept 2 generated datablocks still used by other Blender data\. User-created Blender objects remain/);
+  assert.match(document.querySelector("#runtime-note").textContent, /Kept 2 generated datablocks still used by other Blender data\. Your Blender objects remain/);
   await app.run();
   assert.equal(gui.state.created, 3);
 });
@@ -906,7 +906,7 @@ test("GLB mode hides the live workspace, snapshot is explicit, and returning to 
   await app.snapshotBlenderScene();
   assert.equal(gui.state.snapshots, 1);
   assert.match(document.querySelector("#preview-badge").textContent, /GLB snapshot · current/);
-  assert.match(document.querySelector("#mode-help").textContent, /snapshot includes generated objects only/i);
+  assert.match(document.querySelector("#mode-help").textContent, /Snapshot includes generated objects only/i);
   app.setPreviewMode("blender");
   assert.equal(document.querySelector("#blender-gui-host").hidden, false);
   app.setPreviewMode("glb");
@@ -1517,7 +1517,7 @@ test("a dispatched create that completes after cancellation becomes the visible 
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(gui.state.lease, "lease-1");
   assert.match(document.querySelector("#preview-badge").textContent, /Blender scene ready/i);
-  assert.match(document.querySelector("#runtime-note").textContent, /completed in Blender after its run was canceled/i);
+  assert.match(document.querySelector("#runtime-note").textContent, /finished in Blender after cancellation/i);
   assert.equal(document.querySelector("#snapshot-glb").disabled, false);
   assert.equal(document.querySelector("#clear-generated").disabled, false);
   await app.run();
@@ -1535,14 +1535,14 @@ test("document invalidation keeps Blender mode and restores create after ready r
   gui.invalidateDocument();
   assert.equal(document.querySelector("#blender-gui-host").hidden, false);
   assert.equal(document.querySelector("#mode-blender").getAttribute("aria-pressed"), "true");
-  assert.match(document.querySelector("#runtime-note").textContent, /waiting for the editor to reconnect/i);
+  assert.match(document.querySelector("#runtime-note").textContent, /waiting to reconnect/i);
   app.setPreviewMode("glb");
   assert.match(document.querySelector("#mode-help").textContent, /previous Blender document/i);
   app.setPreviewMode("blender");
   await app.run();
   assert.equal(gui.state.created, 1, "Rust dispatch waits while the document is invalidated");
   gui.resumeDocument();
-  assert.match(document.querySelector("#runtime-note").textContent, /Blender reconnected after the document change/i);
+  assert.match(document.querySelector("#runtime-note").textContent, /Blender reconnected/i);
   await app.run();
   assert.equal(gui.state.created, 2);
   assert.match(document.querySelector("#preview-badge").textContent, /Blender scene ready/i);
@@ -2070,6 +2070,7 @@ test("the introduction stays concise while language, preview, and run metrics co
   assert.ok(intro, "intro section");
   assert.match(intro, /<h1 id="page-title">[^<]+<\/h1>/);
   assert.match(intro, /<p class="lede">[^<]+<\/p>/);
+  assert.match(intro, /<p class="lede">Choose an example to run\.<\/p>/);
   assert.doesNotMatch(intro, /class="pipeline"|class="eyebrow"/);
   assert.match(html, /<select id="language-select"[^>]*>[\s\S]*value="rust"[\s\S]*value="python"/);
   assert.match(html, /<label for="language-select">Language<\/label>/);
@@ -2077,8 +2078,11 @@ test("the introduction stays concise while language, preview, and run metrics co
   assert.match(html, /id="editor-help"[^>]*>[\s\S]*<kbd>Ctrl<\/kbd>[\s\S]*<kbd>Enter<\/kbd>/);
   assert.match(html, /<button type="button" id="mode-blender"[^>]*>Blender editor<\/button>/);
   assert.match(html, /<button type="button" id="mode-glb"[^>]*>GLB preview<\/button>/);
-  assert.match(html, /Runs require cross-origin isolation\. The Blender editor also needs WebGPU/i);
-  assert.match(html, /id="mode-help"[^>]*>Checking whether Blender can run here\. GLB preview is ready\.<\/span>/);
+  assert.match(html, /Runs need cross-origin isolation; the Blender editor also needs WebGPU/i);
+  assert.match(html, /id="mode-help"[^>]*>Checking Blender support\. GLB preview is ready\.<\/span>/);
+  assert.match(html, /Source limit: 256 KiB[\s\S]*six primitive types[\s\S]*up to 64 objects/);
+  assert.match(html, /Run trusted Python only[\s\S]*cannot be rolled back[\s\S]*Stopping Python closes Blender/);
+  assert.match(html, /Snapshots include generated objects only[\s\S]*fresh Blender instance/);
   const metrics = html.match(/<dl class="run-metrics"[^>]*>([\s\S]*?)<\/dl>/)?.[1];
   assert.deepEqual([...metrics.matchAll(/<dd id="([^"]+)">—<\/dd>/g)].map(match => match[1]),
     ["metric-compile", "metric-guest", "metric-blender", "metric-preview", "metric-wasm", "metric-commands", "metric-glb"]);

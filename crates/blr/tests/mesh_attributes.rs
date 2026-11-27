@@ -885,7 +885,7 @@ mod tests {
                         .expect("Blender collection length is available")
                 ),
                 counts,
-                "non-finite preflight must not create or remove collection members"
+                "rejecting a non-finite value must not create or remove collection members"
             );
             for (collection, name) in [
                 (&attributes, "bad_float"),

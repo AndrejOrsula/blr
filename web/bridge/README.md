@@ -1,12 +1,10 @@
 # Private bounded scene bridge
 
-This private PyO3 companion adds bounded `run_scene(json_text)` to `_blr_browser_probe`, alongside
-`run_cube_probe(size)`. Transient calls return owned `blr-scene-v1` geometry and remove exact created
-IDs. It exposes only this bounded interface, not the full native API. The browser editor uses a
-separate persistent lease.
+The private PyO3 bridge adds bounded `run_scene(json_text)` and `run_cube_probe(size)` to
+`_blr_browser_probe`. Transient calls return `blr-scene-v1` geometry and remove created IDs; GUI
+calls use a persistent lease. It does not expose the full native API.
 
-Browser artifacts use Blender 5.2.2. Native development and parity use Blender 5.3.0 with Rust 1.92.
-The Emscripten nightly and SDK are pinned in the [runtime recipe](../runtime/README.md).
+The browser uses Blender 5.2.2; native bridge tests use Blender 5.3.0 and Rust 1.92.
 
 ## GUI and Python calls
 
@@ -21,68 +19,61 @@ reset_gui_scene(lease_token) -> json_text
 invalidate_gui_scene() -> None
 ```
 
-The selected Blender UI fork dispatches on its Python owner thread and supplies event-loop and JS/C
-queue APIs. `GuiRuntimeUncertainError` marks uncertain cleanup, context restoration or lease state.
-Drivers stop Rust dispatch and clear the lease, leaving the editor open on the last validated stale
-GLB. Validation, active-lease, stale-token and Edit Mode reset-preflight errors are recoverable
-`RuntimeError`s. Leave Edit Mode to retry. The bridge checks uncertainty before parsing create input
-and retains primary and cleanup diagnostics for combined failures.
+The Blender UI fork dispatches on its Python owner thread and supplies event-loop and JS/C queue
+APIs. `GuiRuntimeUncertainError` marks uncertain cleanup, context or lease state; drivers stop Rust
+dispatch, clear the lease and leave the last validated GLB stale. Validation, active-lease,
+stale-token and Edit Mode reset-preflight errors are recoverable `RuntimeError`s. Leave Edit Mode to
+retry. Create calls check uncertainty before parsing and preserve both errors if cleanup also fails.
 
-Python runs trusted source on Blender's owner thread in a fresh `playground.py` namespace with `bpy`.
-Limits are 256 KiB source, 4,096 new IDs per call and 64 KiB each for stdout, stderr and traceback.
-Headless results use `blr-python-scene-v1` fields `ok`, `scene`, `lease_token`, `missing`, `stdout`,
-`stderr` and `traceback`. GUI results use `blr-python-scene-v2` and add `relinquished` for IDs kept
-from a replaced lease (`0` when none was replaced or the run failed). Recoverable errors return
-`ok:false`, `scene:null` and diagnostics. Failed GUI runs keep the active token. Headless success
-returns a null token and removes unused new IDs after snapshotting. If new data attaches to existing
-data, cleanup preserves it, reports its `bpy.data` collection and `session_uid`, and returns an error.
-Empty scenes are valid.
+Trusted Python runs with `bpy` on Blender's owner thread in a fresh `playground.py` namespace.
+Limits: 256 KiB source, 4,096 new IDs per call, and 64 KiB each for stdout, stderr and traceback.
+Headless `blr-python-scene-v1` fields: `ok`, `scene`, `lease_token`, `missing`, `stdout`, `stderr`,
+`traceback`. GUI `blr-python-scene-v2` adds `relinquished` IDs kept from a replaced lease (zero if
+none was replaced or the run failed). Recoverable errors return `ok:false`, `scene:null` and
+diagnostics; failed GUI runs keep the active token. Headless success returns a null token and removes
+unused new IDs after snapshotting. If new data attaches to existing data, cleanup preserves it,
+reports its `bpy.data` collection and `session_uid`, and returns an error. Empty scenes are valid.
 
-Creation uses the `blr-scene-commands-v1` limits accepted by `run_scene`, creates typed `blr`
-primitives and returns
-`blr-gui-scene-v2` with `relinquished`, an opaque process-local `lease_token`, nested `blr-scene-v1`
-geometry and `missing`. Blender IDs stay private. Runs validate staged meshes before retiring only
-old owned IDs and publishing a token. Failed Python staging removes only that attempt's IDs and keeps
-the old lease. Rust cleanup uses captured object/mesh identities. Uncertain retirement poisons the
-process. Rust-generated objects leave the last one active.
+Creation applies `run_scene` limits and returns `blr-gui-scene-v2`: `relinquished`, an opaque
+process-local `lease_token`, nested `blr-scene-v1` geometry and `missing`. Blender IDs stay private.
+The bridge validates staged meshes, retires old owned IDs and publishes the token. Failed Python
+staging removes only that attempt's IDs and keeps the old lease. Rust cleanup uses captured
+object/mesh identities; uncertain retirement poisons later calls. The last Rust-generated object
+stays active.
 
-Python capture orders new objects by creation identity and records `session_uid`, Blender name and
-`object.color`. Collisions use Blender's assigned name. New cameras, lights and other non-mesh IDs fail
-capture. Unused attempt IDs are removed. Leases track other new datablocks. Retirement removes objects
-first, then owned data with zero `ID.users`. Shared data such as Alt-D meshes survives. Ownership is
-relinquished without poisoning the process. Replacement/reset report distinct `relinquished` ID
-counts. Failed staging cleanup reports retained IDs as an error. Snapshots include generated meshes
-only.
+Capture orders objects by creation identity and records `session_uid`, Blender name and `object.color`;
+collisions use Blender's assigned name. New non-mesh IDs fail capture. Leases track other new data.
+Cleanup removes objects, then owned data with zero `ID.users`; shared Alt-D meshes survive.
+Replacement/reset report separate `relinquished` counts without poisoning later calls. Failed staging
+cleanup reports retained IDs as an error; snapshots include generated meshes only.
 
 Snapshot returns `blr-gui-scene-v1` with world-space `.scene` geometry and missing original names.
 It omits `relinquished` and reads leased names, colors, meshes and transforms without changing
-selection or adopting separate or same-name objects. Reset returns `blr-gui-reset-v2` with
-`lease_token`, `removed`, `missing` and `relinquished`. It removes present leased IDs and unused owned
-data. Edit Mode reset fails before mutation. Snapshot leaves and restores Edit Mode around the `blr`
-original-mesh seam. Failed restoration makes lifecycle state uncertain. Between calls the bridge keeps
-scalar IDs and plain metadata only, never Python objects or `blr` handles.
+selection or adopting separate or same-name objects.
+Reset returns `blr-gui-reset-v2` with `lease_token`, `removed`, `missing` and `relinquished`, then
+removes present leased IDs and unused owned data. Edit Mode reset fails before mutation. Snapshot
+leaves and restores Edit Mode around the `blr` original-mesh seam; failed restoration makes state
+uncertain. Between calls the bridge keeps only scalar IDs and metadata, never Python objects or
+`blr` handles.
 
-Before Python initializes, the driver registers persistent `bpy.app.handlers.load_pre` on the
-built-in registration thread. It calls `invalidate_gui_scene()` to clear lease scalars while keeping
-document IDs. `load_post` can resume dispatch. GUI calls are non-reentrant. Invalidation may run during
-a call and advance the epoch without waiting. A load during Python returns failure with no lease or
-new-document snapshot. The new document and later Python mutations are outside rollback and ownership.
-Rust staging and retirement check the epoch around callback-capable Blender operations. On load they
-stop without touching old IDs or context. Unsafe cleanup poisons later calls. A load-interrupted reset
-stops after the handler invalidates the lease.
+Before Python starts, the driver registers `bpy.app.handlers.load_pre`, which calls
+`invalidate_gui_scene()` to clear lease scalars but keep document IDs; `load_post` resumes dispatch.
+GUI calls are non-reentrant, though invalidation can advance the epoch mid-call. A load during Python
+returns failure without a lease or new-document snapshot. The new document and later Python changes
+are outside rollback and ownership. Rust staging and retirement check the epoch around Blender
+callbacks and stop on load before touching old IDs or context. Unsafe cleanup poisons later calls;
+interrupted reset stops after invalidation.
 
-Python is unsandboxed and can change or delete existing data, settings or Python state, write files,
-import modules and cause side effects. Lease cleanup owns new IDs only and cannot roll back baseline
-changes. Calls are synchronous and cannot be hard-interrupted after dispatch. Document load still
-needs live browser acceptance.
+Python is unsandboxed and can change/delete existing data, settings and Python state, write files or
+import modules. Lease cleanup owns new IDs only; it cannot undo baseline changes or interrupt a
+dispatched call. Document load still needs a live browser test.
 
 ## Build and native checks
 
-The unpublished companion has its own Cargo workspace and depends on `blr` at `../../crates/blr`.
-On Linux, `BLR_SYS_EMBED_NOPIE=1` adds `-no-pie` and `-Wl,--export-dynamic` for embedded Python C-API
-symbols. Unset or `0` keeps default linking. Other values fail, and `1` works only on Linux. `rlib`
-and `staticlib` do not carry these flags, so embedding executables set them. Emscripten unsets this
-setting.
+The companion's Cargo workspace depends on `blr` at `../../crates/blr`. On Linux,
+`BLR_SYS_EMBED_NOPIE=1` adds `-no-pie` and `-Wl,--export-dynamic` for embedded Python symbols;
+unset or `0` keeps default linking, and other values fail. The value `1` works only on Linux.
+Because `rlib` and `staticlib` omit these flags, embedding executables set them. Emscripten unsets it.
 
 Standalone native checks:
 
@@ -122,14 +113,13 @@ Triangles use Blender loop-triangle indices and preserve winding. List order has
 determinants reverse corners to preserve outward winding. Color is linear RGBA preview tint. No
 material, normals or analytic substitute geometry are emitted.
 
-Successful calls inventory baseline object, mesh and material `session_uid`s, track new identities,
-remove only those IDs and verify the baseline. Python scans concrete `bpy.data` collections and omits
-aggregate `all_ids`. It propagates collection, iteration, UID-access and conversion failures. An
-incomplete post-run inventory stops cleanup before deletion. Uncertain cleanup poisons later calls.
-Zero-area triangles and snapshot/geometry failures clean owned IDs. Input errors do not mutate Blender.
-Native panics are caught when unwinding is enabled. Browser panic-abort requires discarding the worker.
+Calls record baseline object, mesh and material `session_uid`s, then remove only new IDs and verify
+the baseline. Python scans concrete `bpy.data` collections, not aggregate `all_ids`; collection,
+iteration, UID and conversion errors propagate. An incomplete inventory stops cleanup before
+deletion. Uncertain cleanup poisons later calls. Zero-area, snapshot and geometry failures clean
+owned IDs; input errors do not mutate Blender. Native panics are caught when unwinding is enabled;
+browser panic-abort requires discarding the worker.
 
-`examples/native.rs` registers the built-in before Python initialization. It tests the cube probe,
-all six primitives in headless and GUI modes, geometry, reflected winding, cone counts, bounds,
-cleanup and inventory preservation. Alt-D replacement/reset tests shared mesh/material survival,
-`relinquished` counts and continued GUI calls.
+`examples/native.rs` registers the built-in before Python startup and tests the cube and six
+primitives in headless and GUI modes, including geometry, winding, bounds, cleanup, inventory and
+Alt-D replacement/reset with shared data and `relinquished` counts.

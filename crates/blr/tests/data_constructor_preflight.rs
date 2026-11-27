@@ -1,4 +1,4 @@
-//! Live preflight checks for constructors backed by direct Blender data APIs.
+//! Live checks that constructors backed by Blender data APIs reject invalid inputs safely.
 
 #[cfg(test)]
 mod tests {

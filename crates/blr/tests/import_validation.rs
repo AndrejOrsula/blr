@@ -268,7 +268,7 @@ fn ply_importer_keeps_numeric_axis_and_path_preflight() {
     fs::write(&wrong_extension, b"asset").expect("wrong-extension asset");
     let error = PlyImporter::default()
         .operator_request(&wrong_extension)
-        .expect_err("wrong importer extension must fail preflight");
+        .expect_err("wrong importer extension must be rejected before mutation");
     assert!(
         matches!(error, BlError::ValueError(message) if message.contains("extension")),
         "wrong importer extension must be rejected"

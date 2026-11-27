@@ -7,42 +7,55 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and ver
 
 Semantic Versioning covers the `blr` API. Before 1.0, breaking changes bump the minor version.
 
-- **Facade tiers.** `blr::types`, `blr::enums` and `blr::domain` are stable; root and `blr::prelude`
-  are convenience paths; `blr::raw` exposes generated bindings.
-- **Crate root.** Explicit hand-layer exports without globs keep module additions out. The facade
-  contract pins the namespace and public `enums`/`types`; record root changes here.
-- **Dependency aliases.** `blr::{blr_sys, derive_builder, nalgebra, pyo3, semver}` and optional
+- **Public paths.** `blr::types`, `blr::enums`, and `blr::domain` are stable. The root and
+  `blr::prelude` are convenience paths. `blr::raw` exposes generated bindings. The root exports
+  hand-layer names explicitly, without globs. The facade contract pins the namespace and public
+  `enums` and `types`. Record root changes here.
+- **Re-exported dependencies.** `blr::{blr_sys, derive_builder, nalgebra, pyo3, semver}` and optional
   `blr::glam` expose dependency versions. Incompatible updates, including a new Blender-version
   `blr_sys`, break `blr`.
-- **Enum exhaustiveness.** Enums for pinned Blender tokens break when the pin changes. Closed-set
-  enums (`OperatorExecutionError`, `ObjectNameSelection`, `CameraProjection`, `MeshSnapshotNormals`,
+- **Enums.** Enums for pinned Blender tokens break when the pin changes. Closed sets
+  (`OperatorExecutionError`, `ObjectNameSelection`, `CameraProjection`, `MeshSnapshotNormals`,
   `TorusRadii`, `MeshSnapshotSource`, `ObjectInventoryScope`) and two-state `bool` choices stay
-  exhaustive; variant changes break. Growing errors (`BlError`, `BlErrorKind`, `OperatorOutcomeError`,
-  `RecipeError`), `ObjectEditState`, `GlbConversionStage` and open value/format families
-  (`OperatorValue`, `MeshAttributeData`, `BlendExporter`, `BlendImporter`, `GlbPreset`) are
-  `#[non_exhaustive]`: additions are non-breaking; downstream matches need a wildcard.
-- **Struct exhaustiveness.** Returned read-only records (`ObjectSnapshot`,
-  `ObjectEditReport`, `CameraProjectedPoint`, `MeshAttributeInfo`, `MeshAttributeSnapshot`,
-  `ObjectIndexMappingEntry`, `ObservationRenderSettings`, `RenderObservation`) are
-  `#[non_exhaustive]`: read fields or destructure with `..`, never literals. Caller-built values
-  (`AxisAngle`, `BezierPoint`, `MeshRecipe`, `ExportRequest`, object transforms) and computation/report
-  records (`CameraCalibration`, `MeshSnapshot`, keyframe outcomes, GLB reports) stay exhaustive.
-  `Default` options support struct updates.
+  exhaustive. Changing variants breaks compatibility. Growing errors (`BlError`, `BlErrorKind`,
+  `OperatorOutcomeError`, `RecipeError`), `ObjectEditState`, `GlbConversionStage`, and open
+  value/format families (`OperatorValue`, `MeshAttributeData`, `BlendExporter`, `BlendImporter`,
+  `GlbPreset`) are `#[non_exhaustive]`. Additions are non-breaking. Downstream matches need a
+  wildcard.
+- **Structs.** Returned read-only records (`ObjectSnapshot`, `ObjectEditReport`,
+  `CameraProjectedPoint`, `MeshAttributeInfo`, `MeshAttributeSnapshot`, `ObjectIndexMappingEntry`,
+  `ObservationRenderSettings`, `RenderObservation`) are `#[non_exhaustive]`: read fields or
+  destructure with `..`, never literals. Caller-built values (`AxisAngle`, `BezierPoint`,
+  `MeshRecipe`, `ExportRequest`, object transforms) and computation/report records
+  (`CameraCalibration`, `MeshSnapshot`, keyframe outcomes, GLB reports) stay exhaustive. `Default`
+  options support struct updates.
 
 ## blr [0.2.0] - unreleased
 
-The native library and headless build recipe target Blender 5.3.0. The bindings use its RNA schema and generator revision `1591037`. The deployed browser playground uses Blender 5.2.2. MSRV is 1.92. Workspace and bridge use edition 2024 and resolver 3.
+The native library targets Blender 5.3.0. Bindings use its RNA schema and generator revision
+`1591037`. The browser playground uses Blender 5.2.2. MSRV is 1.92. Workspace and bridge use edition
+2024 and resolver 3.
 
 ### Changed
 
 - COLLADA and X3D import and export errors identify the unavailable format without naming an outdated Blender version.
+- Run `scripts/image_distribution.py test` to check Blender offline. The old `smoke` command still works.
 - Gallery GLB downloads preserve the checker texture’s colors. Full-site provenance records the original recipe manifest hashes.
 - Browser checks cover stale runtime inputs, gallery provenance and fallback download links.
   Rust tests verify that isolated test bodies run in the intended child process.
+- Browser assembly accepts `--web-root web` for the standard layout. Custom layouts take separate
+  paths. Pass compiler, runtime and GUI receipt paths explicitly. [Source checks](web/README.md#source-checks)
+  run before [artifact verification](web/README.md#verify-artifact-pins).
+- Gallery examples share argument and exit handling. The [gallery procedure](scripts/asset_tools/README.md#local-gallery-procedure)
+  builds four variants for both documentation exports. Assembly verifies the Geometry Nodes manifest.
+- Zone nodes validate paired outputs. Both browser scene modes use the same parser.
+- Exporters share destination validation. glTF chooses the suffix for its format. Scene-recipe
+  rollback checks object pointers and session UIDs and reports mismatches with `DatablockIdentity`.
+- Web checks, gallery and Pages builds use Node 26.13.1. Emscripten has its own Node pin.
 
 ### Changed (breaking changes)
 
-- PyO3 moves from 0.29.3 to 0.30.1, including the public `blr::pyo3` alias and exposed PyO3 types.
+- PyO3 0.30.1 replaces 0.29.3, changing the public `blr::pyo3` alias and exposed types.
 - Fallible constructors become `try_new`/`try_new_*` for `BMesh`, `TempOverride`, `MaterialExt`,
   `ImageExt`, `CollectionExt`, `CurveExt`, `TextCurveExt`, `NodeTreeNewExt`, `ViewLayerExt`, object
   constructors, view-layer copy/empty constructors and mesh primitives. `NodeTreeNewExt::new` remains
@@ -60,11 +73,9 @@ The native library and headless build recipe target Blender 5.3.0. The bindings 
   and `PrimitiveFill`. `set_observation_passes` takes `ViewLayerPasses { depth, normal, object_index }`, defaulting all fields to false.
 - Tuple returns become named records: `AxisAngle { angle, axis }`, `ElementCounts { vertices, edges, faces }`, `RegistrationFunctions { register, unregister }`, and
   `ExportRequest { filepath, request }`. `axis_angle_to` now takes `&AxisAngle`.
-- Read-only result records, `BlendExporter`, `BlendImporter`, `GlbPreset`, and several growing
-  `OperatorOutcomeError`, `RecipeError`, `GlbConversionStage`, `ObjectEditState` and other
-  error/state enums become `#[non_exhaustive]`. Read fields or destructure with `..` instead of
-  constructing returned records. Downstream enum matches need a wildcard. See the
-  [compatibility policy](#compatibility-policy) for exhaustive and open families.
+- Returned records, open value/format families, and growing error/state enums become
+  `#[non_exhaustive]`. Read fields or destructure with `..`. Downstream enum matches need a
+  wildcard. The [compatibility policy](#compatibility-policy) lists the exact families.
 - Project, extension-trait and observed GLB calls borrow configs; custom `BlendImport`/`BlendExport`
   implementations use `&self`. `FromStr` parses format, image, material, animation and PLY color enums.
   `FbxExporter::object_types` uses `HashSet<FbxObjectType>`. PLY shares `VertexColorMode` and aliases
@@ -97,18 +108,6 @@ The native library and headless build recipe target Blender 5.3.0. The bindings 
   `popover_begin__internal`. The `python` Cargo feature remains a no-op compatibility marker;
   Python support is unconditional. DAE/COLLADA and X3D types remain source-compatible, but use and
   format discovery return unsupported errors because Blender has no operators for them.
-- The browser assembler accepts `--web-root web` to supply the standard lock and four source
-  directories; custom layouts can still pass paths separately, and compiler/runtime/GUI receipt
-  paths remain explicit. Browser source checks run before artifact-pin checks. See the
-  [browser guide](web/README.md#verify-artifact-pins) and its [source checks](web/README.md#source-checks).
-- The workspace README leads with the runnable cube and groups API examples by task; gallery
-  examples share argument/exit handling. The [gallery procedure](scripts/asset_tools/README.md#local-gallery-procedure)
-  builds four variants for each of two documentation exports. Assembly uses verified Geometry Nodes
-  manifest bytes. Zone nodes validate paired outputs; the browser bridge uses one parser for headless and GUI creation.
-- Exporters share destination validation. Scene-recipe rollback checks exact Blender object identity;
-  mismatch diagnostics use `DatablockIdentity` for pointers and session UIDs. glTF uses the suffix
-  selected by its format.
-- Web checks, gallery and Pages builds use Node 26.13.1. Emscripten has its own Node pin.
 
 ### Added
 
@@ -140,6 +139,8 @@ The native library and headless build recipe target Blender 5.3.0. The bindings 
 
 ### Fixed
 
+- Simplified the scene rendering and axis conversion docs. The standalone site now links
+  inherited tracing methods to the matching version on docs.rs.
 - A document-replacement regression failed 4 of 200 local runs (two wrong errors, two SIGSEGVs).
   `library_load_with_document_replaced_inside_exit_reports_stale_document` checks that a live runtime
   returns `BlError::StaleDocument`; `library_load_invalidated_inside_exit_reports_partial_mutation`
@@ -192,4 +193,4 @@ to a reviewed generator revision and matching PyO3.
   a durability guarantee.
 - The packaged generated-bindings guide identifies checkout-only schema and generator tools; its
   links and generated index are checked by the package documentation check.
-- Package metadata targets crates.io, `AndrejOrsula/blr` and its GitHub Pages API documentation.
+- Both crates use the versioned API documentation on docs.rs. GitHub Pages hosts the playground.

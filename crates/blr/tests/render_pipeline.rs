@@ -424,10 +424,10 @@ mod tests {
                 let before = mesh.positions(access)?;
                 let error = scene
                     .set_active_camera(access, Some(&cube))
-                    .expect_err("a mesh object must fail camera preflight");
+                    .expect_err("a mesh object must be rejected as the camera");
                 assert!(
                     matches!(error, BlError::ValueError(_)),
-                    "mesh camera preflight returned an unexpected error: {error:?}"
+                    "using a mesh as the camera returned an unexpected error: {error:?}"
                 );
                 assert_eq!(mesh.positions(access)?, before);
                 Ok(())

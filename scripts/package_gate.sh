@@ -131,18 +131,18 @@ cleanup() {
     :
   else
     status=$?
-    echo "package gate: ERROR: package-stage cleanup failed (status ${status})" >&2
+    echo "package check: ERROR: staging cleanup failed (status ${status})" >&2
     cleanup_status=${status}
   fi
   if rm -rf -- "${WORK_DIR}"; then
     :
   else
     status=$?
-    echo "package gate: ERROR: failed to remove work directory ${WORK_DIR} (status ${status})" >&2
+    echo "package check: ERROR: failed to remove work directory ${WORK_DIR} (status ${status})" >&2
     ((cleanup_status != 0)) || cleanup_status=${status}
   fi
   if [[ -e "${WORK_DIR}" || -L "${WORK_DIR}" ]]; then
-    echo "package gate: ERROR: work directory remains after cleanup: ${WORK_DIR}" >&2
+    echo "package check: ERROR: work directory remains after cleanup: ${WORK_DIR}" >&2
     ((cleanup_status != 0)) || cleanup_status=1
   fi
   if ((REMOVE_TARGET)); then
@@ -150,11 +150,11 @@ cleanup() {
       :
     else
       status=$?
-      echo "package gate: ERROR: failed to remove target directory ${TARGET_DIR} (status ${status})" >&2
+      echo "package check: ERROR: failed to remove target directory ${TARGET_DIR} (status ${status})" >&2
       ((cleanup_status != 0)) || cleanup_status=${status}
     fi
     if [[ -e "${TARGET_DIR}" || -L "${TARGET_DIR}" ]]; then
-      echo "package gate: ERROR: target directory remains after cleanup: ${TARGET_DIR}" >&2
+      echo "package check: ERROR: target directory remains after cleanup: ${TARGET_DIR}" >&2
       ((cleanup_status != 0)) || cleanup_status=1
     fi
   fi

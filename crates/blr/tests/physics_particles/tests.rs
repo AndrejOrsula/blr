@@ -166,7 +166,7 @@ fn invalid_particle_numbers_fail_before_particle_creation() {
                 "InvalidParticles",
                 &ParticleSpec::default().count(i64::MAX),
             )
-            .expect_err("invalid particle count must fail during preflight");
+            .expect_err("invalid particle count must be rejected before Blender is called");
         assert!(
             matches!(error, BlError::ValueError(_)),
             "invalid particle count should return a value error"
@@ -177,7 +177,7 @@ fn invalid_particle_numbers_fail_before_particle_creation() {
         );
         Ok(())
     })
-    .expect("particle numeric preflight proof must complete");
+    .expect("particle numeric validation checks must complete");
 }
 
 #[test]

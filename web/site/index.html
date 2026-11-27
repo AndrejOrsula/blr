@@ -35,7 +35,7 @@
   <main>
     <section class="intro" aria-labelledby="page-title">
       <h1 id="page-title">Rust and Python Blender playground</h1>
-      <p class="lede">Choose an example to run in your browser.</p>
+      <p class="lede">Choose an example to run.</p>
     </section>
 
     <section class="playground" id="playground" aria-labelledby="playground-title">
@@ -80,12 +80,12 @@
               <button type="button" id="mode-blender" aria-pressed="false" disabled>Blender editor</button>
               <button type="button" id="mode-glb" aria-pressed="true">GLB preview</button>
             </div>
-            <span class="mode-help" id="mode-help">Checking whether Blender can run here. GLB preview is ready.</span>
+          <span class="mode-help" id="mode-help">Checking Blender support. GLB preview is ready.</span>
           </div>
           <div class="viewport-frame" id="preview-host">
             <div class="viewport-empty" id="viewport-empty">
               <div class="empty-cube" aria-hidden="true"><svg viewBox="0 0 80 76"><path d="m40 6 31 17v31L40 71 9 54V23zM9 23l31 18 31-18M40 41v30"/></svg></div>
-              <p id="viewport-message">Run an example to see its scene.</p>
+              <p id="viewport-message">Run an example to preview its scene.</p>
             </div>
             <div class="blender-gui-host" id="blender-gui-host" hidden title="Blender 5.2 workspace"></div>
             <div class="glb-preview-host" id="glb-preview-host" hidden></div>
@@ -124,16 +124,16 @@
           <li id="stage-preview" data-state="idle"><span class="stage-index">3</span><span>Build preview</span></li>
         </ol>
         <dl class="run-metrics" aria-label="Last run metrics"><div><dt>Rust compile</dt><dd id="metric-compile">—</dd></div><div><dt>Guest execution</dt><dd id="metric-guest">—</dd></div><div><dt>Blender execution</dt><dd id="metric-blender">—</dd></div><div><dt>Preview (GLB/snapshot)</dt><dd id="metric-preview">—</dd></div><div><dt>Guest Wasm</dt><dd id="metric-wasm">—</dd></div><div><dt>Scene commands</dt><dd id="metric-commands">—</dd></div><div><dt>GLB</dt><dd id="metric-glb">—</dd></div></dl>
-        <div class="diagnostics" id="diagnostics" tabindex="0" aria-label="Compiler and Blender output">Output appears here.</div>
+        <div class="diagnostics" id="diagnostics" tabindex="0" aria-label="Compiler and Blender output">Run output appears here.</div>
       </section>
 
       <details class="about-details">
         <summary>Playground limits</summary>
         <div class="about-copy">
-          <p>Source limit: 256 KiB. Rust recipes support six primitive types, transforms and tint for up to 64 objects. Use only bundled crates and the recipe API.</p>
-          <p>Run trusted Python only. Blender’s <code>bpy</code> can change any scene object and access files or processes. Existing-object changes cannot be rolled back. Cleanup tracks run-created objects and reports uncertainty. Stopping Python closes Blender.</p>
-          <p>Successful runs replace generated objects. Snapshots include only those objects. Headless runs use a fresh Blender instance.</p>
-          <p>Runs require cross-origin isolation. The Blender editor also needs WebGPU. Workbench shows gray meshes. GLB previews show their tint. EEVEE, Cycles and general <code>.blend</code> round trips are unavailable.</p>
+          <p>Source limit: 256 KiB. Rust recipes support six primitive types, transforms and tint, with up to 64 objects. Use bundled crates and the recipe API.</p>
+          <p>Run trusted Python only. Blender’s <code>bpy</code> can change any scene object or access files and processes. Changes to existing objects cannot be rolled back. Cleanup tracks new objects and reports uncertainty. Stopping Python closes Blender.</p>
+          <p>Successful runs replace generated objects. Snapshots include generated objects only. Headless runs use a fresh Blender instance.</p>
+          <p>Runs need cross-origin isolation; the Blender editor also needs WebGPU. Workbench shows gray meshes; GLB previews show tint. EEVEE, Cycles and general <code>.blend</code> round trips are unavailable.</p>
           <div class="about-links"><a href="./blr_demo.rs">Legacy helper source</a><a href="./runtime-notices.html">Blender runtime notices</a><a href="./compiler-notices.html">Rust compiler and sysroot notices</a><a href="./LICENSE-APACHE">Apache-2.0 license</a><a href="./LICENSE-MIT">MIT license</a><a href="./vendor/NOTICE.html">Viewer third-party notices</a></div>
         </div>
       </details>
