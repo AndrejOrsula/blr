@@ -28,19 +28,19 @@ fn direction_base_axis(direction: DirectionXYZ) -> u8 {
     }
 }
 
-/// Import configuration that builds a typed [`OperatorId`] and wire-neutral
-/// [`OperatorArguments`] for [`BlendImporter`] or [`crate::BlendProject`].
+/// Import settings for [`BlendImporter`] and [`crate::BlendProject`].
+///
+/// Builds a typed [`OperatorId`] and wire-neutral [`OperatorArguments`].
 /// [`to_kwargs_raw`](Self::to_kwargs_raw) exposes the raw Python bridge.
 pub trait BlendImport: Sized {
     /// File extensions recognized by this importer (lowercase, without the leading dot).
     const EXTENSIONS: &'static [&'static str];
 
-    /// The Blender operator identity, or an error for formats with no Blender 5.2 operator.
+    /// Returns the import operator for this format.
     ///
     /// # Errors
     ///
-    /// Returns an error, typically [`BlError::ValueError`], when the format has no Blender 5.2
-    /// import operator (COLLADA and X3D).
+    /// Returns [`BlError::ValueError`] for unsupported built-in formats (COLLADA and X3D).
     fn operator(&self) -> Result<OperatorId>;
 
     /// Builds wire-neutral operator arguments (operator-level fields only; `filepath` is appended
@@ -199,7 +199,7 @@ pub trait BlendImport: Sized {
 pub enum BlendImporter {
     /// Alembic importer.
     Abc(AbcImporter),
-    /// COLLADA importer (unsupported in Blender 5.2).
+    /// COLLADA importer (unsupported; no Blender operator is available).
     Dae(DaeImporter),
     /// FBX importer.
     Fbx(FbxImporter),
@@ -215,7 +215,7 @@ pub enum BlendImporter {
     Svg(SvgImporter),
     /// Universal Scene Description importer.
     Usd(UsdImporter),
-    /// X3D importer (unsupported in Blender 5.2).
+    /// X3D importer (unsupported; no Blender operator is available).
     X3d(X3dImporter),
 }
 
@@ -227,7 +227,7 @@ impl BlendImporter {
     /// # Errors
     ///
     /// Returns [`BlError::ValueError`] if `filepath` has no extension, its extension is not valid
-    /// UTF-8, it names a format with no Blender 5.2 import operator (COLLADA, X3D), or it maps to
+    /// UTF-8, it names a format with no Blender import operator (COLLADA, X3D), or it maps to
     /// no supported format.
     pub fn from_filepath_extension(filepath: impl AsRef<Path>) -> Result<Self> {
         let filepath = filepath.as_ref();
@@ -245,7 +245,7 @@ impl BlendImporter {
                         Ok(Self::Abc(AbcImporter::default()))
                     }
                     ext if DaeImporter::EXTENSIONS.contains(&ext) => Err(BlError::ValueError(
-                        "COLLADA import is unavailable in Blender 5.2".to_owned(),
+                        "COLLADA import is unavailable".to_owned(),
                     )),
                     ext if FbxImporter::EXTENSIONS.contains(&ext) => {
                         Ok(Self::Fbx(FbxImporter::default()))
@@ -268,9 +268,9 @@ impl BlendImporter {
                     ext if UsdImporter::EXTENSIONS.contains(&ext) => {
                         Ok(Self::Usd(UsdImporter::default()))
                     }
-                    ext if X3dImporter::EXTENSIONS.contains(&ext) => Err(BlError::ValueError(
-                        "X3D import is unavailable in Blender 5.2".to_owned(),
-                    )),
+                    ext if X3dImporter::EXTENSIONS.contains(&ext) => {
+                        Err(BlError::ValueError("X3D import is unavailable".to_owned()))
+                    }
                     _ => Err(BlError::ValueError(format!(
                         "Invalid file extension for importing from Blender: '{ext}'"
                     ))),
@@ -448,16 +448,12 @@ impl BlendImport for DaeImporter {
     const EXTENSIONS: &'static [&'static str] = &["dae"];
 
     fn operator(&self) -> Result<OperatorId> {
-        // Legacy compatibility: COLLADA (.dae) import was removed in Blender 5.2 (no operator exists).
         Err(BlError::ValueError(
-            "COLLADA (.dae) import is not supported in Blender 5.2".to_string(),
+            "COLLADA import is unavailable".to_string(),
         ))
     }
 
     fn operator_arguments(&self) -> OperatorArguments {
-        // COLLADA has no Blender 5.2 operator (`operator()` errors before this is
-        // reached), so no operator kwargs exist to emit. The legacy 2.x COLLADA fields
-        // are intentionally not serialized for an operator that no longer exists.
         OperatorArguments::new()
     }
 }
@@ -740,8 +736,8 @@ impl Default for PlyImporter {
 impl PlyImporterBuilder {
     /// Builds a [`PlyImporter`] from the current builder state.
     ///
-    /// Blender 5.2's PLY importer exposes scale, units, axes, vertex merging, color handling,
-    /// and generic-attribute import controls.
+    /// The PLY importer exposes scale, units, axes, vertex merging, color handling, and
+    /// generic-attribute import controls.
     ///
     /// # Errors
     ///
@@ -856,8 +852,8 @@ pub struct SvgImporter {}
 impl SvgImporterBuilder {
     /// Builds an [`SvgImporter`] from the current builder state.
     ///
-    /// Blender 5.2's SVG importer exposes no operator-level options, so the configuration is
-    /// empty; the builder exists for parity with the other formats.
+    /// The SVG importer has no import options, so the configuration is empty; the builder exists
+    /// for parity with the other formats.
     ///
     /// # Errors
     ///
@@ -1044,16 +1040,10 @@ impl BlendImport for X3dImporter {
     const EXTENSIONS: &'static [&'static str] = &["x3d", "wrl"];
 
     fn operator(&self) -> Result<OperatorId> {
-        // Legacy compatibility: X3D import was removed in Blender 5.2 (no operator exists).
-        Err(BlError::ValueError(
-            "X3D (.x3d/.wrl) import is not supported in Blender 5.2".to_string(),
-        ))
+        Err(BlError::ValueError("X3D import is unavailable".to_string()))
     }
 
     fn operator_arguments(&self) -> OperatorArguments {
-        // X3D has no Blender 5.2 operator (`operator()` errors before this is
-        // reached), so no operator kwargs exist to emit. The legacy X3D fields are
-        // intentionally not serialized for an operator that no longer exists.
         OperatorArguments::new()
     }
 }

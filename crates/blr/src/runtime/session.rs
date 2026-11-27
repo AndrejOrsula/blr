@@ -2381,13 +2381,9 @@ mod tests {
 
     #[test]
     fn document_lifecycle_clears_each_cache_through_its_lookup() {
-        const CHILD: &str = "BLR_DOCUMENT_CACHE_FANOUT_CHILD";
-        if env::var_os(CHILD).is_none() {
-            test_child::run_exact_child(
-                "runtime::session::tests::document_lifecycle_clears_each_cache_through_its_lookup",
-                CHILD,
-                "1",
-            );
+        if test_child::run_if_parent(
+            "runtime::session::tests::document_lifecycle_clears_each_cache_through_its_lookup",
+        ) {
             return;
         }
         let transitions: [fn(&ProcessRuntime); 5] = [
@@ -2532,13 +2528,9 @@ mod tests {
 
     #[test]
     fn invalidation_is_shared_and_blocks_attachment_entry() {
-        const CHILD: &str = "BLR_SESSION_INVALIDATION_CHILD";
-        if env::var_os(CHILD).is_none() {
-            test_child::run_exact_child(
-                "runtime::session::tests::invalidation_is_shared_and_blocks_attachment_entry",
-                CHILD,
-                "1",
-            );
+        if test_child::run_if_parent(
+            "runtime::session::tests::invalidation_is_shared_and_blocks_attachment_entry",
+        ) {
             return;
         }
 
@@ -2568,13 +2560,9 @@ mod tests {
 
     #[test]
     fn document_epoch_check_accepts_the_session_startup_document() {
-        const CHILD: &str = "BLR_SESSION_STARTUP_EPOCH_CHILD";
-        if env::var_os(CHILD).is_none() {
-            test_child::run_exact_child(
-                "runtime::session::tests::document_epoch_check_accepts_the_session_startup_document",
-                CHILD,
-                "1",
-            );
+        if test_child::run_if_parent(
+            "runtime::session::tests::document_epoch_check_accepts_the_session_startup_document",
+        ) {
             return;
         }
 
@@ -2607,13 +2595,9 @@ mod tests {
 
     #[test]
     fn retained_access_rejects_use_after_terminal_invalidation() {
-        const CHILD: &str = "BLR_SESSION_RETAINED_ACCESS_CHILD";
-        if env::var_os(CHILD).is_none() {
-            test_child::run_exact_child(
-                "runtime::session::tests::retained_access_rejects_use_after_terminal_invalidation",
-                CHILD,
-                "1",
-            );
+        if test_child::run_if_parent(
+            "runtime::session::tests::retained_access_rejects_use_after_terminal_invalidation",
+        ) {
             return;
         }
 
@@ -2705,13 +2689,9 @@ mod tests {
 
     #[test]
     fn retained_runtime_guard_rejects_terminal_invalidation() {
-        const CHILD: &str = "BLR_SESSION_RETAINED_RUNTIME_GUARD_CHILD";
-        if env::var_os(CHILD).is_none() {
-            test_child::run_exact_child(
-                "runtime::session::tests::retained_runtime_guard_rejects_terminal_invalidation",
-                CHILD,
-                "1",
-            );
+        if test_child::run_if_parent(
+            "runtime::session::tests::retained_runtime_guard_rejects_terminal_invalidation",
+        ) {
             return;
         }
 
@@ -2850,13 +2830,9 @@ mod tests {
 
     #[test]
     fn stale_project_operations_do_not_dispatch_python_operators() {
-        const CHILD: &str = "BLR_SESSION_STALE_PROJECT_OPERATIONS_CHILD";
-        if env::var_os(CHILD).is_none() {
-            test_child::run_exact_child(
-                "runtime::session::tests::stale_project_operations_do_not_dispatch_python_operators",
-                CHILD,
-                "1",
-            );
+        if test_child::run_if_parent(
+            "runtime::session::tests::stale_project_operations_do_not_dispatch_python_operators",
+        ) {
             return;
         }
 
@@ -3192,13 +3168,9 @@ mod tests {
 
     #[test]
     fn reentrant_load_post_fail_invalidates_with_python_success() {
-        const CHILD: &str = "BLR_SESSION_REENTRANT_POST_FAIL_CHILD";
-        if env::var_os(CHILD).is_none() {
-            test_child::run_exact_child(
-                "runtime::session::tests::reentrant_load_post_fail_invalidates_with_python_success",
-                CHILD,
-                "1",
-            );
+        if test_child::run_if_parent(
+            "runtime::session::tests::reentrant_load_post_fail_invalidates_with_python_success",
+        ) {
             return;
         }
 
@@ -3242,13 +3214,9 @@ mod tests {
 
     #[test]
     fn foreign_python_load_callback_invalidates_before_safe_entry() {
-        const CHILD: &str = "BLR_SESSION_FOREIGN_CALLBACK_CHILD";
-        if env::var_os(CHILD).is_none() {
-            test_child::run_exact_child(
-                "runtime::session::tests::foreign_python_load_callback_invalidates_before_safe_entry",
-                CHILD,
-                "1",
-            );
+        if test_child::run_if_parent(
+            "runtime::session::tests::foreign_python_load_callback_invalidates_before_safe_entry",
+        ) {
             return;
         }
 
@@ -3431,13 +3399,9 @@ mod tests {
 
     #[test]
     fn independently_constructed_sessions_share_process_runtime() {
-        const CHILD: &str = "BLR_SESSION_SHARED_PROCESS_CHILD";
-        if env::var_os(CHILD).is_none() {
-            test_child::run_exact_child(
-                "runtime::session::tests::independently_constructed_sessions_share_process_runtime",
-                CHILD,
-                "1",
-            );
+        if test_child::run_if_parent(
+            "runtime::session::tests::independently_constructed_sessions_share_process_runtime",
+        ) {
             return;
         }
 
@@ -3473,13 +3437,9 @@ mod tests {
 
     #[test]
     fn preexisting_handler_registry_is_rejected_before_callback_installation() {
-        const CHILD: &str = "BLR_SESSION_HOSTILE_REGISTRY_CHILD";
-        if env::var_os(CHILD).is_none() {
-            test_child::run_exact_child(
-                "runtime::session::tests::preexisting_handler_registry_is_rejected_before_callback_installation",
-                CHILD,
-                "1",
-            );
+        if test_child::run_if_parent(
+            "runtime::session::tests::preexisting_handler_registry_is_rejected_before_callback_installation",
+        ) {
             return;
         }
 
@@ -3629,13 +3589,9 @@ handlers.load_post_fail = HandlerList('fail')
 
     #[test]
     fn persistent_marker_removal_invalidates_safe_access() {
-        const CHILD: &str = "BLR_SESSION_HANDLER_MARKER_REMOVAL_CHILD";
-        if env::var_os(CHILD).is_none() {
-            test_child::run_exact_child(
-                "runtime::session::tests::persistent_marker_removal_invalidates_safe_access",
-                CHILD,
-                "1",
-            );
+        if test_child::run_if_parent(
+            "runtime::session::tests::persistent_marker_removal_invalidates_safe_access",
+        ) {
             return;
         }
 
@@ -3676,13 +3632,9 @@ del registry._blr_load_pre_callback._bpy_persistent\n",
 
     #[test]
     fn persistent_marker_wrong_value_invalidates_safe_access() {
-        const CHILD: &str = "BLR_SESSION_HANDLER_MARKER_VALUE_CHILD";
-        if env::var_os(CHILD).is_none() {
-            test_child::run_exact_child(
-                "runtime::session::tests::persistent_marker_wrong_value_invalidates_safe_access",
-                CHILD,
-                "1",
-            );
+        if test_child::run_if_parent(
+            "runtime::session::tests::persistent_marker_wrong_value_invalidates_safe_access",
+        ) {
             return;
         }
 
@@ -3723,13 +3675,9 @@ registry._blr_load_pre_callback._bpy_persistent = True\n",
 
     #[test]
     fn external_load_post_can_be_attached_once() {
-        const CHILD: &str = "BLR_SESSION_EXTERNAL_LOAD_ATTACH_CHILD";
-        if env::var_os(CHILD).is_none() {
-            test_child::run_exact_child(
-                "runtime::session::tests::external_load_post_can_be_attached_once",
-                CHILD,
-                "1",
-            );
+        if test_child::run_if_parent(
+            "runtime::session::tests::external_load_post_can_be_attached_once",
+        ) {
             return;
         }
 
@@ -3786,13 +3734,9 @@ registry._blr_load_pre_callback._bpy_persistent = True\n",
 
     #[test]
     fn ambiguous_project_load_can_be_recovered_with_explicit_attachment() {
-        const CHILD: &str = "BLR_SESSION_AMBIGUOUS_PROJECT_ATTACH_CHILD";
-        if env::var_os(CHILD).is_none() {
-            test_child::run_exact_child(
-                "runtime::session::tests::ambiguous_project_load_can_be_recovered_with_explicit_attachment",
-                CHILD,
-                "1",
-            );
+        if test_child::run_if_parent(
+            "runtime::session::tests::ambiguous_project_load_can_be_recovered_with_explicit_attachment",
+        ) {
             return;
         }
 
@@ -3842,13 +3786,9 @@ bpy.ops.wm.read_factory_settings = ambiguous_read
 
     #[test]
     fn late_external_load_post_after_activation_is_not_certification() {
-        const CHILD: &str = "BLR_SESSION_LATE_ACTIVATION_CHILD";
-        if env::var_os(CHILD).is_none() {
-            test_child::run_exact_child(
-                "runtime::session::tests::late_external_load_post_after_activation_is_not_certification",
-                CHILD,
-                "1",
-            );
+        if test_child::run_if_parent(
+            "runtime::session::tests::late_external_load_post_after_activation_is_not_certification",
+        ) {
             return;
         }
 
@@ -3919,13 +3859,9 @@ bpy.ops.wm.read_factory_settings = ambiguous_read
         reason = "linear child-process scenario drives every fake load callback in lifecycle order"
     )]
     fn fake_load_callbacks_drive_lifecycle_and_explicit_attachment() {
-        const CHILD: &str = "BLR_SESSION_DOCUMENT_CALLBACK_CHILD";
-        if env::var_os(CHILD).is_none() {
-            test_child::run_exact_child(
-                "runtime::session::tests::fake_load_callbacks_drive_lifecycle_and_explicit_attachment",
-                CHILD,
-                "1",
-            );
+        if test_child::run_if_parent(
+            "runtime::session::tests::fake_load_callbacks_drive_lifecycle_and_explicit_attachment",
+        ) {
             return;
         }
 
@@ -4218,13 +4154,9 @@ bpy.ops.wm.read_factory_settings = op\n",
 
     #[test]
     fn handler_native_mutation_during_load_is_detected_before_project_return() {
-        const CHILD: &str = "BLR_SESSION_HANDLER_NATIVE_MUTATION_CHILD";
-        if env::var_os(CHILD).is_none() {
-            test_child::run_exact_child(
-                "runtime::session::tests::handler_native_mutation_during_load_is_detected_before_project_return",
-                CHILD,
-                "1",
-            );
+        if test_child::run_if_parent(
+            "runtime::session::tests::handler_native_mutation_during_load_is_detected_before_project_return",
+        ) {
             return;
         }
 
@@ -4233,13 +4165,9 @@ bpy.ops.wm.read_factory_settings = op\n",
 
     #[test]
     fn handler_code_mutation_during_load_is_detected_before_project_return() {
-        const CHILD: &str = "BLR_SESSION_HANDLER_CODE_MUTATION_CHILD";
-        if env::var_os(CHILD).is_none() {
-            test_child::run_exact_child(
-                "runtime::session::tests::handler_code_mutation_during_load_is_detected_before_project_return",
-                CHILD,
-                "1",
-            );
+        if test_child::run_if_parent(
+            "runtime::session::tests::handler_code_mutation_during_load_is_detected_before_project_return",
+        ) {
             return;
         }
 
@@ -4252,13 +4180,9 @@ bpy.ops.wm.read_factory_settings = op\n",
         use crate::runtime::{BlenderOperatorExecutor, OperatorExecutor};
         use tracing::Level;
 
-        const CHILD: &str = "BLR_SESSION_TRACE_LIFECYCLE_CHILD";
-        if env::var_os(CHILD).is_none() {
-            test_child::run_exact_child(
-                "runtime::session::tests::session_lifecycle_events_cover_claim_activation_operator_and_release",
-                CHILD,
-                "1",
-            );
+        if test_child::run_if_parent(
+            "runtime::session::tests::session_lifecycle_events_cover_claim_activation_operator_and_release",
+        ) {
             return;
         }
 
@@ -4347,13 +4271,9 @@ bpy.ops.wm.read_factory_settings = op\n",
     fn session_compatibility_rejection_events_are_captured() {
         use tracing::Level;
 
-        const CHILD: &str = "BLR_SESSION_TRACE_REJECTION_CHILD";
-        if env::var_os(CHILD).is_none() {
-            test_child::run_exact_child(
-                "runtime::session::tests::session_compatibility_rejection_events_are_captured",
-                CHILD,
-                "1",
-            );
+        if test_child::run_if_parent(
+            "runtime::session::tests::session_compatibility_rejection_events_are_captured",
+        ) {
             return;
         }
 

@@ -510,8 +510,8 @@ mod tests {
     use crate::utils::{test_child, test_tracing};
     use std::cell::RefCell;
     use std::fmt::Debug;
+    use std::panic;
     use std::rc::Rc;
-    use std::{env, panic};
     use tracing::field::{Field, Visit};
     use tracing::span::{Attributes, Id, Record};
     use tracing::subscriber::Interest;
@@ -1084,13 +1084,9 @@ mod tests {
     }
 
     /// Unwind tests observe the process-wide runtime registry, so each runs alone in a child.
-    fn in_unwind_child(test: &str) -> bool {
-        const CHILD: &str = "BLR_TRANSACTION_UNWIND_CHILD";
-        if env::var_os(CHILD).is_some() {
-            return true;
-        }
-        test_child::run_exact_child(&format!("utils::transaction::tests::{test}"), CHILD, "1");
-        false
+    fn run_unwind_test_if_parent(test: &str) -> bool {
+        let test_name = format!("utils::transaction::tests::{test}");
+        test_child::run_if_parent(&test_name)
     }
 
     type Order = Rc<RefCell<Vec<&'static str>>>;
@@ -1147,7 +1143,7 @@ mod tests {
 
     #[test]
     fn plan_panic_rolls_back_lifo_then_invalidates_and_resumes() {
-        if !in_unwind_child("plan_panic_rolls_back_lifo_then_invalidates_and_resumes") {
+        if run_unwind_test_if_parent("plan_panic_rolls_back_lifo_then_invalidates_and_resumes") {
             return;
         }
         let invalidated = BlenderSession::install_process_runtime_for_test();
@@ -1189,7 +1185,7 @@ mod tests {
 
     #[test]
     fn inverse_panic_still_runs_the_next_inverse_then_resumes() {
-        if !in_unwind_child("inverse_panic_still_runs_the_next_inverse_then_resumes") {
+        if run_unwind_test_if_parent("inverse_panic_still_runs_the_next_inverse_then_resumes") {
             return;
         }
         let invalidated = BlenderSession::install_process_runtime_for_test();
@@ -1250,7 +1246,7 @@ mod tests {
 
     #[test]
     fn panicking_rollback_subscriber_still_runs_every_inverse() {
-        if !in_unwind_child("panicking_rollback_subscriber_still_runs_every_inverse") {
+        if run_unwind_test_if_parent("panicking_rollback_subscriber_still_runs_every_inverse") {
             return;
         }
         let invalidated = BlenderSession::install_process_runtime_for_test();
@@ -1295,7 +1291,8 @@ mod tests {
 
     #[test]
     fn nested_plan_panic_invalidates_only_after_the_outer_rollback() {
-        if !in_unwind_child("nested_plan_panic_invalidates_only_after_the_outer_rollback") {
+        if run_unwind_test_if_parent("nested_plan_panic_invalidates_only_after_the_outer_rollback")
+        {
             return;
         }
         let invalidated: Rc<dyn Fn() -> bool> =
@@ -1323,7 +1320,7 @@ mod tests {
 
     #[test]
     fn panic_in_a_nested_inverse_plan_keeps_the_outer_loop_live() {
-        if !in_unwind_child("panic_in_a_nested_inverse_plan_keeps_the_outer_loop_live") {
+        if run_unwind_test_if_parent("panic_in_a_nested_inverse_plan_keeps_the_outer_loop_live") {
             return;
         }
         let invalidated: Rc<dyn Fn() -> bool> =
@@ -1355,13 +1352,9 @@ mod tests {
 
     #[test]
     fn invalidated_runtime_stops_later_rollback_actions_and_reports_partial_state() {
-        const CHILD: &str = "BLR_TRANSACTION_POISON_ROLLBACK_CHILD";
-        if env::var_os(CHILD).is_none() {
-            test_child::run_exact_child(
-                "utils::transaction::tests::invalidated_runtime_stops_later_rollback_actions_and_reports_partial_state",
-                CHILD,
-                "1",
-            );
+        if test_child::run_if_parent(
+            "utils::transaction::tests::invalidated_runtime_stops_later_rollback_actions_and_reports_partial_state",
+        ) {
             return;
         }
 
@@ -1502,7 +1495,9 @@ mod tests {
 
     #[test]
     fn document_change_in_a_plan_step_skips_every_inverse_and_invalidates() {
-        if !in_unwind_child("document_change_in_a_plan_step_skips_every_inverse_and_invalidates") {
+        if run_unwind_test_if_parent(
+            "document_change_in_a_plan_step_skips_every_inverse_and_invalidates",
+        ) {
             return;
         }
         let invalidated = BlenderSession::install_process_runtime_for_test();
@@ -1586,7 +1581,7 @@ mod tests {
 
     #[test]
     fn document_change_in_an_inverse_skips_the_remaining_inverses() {
-        if !in_unwind_child("document_change_in_an_inverse_skips_the_remaining_inverses") {
+        if run_unwind_test_if_parent("document_change_in_an_inverse_skips_the_remaining_inverses") {
             return;
         }
         let invalidated: Rc<dyn Fn() -> bool> =
@@ -1633,7 +1628,8 @@ mod tests {
 
     #[test]
     fn unchanged_document_runs_every_inverse_and_keeps_the_runtime() {
-        if !in_unwind_child("unchanged_document_runs_every_inverse_and_keeps_the_runtime") {
+        if run_unwind_test_if_parent("unchanged_document_runs_every_inverse_and_keeps_the_runtime")
+        {
             return;
         }
         let invalidated = BlenderSession::install_process_runtime_for_test();
@@ -1654,13 +1650,9 @@ mod tests {
 
     #[test]
     fn rollback_without_initialized_runtime_still_runs_inverses() {
-        const CHILD: &str = "BLR_TRANSACTION_NO_RUNTIME_CHILD";
-        if env::var_os(CHILD).is_none() {
-            test_child::run_exact_child(
-                "utils::transaction::tests::rollback_without_initialized_runtime_still_runs_inverses",
-                CHILD,
-                "1",
-            );
+        if test_child::run_if_parent(
+            "utils::transaction::tests::rollback_without_initialized_runtime_still_runs_inverses",
+        ) {
             return;
         }
 

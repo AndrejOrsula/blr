@@ -43,10 +43,10 @@
 //! }
 //! ```
 use super::items::{ItemKind, NodeItemCollection, NodeItemKey, SocketItemType};
+#[cfg(doc)]
 use crate::error::BlError;
 use crate::result::Result;
 use crate::runtime::SessionAccess;
-use blr_sys::PyObjectBase;
 use blr_sys::bpy::types::{
     GeometryNodeSimulationInputMethods, GeometryNodeSimulationOutputMethods, GeometryNodeTree,
     NodeTree, NodeTreeMethods,
@@ -131,15 +131,11 @@ impl<T: GeometryNodeSimulationInputMethods> GeometryNodeSimulationInputExt for T
         access: SessionAccess<'_, '_>,
     ) -> Result<GeometryNodeSimulationOutput> {
         let py = access.checked_python()?;
-        Ok(self
-            .paired_output(py)?
-            .ok_or_else(|| {
-                BlError::ValueError(
-                    "GeometryNodeSimulationInput is not paired with a GeometryNodeSimulationOutput"
-                        .to_string(),
-                )
-            })?
-            .downcast::<GeometryNodeSimulationOutput>(py)?)
+        tree::downcast_paired_output(
+            self.paired_output(py)?,
+            py,
+            "GeometryNodeSimulationInput is not paired with a GeometryNodeSimulationOutput",
+        )
     }
 }
 

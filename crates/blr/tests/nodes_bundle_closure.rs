@@ -5,15 +5,19 @@
 //! `#[ignore]`d because they need a live embedded `bpy`; run with
 //! `bash scripts/run_live_tests.sh --only nodes_bundle_closure` in the bpy container.
 
+#[path = "support/node_workflow.rs"]
+mod node_workflow;
+
 #[cfg(test)]
 mod tests {
+    use super::node_workflow;
     use blr::GeometryNodeTree;
     use blr::blr_sys::bpy::types::GeometryNodeSetPosition;
     use blr::prelude::{
-        BlResult, BlendProject, BlenderSession, DataLayers, GeometryNodeClosureToListExt,
-        NodeClosureOutputExt, NodeCombineBundleExt, NodeEvaluateClosureExt, NodeExt,
-        NodeSeparateBundleExt, NodeTreeClosureExt, NodeTreeExt, NodeTreeNewExt, Object,
-        PrimitiveUvs, SocketItemType, StructureType, bpy,
+        BlResult, BlendProject, BlenderSession, GeometryNodeClosureToListExt, NodeClosureOutputExt,
+        NodeCombineBundleExt, NodeEvaluateClosureExt, NodeExt, NodeSeparateBundleExt,
+        NodeTreeClosureExt, NodeTreeExt, NodeTreeNewExt, Object, PrimitiveUvs, SocketItemType,
+        StructureType, bpy,
     };
     use blr::raw::blr_sys::bpy::types::NodeMethods;
     use blr::types::{
@@ -362,9 +366,9 @@ mod tests {
     #[test]
     #[ignore = "requires a live bpy runtime; run with `--ignored` inside the bpy container"]
     fn bundle_closure_end_to_end() -> BlResult<()> {
+        use blr::NodeTreeInterfaceExt;
         use blr::prelude::{ObjectExt, ObjectPrimitivesExt};
         use blr::raw::blr_sys::bpy::types::NodeTreeMethods;
-        use blr::{MeshGeometryExt, NodeTreeInterfaceExt};
 
         Python::initialize();
         Python::attach(|py| -> BlResult<()> {
@@ -382,18 +386,8 @@ mod tests {
 
             // Baseline: the cube's own max-Z before any geometry-nodes modifier is attached.
             let baseline_depsgraph = bpy::evaluated_depsgraph_get(py)?;
-            let baseline_max_z = cube.with_evaluated_mesh(
-                access,
-                &baseline_depsgraph,
-                DataLayers::Minimal,
-                |access, mesh| {
-                    Ok(mesh
-                        .positions(access)?
-                        .iter()
-                        .map(|p| p[2])
-                        .fold(f32::NEG_INFINITY, f32::max))
-                },
-            )?;
+            let baseline_max_z =
+                node_workflow::evaluated_max_z(&cube, access, &baseline_depsgraph)?;
 
             let tree = GeometryNodeTree::try_new(access, "BundleClosureE2E")?;
             let interface = tree.interface(py)?.expect("node tree interface");
@@ -431,18 +425,7 @@ mod tests {
             // Derived-value assertion: the closure's Z offset reaches the evaluated mesh. A fresh
             // depsgraph is fetched after the modifier is attached (the baseline one predates it).
             let depsgraph = bpy::evaluated_depsgraph_get(py)?;
-            let max_z = cube.with_evaluated_mesh(
-                access,
-                &depsgraph,
-                DataLayers::Minimal,
-                |access, mesh| {
-                    Ok(mesh
-                        .positions(access)?
-                        .iter()
-                        .map(|p| p[2])
-                        .fold(f32::NEG_INFINITY, f32::max))
-                },
-            )?;
+            let max_z = node_workflow::evaluated_max_z(&cube, access, &depsgraph)?;
             assert!(
                 (max_z - (baseline_max_z + 1.0)).abs() < 1e-5,
                 "closure Z offset must reach evaluated geometry \

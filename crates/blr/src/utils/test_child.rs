@@ -7,6 +7,8 @@
 use std::env;
 use std::process::{Command, Output};
 
+const CHILD_TEST_ENV: &str = "BLR_TEST_CHILD_PATH";
+
 /// Reruns `test_name` alone in a child process with `variable` set to `value`, then asserts it
 /// passed. `test_name` is the full path inside the library test binary.
 pub(crate) fn run_exact_child(test_name: &str, variable: &str, value: &str) {
@@ -16,6 +18,19 @@ pub(crate) fn run_exact_child(test_name: &str, variable: &str, value: &str) {
         .output()
         .expect("child test process should start");
     assert_child_test_passed(&output, test_name);
+}
+
+/// Runs `test_name` in an isolated child when this is its parent invocation.
+///
+/// Returns `true` after launching and validating the child. Returns `false` when this exact test
+/// path is marked as the child, so the current invocation can run the test body.
+pub(crate) fn run_if_parent(test_name: &str) -> bool {
+    if env::var(CHILD_TEST_ENV).as_deref() == Ok(test_name) {
+        return false;
+    }
+
+    run_exact_child(test_name, CHILD_TEST_ENV, test_name);
+    true
 }
 
 /// Asserts that a child test process ran exactly `test_name` and that it passed.

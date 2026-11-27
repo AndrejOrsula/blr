@@ -36,7 +36,7 @@ use pyo3::types::{PyDict, PyList};
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::atomic::AtomicUsize;
-use std::{env, thread};
+use std::thread;
 
 /// Pins [`SocketItemType`] to the generated schema: every variant must convert to each of the
 /// eleven generated enums such that `as_py_name` equals our token. A regeneration that adds,
@@ -92,15 +92,6 @@ fn structure_type_tokens_match_generated_enums() {
     );
 }
 
-fn run_in_fresh_test_process(test_name: &str, child_marker: &str) -> bool {
-    if env::var_os(child_marker).is_some() {
-        return true;
-    }
-
-    test_child::run_exact_child(test_name, child_marker, "1");
-    false
-}
-
 #[test]
 fn cached_node_locator_avoids_repeated_tree_scans() -> Result<()> {
     Python::initialize();
@@ -141,9 +132,8 @@ fn cached_node_locator_avoids_repeated_tree_scans() -> Result<()> {
 #[test]
 fn collection_generation_sweeps_are_amortized() {
     const SIZE: usize = 4096;
-    if !run_in_fresh_test_process(
+    if test_child::run_if_parent(
         "types::nodes::items::tests::collection_generation_sweeps_are_amortized",
-        "BLR_NODE_ITEM_SWEEP_COUNTER_CHILD",
     ) {
         return;
     }
@@ -180,10 +170,8 @@ fn collection_generation_sweeps_are_amortized() {
 
 #[test]
 fn collection_is_empty_reports_state_and_stale_access() -> Result<()> {
-    const CHILD: &str = "BLR_NODE_ITEM_IS_EMPTY_CHILD";
-    if !run_in_fresh_test_process(
+    if test_child::run_if_parent(
         "types::nodes::items::tests::collection_is_empty_reports_state_and_stale_access",
-        CHILD,
     ) {
         return Ok(());
     }
@@ -253,10 +241,8 @@ fn collection_is_empty_reports_state_and_stale_access() -> Result<()> {
 
 #[test]
 fn poisoned_generation_cache_fails_closed() -> Result<()> {
-    const CHILD: &str = "BLR_NODE_ITEM_CACHE_POISON_CHILD";
-    if !run_in_fresh_test_process(
+    if test_child::run_if_parent(
         "types::nodes::items::tests::poisoned_generation_cache_fails_closed",
-        CHILD,
     ) {
         return Ok(());
     }
@@ -397,9 +383,8 @@ fn collection_generation_overflow_does_not_mutate_state() {
 
 #[test]
 fn collection_identity_is_stable_per_node_and_attribute() {
-    if !run_in_fresh_test_process(
+    if test_child::run_if_parent(
         "types::nodes::items::tests::collection_identity_is_stable_per_node_and_attribute",
-        "BLR_NODE_ITEM_COLLECTION_IDENTITY_CHILD",
     ) {
         return;
     }
@@ -461,9 +446,8 @@ fn collection_identity_is_stable_per_node_and_attribute() {
 
 #[test]
 fn dropped_collections_do_not_accumulate_generation_entries() {
-    if !run_in_fresh_test_process(
+    if test_child::run_if_parent(
         "types::nodes::items::tests::dropped_collections_do_not_accumulate_generation_entries",
-        "BLR_NODE_ITEM_DROPPED_COLLECTIONS_CHILD",
     ) {
         return;
     }
@@ -530,10 +514,8 @@ fn generation_snapshot_becomes_stale_before_the_next_access() {
 fn failed_item_creation_preflight_preserves_existing_keys() -> Result<()> {
     use std::ffi::CString;
 
-    const CHILD: &str = "BLR_NODE_ITEM_PREFLIGHT_KEY_CHILD";
-    if !run_in_fresh_test_process(
+    if test_child::run_if_parent(
         "types::nodes::items::tests::failed_item_creation_preflight_preserves_existing_keys",
-        CHILD,
     ) {
         return Ok(());
     }
@@ -857,9 +839,8 @@ fn stale_key_rejects_before_injected_python_item_access() {
 
 #[test]
 fn stale_key_rejects_before_python_after_real_runtime_epoch_advance() {
-    if !run_in_fresh_test_process(
+    if test_child::run_if_parent(
         "types::nodes::items::tests::stale_key_rejects_before_python_after_real_runtime_epoch_advance",
-        "BLR_NODE_ITEM_REAL_RUNTIME_STALE_KEY_CHILD",
     ) {
         return;
     }
@@ -1216,15 +1197,9 @@ fn property_setter_failure_positions_preserve_state_and_invalidation_truth() {
 
     use std::sync::atomic::AtomicU64;
 
-    const CHILD: &str = "BLR_NODE_PROPERTY_RESERVATION_CHILD";
-    if env::var_os(CHILD).is_none() {
-        // Other session tests legitimately clear the process-wide reservation cache.
-        // Keep this transaction's reservation assertions in a fresh process.
-        test_child::run_exact_child(
-            "types::nodes::items::tests::property_setter_failure_positions_preserve_state_and_invalidation_truth",
-            CHILD,
-            "1",
-        );
+    if test_child::run_if_parent(
+        "types::nodes::items::tests::property_setter_failure_positions_preserve_state_and_invalidation_truth",
+    ) {
         return;
     }
 
@@ -1421,9 +1396,8 @@ fn property_setter_failure_positions_preserve_state_and_invalidation_truth() {
 
 #[test]
 fn node_invalidation_bumps_every_collection_generation() {
-    if !run_in_fresh_test_process(
+    if test_child::run_if_parent(
         "types::nodes::items::tests::node_invalidation_bumps_every_collection_generation",
-        "BLR_NODE_ITEM_NODE_INVALIDATION_CHILD",
     ) {
         return;
     }
@@ -1455,9 +1429,8 @@ fn node_invalidation_bumps_every_collection_generation() {
 
 #[test]
 fn node_removal_retires_issued_cells_and_reissues_fresh_generations() {
-    if !run_in_fresh_test_process(
+    if test_child::run_if_parent(
         "types::nodes::items::tests::node_removal_retires_issued_cells_and_reissues_fresh_generations",
-        "BLR_NODE_ITEM_NODE_RETIREMENT_CHILD",
     ) {
         return;
     }
@@ -1553,9 +1526,8 @@ fn collection_indices_use_checked_i64_conversion() {
 
 #[test]
 fn node_invalidation_retires_all_collections_before_reporting_overflow() {
-    if !run_in_fresh_test_process(
+    if test_child::run_if_parent(
         "types::nodes::items::tests::node_invalidation_retires_all_collections_before_reporting_overflow",
-        "BLR_NODE_ITEM_OVERFLOW_RETIREMENT_CHILD",
     ) {
         return;
     }

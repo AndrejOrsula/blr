@@ -27,6 +27,18 @@ use crate::utils::transaction::DispatchOutcome;
 use crate::utils::{python_helpers, transaction};
 use blr_sys::bpy::types::{CompositorNodeTree, GeometryNodeTree, ShaderNodeTree, TextureNodeTree};
 
+/// Converts one generated paired-node result to its expected concrete output type.
+pub(super) fn downcast_paired_output<T: NodeMethods + PyTypeMarker>(
+    paired: Option<Node>,
+    py: Python<'_>,
+    missing_message: &'static str,
+) -> Result<T> {
+    paired
+        .ok_or_else(|| BlError::ValueError(missing_message.to_owned()))?
+        .downcast::<T>(py)
+        .map_err(Into::into)
+}
+
 /// Standalone node-group creation in `bpy.data.node_groups` for the concrete tree newtypes.
 ///
 /// Implemented for the four concrete tree types (geometry, shader, compositor, texture) — the
@@ -1656,7 +1668,7 @@ mod tests {
     use pyo3::exceptions::PyRuntimeError;
     use pyo3::types::PyTupleMethods;
     use std::cell::RefCell;
-    use std::{env, result};
+    use std::result;
 
     #[test]
     fn link_set_oracle_rejects_unrelated_collateral() {
@@ -2588,13 +2600,9 @@ links = FakeLinks([FakeLink(11, 1, 10, True), FakeLink(33, 3, 30, False)])
         use pyo3::types::PyDict;
         use std::ffi::CString;
 
-        const CHILD: &str = "BLR_RAW_NODE_EXTRACTION_CHILD";
-        if env::var_os(CHILD).is_none() {
-            test_child::run_exact_child(
-                "types::nodes::tree::tests::raw_node_is_removed_when_post_insertion_extraction_fails",
-                CHILD,
-                "1",
-            );
+        if test_child::run_if_parent(
+            "types::nodes::tree::tests::raw_node_is_removed_when_post_insertion_extraction_fails",
+        ) {
             return;
         }
 
@@ -2880,13 +2888,9 @@ tree = FakeTree()
         use std::ffi::CString;
         use std::sync::{Arc, Mutex};
 
-        const CHILD: &str = "BLR_NODE_ROLLBACK_RETIREMENT_CHILD";
-        if env::var_os(CHILD).is_none() {
-            test_child::run_exact_child(
-                "types::nodes::tree::tests::creation_rollback_retires_item_collections_captured_for_the_removed_node",
-                CHILD,
-                "1",
-            );
+        if test_child::run_if_parent(
+            "types::nodes::tree::tests::creation_rollback_retires_item_collections_captured_for_the_removed_node",
+        ) {
             return;
         }
 

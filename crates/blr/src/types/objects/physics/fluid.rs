@@ -944,7 +944,6 @@ pub(crate) fn fluid_effector_settings(
 
 #[cfg(test)]
 mod tests {
-    use std::env;
     use std::ffi::{CStr, CString};
     use std::fmt::Debug;
 
@@ -956,7 +955,6 @@ mod tests {
     use pyo3::prelude::{Bound, Py, PyAny, Python};
     use pyo3::types::PyAnyMethods;
 
-    const CHILD: &str = "BLR_FLUID_NUMERIC_PREFLIGHT_CHILD";
     const TEST_NAME: &str = "types::objects::physics::fluid::tests::invalid_numeric_specs_skip_modifier_access_and_mutation";
 
     fn fake_bpy_source((major, minor, patch): (u64, u64, u64)) -> CString {
@@ -1025,8 +1023,7 @@ sys.modules['bpy'] = fake_bpy
 
     #[test]
     fn invalid_numeric_specs_skip_modifier_access_and_mutation() {
-        if env::var_os(CHILD).is_none() {
-            test_child::run_exact_child(TEST_NAME, CHILD, "1");
+        if test_child::run_if_parent(TEST_NAME) {
             return;
         }
 
@@ -1292,10 +1289,8 @@ fake_bpy.ops = types.SimpleNamespace(object=types.SimpleNamespace(
         test_name: &str,
         test: impl FnOnce(SessionAccess<'_, '_>) -> Result<()>,
     ) {
-        const CHILD: &str = "BLR_FLUID_TRANSACTION_CHILD";
-        if env::var_os(CHILD).is_none() {
-            let full_name = format!("types::objects::physics::fluid::tests::{test_name}");
-            test_child::run_exact_child(&full_name, CHILD, "1");
+        let full_name = format!("types::objects::physics::fluid::tests::{test_name}");
+        if test_child::run_if_parent(&full_name) {
             return;
         }
 

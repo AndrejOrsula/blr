@@ -31,14 +31,6 @@ pub(super) enum Pass {
 }
 
 impl Pass {
-    pub(super) const fn component_count(self) -> usize {
-        match self {
-            Self::Color => 4,
-            Self::Normal => 3,
-            Self::Depth | Self::ObjectIndex => 1,
-        }
-    }
-
     const fn layer_name(self) -> &'static str {
         match self {
             Self::Color => "Image",
@@ -67,7 +59,7 @@ impl Pass {
     }
 
     pub(super) const fn channels(self) -> usize {
-        self.component_count()
+        self.channel_names().len()
     }
 
     pub(super) const fn file_stem(self) -> &'static str {
@@ -109,7 +101,7 @@ pub(super) fn read_pass(
         )));
     }
     let output_len = pixels
-        .checked_mul(pass.component_count())
+        .checked_mul(pass.channels())
         .ok_or_else(|| invalid("output sample count overflow".into()))?;
     let output_bytes = output_len
         .checked_mul(size_of::<f32>())
@@ -162,40 +154,44 @@ pub(super) fn read_pass(
             layer.size
         )));
     }
-    validate_decoded_channels(&layer.channel_data, pass, pixels).map_err(invalid)?;
-
-    let mut output = Vec::new();
-    output.try_reserve_exact(output_len).map_err(|error| {
-        invalid(format!(
-            "cannot allocate {output_len} output samples: {error}"
-        ))
-    })?;
-
+    if layer.channel_data.list.len() != pass.channel_names().len() {
+        return Err(invalid(format!(
+            "decoded {} channels, expected {}",
+            layer.channel_data.list.len(),
+            pass.channel_names().len()
+        )));
+    }
+    let channels = &layer.channel_data;
     match pass {
         Pass::Color => {
             let [alpha, blue, green, red] =
-                channel_arrays(&layer.channel_data, COLOR_CHANNELS).map_err(invalid)?;
-            for ((red, green), (blue, alpha)) in red.iter().zip(green).zip(blue.iter().zip(alpha)) {
-                output.extend([*red, *green, *blue, *alpha]);
-            }
+                channel_arrays(channels, COLOR_CHANNELS, pixels).map_err(invalid)?;
+            let rgba = (0..pixels).flat_map(|i| [red[i], green[i], blue[i], alpha[i]]);
+            collect_samples(rgba, output_len)
         }
         Pass::Normal => {
-            let [x, y, z] =
-                channel_arrays(&layer.channel_data, NORMAL_CHANNELS).map_err(invalid)?;
-            for ((x, y), z) in x.iter().zip(y).zip(z) {
-                output.extend([*x, *y, *z]);
-            }
+            let [x, y, z] = channel_arrays(channels, NORMAL_CHANNELS, pixels).map_err(invalid)?;
+            let xyz = (0..pixels).flat_map(|i| [x[i], y[i], z[i]]);
+            collect_samples(xyz, output_len)
         }
-        Pass::Depth => {
-            let [values] = channel_arrays(&layer.channel_data, DEPTH_CHANNELS).map_err(invalid)?;
-            output.extend_from_slice(values);
-        }
-        Pass::ObjectIndex => {
+        Pass::Depth | Pass::ObjectIndex => {
             let [values] =
-                channel_arrays(&layer.channel_data, OBJECT_INDEX_CHANNELS).map_err(invalid)?;
-            output.extend_from_slice(values);
+                channel_arrays(channels, [pass.channel_names()[0]], pixels).map_err(invalid)?;
+            collect_samples(values.iter().copied(), output_len)
         }
     }
+    .map_err(invalid)
+}
+
+fn collect_samples(
+    samples: impl Iterator<Item = f32>,
+    output_len: usize,
+) -> result::Result<Vec<f32>, String> {
+    let mut output = Vec::new();
+    output
+        .try_reserve_exact(output_len)
+        .map_err(|error| format!("cannot allocate {output_len} output samples: {error}"))?;
+    output.extend(samples);
     debug_assert_eq!(output.len(), output_len, "pass must fill its output");
     Ok(output)
 }
@@ -276,26 +272,19 @@ fn validate_metadata(
     Ok(())
 }
 
-fn validate_decoded_channels(
-    channels: &AnyChannels<FlatSamples>,
-    pass: Pass,
+fn channel_arrays<'a, const N: usize>(
+    channels: &'a AnyChannels<FlatSamples>,
+    expected_names: [&str; N],
     pixels: usize,
-) -> result::Result<(), String> {
-    if channels.list.len() != pass.channel_names().len() {
-        return Err(format!(
-            "decoded {} channels, expected {}",
-            channels.list.len(),
-            pass.channel_names().len()
-        ));
-    }
+) -> result::Result<[&'a [f32]; N], String> {
+    let mut slots = [None; N];
     for channel in &channels.list {
-        if !pass
-            .channel_names()
+        let Some(index) = expected_names
             .iter()
-            .any(|expected| channel.name == **expected)
-        {
+            .position(|expected| channel.name == **expected)
+        else {
             return Err(format!("decoded unexpected channel {:?}", channel.name));
-        }
+        };
         if channel.sampling != Vec2(1, 1) {
             return Err(format!(
                 "decoded channel {:?} has non-unit sampling",
@@ -312,26 +301,8 @@ fn validate_decoded_channels(
                 samples.len()
             ));
         }
-    }
-    Ok(())
-}
-
-fn channel_arrays<'a, const N: usize>(
-    channels: &'a AnyChannels<FlatSamples>,
-    expected_names: [&str; N],
-) -> result::Result<[&'a [f32]; N], String> {
-    let mut slots = [None; N];
-    for channel in &channels.list {
-        let FlatSamples::F32(samples) = &channel.sample_data else {
-            return Err(format!("decoded channel {:?} is not FLOAT", channel.name));
-        };
-        if let Some(index) = expected_names
-            .iter()
-            .position(|expected| channel.name == **expected)
-        {
-            // Replacing an occupied slot preserves the former map's last-duplicate-wins rule.
-            slots[index] = Some(samples.as_slice());
-        }
+        // A duplicate overwrites its earlier slot. Missing slots are reported in pass order.
+        slots[index] = Some(samples.as_slice());
     }
     let mut arrays: [&'a [f32]; N] = [&[]; N];
     for (index, expected) in expected_names.iter().enumerate() {
@@ -607,7 +578,7 @@ mod tests {
                 AnyChannel::new("Image.A", FlatSamples::F32(vec![5.0])),
             ]),
         };
-        let [alpha, blue, green, red] = super::channel_arrays(&channels, super::COLOR_CHANNELS)
+        let [alpha, blue, green, red] = super::channel_arrays(&channels, super::COLOR_CHANNELS, 1)
             .expect("decode channels with a duplicate red sample");
         assert_eq!(red, [2.0]);
         assert_eq!(green, [3.0]);
@@ -618,22 +589,37 @@ mod tests {
             list: SmallVec::new(),
         };
         assert_eq!(
-            super::channel_arrays(&missing, super::COLOR_CHANNELS)
+            super::channel_arrays(&missing, super::COLOR_CHANNELS, 1)
                 .expect_err("missing channels must be rejected"),
             "decoded channel \"Image.A\" is missing"
         );
 
-        let wrong_type = AnyChannels {
-            list: SmallVec::from_vec(vec![AnyChannel::new(
+        for (name, data, expected_error) in [
+            (
                 "Other",
+                FlatSamples::F16(Vec::new()),
+                "decoded unexpected channel exr::Text(\"Other\")",
+            ),
+            (
+                "Image.R",
                 FlatSamples::F16(vec![f16::from_f32(1.0)]),
-            )]),
-        };
-        assert_eq!(
-            super::channel_arrays(&wrong_type, super::COLOR_CHANNELS)
-                .expect_err("non-FLOAT channels must be rejected"),
-            "decoded channel exr::Text(\"Other\") is not FLOAT"
-        );
+                "decoded channel exr::Text(\"Image.R\") is not FLOAT",
+            ),
+            (
+                "Image.R",
+                FlatSamples::F32(Vec::new()),
+                "decoded channel exr::Text(\"Image.R\") has 0 samples, expected 1",
+            ),
+        ] {
+            let malformed = AnyChannels {
+                list: SmallVec::from_vec(vec![AnyChannel::new(name, data)]),
+            };
+            assert_eq!(
+                super::channel_arrays(&malformed, super::COLOR_CHANNELS, 1)
+                    .expect_err("malformed channels must be rejected before missing slots"),
+                expected_error,
+            );
+        }
     }
 
     #[test]

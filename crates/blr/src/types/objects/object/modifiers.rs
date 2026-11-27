@@ -722,7 +722,6 @@ mod tests {
     use crate::utils::{test_child, test_tracing};
     use blr_sys::bpy::types::Collection;
     use std::ffi::CString;
-    use std::{env, thread};
 
     #[test]
     fn modifier_addition_requires_exact_ordered_before_sequence() {
@@ -912,13 +911,9 @@ mod tests {
 
     #[test]
     fn to_mesh_failure_attempts_exactly_one_cleanup() {
-        const CHILD: &str = "BLR_EVALUATED_MESH_TO_MESH_FAILURE_CHILD";
-        if env::var_os(CHILD).is_none() {
-            test_child::run_exact_child(
-                "types::objects::object::modifiers::tests::to_mesh_failure_attempts_exactly_one_cleanup",
-                CHILD,
-                "1",
-            );
+        if test_child::run_if_parent(
+            "types::objects::object::modifiers::tests::to_mesh_failure_attempts_exactly_one_cleanup",
+        ) {
             return;
         }
 
@@ -963,13 +958,9 @@ mod tests {
 
     #[test]
     fn extraction_failure_attempts_cleanup_and_releases_slot() {
-        const CHILD: &str = "BLR_EVALUATED_MESH_EXTRACTION_FAILURE_CHILD";
-        if env::var_os(CHILD).is_none() {
-            test_child::run_exact_child(
-                "types::objects::object::modifiers::tests::extraction_failure_attempts_cleanup_and_releases_slot",
-                CHILD,
-                "1",
-            );
+        if test_child::run_if_parent(
+            "types::objects::object::modifiers::tests::extraction_failure_attempts_cleanup_and_releases_slot",
+        ) {
             return;
         }
 
@@ -1013,13 +1004,9 @@ mod tests {
 
     #[test]
     fn drop_success_clears_exactly_once_and_releases_slot() {
-        const CHILD: &str = "BLR_EVALUATED_MESH_DROP_SUCCESS_CHILD";
-        if env::var_os(CHILD).is_none() {
-            test_child::run_exact_child(
-                "types::objects::object::modifiers::tests::drop_success_clears_exactly_once_and_releases_slot",
-                CHILD,
-                "1",
-            );
+        if test_child::run_if_parent(
+            "types::objects::object::modifiers::tests::drop_success_clears_exactly_once_and_releases_slot",
+        ) {
             return;
         }
 
@@ -1053,13 +1040,9 @@ mod tests {
 
     #[test]
     fn to_mesh_and_cleanup_failures_preserve_both_errors() {
-        const CHILD: &str = "BLR_EVALUATED_MESH_DUAL_FAILURE_CHILD";
-        if env::var_os(CHILD).is_none() {
-            test_child::run_exact_child(
-                "types::objects::object::modifiers::tests::to_mesh_and_cleanup_failures_preserve_both_errors",
-                CHILD,
-                "1",
-            );
+        if test_child::run_if_parent(
+            "types::objects::object::modifiers::tests::to_mesh_and_cleanup_failures_preserve_both_errors",
+        ) {
             return;
         }
 
@@ -1129,13 +1112,9 @@ mod tests {
 
     #[test]
     fn explicit_clear_failure_is_not_retried_by_drop() {
-        const CHILD: &str = "BLR_EVALUATED_MESH_CLOSE_FAILURE_CHILD";
-        if env::var_os(CHILD).is_none() {
-            test_child::run_exact_child(
-                "types::objects::object::modifiers::tests::explicit_clear_failure_is_not_retried_by_drop",
-                CHILD,
-                "1",
-            );
+        if test_child::run_if_parent(
+            "types::objects::object::modifiers::tests::explicit_clear_failure_is_not_retried_by_drop",
+        ) {
             return;
         }
 
@@ -1185,13 +1164,9 @@ mod tests {
 
     #[test]
     fn nested_acquisition_is_rejected_before_slot_replacement() {
-        const CHILD: &str = "BLR_EVALUATED_MESH_NESTED_ACQUISITION_CHILD";
-        if env::var_os(CHILD).is_none() {
-            test_child::run_exact_child(
-                "types::objects::object::modifiers::tests::nested_acquisition_is_rejected_before_slot_replacement",
-                CHILD,
-                "1",
-            );
+        if test_child::run_if_parent(
+            "types::objects::object::modifiers::tests::nested_acquisition_is_rejected_before_slot_replacement",
+        ) {
             return;
         }
 
@@ -1234,13 +1209,9 @@ mod tests {
 
     #[test]
     fn unrelated_collection_unlink_invalidates_evaluated_reservation() {
-        const CHILD: &str = "BLR_EVALUATED_MESH_UNRELATED_UNLINK_CHILD";
-        if env::var_os(CHILD).is_none() {
-            test_child::run_exact_child(
-                "types::objects::object::modifiers::tests::unrelated_collection_unlink_invalidates_evaluated_reservation",
-                CHILD,
-                "1",
-            );
+        if test_child::run_if_parent(
+            "types::objects::object::modifiers::tests::unrelated_collection_unlink_invalidates_evaluated_reservation",
+        ) {
             return;
         }
 
@@ -1292,13 +1263,9 @@ mod tests {
 
     #[test]
     fn rejected_collection_unlink_preserves_evaluated_reservation() {
-        const CHILD: &str = "BLR_EVALUATED_MESH_REJECTED_UNLINK_CHILD";
-        if env::var_os(CHILD).is_none() {
-            test_child::run_exact_child(
-                "types::objects::object::modifiers::tests::rejected_collection_unlink_preserves_evaluated_reservation",
-                CHILD,
-                "1",
-            );
+        if test_child::run_if_parent(
+            "types::objects::object::modifiers::tests::rejected_collection_unlink_preserves_evaluated_reservation",
+        ) {
             return;
         }
 
@@ -1356,13 +1323,9 @@ mod tests {
 
     #[test]
     fn rejected_delete_preserves_evaluated_reservation() {
-        const CHILD: &str = "BLR_EVALUATED_MESH_REJECTED_DELETE_CHILD";
-        if env::var_os(CHILD).is_none() {
-            test_child::run_exact_child(
-                "types::objects::object::modifiers::tests::rejected_delete_preserves_evaluated_reservation",
-                CHILD,
-                "1",
-            );
+        if test_child::run_if_parent(
+            "types::objects::object::modifiers::tests::rejected_delete_preserves_evaluated_reservation",
+        ) {
             return;
         }
 
@@ -1418,13 +1381,9 @@ mod tests {
 
     #[test]
     fn collection_unlink_poison_owner_evaluated_reservation() {
-        const CHILD: &str = "BLR_EVALUATED_MESH_OWNER_UNLINK_CHILD";
-        if env::var_os(CHILD).is_none() {
-            test_child::run_exact_child(
-                "types::objects::object::modifiers::tests::collection_unlink_poison_owner_evaluated_reservation",
-                CHILD,
-                "1",
-            );
+        if test_child::run_if_parent(
+            "types::objects::object::modifiers::tests::collection_unlink_poison_owner_evaluated_reservation",
+        ) {
             return;
         }
 
@@ -1477,14 +1436,11 @@ mod tests {
     #[test]
     fn concurrent_slot_reservations_are_exclusive() {
         use std::sync::{Arc, Barrier};
+        use std::thread;
 
-        const CHILD: &str = "BLR_EVALUATED_MESH_CONCURRENT_RESERVATION_CHILD";
-        if env::var_os(CHILD).is_none() {
-            test_child::run_exact_child(
-                "types::objects::object::modifiers::tests::concurrent_slot_reservations_are_exclusive",
-                CHILD,
-                "1",
-            );
+        if test_child::run_if_parent(
+            "types::objects::object::modifiers::tests::concurrent_slot_reservations_are_exclusive",
+        ) {
             return;
         }
 
@@ -1530,13 +1486,9 @@ mod tests {
 
     #[test]
     fn non_mesh_and_cleanup_failures_poison_slot_without_retry() {
-        const CHILD: &str = "BLR_EVALUATED_MESH_NON_MESH_DUAL_FAILURE_CHILD";
-        if env::var_os(CHILD).is_none() {
-            test_child::run_exact_child(
-                "types::objects::object::modifiers::tests::non_mesh_and_cleanup_failures_poison_slot_without_retry",
-                CHILD,
-                "1",
-            );
+        if test_child::run_if_parent(
+            "types::objects::object::modifiers::tests::non_mesh_and_cleanup_failures_poison_slot_without_retry",
+        ) {
             return;
         }
 
@@ -1588,13 +1540,9 @@ mod tests {
 
     #[test]
     fn callback_and_cleanup_failures_preserve_both_errors_and_poison_slot() {
-        const CHILD: &str = "BLR_EVALUATED_MESH_CALLBACK_DUAL_FAILURE_CHILD";
-        if env::var_os(CHILD).is_none() {
-            test_child::run_exact_child(
-                "types::objects::object::modifiers::tests::callback_and_cleanup_failures_preserve_both_errors_and_poison_slot",
-                CHILD,
-                "1",
-            );
+        if test_child::run_if_parent(
+            "types::objects::object::modifiers::tests::callback_and_cleanup_failures_preserve_both_errors_and_poison_slot",
+        ) {
             return;
         }
 
@@ -1650,13 +1598,9 @@ mod tests {
 
     #[test]
     fn document_epoch_blocks_pointer_reuse_from_clearing_new_slot() {
-        const CHILD: &str = "BLR_EVALUATED_MESH_EPOCH_POINTER_REUSE_CHILD";
-        if env::var_os(CHILD).is_none() {
-            test_child::run_exact_child(
-                "types::objects::object::modifiers::tests::document_epoch_blocks_pointer_reuse_from_clearing_new_slot",
-                CHILD,
-                "1",
-            );
+        if test_child::run_if_parent(
+            "types::objects::object::modifiers::tests::document_epoch_blocks_pointer_reuse_from_clearing_new_slot",
+        ) {
             return;
         }
 
@@ -1735,13 +1679,9 @@ mod tests {
 
     #[test]
     fn deleted_owner_poison_prevents_same_epoch_pointer_reuse() {
-        const CHILD: &str = "BLR_EVALUATED_MESH_DELETED_OWNER_REUSE_CHILD";
-        if env::var_os(CHILD).is_none() {
-            test_child::run_exact_child(
-                "types::objects::object::modifiers::tests::deleted_owner_poison_prevents_same_epoch_pointer_reuse",
-                CHILD,
-                "1",
-            );
+        if test_child::run_if_parent(
+            "types::objects::object::modifiers::tests::deleted_owner_poison_prevents_same_epoch_pointer_reuse",
+        ) {
             return;
         }
 

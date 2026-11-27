@@ -1073,7 +1073,7 @@ mod tests {
     use super::*;
     use crate::runtime::BlenderSession;
     use crate::utils::test_child;
-    use std::{env, thread};
+    use std::thread;
 
     #[derive(Debug, Default, PartialEq, Eq)]
     struct FakeSharedPd {
@@ -1083,10 +1083,8 @@ mod tests {
 
     #[test]
     fn poisoned_surface_modifier_ownership_is_never_recovered() {
-        const CHILD: &str = "BLR_SURFACE_OWNER_POISON_CHILD";
         let test_name = "types::objects::physics::force_field::tests::poisoned_surface_modifier_ownership_is_never_recovered";
-        if env::var_os(CHILD).is_none() {
-            test_child::run_exact_child(test_name, CHILD, "1");
+        if test_child::run_if_parent(test_name) {
             return;
         }
 

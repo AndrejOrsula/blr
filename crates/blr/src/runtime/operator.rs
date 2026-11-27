@@ -209,7 +209,7 @@ mod tests {
     use crate::utils::{test_child, test_tracing};
     use pyo3::prelude::{PyModule, PyResult};
     use std::ffi::CString;
-    use std::{env, thread};
+    use std::thread;
 
     /// Restores this process's `sys.modules['bpy']` binding when dropped.
     ///
@@ -401,13 +401,9 @@ fake_bpy.ops.test.failed = failed\n",
         reason = "one fake-bpy fixture drives every preflight and invoked failure phase in sequence"
     )]
     fn ops_call_distinguishes_preflight_from_invoked_failures() {
-        const CHILD: &str = "BLR_BPY_OPERATOR_PHASE_CHILD";
-        if env::var_os(CHILD).is_none() {
-            test_child::run_exact_child(
-                "runtime::operator::tests::ops_call_distinguishes_preflight_from_invoked_failures",
-                CHILD,
-                "1",
-            );
+        if test_child::run_if_parent(
+            "runtime::operator::tests::ops_call_distinguishes_preflight_from_invoked_failures",
+        ) {
             return;
         }
 
@@ -734,13 +730,9 @@ fake_bpy.ops.test.failed = failed\n",
         use std::collections::HashSet;
         use std::path::PathBuf;
 
-        const CHILD: &str = "BLR_BPY_PERF05_DECOMPOSITION_CHILD";
-        if env::var_os(CHILD).is_none() {
-            test_child::run_exact_child(
-                "runtime::operator::tests::perf05_decomposition_and_executor_preserve_domain_arguments",
-                CHILD,
-                "1",
-            );
+        if test_child::run_if_parent(
+            "runtime::operator::tests::perf05_decomposition_and_executor_preserve_domain_arguments",
+        ) {
             return;
         }
 

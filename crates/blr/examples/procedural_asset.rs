@@ -35,6 +35,37 @@ Failures may leave partial files. Only manifest.json marks completion."
     )
 }
 
+pub(crate) fn run_cli(
+    help: &str,
+    help_suffix: &str,
+    partial_output_label: &str,
+    run: impl FnOnce(&Options) -> BlResult<()>,
+) -> ExitCode {
+    match Options::parse(env::args_os().skip(1)) {
+        Ok(None) => {
+            println!("{help}{help_suffix}");
+            ExitCode::SUCCESS
+        }
+        Ok(Some(options)) => match run(&options) {
+            Ok(()) => {
+                println!("Created {}", options.output.display());
+                ExitCode::SUCCESS
+            }
+            Err(error) => {
+                eprintln!(
+                    "{error}\n{partial_output_label} {}",
+                    options.output.display()
+                );
+                ExitCode::FAILURE
+            }
+        },
+        Err(error) => {
+            eprintln!("{error}\n{help}");
+            ExitCode::from(2)
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 pub(crate) struct Options {
     pub output: PathBuf,
@@ -610,45 +641,13 @@ pub(crate) fn run_with_checkpoint(
 }
 
 fn main() -> ExitCode {
-    match Options::parse(env::args_os().skip(1)) {
-        Ok(None) => {
-            println!(
-                "{}",
-                help(
-                    "procedural_asset",
-                    "Prism sides",
-                    "Bottom radius",
-                    "Square preview size"
-                )
-            );
-            ExitCode::SUCCESS
-        }
-        Ok(Some(options)) => match run(&options) {
-            Ok(()) => {
-                println!("Created {}", options.output.display());
-                ExitCode::SUCCESS
-            }
-            Err(error) => {
-                eprintln!(
-                    "{error}\nAny partial outputs remain in {}",
-                    options.output.display()
-                );
-                ExitCode::FAILURE
-            }
-        },
-        Err(error) => {
-            eprintln!(
-                "{error}\n{}",
-                help(
-                    "procedural_asset",
-                    "Prism sides",
-                    "Bottom radius",
-                    "Square preview size"
-                )
-            );
-            ExitCode::from(2)
-        }
-    }
+    let help = help(
+        "procedural_asset",
+        "Prism sides",
+        "Bottom radius",
+        "Square preview size",
+    );
+    run_cli(&help, "", "Any partial outputs remain in", run)
 }
 
 #[cfg(test)]

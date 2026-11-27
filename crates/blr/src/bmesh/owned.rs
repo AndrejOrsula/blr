@@ -1233,13 +1233,9 @@ mod tests {
 
     #[test]
     fn acquisition_guard_and_close_release_contract() {
-        const CHILD: &str = "BLR_BMESH_ACQUISITION_GUARD_CHILD";
-        if env::var_os(CHILD).is_none() {
-            test_child::run_exact_child(
-                "bmesh::owned::tests::acquisition_guard_and_close_release_contract",
-                CHILD,
-                "1",
-            );
+        if test_child::run_if_parent(
+            "bmesh::owned::tests::acquisition_guard_and_close_release_contract",
+        ) {
             return;
         }
 
@@ -1432,13 +1428,9 @@ mod tests {
 
     #[test]
     fn drop_releases_cached_vertices_before_free() {
-        const CHILD: &str = "BLR_BMESH_DROP_CACHE_ORDER_CHILD";
-        if env::var_os(CHILD).is_none() {
-            test_child::run_exact_child(
-                "bmesh::owned::tests::drop_releases_cached_vertices_before_free",
-                CHILD,
-                "1",
-            );
+        if test_child::run_if_parent(
+            "bmesh::owned::tests::drop_releases_cached_vertices_before_free",
+        ) {
             return;
         }
 
@@ -1466,13 +1458,9 @@ mod tests {
         reason = "linear child-process scenario checks lookup, failure and poisoning in sequence"
     )]
     fn operator_failure_poisoning_stays_after_lookup_preflight() {
-        const CHILD: &str = "BLR_BMESH_OPERATOR_FAILURE_PHASE_CHILD";
-        if env::var_os(CHILD).is_none() {
-            test_child::run_exact_child(
-                "bmesh::owned::tests::operator_failure_poisoning_stays_after_lookup_preflight",
-                CHILD,
-                "1",
-            );
+        if test_child::run_if_parent(
+            "bmesh::owned::tests::operator_failure_poisoning_stays_after_lookup_preflight",
+        ) {
             return;
         }
 
@@ -1745,13 +1733,9 @@ mod tests {
         reason = "linear child-process scenario installs fake operators and checks each token phase"
     )]
     fn topology_invalidation_releases_cached_vertices_and_rejects_old_tokens() {
-        const CHILD: &str = "BLR_BMESH_CACHE_INVALIDATION_CHILD";
-        if env::var_os(CHILD).is_none() {
-            test_child::run_exact_child(
-                "bmesh::owned::tests::topology_invalidation_releases_cached_vertices_and_rejects_old_tokens",
-                CHILD,
-                "1",
-            );
+        if test_child::run_if_parent(
+            "bmesh::owned::tests::topology_invalidation_releases_cached_vertices_and_rejects_old_tokens",
+        ) {
             return;
         }
 

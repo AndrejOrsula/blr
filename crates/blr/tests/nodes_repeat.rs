@@ -5,16 +5,20 @@
 //! `#[ignore]`d because they need a live embedded `bpy`; run with
 //! `bash scripts/run_live_tests.sh --only nodes_repeat` in the bpy container.
 
+#[path = "support/node_workflow.rs"]
+mod node_workflow;
+
 #[cfg(test)]
 mod tests {
+    use super::node_workflow;
     use blr::blr_sys::bpy::types::GeometryNodeSetPosition;
     use blr::bpy;
     use blr::project::BlendProject;
     use blr::result::BlResult;
     use blr::runtime::BlenderSession;
     use blr::types::{
-        DataLayers, GeometryNodeRepeatOutput, GeometryNodeTree, NodeGroupInput, NodeGroupOutput,
-        Object, PrimitiveUvs, SocketItemType,
+        GeometryNodeRepeatOutput, GeometryNodeTree, NodeGroupInput, NodeGroupOutput, Object,
+        PrimitiveUvs, SocketItemType,
     };
     use pyo3::Python;
 
@@ -189,8 +193,8 @@ mod tests {
     fn repeat_zone_end_to_end() -> BlResult<()> {
         use blr::blr_sys::bpy::types::NodeTreeMethods;
         use blr::types::{
-            MeshGeometryExt, NodeExt, NodeTreeExt, NodeTreeInterfaceExt, NodeTreeNewExt,
-            NodeTreeRepeatExt, ObjectExt, ObjectPrimitivesExt,
+            NodeExt, NodeTreeExt, NodeTreeInterfaceExt, NodeTreeNewExt, NodeTreeRepeatExt,
+            ObjectExt, ObjectPrimitivesExt,
         };
 
         Python::initialize();
@@ -209,18 +213,8 @@ mod tests {
 
             // Baseline: the cube's own max-Z before any geometry-nodes modifier is attached.
             let baseline_depsgraph = bpy::evaluated_depsgraph_get(py)?;
-            let baseline_max_z = cube.with_evaluated_mesh(
-                access,
-                &baseline_depsgraph,
-                DataLayers::Minimal,
-                |access, mesh| {
-                    Ok(mesh
-                        .positions(access)?
-                        .iter()
-                        .map(|p| p[2])
-                        .fold(f32::NEG_INFINITY, f32::max))
-                },
-            )?;
+            let baseline_max_z =
+                node_workflow::evaluated_max_z(&cube, access, &baseline_depsgraph)?;
 
             let tree = GeometryNodeTree::try_new(access, "RepeatZoneE2E")?;
             let interface = tree.interface(py)?.expect("node tree interface");
@@ -246,18 +240,7 @@ mod tests {
             // Single evaluated readback: four iterations of +0.5 Z should reach the mesh, so the
             // evaluated max-Z equals baseline + 4 * 0.5 exactly.
             let depsgraph = bpy::evaluated_depsgraph_get(py)?;
-            let max_z = cube.with_evaluated_mesh(
-                access,
-                &depsgraph,
-                DataLayers::Minimal,
-                |access, mesh| {
-                    Ok(mesh
-                        .positions(access)?
-                        .iter()
-                        .map(|p| p[2])
-                        .fold(f32::NEG_INFINITY, f32::max))
-                },
-            )?;
+            let max_z = node_workflow::evaluated_max_z(&cube, access, &depsgraph)?;
 
             let iterations = 4.0_f32;
             let step_offset = 0.5_f32;

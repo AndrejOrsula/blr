@@ -28,8 +28,44 @@ pub struct ExportRequest {
     pub request: OperatorRequest,
 }
 
-/// Export configuration that builds a typed [`OperatorId`] and wire-neutral
-/// [`OperatorArguments`] for [`BlendExporter`] or [`crate::BlendProject`].
+fn validate_export_filepath<E: BlendExport>(exporter: &E, filepath: &Path) -> Result<()> {
+    if filepath.as_os_str().is_empty() {
+        return Err(BlError::ValueError("Filepath cannot be empty".to_string()));
+    }
+
+    if filepath.is_dir() {
+        return Err(BlError::ValueError(format!(
+            "Filepath cannot be a directory: '{}'",
+            filepath.display()
+        )));
+    }
+
+    match filepath.extension() {
+        Some(ext) => {
+            let ext = ext.to_str().ok_or_else(|| {
+                BlError::ValueError(format!(
+                    "File extension is not valid UTF-8: '{}'",
+                    filepath.display()
+                ))
+            })?;
+            // Family membership (not an exact match against `extension()`): formats like USD
+            // select an ASCII/binary/zip sub-format from the extension.
+            if E::EXTENSIONS.iter().any(|e| e.eq_ignore_ascii_case(ext)) {
+                Ok(())
+            } else {
+                Err(BlError::ValueError(format!(
+                    "Invalid file extension (expected: '{}', actual: '{ext}')",
+                    exporter.extension()
+                )))
+            }
+        }
+        None => Ok(()),
+    }
+}
+
+/// Export settings for [`BlendExporter`] and [`crate::BlendProject`].
+///
+/// Builds a typed [`OperatorId`] and wire-neutral [`OperatorArguments`].
 /// [`to_kwargs_raw`](Self::to_kwargs_raw) exposes the raw Python bridge.
 pub trait BlendExport: Sized {
     /// File extensions recognized by this exporter (lowercase, without the leading dot).
@@ -38,12 +74,11 @@ pub trait BlendExport: Sized {
     /// Returns the canonical file extension for this exporter (e.g. `"abc"`, `"fbx"`).
     fn extension(&self) -> &str;
 
-    /// The Blender operator identity, or an error for formats with no Blender 5.2 operator.
+    /// Returns the export operator for this format.
     ///
     /// # Errors
     ///
-    /// Returns an error, [`BlError::ValueError`] for the built-in exporters, when the format has
-    /// no Blender 5.2 operator (COLLADA and X3D).
+    /// Returns [`BlError::ValueError`] for unsupported built-in formats (COLLADA and X3D).
     fn operator(&self) -> Result<OperatorId>;
 
     /// Builds wire-neutral operator arguments (operator-level fields only; `filepath` is appended
@@ -87,7 +122,7 @@ pub trait BlendExport: Sized {
     ///
     /// Returns an error if [`validate`](Self::validate) rejects the configuration, if
     /// [`check_export_filepath`](Self::check_export_filepath) rejects `filepath`, or if the format
-    /// has no Blender 5.2 [`operator`](Self::operator).
+    /// has no Blender [`operator`](Self::operator).
     fn operator_request(&self, filepath: impl AsRef<Path>) -> Result<ExportRequest> {
         self.validate()?;
         let filepath = self.check_export_filepath(filepath)?;
@@ -162,39 +197,11 @@ pub trait BlendExport: Sized {
     /// that is not valid UTF-8 or not in [`EXTENSIONS`](Self::EXTENSIONS).
     fn check_export_filepath(&self, filepath: impl AsRef<Path>) -> Result<PathBuf> {
         let filepath = filepath.as_ref();
-
-        if filepath.as_os_str().is_empty() {
-            return Err(BlError::ValueError("Filepath cannot be empty".to_string()));
-        }
-
-        if filepath.is_dir() {
-            return Err(BlError::ValueError(format!(
-                "Filepath cannot be a directory: '{}'",
-                filepath.display()
-            )));
-        }
-
-        match filepath.extension() {
-            Some(ext) => {
-                let ext = ext.to_str().ok_or_else(|| {
-                    BlError::ValueError(format!(
-                        "File extension is not valid UTF-8: '{}'",
-                        filepath.display()
-                    ))
-                })?;
-                // Family membership (not an exact match against `self.extension()`): formats like
-                // USD select an ASCII/binary/zip sub-format *from* the extension, so every
-                // extension in `EXTENSIONS` is a legitimate target for the same exporter.
-                if Self::EXTENSIONS.iter().any(|e| e.eq_ignore_ascii_case(ext)) {
-                    Ok(filepath.into())
-                } else {
-                    Err(BlError::ValueError(format!(
-                        "Invalid file extension (expected: '{expected_ext}', actual: '{ext}')",
-                        expected_ext = self.extension(),
-                    )))
-                }
-            }
-            None => Ok(filepath.with_extension(self.extension())),
+        validate_export_filepath(self, filepath)?;
+        if filepath.extension().is_some() {
+            Ok(filepath.into())
+        } else {
+            Ok(filepath.with_extension(self.extension()))
         }
     }
 }
@@ -206,7 +213,7 @@ pub trait BlendExport: Sized {
 pub enum BlendExporter {
     /// Alembic exporter.
     Abc(AbcExporter),
-    /// COLLADA exporter (unsupported in Blender 5.2).
+    /// COLLADA exporter (unsupported; no Blender operator is available).
     Dae(DaeExporter),
     /// FBX exporter.
     Fbx(FbxExporter),
@@ -220,7 +227,7 @@ pub enum BlendExporter {
     Stl(StlExporter),
     /// Universal Scene Description exporter.
     Usd(UsdExporter),
-    /// X3D exporter (unsupported in Blender 5.2).
+    /// X3D exporter (unsupported; no Blender operator is available).
     X3d(X3dExporter),
 }
 
@@ -230,7 +237,7 @@ impl BlendExporter {
     /// # Errors
     ///
     /// Returns [`BlError::ValueError`] if the extension is missing, is not valid UTF-8, does not
-    /// map to an export format, or names a format with no Blender 5.2 exporter (COLLADA, X3D).
+    /// map to an export format, or names a format with no Blender exporter (COLLADA, X3D).
     pub fn from_filepath_extension(filepath: impl AsRef<Path>) -> Result<Self> {
         let filepath = filepath.as_ref();
         match filepath.extension() {
@@ -247,7 +254,7 @@ impl BlendExporter {
                         Ok(Self::Abc(AbcExporter::default()))
                     }
                     ext if DaeExporter::EXTENSIONS.contains(&ext) => Err(BlError::ValueError(
-                        "COLLADA export is unavailable in Blender 5.2".to_owned(),
+                        "COLLADA export is unavailable".to_owned(),
                     )),
                     ext if FbxExporter::EXTENSIONS.contains(&ext) => {
                         Ok(Self::Fbx(FbxExporter::default()))
@@ -280,9 +287,9 @@ impl BlendExporter {
                     ext if UsdExporter::EXTENSIONS.contains(&ext) => {
                         Ok(Self::Usd(UsdExporter::default()))
                     }
-                    ext if X3dExporter::EXTENSIONS.contains(&ext) => Err(BlError::ValueError(
-                        "X3D export is unavailable in Blender 5.2".to_owned(),
-                    )),
+                    ext if X3dExporter::EXTENSIONS.contains(&ext) => {
+                        Err(BlError::ValueError("X3D export is unavailable".to_owned()))
+                    }
                     _ => Err(BlError::ValueError(format!(
                         "Invalid file extension for exporting from Blender: '{ext}'"
                     ))),
@@ -632,16 +639,12 @@ impl BlendExport for DaeExporter {
     }
 
     fn operator(&self) -> Result<OperatorId> {
-        // Legacy compatibility: COLLADA (.dae) export was removed in Blender 5.2 (no operator exists).
         Err(BlError::ValueError(
-            "COLLADA (.dae) export is not supported in Blender 5.2".to_string(),
+            "COLLADA export is unavailable".to_string(),
         ))
     }
 
     fn operator_arguments(&self) -> OperatorArguments {
-        // COLLADA has no Blender 5.2 operator (`operator()` errors before this is
-        // reached), so no operator kwargs exist to emit. The legacy 2.x COLLADA fields
-        // are intentionally not serialized for an operator that no longer exists.
         OperatorArguments::new()
     }
 }
@@ -1057,29 +1060,7 @@ impl BlendExport for GltfExporter {
     fn check_export_filepath(&self, filepath: impl AsRef<Path>) -> Result<PathBuf> {
         self.validate()?;
         let filepath = filepath.as_ref();
-        if filepath.as_os_str().is_empty() {
-            return Err(BlError::ValueError("Filepath cannot be empty".to_string()));
-        }
-        if filepath.is_dir() {
-            return Err(BlError::ValueError(format!(
-                "Filepath cannot be a directory: '{}'",
-                filepath.display()
-            )));
-        }
-        if let Some(ext) = filepath.extension() {
-            let ext = ext.to_str().ok_or_else(|| {
-                BlError::ValueError(format!(
-                    "File extension is not valid UTF-8: '{}'",
-                    filepath.display()
-                ))
-            })?;
-            if !Self::EXTENSIONS.iter().any(|e| e.eq_ignore_ascii_case(ext)) {
-                return Err(BlError::ValueError(format!(
-                    "Invalid file extension (expected: '{expected_ext}', actual: '{ext}')",
-                    expected_ext = self.extension(),
-                )));
-            }
-        }
+        validate_export_filepath(self, filepath)?;
         Ok(filepath.with_extension(self.extension()))
     }
 
@@ -1521,16 +1502,10 @@ impl BlendExport for X3dExporter {
     }
 
     fn operator(&self) -> Result<OperatorId> {
-        // Legacy compatibility: X3D export was removed in Blender 5.2 (no operator exists).
-        Err(BlError::ValueError(
-            "X3D (.x3d) export is not supported in Blender 5.2".to_string(),
-        ))
+        Err(BlError::ValueError("X3D export is unavailable".to_string()))
     }
 
     fn operator_arguments(&self) -> OperatorArguments {
-        // X3D has no Blender 5.2 operator (`operator()` errors before this is
-        // reached), so no operator kwargs exist to emit. The legacy 2.x X3D fields are
-        // intentionally not serialized for an operator that no longer exists.
         OperatorArguments::new()
     }
 }
@@ -1658,6 +1633,31 @@ mod tests {
 
         assert_eq!(request.operator().module(), "wm");
         assert_eq!(request.operator().name(), "obj_export");
+    }
+
+    #[test]
+    fn gltf_export_path_canonicalizes_to_the_selected_format() {
+        let glb = GltfExporter::default();
+        assert_eq!(
+            glb.check_export_filepath("asset.gltf")
+                .expect("glTF family extension is accepted"),
+            PathBuf::from("asset.glb")
+        );
+        assert_eq!(
+            glb.check_export_filepath("asset")
+                .expect("extensionless path gets the selected format extension"),
+            PathBuf::from("asset.glb")
+        );
+        let separate = GltfExporter {
+            export_format: GltfFormat::Separate,
+            ..GltfExporter::default()
+        };
+        assert_eq!(
+            separate
+                .check_export_filepath("asset.glb")
+                .expect("glTF family extension is accepted"),
+            PathBuf::from("asset.gltf")
+        );
     }
 
     #[test]

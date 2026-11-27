@@ -2032,7 +2032,6 @@ mod tests {
     use pyo3::exceptions::PyRuntimeError;
     use pyo3::types::{PyDict, PyDictMethods};
     use std::cell::{Cell, RefCell};
-    use std::env;
     use std::ffi::CString;
 
     fn install_fake_bpy(py: Python<'_>) {
@@ -2377,13 +2376,9 @@ mod tests {
 
     #[test]
     fn poisoned_reservation_lock_fails_closed_before_dispatch() {
-        const CHILD: &str = "BLR_POISONED_MESH_BEFORE_CHILD";
-        if env::var_os(CHILD).is_none() {
-            test_child::run_exact_child(
-                "types::objects::mesh_geometry::tests::poisoned_reservation_lock_fails_closed_before_dispatch",
-                CHILD,
-                "1",
-            );
+        if test_child::run_if_parent(
+            "types::objects::mesh_geometry::tests::poisoned_reservation_lock_fails_closed_before_dispatch",
+        ) {
             return;
         }
 
@@ -2457,13 +2452,9 @@ mod tests {
 
     #[test]
     fn trailing_fence_failure_after_dispatch_remains_attempted_and_partial() {
-        const CHILD: &str = "BLR_POISONED_MESH_AFTER_CHILD";
-        if env::var_os(CHILD).is_none() {
-            test_child::run_exact_child(
-                "types::objects::mesh_geometry::tests::trailing_fence_failure_after_dispatch_remains_attempted_and_partial",
-                CHILD,
-                "1",
-            );
+        if test_child::run_if_parent(
+            "types::objects::mesh_geometry::tests::trailing_fence_failure_after_dispatch_remains_attempted_and_partial",
+        ) {
             return;
         }
 
@@ -2506,13 +2497,9 @@ mod tests {
 
     #[test]
     fn close_preserves_first_poison_error_and_skips_python_cleanup() {
-        const CHILD: &str = "BLR_POISONED_MESH_CLOSE_CHILD";
-        if env::var_os(CHILD).is_none() {
-            test_child::run_exact_child(
-                "types::objects::mesh_geometry::tests::close_preserves_first_poison_error_and_skips_python_cleanup",
-                CHILD,
-                "1",
-            );
+        if test_child::run_if_parent(
+            "types::objects::mesh_geometry::tests::close_preserves_first_poison_error_and_skips_python_cleanup",
+        ) {
             return;
         }
 
@@ -2583,13 +2570,9 @@ mod tests {
 
     #[test]
     fn poisoned_reservation_lock_pairs_dispatch_error_after_dispatch() {
-        const CHILD: &str = "BLR_POISONED_MESH_AFTER_CHILD";
-        if env::var_os(CHILD).is_none() {
-            test_child::run_exact_child(
-                "types::objects::mesh_geometry::tests::poisoned_reservation_lock_pairs_dispatch_error_after_dispatch",
-                CHILD,
-                "1",
-            );
+        if test_child::run_if_parent(
+            "types::objects::mesh_geometry::tests::poisoned_reservation_lock_pairs_dispatch_error_after_dispatch",
+        ) {
             return;
         }
 
@@ -2634,13 +2617,9 @@ mod tests {
 
     #[test]
     fn poisoned_mesh_slot_stops_transaction_rollback_and_preserves_errors() {
-        const CHILD: &str = "BLR_POISONED_MESH_ROLLBACK_CHILD";
-        if env::var_os(CHILD).is_none() {
-            test_child::run_exact_child(
-                "types::objects::mesh_geometry::tests::poisoned_mesh_slot_stops_transaction_rollback_and_preserves_errors",
-                CHILD,
-                "1",
-            );
+        if test_child::run_if_parent(
+            "types::objects::mesh_geometry::tests::poisoned_mesh_slot_stops_transaction_rollback_and_preserves_errors",
+        ) {
             return;
         }
 
@@ -3046,7 +3025,6 @@ mod perf_byte_tests {
     use blr_sys::PyObjectBase;
     use pyo3::prelude::{PyResult, Python};
     use pyo3::types::{PyAnyMethods, PyDict};
-    use std::env;
     use std::ffi::CString;
 
     fn install_fake_bpy(py: Python<'_>) {
@@ -3153,13 +3131,9 @@ sys.modules['bpy.types'] = fake_types
         reason = "one isolated child checks every malformed real-array buffer shape"
     )]
     fn byte_candidate_rejects_malformed_real_array_buffers() {
-        const CHILD: &str = "BLR_PERF02_BYTE_NEGATIVE_CHILD";
-        if env::var_os(CHILD).is_none() {
-            test_child::run_exact_child(
-                "types::objects::mesh_geometry::perf_byte_tests::byte_candidate_rejects_malformed_real_array_buffers",
-                CHILD,
-                "1",
-            );
+        if test_child::run_if_parent(
+            "types::objects::mesh_geometry::perf_byte_tests::byte_candidate_rejects_malformed_real_array_buffers",
+        ) {
             return;
         }
 

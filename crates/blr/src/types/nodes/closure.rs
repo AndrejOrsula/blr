@@ -46,10 +46,10 @@
 //! }
 //! ```
 use super::items::{ItemKind, NodeItemCollection, NodeItemKey, SocketItemType};
+#[cfg(doc)]
 use crate::error::BlError;
 use crate::result::Result;
 use crate::runtime::SessionAccess;
-use blr_sys::PyObjectBase;
 use blr_sys::bpy::types::{
     GeometryNodeClosureToListMethods, GeometryNodeTree, NodeClosureInputMethods,
     NodeClosureOutputMethods, NodeEvaluateClosureMethods, NodeTree, NodeTreeMethods,
@@ -125,14 +125,11 @@ pub trait NodeClosureInputExt {
 impl<T: NodeClosureInputMethods> NodeClosureInputExt for T {
     fn paired_output_node(&self, access: SessionAccess<'_, '_>) -> Result<NodeClosureOutput> {
         let py = access.checked_python()?;
-        Ok(self
-            .paired_output(py)?
-            .ok_or_else(|| {
-                BlError::ValueError(
-                    "NodeClosureInput is not paired with a NodeClosureOutput".to_string(),
-                )
-            })?
-            .downcast::<NodeClosureOutput>(py)?)
+        tree::downcast_paired_output(
+            self.paired_output(py)?,
+            py,
+            "NodeClosureInput is not paired with a NodeClosureOutput",
+        )
     }
 }
 

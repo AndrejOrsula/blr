@@ -81,14 +81,14 @@ thread_local! {
     static OVERRIDE_REGISTRY: RefCell<OverrideRegistry> = RefCell::new(OverrideRegistry::default());
 }
 
+struct DeferredExit {
+    token: OverrideToken,
+    manager: Py<PyAny>,
+    epoch: u64,
+}
+
 enum ExitClaim {
-    Claimed {
-        token: OverrideToken,
-        manager: Py<PyAny>,
-        epoch: u64,
-    },
     OutOfOrder,
-    Missing,
     Failed,
 }
 
@@ -198,11 +198,8 @@ impl OverrideRegistry {
     }
 
     fn take_manager(&mut self, token: OverrideToken) -> result::Result<Py<PyAny>, ExitClaim> {
-        if self.entries.last().is_none_or(|top| top.token != token) {
+        let Some(entry) = self.entries.last_mut().filter(|entry| entry.token == token) else {
             return Err(ExitClaim::OutOfOrder);
-        }
-        let Some(entry) = self.entries.iter_mut().find(|entry| entry.token == token) else {
-            return Err(ExitClaim::Missing);
         };
         match entry.status.load() {
             OverrideState::Failed
@@ -225,11 +222,8 @@ impl OverrideRegistry {
         &mut self,
         token: OverrideToken,
     ) -> result::Result<Py<PyAny>, ExitClaim> {
-        if self.entries.last().is_none_or(|top| top.token != token) {
+        let Some(entry) = self.entries.last_mut().filter(|entry| entry.token == token) else {
             return Err(ExitClaim::OutOfOrder);
-        }
-        let Some(entry) = self.entries.iter_mut().find(|entry| entry.token == token) else {
-            return Err(ExitClaim::Missing);
         };
         if entry.status.load() != OverrideState::Entering || entry.state != OverrideState::Entering
         {
@@ -242,28 +236,30 @@ impl OverrideRegistry {
         })
     }
 
-    fn take_deferred(&mut self) -> Option<ExitClaim> {
-        let entry = self.entries.last_mut()?;
+    fn take_deferred(&mut self) -> result::Result<Option<DeferredExit>, ExitClaim> {
+        let Some(entry) = self.entries.last_mut() else {
+            return Ok(None);
+        };
         if entry.status.load() == OverrideState::Failed || entry.state == OverrideState::Failed {
-            return Some(ExitClaim::Failed);
+            return Err(ExitClaim::Failed);
         }
         if entry.state != OverrideState::Deferred {
-            return None;
+            return Ok(None);
         }
         let token = entry.token;
         let epoch = entry.epoch;
         let Some(manager) = entry.manager.take() else {
             entry.state = OverrideState::Failed;
             entry.status.store(OverrideState::Failed);
-            return Some(ExitClaim::Failed);
+            return Err(ExitClaim::Failed);
         };
         entry.state = OverrideState::Exiting;
         entry.status.store(OverrideState::Exiting);
-        Some(ExitClaim::Claimed {
+        Ok(Some(DeferredExit {
             token,
             manager,
             epoch,
-        })
+        }))
     }
 
     fn put_manager(&mut self, token: OverrideToken, manager: &mut Option<Py<PyAny>>) -> bool {
@@ -354,23 +350,19 @@ fn register_override(
 }
 
 fn take_manager(token: OverrideToken) -> result::Result<Py<PyAny>, ExitClaim> {
-    match with_registry(|registry| registry.take_manager(token)) {
-        Ok(Ok(manager)) => Ok(manager),
-        Ok(Err(claim)) => Err(claim),
-        Err(_) => Err(ExitClaim::Failed),
-    }
+    with_registry(|registry| registry.take_manager(token)).unwrap_or(Err(ExitClaim::Failed))
 }
 
 fn take_manager_for_enter(token: OverrideToken) -> result::Result<Py<PyAny>, ExitClaim> {
-    match with_registry(|registry| registry.take_manager_for_enter(token)) {
-        Ok(Ok(manager)) => Ok(manager),
-        Ok(Err(claim)) => Err(claim),
-        Err(_) => Err(ExitClaim::Failed),
-    }
+    with_registry(|registry| registry.take_manager_for_enter(token))
+        .unwrap_or(Err(ExitClaim::Failed))
 }
 
-fn take_deferred() -> Result<Option<ExitClaim>> {
-    with_registry(OverrideRegistry::take_deferred)
+fn take_deferred() -> Result<Option<DeferredExit>> {
+    match with_registry(OverrideRegistry::take_deferred)? {
+        Ok(deferred) => Ok(deferred),
+        Err(claim) => Err(claim_error(&claim)),
+    }
 }
 
 fn put_manager(token: OverrideToken, manager: &mut Option<Py<PyAny>>) -> Result<bool> {
@@ -485,16 +477,16 @@ fn call_exit(py: Python<'_>, manager: &Py<PyAny>) -> Result<()> {
     }
 }
 
-fn call_exit_attached(manager: &Py<PyAny>) -> Option<Result<()>> {
-    if let Err(error) = runtime::ensure_live_if_initialized() {
-        return Some(Err(error));
-    }
+fn call_exit_attached(manager: &Py<PyAny>) -> Result<()> {
+    runtime::ensure_live_if_initialized()?;
     match panic::catch_unwind(AssertUnwindSafe(|| {
         Python::try_attach(|py| call_exit(py, manager))
     })) {
-        Ok(Some(result)) => Some(result),
-        Ok(None) => None,
-        Err(payload) => Some(Err(panic_error(payload.as_ref()))),
+        Ok(Some(result)) => result,
+        Ok(None) => Err(BlError::DependencyError(
+            "Python was unavailable; temporary context override cleanup was skipped".to_owned(),
+        )),
+        Err(payload) => Err(panic_error(payload.as_ref())),
     }
 }
 
@@ -503,11 +495,10 @@ fn claim_error(claim: &ExitClaim) -> BlError {
         ExitClaim::OutOfOrder => {
             BlError::ValueError("TempOverride guards must be closed in LIFO order".to_owned())
         }
-        ExitClaim::Missing | ExitClaim::Failed => BlError::StaleDocument {
+        ExitClaim::Failed => BlError::StaleDocument {
             expected_epoch: 0,
             actual_epoch: None,
         },
-        ExitClaim::Claimed { .. } => registry_error("temporary context exit claim was invalid"),
     }
 }
 
@@ -531,96 +522,41 @@ fn finish_exit(
     }
 }
 
-fn drain_deferred(access: SessionAccess<'_, '_>, poisoner: &ContextPoisoner) -> Result<()> {
-    loop {
-        let claim = match take_deferred() {
-            Ok(claim) => claim,
-            Err(error) => {
-                poison_and_fail(poisoner);
-                return Err(error);
-            }
-        };
-        let Some(claim) = claim else {
-            return Ok(());
-        };
-        let ExitClaim::Claimed {
-            token,
-            manager,
-            epoch,
-        } = claim
-        else {
-            poison_and_fail(poisoner);
-            return Err(BlError::StaleDocument {
-                expected_epoch: 0,
-                actual_epoch: None,
-            });
-        };
-
-        if let Err(error) = ensure_access_epoch(access, epoch) {
-            poison_and_fail(poisoner);
-            return Err(error);
-        }
-        let result = access
-            .checked_python()
-            .and_then(|py| call_exit(py, &manager))
-            .and_then(|()| ensure_access_epoch(access, epoch));
-        if let Err(error) = result {
-            poison_and_fail(poisoner);
-            return Err(error);
-        }
-        if let Err(error) = complete_override(token) {
-            poison_and_fail(poisoner);
-            return Err(error);
-        }
+fn drain_deferred_with(
+    poisoner: &ContextPoisoner,
+    mut ensure_epoch: impl FnMut(u64) -> Result<()>,
+    mut exit: impl FnMut(&Py<PyAny>) -> Result<()>,
+) -> Result<()> {
+    let poison = |_: &BlError| poison_and_fail(poisoner);
+    while let Some(deferred) = take_deferred().inspect_err(poison)? {
+        // Invalidate on error while the claimed Python manager is still alive.
+        ensure_epoch(deferred.epoch)
+            .and_then(|()| exit(&deferred.manager))
+            .and_then(|()| ensure_epoch(deferred.epoch))
+            .and_then(|()| complete_override(deferred.token))
+            .inspect_err(poison)?;
     }
+    Ok(())
+}
+
+fn drain_deferred(access: SessionAccess<'_, '_>, poisoner: &ContextPoisoner) -> Result<()> {
+    drain_deferred_with(
+        poisoner,
+        |epoch| ensure_access_epoch(access, epoch),
+        |manager| {
+            access
+                .checked_python()
+                .and_then(|py| call_exit(py, manager))
+        },
+    )
 }
 
 fn drain_deferred_drop(poisoner: &ContextPoisoner) -> Result<()> {
-    loop {
-        let claim = match take_deferred() {
-            Ok(claim) => claim,
-            Err(error) => {
-                poison_and_fail(poisoner);
-                return Err(error);
-            }
-        };
-        let Some(claim) = claim else {
-            return Ok(());
-        };
-        let ExitClaim::Claimed {
-            token,
-            manager,
-            epoch,
-        } = claim
-        else {
-            poison_and_fail(poisoner);
-            return Err(BlError::StaleDocument {
-                expected_epoch: 0,
-                actual_epoch: None,
-            });
-        };
-
-        if let Err(error) = ensure_epoch(epoch, runtime::current_document_epoch()) {
-            poison_and_fail(poisoner);
-            return Err(error);
-        }
-        let Some(result) = call_exit_attached(&manager) else {
-            poison_and_fail(poisoner);
-            return Err(BlError::DependencyError(
-                "Python was unavailable; temporary context override cleanup was skipped".to_owned(),
-            ));
-        };
-        let result = result;
-        let result = result.and_then(|()| ensure_epoch(epoch, runtime::current_document_epoch()));
-        if let Err(error) = result {
-            poison_and_fail(poisoner);
-            return Err(error);
-        }
-        if let Err(error) = complete_override(token) {
-            poison_and_fail(poisoner);
-            return Err(error);
-        }
-    }
+    drain_deferred_with(
+        poisoner,
+        |epoch| ensure_epoch(epoch, runtime::current_document_epoch()),
+        call_exit_attached,
+    )
 }
 
 /// Thread-affine context override. Use [`Self::close`] to report cleanup errors.
@@ -911,8 +847,8 @@ impl Drop for TempOverride {
                 return;
             }
 
-            let claim = match take_manager(token) {
-                Ok(manager) => Some(manager),
+            let manager = match take_manager(token) {
+                Ok(manager) => manager,
                 Err(ExitClaim::OutOfOrder) => {
                     if !defer_override(token) {
                         mark_failed(&self.status, &self.poisoner);
@@ -925,34 +861,11 @@ impl Drop for TempOverride {
                 }
             };
 
-            let Some(manager) = claim else {
-                return;
-            };
-            let cleanup = call_exit_attached(&manager);
-            let cleanup = match cleanup {
-                Some(cleanup) => cleanup
-                    .and_then(|()| ensure_epoch(self.epoch, runtime::current_document_epoch())),
-                None => Err(BlError::DependencyError(
-                    "Python was unavailable; temporary context override cleanup was skipped"
-                        .to_owned(),
-                )),
-            };
-            let cleanup = match cleanup {
-                Err(error) => {
-                    mark_failed(&self.status, &self.poisoner);
-                    Err(error)
-                }
-                Ok(()) => match complete_override(token) {
-                    Err(error) => {
-                        mark_failed(&self.status, &self.poisoner);
-                        Err(error)
-                    }
-                    Ok(()) => {
-                        // `drain_deferred_drop` poisons before releasing any remaining managers.
-                        drain_deferred_drop(&self.poisoner)
-                    }
-                },
-            };
+            let cleanup = call_exit_attached(&manager)
+                .and_then(|()| ensure_epoch(self.epoch, runtime::current_document_epoch()))
+                .and_then(|()| complete_override(token))
+                .inspect_err(|_| mark_failed(&self.status, &self.poisoner))
+                .and_then(|()| drain_deferred_drop(&self.poisoner));
             record_drop_cleanup(Some(cleanup));
         }));
     }
@@ -1125,13 +1038,9 @@ sys.modules['bpy'] = fake_bpy
 
     #[test]
     fn enter_failure_attempts_exit_and_preserves_both_errors() {
-        const CHILD: &str = "BLR_TEMP_OVERRIDE_ENTER_FAILURE_CHILD";
-        if env::var_os(CHILD).is_none() {
-            test_child::run_exact_child(
-                "types::temp_override::tests::enter_failure_attempts_exit_and_preserves_both_errors",
-                CHILD,
-                "1",
-            );
+        if test_child::run_if_parent(
+            "types::temp_override::tests::enter_failure_attempts_exit_and_preserves_both_errors",
+        ) {
             return;
         }
 
@@ -1231,13 +1140,9 @@ sys.modules['bpy'] = fake_bpy
 
     #[test]
     fn with_skips_callback_when_enter_fails() {
-        const CHILD: &str = "BLR_TEMP_OVERRIDE_WITH_ENTER_FAILURE_CHILD";
-        if env::var_os(CHILD).is_none() {
-            test_child::run_exact_child(
-                "types::temp_override::tests::with_skips_callback_when_enter_fails",
-                CHILD,
-                "1",
-            );
+        if test_child::run_if_parent(
+            "types::temp_override::tests::with_skips_callback_when_enter_fails",
+        ) {
             return;
         }
 
@@ -1279,13 +1184,9 @@ sys.modules['bpy'] = fake_bpy
 
     #[test]
     fn with_preserves_unwind_cleanup_and_nested_lifo_order() {
-        const CHILD: &str = "BLR_TEMP_OVERRIDE_WITH_UNWIND_NESTED_CHILD";
-        if env::var_os(CHILD).is_none() {
-            test_child::run_exact_child(
-                "types::temp_override::tests::with_preserves_unwind_cleanup_and_nested_lifo_order",
-                CHILD,
-                "1",
-            );
+        if test_child::run_if_parent(
+            "types::temp_override::tests::with_preserves_unwind_cleanup_and_nested_lifo_order",
+        ) {
             return;
         }
 
@@ -1326,13 +1227,9 @@ sys.modules['bpy'] = fake_bpy
 
     #[test]
     fn new_tracing_panic_drops_registered_manager() {
-        const CHILD: &str = "BLR_TEMP_OVERRIDE_NEW_TRACING_PANIC_CHILD";
-        if env::var_os(CHILD).is_none() {
-            test_child::run_exact_child(
-                "types::temp_override::tests::new_tracing_panic_drops_registered_manager",
-                CHILD,
-                "1",
-            );
+        if test_child::run_if_parent(
+            "types::temp_override::tests::new_tracing_panic_drops_registered_manager",
+        ) {
             return;
         }
 
@@ -1369,13 +1266,9 @@ sys.modules['bpy'] = fake_bpy
 
     #[test]
     fn close_tracing_panic_drains_deferred_managers() {
-        const CHILD: &str = "BLR_TEMP_OVERRIDE_CLOSE_TRACING_PANIC_CHILD";
-        if env::var_os(CHILD).is_none() {
-            test_child::run_exact_child(
-                "types::temp_override::tests::close_tracing_panic_drains_deferred_managers",
-                CHILD,
-                "1",
-            );
+        if test_child::run_if_parent(
+            "types::temp_override::tests::close_tracing_panic_drains_deferred_managers",
+        ) {
             return;
         }
 
@@ -1418,13 +1311,9 @@ sys.modules['bpy'] = fake_bpy
 
     #[test]
     fn deferred_drop_failure_reports_deferred_error() {
-        const CHILD: &str = "BLR_TEMP_OVERRIDE_DEFERRED_DROP_FAILURE_CHILD";
-        if env::var_os(CHILD).is_none() {
-            test_child::run_exact_child(
-                "types::temp_override::tests::deferred_drop_failure_reports_deferred_error",
-                CHILD,
-                "1",
-            );
+        if test_child::run_if_parent(
+            "types::temp_override::tests::deferred_drop_failure_reports_deferred_error",
+        ) {
             return;
         }
 
@@ -1467,13 +1356,9 @@ sys.modules['bpy'] = fake_bpy
 
     #[test]
     fn nested_overrides_require_lifo_close() {
-        const CHILD: &str = "BLR_TEMP_OVERRIDE_LIFO_CHILD";
-        if env::var_os(CHILD).is_none() {
-            test_child::run_exact_child(
-                "types::temp_override::tests::nested_overrides_require_lifo_close",
-                CHILD,
-                "1",
-            );
+        if test_child::run_if_parent(
+            "types::temp_override::tests::nested_overrides_require_lifo_close",
+        ) {
             return;
         }
 
@@ -1521,13 +1406,9 @@ sys.modules['bpy'] = fake_bpy
 
     #[test]
     fn out_of_order_drop_defers_until_inner_close() {
-        const CHILD: &str = "BLR_TEMP_OVERRIDE_DEFERRED_DROP_CHILD";
-        if env::var_os(CHILD).is_none() {
-            test_child::run_exact_child(
-                "types::temp_override::tests::out_of_order_drop_defers_until_inner_close",
-                CHILD,
-                "1",
-            );
+        if test_child::run_if_parent(
+            "types::temp_override::tests::out_of_order_drop_defers_until_inner_close",
+        ) {
             return;
         }
 
@@ -1561,13 +1442,9 @@ sys.modules['bpy'] = fake_bpy
 
     #[test]
     fn reentrant_enter_fails_closed_without_stale_exit() {
-        const CHILD: &str = "BLR_TEMP_OVERRIDE_REENTRANT_ENTER_CHILD";
-        if env::var_os(CHILD).is_none() {
-            test_child::run_exact_child(
-                "types::temp_override::tests::reentrant_enter_fails_closed_without_stale_exit",
-                CHILD,
-                "1",
-            );
+        if test_child::run_if_parent(
+            "types::temp_override::tests::reentrant_enter_fails_closed_without_stale_exit",
+        ) {
             return;
         }
 
@@ -1597,13 +1474,9 @@ sys.modules['bpy'] = fake_bpy
 
     #[test]
     fn external_load_with_live_override_stays_terminal() {
-        const CHILD: &str = "BLR_TEMP_OVERRIDE_EXTERNAL_LOAD_CHILD";
-        if env::var_os(CHILD).is_none() {
-            test_child::run_exact_child(
-                "types::temp_override::tests::external_load_with_live_override_stays_terminal",
-                CHILD,
-                "1",
-            );
+        if test_child::run_if_parent(
+            "types::temp_override::tests::external_load_with_live_override_stays_terminal",
+        ) {
             return;
         }
 
@@ -1661,13 +1534,9 @@ sys.modules['bpy'] = fake_bpy
 
     #[test]
     fn project_transition_rejects_live_override() {
-        const CHILD: &str = "BLR_TEMP_OVERRIDE_PROJECT_TRANSITION_CHILD";
-        if env::var_os(CHILD).is_none() {
-            test_child::run_exact_child(
-                "types::temp_override::tests::project_transition_rejects_live_override",
-                CHILD,
-                "1",
-            );
+        if test_child::run_if_parent(
+            "types::temp_override::tests::project_transition_rejects_live_override",
+        ) {
             return;
         }
 
@@ -1697,13 +1566,9 @@ sys.modules['bpy'] = fake_bpy
 
     #[test]
     fn reentrant_exit_fails_closed_after_one_exit() {
-        const CHILD: &str = "BLR_TEMP_OVERRIDE_REENTRANT_EXIT_CHILD";
-        if env::var_os(CHILD).is_none() {
-            test_child::run_exact_child(
-                "types::temp_override::tests::reentrant_exit_fails_closed_after_one_exit",
-                CHILD,
-                "1",
-            );
+        if test_child::run_if_parent(
+            "types::temp_override::tests::reentrant_exit_fails_closed_after_one_exit",
+        ) {
             return;
         }
 
@@ -1736,13 +1601,9 @@ sys.modules['bpy'] = fake_bpy
 
     #[test]
     fn exit_failure_poison_precedes_manager_destructor() {
-        const CHILD: &str = "BLR_TEMP_OVERRIDE_EXIT_DESTRUCTOR_CHILD";
-        if env::var_os(CHILD).is_none() {
-            test_child::run_exact_child(
-                "types::temp_override::tests::exit_failure_poison_precedes_manager_destructor",
-                CHILD,
-                "1",
-            );
+        if test_child::run_if_parent(
+            "types::temp_override::tests::exit_failure_poison_precedes_manager_destructor",
+        ) {
             return;
         }
 
@@ -1800,13 +1661,9 @@ sys.modules['bpy'] = fake_bpy
 
     #[test]
     fn invalidation_releases_managers_after_registry_borrow() {
-        const CHILD: &str = "BLR_TEMP_OVERRIDE_INVALIDATION_DESTRUCTOR_CHILD";
-        if env::var_os(CHILD).is_none() {
-            test_child::run_exact_child(
-                "types::temp_override::tests::invalidation_releases_managers_after_registry_borrow",
-                CHILD,
-                "1",
-            );
+        if test_child::run_if_parent(
+            "types::temp_override::tests::invalidation_releases_managers_after_registry_borrow",
+        ) {
             return;
         }
 
@@ -1847,13 +1704,9 @@ sys.modules['bpy'] = fake_bpy
 
     #[test]
     fn exit_failure_invalidates_runtime_and_is_not_retried() {
-        const CHILD: &str = "BLR_TEMP_OVERRIDE_EXIT_FAILURE_CHILD";
-        if env::var_os(CHILD).is_none() {
-            test_child::run_exact_child(
-                "types::temp_override::tests::exit_failure_invalidates_runtime_and_is_not_retried",
-                CHILD,
-                "1",
-            );
+        if test_child::run_if_parent(
+            "types::temp_override::tests::exit_failure_invalidates_runtime_and_is_not_retried",
+        ) {
             return;
         }
 

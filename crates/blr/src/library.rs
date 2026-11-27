@@ -1110,9 +1110,9 @@ mod tests {
     use std::cell::{Cell, RefCell};
     use std::collections::{BTreeMap, BTreeSet};
     use std::ffi::CString;
+    use std::panic;
     use std::panic::AssertUnwindSafe;
     use std::path::Path;
-    use std::{env, panic};
     use tempfile::NamedTempFile;
 
     /// Restores the process-global `bpy` module after a fake-library test, including when an
@@ -2398,13 +2398,9 @@ bpy.ops = types.SimpleNamespace(wm=types.SimpleNamespace(read_factory_settings=r
 
     #[test]
     fn reentrant_name_conversion_fails_stale_before_the_library_load() -> Result<()> {
-        const CHILD: &str = "BLR_LIBRARY_REENTRANT_NAME_CHILD";
-        if env::var_os(CHILD).is_none() {
-            test_child::run_exact_child(
-                "library::tests::reentrant_name_conversion_fails_stale_before_the_library_load",
-                CHILD,
-                "1",
-            );
+        if test_child::run_if_parent(
+            "library::tests::reentrant_name_conversion_fails_stale_before_the_library_load",
+        ) {
             return Ok(());
         }
 
@@ -2515,13 +2511,9 @@ bpy.FakeDataTo.__getattribute__ = counting_getattribute
 
     #[test]
     fn document_replaced_inside_exit_is_stale_without_reading_loaded_handles() -> Result<()> {
-        const CHILD: &str = "BLR_LIBRARY_REPLACED_IN_EXIT_CHILD";
-        if env::var_os(CHILD).is_none() {
-            test_child::run_exact_child(
-                "library::tests::document_replaced_inside_exit_is_stale_without_reading_loaded_handles",
-                CHILD,
-                "1",
-            );
+        if test_child::run_if_parent(
+            "library::tests::document_replaced_inside_exit_is_stale_without_reading_loaded_handles",
+        ) {
             return Ok(());
         }
 
@@ -2547,13 +2539,9 @@ bpy.FakeDataTo.__getattribute__ = counting_getattribute
 
     #[test]
     fn document_replaced_inside_failing_exit_skips_rollback() -> Result<()> {
-        const CHILD: &str = "BLR_LIBRARY_REPLACED_IN_FAILING_EXIT_CHILD";
-        if env::var_os(CHILD).is_none() {
-            test_child::run_exact_child(
-                "library::tests::document_replaced_inside_failing_exit_skips_rollback",
-                CHILD,
-                "1",
-            );
+        if test_child::run_if_parent(
+            "library::tests::document_replaced_inside_failing_exit_skips_rollback",
+        ) {
             return Ok(());
         }
 
