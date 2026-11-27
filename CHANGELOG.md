@@ -36,6 +36,7 @@ The native library and headless build recipe target Blender 5.3.0. The bindings 
 ### Changed
 
 - COLLADA and X3D import and export errors identify the unavailable format without naming an outdated Blender version.
+- Rust tests verify that isolated test bodies run in the intended child process.
 
 ### Changed (breaking changes)
 
