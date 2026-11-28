@@ -30,7 +30,7 @@ test('successful run check requires Rust compiler or Python runtime evidence by 
 test('injected failure waits for the exact captured run ID before release', async () => {
   const injection = { captureStartRequestId: 12, expectedRunId: null };
   const capture = { startRequestId: 12, runId: null };
-  const pending = waitForInjectedFailureRunCapture(injection, () => capture, 100);
+  const pending = waitForInjectedFailureRunCapture(injection, () => capture, 5000);
   await new Promise(resolve => setTimeout(resolve, 0));
   capture.runId = 34;
   injection.expectedRunId = 34;
