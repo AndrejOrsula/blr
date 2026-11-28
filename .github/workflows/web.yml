@@ -16,6 +16,7 @@ permissions:
 env:
   RUSTUP_TOOLCHAIN: "1.92.0"
   NODE_VERSION: "26.13.1"
+  CARGO_DENY_VERSION: "0.22.0"
 
 jobs:
   web:
@@ -58,6 +59,17 @@ jobs:
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
           toolchain: "1.92.0"
+          components: rustfmt, clippy
+      - name: Bind PyO3 to selected Python
+        run: |
+          echo "PYO3_PYTHON=${pythonLocation}/bin/python" >> "$GITHUB_ENV"
+          echo "LIBRARY_PATH=${pythonLocation}/lib${LIBRARY_PATH:+:${LIBRARY_PATH}}" >> "$GITHUB_ENV"
+      - name: Install pinned cargo-deny
+        uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2.90.8
+        with:
+          tool: cargo-deny@${{ env.CARGO_DENY_VERSION }}
+          checksum: true
+          fallback: none
       - name: Install web build dependencies
         run: npm ci --prefix web/build --ignore-scripts --no-audit --no-fund
       - name: Install asset tool dependencies
