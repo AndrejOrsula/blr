@@ -1,0 +1,6 @@
+@font-face {
+    font-family: 'Inter Demo';
+    src: url('./Inter4.woff2?blr_app=0d1793661b4080940d2dc6982dad267747212864dd9a78ada4774d884568cff5') format('woff2');
+    font-weight: 100 900;
+    font-display: swap;
+}

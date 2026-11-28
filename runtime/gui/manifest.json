@@ -1,0 +1,16 @@
+{
+  "files": {
+    "blender.js": {
+      "size": 313812,
+      "sha256": "2915df0c470c9b6f4876adf7c8550d0c9139bcc7c4a37a2911a50d525a167d6e"
+    },
+    "blender.wasm": {
+      "size": 145634083,
+      "sha256": "dee8a981409aeb8ff79a8fadbbb0121f41e6ac08153a8ca81a12276126e60a4e"
+    },
+    "blender.wasm.gz": {
+      "size": 58616486,
+      "sha256": "4de11d6c71155e02cdce6d300efa515866e8090e4df9152e5e054a8497b6e9fe"
+    }
+  }
+}
