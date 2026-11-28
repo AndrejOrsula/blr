@@ -98,6 +98,10 @@ mod validation_tests {
     }
 
     #[test]
+    #[allow(
+        clippy::float_cmp,
+        reason = "the setters store these binary-exact literals unchanged"
+    )]
     fn value_setters_enable_their_flag_and_flag_setters_keep_the_value() {
         let margin = RigidBodySpec::default().collision_margin(0.25);
         assert!(margin.use_margin, "collision margin value enables its flag");

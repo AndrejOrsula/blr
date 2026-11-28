@@ -171,6 +171,10 @@ mod tests {
 
     #[test]
     #[ignore = "requires a live bpy runtime; run with --ignored inside the bpy container"]
+    #[allow(
+        clippy::float_cmp,
+        reason = "a new text object keeps Blender's exact 1.0 default size"
+    )]
     fn special_object_constructors_create_expected_datablocks() -> BlResult<()> {
         Python::initialize();
         Python::attach(|py| -> BlResult<()> {
