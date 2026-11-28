@@ -1,0 +1,217 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="507" viewBox="0 0 960 507" role="img" aria-labelledby="title description">
+<title id="title">blr overview</title>
+<desc id="description">A Rust program uses blr to open a Blender session and, in a loop, add 24 cube steps with materials that fade from blue to orange. Running it with cargo run builds a spiral staircase step by step in a Blender 3D viewport and saves staircase.blend.</desc>
+<defs>
+<linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#0d1117"/><stop offset="1" stop-color="#111a27"/></linearGradient>
+<linearGradient id="brand" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#e8590c"/><stop offset="1" stop-color="#265787"/></linearGradient>
+<linearGradient id="viewbg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#3a3a3a"/><stop offset="1" stop-color="#2a2a2a"/></linearGradient>
+<radialGradient id="fadeg" cx="776.0" cy="350.1" r="192" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#fff"/><stop offset="0.5" stop-color="#fff" stop-opacity="0.8"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></radialGradient>
+<mask id="fade" maskUnits="userSpaceOnUse" x="616" y="104" width="320" height="270"><rect x="616" y="104" width="320" height="270" fill="url(#fadeg)"/></mask>
+</defs>
+<style>
+.ui{font-family:system-ui,-apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif}
+.mono{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,"Liberation Mono","DejaVu Sans Mono",monospace;white-space:pre}
+.c0{animation:c0 15.0s linear infinite}@keyframes c0{0%,0.667%{opacity:0;transform:translateY(4px)}2.667%,90.667%{opacity:1;transform:none}94.000%,100%{opacity:0}}
+.c2{animation:c2 15.0s linear infinite}@keyframes c2{0%,2.000%{opacity:0;transform:translateY(4px)}4.000%,90.667%{opacity:1;transform:none}94.000%,100%{opacity:0}}
+.c3{animation:c3 15.0s linear infinite}@keyframes c3{0%,3.333%{opacity:0;transform:translateY(4px)}5.333%,90.667%{opacity:1;transform:none}94.000%,100%{opacity:0}}
+.c5{animation:c5 15.0s linear infinite}@keyframes c5{0%,4.667%{opacity:0;transform:translateY(4px)}6.667%,90.667%{opacity:1;transform:none}94.000%,100%{opacity:0}}
+.c6{animation:c6 15.0s linear infinite}@keyframes c6{0%,6.000%{opacity:0;transform:translateY(4px)}8.000%,90.667%{opacity:1;transform:none}94.000%,100%{opacity:0}}
+.c7{animation:c7 15.0s linear infinite}@keyframes c7{0%,7.333%{opacity:0;transform:translateY(4px)}9.333%,90.667%{opacity:1;transform:none}94.000%,100%{opacity:0}}
+.c8{animation:c8 15.0s linear infinite}@keyframes c8{0%,8.667%{opacity:0;transform:translateY(4px)}10.667%,90.667%{opacity:1;transform:none}94.000%,100%{opacity:0}}
+.c9{animation:c9 15.0s linear infinite}@keyframes c9{0%,10.000%{opacity:0;transform:translateY(4px)}12.000%,90.667%{opacity:1;transform:none}94.000%,100%{opacity:0}}
+.c10{animation:c10 15.0s linear infinite}@keyframes c10{0%,11.333%{opacity:0;transform:translateY(4px)}13.333%,90.667%{opacity:1;transform:none}94.000%,100%{opacity:0}}
+.c11{animation:c11 15.0s linear infinite}@keyframes c11{0%,12.667%{opacity:0;transform:translateY(4px)}14.667%,90.667%{opacity:1;transform:none}94.000%,100%{opacity:0}}
+.c12{animation:c12 15.0s linear infinite}@keyframes c12{0%,14.000%{opacity:0;transform:translateY(4px)}16.000%,90.667%{opacity:1;transform:none}94.000%,100%{opacity:0}}
+.c13{animation:c13 15.0s linear infinite}@keyframes c13{0%,15.333%{opacity:0;transform:translateY(4px)}17.333%,90.667%{opacity:1;transform:none}94.000%,100%{opacity:0}}
+.c14{animation:c14 15.0s linear infinite}@keyframes c14{0%,16.667%{opacity:0;transform:translateY(4px)}18.667%,90.667%{opacity:1;transform:none}94.000%,100%{opacity:0}}
+.c15{animation:c15 15.0s linear infinite}@keyframes c15{0%,18.000%{opacity:0;transform:translateY(4px)}20.000%,90.667%{opacity:1;transform:none}94.000%,100%{opacity:0}}
+.c16{animation:c16 15.0s linear infinite}@keyframes c16{0%,19.333%{opacity:0;transform:translateY(4px)}21.333%,90.667%{opacity:1;transform:none}94.000%,100%{opacity:0}}
+.c17{animation:c17 15.0s linear infinite}@keyframes c17{0%,20.667%{opacity:0;transform:translateY(4px)}22.667%,90.667%{opacity:1;transform:none}94.000%,100%{opacity:0}}
+.c18{animation:c18 15.0s linear infinite}@keyframes c18{0%,22.000%{opacity:0;transform:translateY(4px)}24.000%,90.667%{opacity:1;transform:none}94.000%,100%{opacity:0}}
+.c19{animation:c19 15.0s linear infinite}@keyframes c19{0%,23.333%{opacity:0;transform:translateY(4px)}25.333%,90.667%{opacity:1;transform:none}94.000%,100%{opacity:0}}
+.c20{animation:c20 15.0s linear infinite}@keyframes c20{0%,24.667%{opacity:0;transform:translateY(4px)}26.667%,90.667%{opacity:1;transform:none}94.000%,100%{opacity:0}}
+.c21{animation:c21 15.0s linear infinite}@keyframes c21{0%,26.000%{opacity:0;transform:translateY(4px)}28.000%,90.667%{opacity:1;transform:none}94.000%,100%{opacity:0}}
+.c22{animation:c22 15.0s linear infinite}@keyframes c22{0%,27.333%{opacity:0;transform:translateY(4px)}29.333%,90.667%{opacity:1;transform:none}94.000%,100%{opacity:0}}
+.c23{animation:c23 15.0s linear infinite}@keyframes c23{0%,28.667%{opacity:0;transform:translateY(4px)}30.667%,90.667%{opacity:1;transform:none}94.000%,100%{opacity:0}}
+.c24{animation:c24 15.0s linear infinite}@keyframes c24{0%,30.000%{opacity:0;transform:translateY(4px)}32.000%,90.667%{opacity:1;transform:none}94.000%,100%{opacity:0}}
+.loophl{opacity:0;animation:loophl 15.0s linear infinite}@keyframes loophl{0%,40.667%{opacity:0}42.000%,65.467%{opacity:1}66.800%,100%{opacity:0}}
+.s6{transform-box:fill-box;transform-origin:center;animation:s6 15.0s cubic-bezier(.2,.9,.3,1.4) infinite}@keyframes s6{0%,48.200%{opacity:0;transform:translateY(-14px) scale(.4)}50.600%,90.667%{opacity:1;transform:none}94.000%,100%{opacity:0}}
+.s5{transform-box:fill-box;transform-origin:center;animation:s5 15.0s cubic-bezier(.2,.9,.3,1.4) infinite}@keyframes s5{0%,47.267%{opacity:0;transform:translateY(-14px) scale(.4)}49.667%,90.667%{opacity:1;transform:none}94.000%,100%{opacity:0}}
+.s7{transform-box:fill-box;transform-origin:center;animation:s7 15.0s cubic-bezier(.2,.9,.3,1.4) infinite}@keyframes s7{0%,49.133%{opacity:0;transform:translateY(-14px) scale(.4)}51.533%,90.667%{opacity:1;transform:none}94.000%,100%{opacity:0}}
+.s4{transform-box:fill-box;transform-origin:center;animation:s4 15.0s cubic-bezier(.2,.9,.3,1.4) infinite}@keyframes s4{0%,46.333%{opacity:0;transform:translateY(-14px) scale(.4)}48.733%,90.667%{opacity:1;transform:none}94.000%,100%{opacity:0}}
+.s8{transform-box:fill-box;transform-origin:center;animation:s8 15.0s cubic-bezier(.2,.9,.3,1.4) infinite}@keyframes s8{0%,50.067%{opacity:0;transform:translateY(-14px) scale(.4)}52.467%,90.667%{opacity:1;transform:none}94.000%,100%{opacity:0}}
+.s3{transform-box:fill-box;transform-origin:center;animation:s3 15.0s cubic-bezier(.2,.9,.3,1.4) infinite}@keyframes s3{0%,45.400%{opacity:0;transform:translateY(-14px) scale(.4)}47.800%,90.667%{opacity:1;transform:none}94.000%,100%{opacity:0}}
+.s9{transform-box:fill-box;transform-origin:center;animation:s9 15.0s cubic-bezier(.2,.9,.3,1.4) infinite}@keyframes s9{0%,51.000%{opacity:0;transform:translateY(-14px) scale(.4)}53.400%,90.667%{opacity:1;transform:none}94.000%,100%{opacity:0}}
+.s2{transform-box:fill-box;transform-origin:center;animation:s2 15.0s cubic-bezier(.2,.9,.3,1.4) infinite}@keyframes s2{0%,44.467%{opacity:0;transform:translateY(-14px) scale(.4)}46.867%,90.667%{opacity:1;transform:none}94.000%,100%{opacity:0}}
+.s1{transform-box:fill-box;transform-origin:center;animation:s1 15.0s cubic-bezier(.2,.9,.3,1.4) infinite}@keyframes s1{0%,43.533%{opacity:0;transform:translateY(-14px) scale(.4)}45.933%,90.667%{opacity:1;transform:none}94.000%,100%{opacity:0}}
+.s10{transform-box:fill-box;transform-origin:center;animation:s10 15.0s cubic-bezier(.2,.9,.3,1.4) infinite}@keyframes s10{0%,51.933%{opacity:0;transform:translateY(-14px) scale(.4)}54.333%,90.667%{opacity:1;transform:none}94.000%,100%{opacity:0}}
+.s23{transform-box:fill-box;transform-origin:center;animation:s23 15.0s cubic-bezier(.2,.9,.3,1.4) infinite}@keyframes s23{0%,64.067%{opacity:0;transform:translateY(-14px) scale(.4)}66.467%,90.667%{opacity:1;transform:none}94.000%,100%{opacity:0}}
+.s0{transform-box:fill-box;transform-origin:center;animation:s0 15.0s cubic-bezier(.2,.9,.3,1.4) infinite}@keyframes s0{0%,42.600%{opacity:0;transform:translateY(-14px) scale(.4)}45.000%,90.667%{opacity:1;transform:none}94.000%,100%{opacity:0}}
+.s22{transform-box:fill-box;transform-origin:center;animation:s22 15.0s cubic-bezier(.2,.9,.3,1.4) infinite}@keyframes s22{0%,63.133%{opacity:0;transform:translateY(-14px) scale(.4)}65.533%,90.667%{opacity:1;transform:none}94.000%,100%{opacity:0}}
+.s11{transform-box:fill-box;transform-origin:center;animation:s11 15.0s cubic-bezier(.2,.9,.3,1.4) infinite}@keyframes s11{0%,52.867%{opacity:0;transform:translateY(-14px) scale(.4)}55.267%,90.667%{opacity:1;transform:none}94.000%,100%{opacity:0}}
+.s21{transform-box:fill-box;transform-origin:center;animation:s21 15.0s cubic-bezier(.2,.9,.3,1.4) infinite}@keyframes s21{0%,62.200%{opacity:0;transform:translateY(-14px) scale(.4)}64.600%,90.667%{opacity:1;transform:none}94.000%,100%{opacity:0}}
+.s12{transform-box:fill-box;transform-origin:center;animation:s12 15.0s cubic-bezier(.2,.9,.3,1.4) infinite}@keyframes s12{0%,53.800%{opacity:0;transform:translateY(-14px) scale(.4)}56.200%,90.667%{opacity:1;transform:none}94.000%,100%{opacity:0}}
+.s20{transform-box:fill-box;transform-origin:center;animation:s20 15.0s cubic-bezier(.2,.9,.3,1.4) infinite}@keyframes s20{0%,61.267%{opacity:0;transform:translateY(-14px) scale(.4)}63.667%,90.667%{opacity:1;transform:none}94.000%,100%{opacity:0}}
+.s19{transform-box:fill-box;transform-origin:center;animation:s19 15.0s cubic-bezier(.2,.9,.3,1.4) infinite}@keyframes s19{0%,60.333%{opacity:0;transform:translateY(-14px) scale(.4)}62.733%,90.667%{opacity:1;transform:none}94.000%,100%{opacity:0}}
+.s13{transform-box:fill-box;transform-origin:center;animation:s13 15.0s cubic-bezier(.2,.9,.3,1.4) infinite}@keyframes s13{0%,54.733%{opacity:0;transform:translateY(-14px) scale(.4)}57.133%,90.667%{opacity:1;transform:none}94.000%,100%{opacity:0}}
+.s18{transform-box:fill-box;transform-origin:center;animation:s18 15.0s cubic-bezier(.2,.9,.3,1.4) infinite}@keyframes s18{0%,59.400%{opacity:0;transform:translateY(-14px) scale(.4)}61.800%,90.667%{opacity:1;transform:none}94.000%,100%{opacity:0}}
+.s14{transform-box:fill-box;transform-origin:center;animation:s14 15.0s cubic-bezier(.2,.9,.3,1.4) infinite}@keyframes s14{0%,55.667%{opacity:0;transform:translateY(-14px) scale(.4)}58.067%,90.667%{opacity:1;transform:none}94.000%,100%{opacity:0}}
+.s17{transform-box:fill-box;transform-origin:center;animation:s17 15.0s cubic-bezier(.2,.9,.3,1.4) infinite}@keyframes s17{0%,58.467%{opacity:0;transform:translateY(-14px) scale(.4)}60.867%,90.667%{opacity:1;transform:none}94.000%,100%{opacity:0}}
+.s15{transform-box:fill-box;transform-origin:center;animation:s15 15.0s cubic-bezier(.2,.9,.3,1.4) infinite}@keyframes s15{0%,56.600%{opacity:0;transform:translateY(-14px) scale(.4)}59.000%,90.667%{opacity:1;transform:none}94.000%,100%{opacity:0}}
+.s16{transform-box:fill-box;transform-origin:center;animation:s16 15.0s cubic-bezier(.2,.9,.3,1.4) infinite}@keyframes s16{0%,57.533%{opacity:0;transform:translateY(-14px) scale(.4)}59.933%,90.667%{opacity:1;transform:none}94.000%,100%{opacity:0}}
+.n0{opacity:0;animation:n0 15.0s linear infinite}@keyframes n0{0%,42.633%{opacity:0}42.667%,43.560%{opacity:0.85}43.593%,100%{opacity:0}}
+.n1{opacity:0;animation:n1 15.0s linear infinite}@keyframes n1{0%,43.567%{opacity:0}43.600%,44.493%{opacity:0.85}44.527%,100%{opacity:0}}
+.n2{opacity:0;animation:n2 15.0s linear infinite}@keyframes n2{0%,44.500%{opacity:0}44.533%,45.427%{opacity:0.85}45.460%,100%{opacity:0}}
+.n3{opacity:0;animation:n3 15.0s linear infinite}@keyframes n3{0%,45.433%{opacity:0}45.467%,46.360%{opacity:0.85}46.393%,100%{opacity:0}}
+.n4{opacity:0;animation:n4 15.0s linear infinite}@keyframes n4{0%,46.367%{opacity:0}46.400%,47.293%{opacity:0.85}47.327%,100%{opacity:0}}
+.n5{opacity:0;animation:n5 15.0s linear infinite}@keyframes n5{0%,47.300%{opacity:0}47.333%,48.227%{opacity:0.85}48.260%,100%{opacity:0}}
+.n6{opacity:0;animation:n6 15.0s linear infinite}@keyframes n6{0%,48.233%{opacity:0}48.267%,49.160%{opacity:0.85}49.193%,100%{opacity:0}}
+.n7{opacity:0;animation:n7 15.0s linear infinite}@keyframes n7{0%,49.167%{opacity:0}49.200%,50.093%{opacity:0.85}50.127%,100%{opacity:0}}
+.n8{opacity:0;animation:n8 15.0s linear infinite}@keyframes n8{0%,50.100%{opacity:0}50.133%,51.027%{opacity:0.85}51.060%,100%{opacity:0}}
+.n9{opacity:0;animation:n9 15.0s linear infinite}@keyframes n9{0%,51.033%{opacity:0}51.067%,51.960%{opacity:0.85}51.993%,100%{opacity:0}}
+.n10{opacity:0;animation:n10 15.0s linear infinite}@keyframes n10{0%,51.967%{opacity:0}52.000%,52.893%{opacity:0.85}52.927%,100%{opacity:0}}
+.n11{opacity:0;animation:n11 15.0s linear infinite}@keyframes n11{0%,52.900%{opacity:0}52.933%,53.827%{opacity:0.85}53.860%,100%{opacity:0}}
+.n12{opacity:0;animation:n12 15.0s linear infinite}@keyframes n12{0%,53.833%{opacity:0}53.867%,54.760%{opacity:0.85}54.793%,100%{opacity:0}}
+.n13{opacity:0;animation:n13 15.0s linear infinite}@keyframes n13{0%,54.767%{opacity:0}54.800%,55.693%{opacity:0.85}55.727%,100%{opacity:0}}
+.n14{opacity:0;animation:n14 15.0s linear infinite}@keyframes n14{0%,55.700%{opacity:0}55.733%,56.627%{opacity:0.85}56.660%,100%{opacity:0}}
+.n15{opacity:0;animation:n15 15.0s linear infinite}@keyframes n15{0%,56.633%{opacity:0}56.667%,57.560%{opacity:0.85}57.593%,100%{opacity:0}}
+.n16{opacity:0;animation:n16 15.0s linear infinite}@keyframes n16{0%,57.567%{opacity:0}57.600%,58.493%{opacity:0.85}58.527%,100%{opacity:0}}
+.n17{opacity:0;animation:n17 15.0s linear infinite}@keyframes n17{0%,58.500%{opacity:0}58.533%,59.427%{opacity:0.85}59.460%,100%{opacity:0}}
+.n18{opacity:0;animation:n18 15.0s linear infinite}@keyframes n18{0%,59.433%{opacity:0}59.467%,60.360%{opacity:0.85}60.393%,100%{opacity:0}}
+.n19{opacity:0;animation:n19 15.0s linear infinite}@keyframes n19{0%,60.367%{opacity:0}60.400%,61.293%{opacity:0.85}61.327%,100%{opacity:0}}
+.n20{opacity:0;animation:n20 15.0s linear infinite}@keyframes n20{0%,61.300%{opacity:0}61.333%,62.227%{opacity:0.85}62.260%,100%{opacity:0}}
+.n21{opacity:0;animation:n21 15.0s linear infinite}@keyframes n21{0%,62.233%{opacity:0}62.267%,63.160%{opacity:0.85}63.193%,100%{opacity:0}}
+.n22{opacity:0;animation:n22 15.0s linear infinite}@keyframes n22{0%,63.167%{opacity:0}63.200%,64.093%{opacity:0.85}64.127%,100%{opacity:0}}
+.n23{opacity:0;animation:n23 15.0s linear infinite}@keyframes n23{0%,64.100%{opacity:0}64.133%,90.627%{opacity:0.85}90.660%,100%{opacity:0}}
+.t0{animation:t0 15.0s linear infinite}@keyframes t0{0%,34.000%{opacity:0;transform:translateY(4px)}36.000%,90.667%{opacity:1;transform:none}94.000%,100%{opacity:0}}
+.t1{animation:t1 15.0s linear infinite}@keyframes t1{0%,38.000%{opacity:0;transform:translateY(4px)}40.000%,90.667%{opacity:1;transform:none}94.000%,100%{opacity:0}}
+.saved{animation:saved 15.0s linear infinite}@keyframes saved{0%,66.800%{opacity:0;transform:translateY(4px)}68.800%,90.667%{opacity:1;transform:none}94.000%,100%{opacity:0}}
+.pulse{transform-origin:604.0px 239.0px;transform-box:view-box;opacity:0;animation:pulse 15.0s ease-out infinite}@keyframes pulse{0%,39.333%{opacity:0;transform:scale(1)}40.000%{opacity:.9}47.333%,100%{opacity:0;transform:scale(1.9)}}
+@media (prefers-reduced-motion:reduce){*{animation:none!important}.loophl,.n0,.n1,.n2,.n3,.n4,.n5,.n6,.n7,.n8,.n9,.n10,.n11,.n12,.n13,.n14,.n15,.n16,.n17,.n18,.n19,.n20,.n21,.n22{opacity:0}.n23{opacity:.85}}
+</style>
+<rect width="960" height="507" rx="18" fill="url(#bg)"/>
+<rect x="0.5" y="0.5" width="959" height="506" rx="17.5" fill="none" stroke="#30363d"/>
+<g transform="translate(0,-64)">
+<circle cx="32" cy="88" r="8" fill="#79b8ff" fill-opacity="0.16" stroke="#79b8ff"/>
+<text x="32" y="92" text-anchor="middle" class="ui" font-size="10.5" font-weight="700" fill="#79b8ff">1</text>
+<text x="46" y="92" class="ui" font-size="12.5" font-weight="600" fill="#e6edf3">Write Rust</text>
+<rect x="24" y="104" width="568" height="443" rx="12" fill="#161b22" stroke="#30363d"/>
+<path d="M25,135 H591" stroke="#30363d"/>
+<circle cx="40" cy="119.5" r="4.5" fill="#79b8ff"/>
+<text x="52" y="123.5" class="mono" font-size="12" fill="#e6edf3">src/main.rs</text>
+<rect x="25" y="234.9" width="566" height="246.4" fill="#ff9a62" fill-opacity="0.07" class="loophl"/>
+<rect x="25" y="234.9" width="3" height="246.4" fill="#ff9a62" class="loophl"/>
+<text x="38" y="154.0" class="mono c0" font-size="11.5" fill="#e6edf3"><tspan fill="#c792ea">use</tspan> blr::{<tspan fill="#91e0ee">Material</tspan>, prelude::*};</text>
+<text x="38" y="184.8" class="mono c2" font-size="11.5" fill="#e6edf3"><tspan fill="#c792ea">let</tspan> session = <tspan fill="#91e0ee">BlenderSession</tspan>::<tspan fill="#82aaff">initialize</tspan>()<tspan fill="#c792ea">?</tspan>;</text>
+<text x="38" y="200.2" class="mono c3" font-size="11.5" fill="#e6edf3"><tspan fill="#c792ea">let</tspan> project = <tspan fill="#91e0ee">BlendProject</tspan>::<tspan fill="#82aaff">empty</tspan>(&amp;session)<tspan fill="#c792ea">?</tspan>;</text>
+<text x="38" y="231.0" class="mono c5" font-size="11.5" fill="#e6edf3">session.<tspan fill="#82aaff">run</tspan>(|bl| {</text>
+<text x="38" y="246.4" class="mono c6" font-size="11.5" fill="#e6edf3">    <tspan fill="#c792ea">for</tspan> i <tspan fill="#c792ea">in</tspan> <tspan fill="#f78c6c">0</tspan>..<tspan fill="#f78c6c">24</tspan> {</text>
+<text x="38" y="261.8" class="mono c7" font-size="11.5" fill="#e6edf3">        <tspan fill="#c792ea">let</tspan> t = f64::<tspan fill="#82aaff">from</tspan>(i) / <tspan fill="#f78c6c">23.0</tspan>;</text>
+<text x="38" y="277.2" class="mono c8" font-size="11.5" fill="#e6edf3">        <tspan fill="#c792ea">let</tspan> angle = <tspan fill="#f78c6c">1.25</tspan> * <tspan fill="#91e0ee">TAU</tspan> * t;</text>
+<text x="38" y="292.6" class="mono c9" font-size="11.5" fill="#e6edf3">        <tspan fill="#c792ea">let</tspan> step = <tspan fill="#91e0ee">Object</tspan>::<tspan fill="#82aaff">new_mesh_primitive</tspan>(</text>
+<text x="38" y="308.0" class="mono c10" font-size="11.5" fill="#e6edf3">            bl,</text>
+<text x="38" y="323.4" class="mono c11" font-size="11.5" fill="#e6edf3">            <tspan fill="#91e0ee">MeshPrimitive</tspan>::<tspan fill="#91e0ee">Cube</tspan> { size: <tspan fill="#f78c6c">1.0</tspan>, calc_uvs: <tspan fill="#c792ea">false</tspan> },</text>
+<text x="38" y="338.8" class="mono c12" font-size="11.5" fill="#e6edf3">            <tspan fill="#91e0ee">PrimitivePlacement</tspan> {</text>
+<text x="38" y="354.2" class="mono c13" font-size="11.5" fill="#e6edf3">                location: [<tspan fill="#f78c6c">0.8</tspan> * angle.<tspan fill="#82aaff">cos</tspan>(), <tspan fill="#f78c6c">0.8</tspan> * angle.<tspan fill="#82aaff">sin</tspan>(), <tspan fill="#f78c6c">3.2</tspan> * t],</text>
+<text x="38" y="369.6" class="mono c14" font-size="11.5" fill="#e6edf3">                rotation: [<tspan fill="#f78c6c">0.0</tspan>, <tspan fill="#f78c6c">0.0</tspan>, angle],</text>
+<text x="38" y="385.0" class="mono c15" font-size="11.5" fill="#e6edf3">                scale: [<tspan fill="#f78c6c">0.6</tspan>, <tspan fill="#f78c6c">0.2</tspan>, <tspan fill="#f78c6c">0.08</tspan>],</text>
+<text x="38" y="400.4" class="mono c16" font-size="11.5" fill="#e6edf3">            },</text>
+<text x="38" y="415.8" class="mono c17" font-size="11.5" fill="#e6edf3">        )<tspan fill="#c792ea">?</tspan>;</text>
+<text x="38" y="431.2" class="mono c18" font-size="11.5" fill="#e6edf3">        <tspan fill="#c792ea">let</tspan> paint = <tspan fill="#91e0ee">Material</tspan>::<tspan fill="#82aaff">new</tspan>(bl, &amp;<tspan fill="#82aaff">format!</tspan>(<tspan fill="#f0b37e">"Step {i}"</tspan>))<tspan fill="#c792ea">?</tspan>;</text>
+<text x="38" y="446.6" class="mono c19" font-size="11.5" fill="#e6edf3">        paint.<tspan fill="#82aaff">set_base_color</tspan>(bl, [t, <tspan fill="#f78c6c">0.25</tspan>, <tspan fill="#f78c6c">1.0</tspan> - t, <tspan fill="#f78c6c">1.0</tspan>])<tspan fill="#c792ea">?</tspan>;</text>
+<text x="38" y="462.0" class="mono c20" font-size="11.5" fill="#e6edf3">        step.<tspan fill="#82aaff">add_material</tspan>(bl, &amp;paint)<tspan fill="#c792ea">?</tspan>;</text>
+<text x="38" y="477.4" class="mono c21" font-size="11.5" fill="#e6edf3">    }</text>
+<text x="38" y="492.8" class="mono c22" font-size="11.5" fill="#e6edf3">    <tspan fill="#82aaff">Ok</tspan>(())</text>
+<text x="38" y="508.2" class="mono c23" font-size="11.5" fill="#e6edf3">})<tspan fill="#c792ea">?</tspan>;</text>
+<text x="38" y="523.6" class="mono c24" font-size="11.5" fill="#e6edf3">project.<tspan fill="#82aaff">save</tspan>(<tspan fill="#f0b37e">"staircase.blend"</tspan>)<tspan fill="#c792ea">?</tspan>;</text>
+<circle cx="624" cy="88" r="8" fill="#ff9a62" fill-opacity="0.16" stroke="#ff9a62"/>
+<text x="624" y="92" text-anchor="middle" class="ui" font-size="10.5" font-weight="700" fill="#ff9a62">2</text>
+<text x="638" y="92" class="ui" font-size="12.5" font-weight="600" fill="#e6edf3">blr builds it in Blender</text>
+<rect x="616" y="104" width="320" height="270" rx="12" fill="#161b22" stroke="#30363d"/>
+<path d="M617,135 H935" stroke="#30363d"/>
+<circle cx="632" cy="119.5" r="4.5" fill="#ff9a62"/>
+<text x="644" y="123.5" class="mono" font-size="12" fill="#e6edf3">3D Viewport</text>
+<text x="922" y="123.5" text-anchor="end" class="mono" font-size="12" fill="#8b949e">Solid</text>
+<clipPath id="vp"><rect x="617" y="136" width="318" height="237" rx="11"/></clipPath>
+<g clip-path="url(#vp)"><rect x="616" y="135" width="320" height="239" fill="url(#viewbg)"/>
+<g mask="url(#fade)"><path d="M366.2,384.0L666.2,223.5M366.2,384.0L885.8,476.7M409.5,391.8L709.5,231.2M391.2,370.7L910.8,463.4M452.8,399.5L752.8,238.9M416.2,357.3L935.8,450.0M496.1,407.2L796.1,246.6M441.2,343.9L960.8,436.6M539.4,414.9L839.4,254.4M466.2,330.5L985.8,423.2M582.7,422.7L882.7,262.1M491.2,317.1L1010.8,409.8M669.3,438.1L969.3,277.5M541.2,290.4L1060.8,383.1M712.6,445.8L1012.6,285.3M566.2,277.0L1085.8,369.7M755.9,453.6L1055.9,293.0M591.2,263.6L1110.8,356.3M799.2,461.3L1099.2,300.7M616.2,250.2L1135.8,342.9M842.5,469.0L1142.5,308.4M641.2,236.8L1160.8,329.5M885.8,476.7L1185.8,316.2M666.2,223.5L1185.8,316.2" stroke="#ffffff" stroke-opacity="0.09"/>
+<path d="M516.2,303.7L1035.8,396.5" stroke="#ff3352" stroke-opacity="0.7" stroke-width="1.3"/>
+<path d="M626.0,430.4L926.0,269.8" stroke="#8bdc00" stroke-opacity="0.7" stroke-width="1.3"/>
+</g>
+<g class="s6" stroke="#000" stroke-opacity="0.25" stroke-width="0.6" stroke-linejoin="round"><polygon points="782.1,304.7 772.1,304.5 772.1,300.7 782.1,300.9" fill="#62609c"/><polygon points="782.1,304.7 783.5,295.4 783.5,291.6 782.1,300.9" fill="#31304e"/><polygon points="782.1,300.9 783.5,291.6 773.5,291.5 772.1,300.7" fill="#7977c2"/></g>
+<g class="s5" stroke="#000" stroke-opacity="0.25" stroke-width="0.6" stroke-linejoin="round"><polygon points="790.1,312.4 780.8,311.2 780.8,307.4 790.1,308.5" fill="#5f65a9"/><polygon points="790.1,312.4 801.4,303.8 801.4,300.0 790.1,308.5" fill="#2d3050"/><polygon points="790.1,308.5 801.4,300.0 792.1,298.8 780.8,307.4" fill="#7077c7"/></g>
+<g class="s7" stroke="#000" stroke-opacity="0.25" stroke-width="0.6" stroke-linejoin="round"><polygon points="773.5,297.8 763.9,298.8 763.9,294.9 773.5,294.0" fill="#5d5587"/><polygon points="763.9,298.8 755.2,289.9 755.2,286.1 763.9,294.9" fill="#5f578a"/><polygon points="773.5,294.0 764.7,285.2 755.2,286.1 763.9,294.9" fill="#8277bd"/></g>
+<g class="s4" stroke="#000" stroke-opacity="0.25" stroke-width="0.6" stroke-linejoin="round"><polygon points="796.4,320.8 788.9,318.7 788.9,314.9 796.4,317.0" fill="#5564ac"/><polygon points="796.4,320.8 816.3,313.9 816.3,310.1 796.4,317.0" fill="#323b65"/><polygon points="796.4,317.0 816.3,310.1 808.9,308.0 788.9,314.9" fill="#6577cc"/></g>
+<g class="s8" stroke="#000" stroke-opacity="0.25" stroke-width="0.6" stroke-linejoin="round"><polygon points="765.1,291.9 757.1,293.8 757.1,290.0 765.1,288.1" fill="#51466b"/><polygon points="757.1,293.8 739.2,286.3 739.2,282.5 757.1,290.0" fill="#716196"/><polygon points="765.1,288.1 747.3,280.7 739.2,282.5 757.1,290.0" fill="#8a77b7"/></g>
+<g class="s3" stroke="#000" stroke-opacity="0.25" stroke-width="0.6" stroke-linejoin="round"><polygon points="800.3,329.8 795.5,327.1 795.5,323.3 800.3,326.0" fill="#455ea4"/><polygon points="800.3,329.8 826.6,325.3 826.6,321.5 800.3,326.0" fill="#384c85"/><polygon points="800.3,326.0 826.6,321.5 821.8,318.8 795.5,323.3" fill="#5877d0"/></g>
+<g class="s9" stroke="#000" stroke-opacity="0.25" stroke-width="0.6" stroke-linejoin="round"><polygon points="758.0,286.9 752.5,289.4 752.5,285.6 758.0,283.1" fill="#40344e"/><polygon points="752.5,289.4 727.6,284.3 727.6,280.5 752.5,285.6" fill="#7c6698"/><polygon points="758.0,283.1 733.1,277.9 727.6,280.5 752.5,285.6" fill="#9277b2"/></g>
+<g class="s2" stroke="#000" stroke-opacity="0.25" stroke-width="0.6" stroke-linejoin="round"><polygon points="801.5,339.1 799.9,336.0 799.9,332.2 801.5,335.3" fill="#325292"/><polygon points="801.5,339.1 831.1,337.6 831.1,333.8 801.5,335.3" fill="#375aa1"/><polygon points="801.5,335.3 831.1,333.8 829.5,330.7 799.9,332.2" fill="#4877d5"/></g>
+<g class="s1" stroke="#000" stroke-opacity="0.25" stroke-width="0.6" stroke-linejoin="round"><polygon points="829.2,350.0 831.0,346.9 831.0,343.1 829.2,346.2" fill="#153058"/><polygon points="799.7,348.3 829.2,350.0 829.2,346.2 799.7,344.5" fill="#2a63b4"/><polygon points="799.7,344.5 829.2,346.2 831.0,343.1 801.5,341.5" fill="#3377d9"/></g>
+<g class="s10" stroke="#000" stroke-opacity="0.25" stroke-width="0.6" stroke-linejoin="round"><polygon points="753.0,282.4 750.5,285.4 750.5,281.6 753.0,278.6" fill="#3e3045"/><polygon points="750.5,285.4 721.5,283.1 721.5,279.3 750.5,281.6" fill="#806490"/><polygon points="753.0,278.6 724.0,276.3 721.5,279.3 750.5,281.6" fill="#9977ac"/></g>
+<g class="s23" stroke="#000" stroke-opacity="0.25" stroke-width="0.6" stroke-linejoin="round"><polygon points="792.8,193.9 784.2,192.4 784.2,188.6 792.8,190.1" fill="#bd6600"/><polygon points="792.8,193.9 807.8,185.9 807.8,182.1 792.8,190.1" fill="#5a3000"/><polygon points="792.8,190.1 807.8,182.1 799.2,180.5 784.2,188.6" fill="#dd7700"/></g>
+<g class="s0" stroke="#000" stroke-opacity="0.25" stroke-width="0.6" stroke-linejoin="round"><polygon points="821.1,361.8 826.1,359.2 826.1,355.4 821.1,358.0" fill="#00305a"/><polygon points="795.2,357.2 821.1,361.8 821.1,358.0 795.2,353.4" fill="#0066bd"/><polygon points="795.2,353.4 821.1,358.0 826.1,355.4 800.2,350.7" fill="#0077dd"/></g>
+<g class="s22" stroke="#000" stroke-opacity="0.25" stroke-width="0.6" stroke-linejoin="round"><polygon points="798.3,202.6 791.8,200.3 791.8,196.5 798.3,198.8" fill="#b4622a"/><polygon points="798.3,202.6 821.1,196.6 821.1,192.8 798.3,198.8" fill="#79421c"/><polygon points="798.3,198.8 821.1,192.8 814.6,190.4 791.8,196.5" fill="#d97733"/></g>
+<g class="s11" stroke="#000" stroke-opacity="0.25" stroke-width="0.6" stroke-linejoin="round"><polygon points="720.8,279.2 721.7,282.3 721.7,278.5 720.8,275.4" fill="#6a4f6e"/><polygon points="751.6,281.5 721.7,282.3 721.7,278.5 751.6,277.7" fill="#7c5c80"/><polygon points="750.6,274.6 720.8,275.4 721.7,278.5 751.6,277.7" fill="#a077a6"/></g>
+<g class="s21" stroke="#000" stroke-opacity="0.25" stroke-width="0.6" stroke-linejoin="round"><polygon points="801.1,211.8 797.6,208.9 797.6,205.1 801.1,208.0" fill="#a05936"/><polygon points="801.1,211.8 829.2,208.5 829.2,204.6 801.1,208.0" fill="#935232"/><polygon points="801.1,208.0 829.2,204.6 825.6,201.8 797.6,205.1" fill="#d57748"/></g>
+<g class="s12" stroke="#000" stroke-opacity="0.25" stroke-width="0.6" stroke-linejoin="round"><polygon points="724.0,278.3 728.2,281.1 728.2,277.3 724.0,274.5" fill="#805c7b"/><polygon points="755.4,277.3 728.2,281.1 728.2,277.3 755.4,273.4" fill="#6f4f6a"/><polygon points="751.2,270.6 724.0,274.5 728.2,277.3 755.4,273.4" fill="#a677a0"/></g>
+<g class="s20" stroke="#000" stroke-opacity="0.25" stroke-width="0.6" stroke-linejoin="round"><polygon points="801.1,221.1 800.9,218.0 800.9,214.2 801.1,217.2" fill="#844c38"/><polygon points="801.1,221.1 831.1,220.8 831.1,217.0 801.1,217.2" fill="#a55e45"/><polygon points="801.1,217.2 831.1,217.0 830.9,213.9 800.9,214.2" fill="#d07758"/></g>
+<g class="s19" stroke="#000" stroke-opacity="0.25" stroke-width="0.6" stroke-linejoin="round"><polygon points="826.7,233.1 829.8,230.2 829.8,226.4 826.7,229.3" fill="#523029"/><polygon points="798.2,230.2 826.7,233.1 826.7,229.3 798.2,226.4" fill="#ac6555"/><polygon points="798.2,226.4 826.7,229.3 829.8,226.4 801.3,223.4" fill="#cc7765"/></g>
+<g class="s13" stroke="#000" stroke-opacity="0.25" stroke-width="0.6" stroke-linejoin="round"><polygon points="733.2,276.8 740.2,279.0 740.2,275.2 733.2,273.0" fill="#906480"/><polygon points="761.6,272.5 740.2,279.0 740.2,275.2 761.6,268.7" fill="#5b3f51"/><polygon points="754.6,266.5 733.2,273.0 740.2,275.2 761.6,268.7" fill="#ac7799"/></g>
+<g class="s18" stroke="#000" stroke-opacity="0.25" stroke-width="0.6" stroke-linejoin="round"><polygon points="816.4,244.6 822.5,242.1 822.5,238.3 816.4,240.8" fill="#5d3834"/><polygon points="792.7,238.9 816.4,244.6 816.4,240.8 792.7,235.1" fill="#a9655f"/><polygon points="792.7,235.1 816.4,240.8 822.5,238.3 798.8,232.6" fill="#c77770"/></g>
+<g class="s14" stroke="#000" stroke-opacity="0.25" stroke-width="0.6" stroke-linejoin="round"><polygon points="747.3,274.0 756.3,275.3 756.3,271.5 747.3,270.2" fill="#98667d"/><polygon points="769.5,267.0 756.3,275.3 756.3,271.5 769.5,263.2" fill="#48303b"/><polygon points="760.5,261.8 747.3,270.2 756.3,271.5 769.5,263.2" fill="#b27792"/></g>
+<g class="s17" stroke="#000" stroke-opacity="0.25" stroke-width="0.6" stroke-linejoin="round"><polygon points="801.4,254.7 809.9,253.0 809.9,249.2 801.4,250.9" fill="#77494a"/><polygon points="785.3,246.9 801.4,254.7 801.4,250.9 785.3,243.1" fill="#9c5f61"/><polygon points="785.3,243.1 801.4,250.9 809.9,249.2 793.7,241.4" fill="#c27779"/></g>
+<g class="s15" stroke="#000" stroke-opacity="0.25" stroke-width="0.6" stroke-linejoin="round"><polygon points="764.8,269.5 774.7,269.8 774.7,266.0 764.8,265.7" fill="#966171"/><polygon points="778.1,260.6 774.7,269.8 774.7,266.0 778.1,256.8" fill="#4a3038"/><polygon points="768.2,256.5 764.8,265.7 774.7,266.0 778.1,256.8" fill="#b7778a"/></g>
+<g class="s16" stroke="#000" stroke-opacity="0.25" stroke-width="0.6" stroke-linejoin="round"><polygon points="783.5,263.1 793.3,262.4 793.3,258.5 783.5,259.2" fill="#8b5760"/><polygon points="776.8,254.0 783.5,263.1 783.5,259.2 776.8,250.2" fill="#86545c"/><polygon points="776.8,250.2 783.5,259.2 793.3,258.5 786.5,249.5" fill="#bd7782"/></g>
+<circle cx="904" cy="168" r="24" fill="#ffffff" fill-opacity="0.05"/>
+<path d="M904,168L919.6,170.8" stroke="#ff3352" stroke-width="1.6"/>
+<circle cx="919.6" cy="170.8" r="6" fill="#ff3352"/>
+<text x="919.6" y="174.0" text-anchor="middle" class="ui" font-size="8" font-weight="700" fill="#101010">X</text>
+<path d="M904,168L913.0,163.2" stroke="#8bdc00" stroke-width="1.6"/>
+<circle cx="913.0" cy="163.2" r="6" fill="#8bdc00"/>
+<text x="913.0" y="166.4" text-anchor="middle" class="ui" font-size="8" font-weight="700" fill="#101010">Y</text>
+<path d="M904,168L904.0,150.9" stroke="#2890ff" stroke-width="1.6"/>
+<circle cx="904.0" cy="150.9" r="6" fill="#2890ff"/>
+<text x="904.0" y="154.1" text-anchor="middle" class="ui" font-size="8" font-weight="700" fill="#101010">Z</text>
+<text x="628" y="154" class="ui" font-size="11" fill="#e6e6e6" fill-opacity="0.85">User Orthographic</text>
+<text x="628" y="169" class="ui n0" font-size="11" fill="#e6e6e6">(1) Scene Collection | Step 0</text>
+<text x="628" y="169" class="ui n1" font-size="11" fill="#e6e6e6">(1) Scene Collection | Step 1</text>
+<text x="628" y="169" class="ui n2" font-size="11" fill="#e6e6e6">(1) Scene Collection | Step 2</text>
+<text x="628" y="169" class="ui n3" font-size="11" fill="#e6e6e6">(1) Scene Collection | Step 3</text>
+<text x="628" y="169" class="ui n4" font-size="11" fill="#e6e6e6">(1) Scene Collection | Step 4</text>
+<text x="628" y="169" class="ui n5" font-size="11" fill="#e6e6e6">(1) Scene Collection | Step 5</text>
+<text x="628" y="169" class="ui n6" font-size="11" fill="#e6e6e6">(1) Scene Collection | Step 6</text>
+<text x="628" y="169" class="ui n7" font-size="11" fill="#e6e6e6">(1) Scene Collection | Step 7</text>
+<text x="628" y="169" class="ui n8" font-size="11" fill="#e6e6e6">(1) Scene Collection | Step 8</text>
+<text x="628" y="169" class="ui n9" font-size="11" fill="#e6e6e6">(1) Scene Collection | Step 9</text>
+<text x="628" y="169" class="ui n10" font-size="11" fill="#e6e6e6">(1) Scene Collection | Step 10</text>
+<text x="628" y="169" class="ui n11" font-size="11" fill="#e6e6e6">(1) Scene Collection | Step 11</text>
+<text x="628" y="169" class="ui n12" font-size="11" fill="#e6e6e6">(1) Scene Collection | Step 12</text>
+<text x="628" y="169" class="ui n13" font-size="11" fill="#e6e6e6">(1) Scene Collection | Step 13</text>
+<text x="628" y="169" class="ui n14" font-size="11" fill="#e6e6e6">(1) Scene Collection | Step 14</text>
+<text x="628" y="169" class="ui n15" font-size="11" fill="#e6e6e6">(1) Scene Collection | Step 15</text>
+<text x="628" y="169" class="ui n16" font-size="11" fill="#e6e6e6">(1) Scene Collection | Step 16</text>
+<text x="628" y="169" class="ui n17" font-size="11" fill="#e6e6e6">(1) Scene Collection | Step 17</text>
+<text x="628" y="169" class="ui n18" font-size="11" fill="#e6e6e6">(1) Scene Collection | Step 18</text>
+<text x="628" y="169" class="ui n19" font-size="11" fill="#e6e6e6">(1) Scene Collection | Step 19</text>
+<text x="628" y="169" class="ui n20" font-size="11" fill="#e6e6e6">(1) Scene Collection | Step 20</text>
+<text x="628" y="169" class="ui n21" font-size="11" fill="#e6e6e6">(1) Scene Collection | Step 21</text>
+<text x="628" y="169" class="ui n22" font-size="11" fill="#e6e6e6">(1) Scene Collection | Step 22</text>
+<text x="628" y="169" class="ui n23" font-size="11" fill="#e6e6e6">(1) Scene Collection | Step 23</text>
+</g>
+<circle cx="624" cy="398" r="8" fill="#7ee2a8" fill-opacity="0.16" stroke="#7ee2a8"/>
+<text x="624" y="402" text-anchor="middle" class="ui" font-size="10.5" font-weight="700" fill="#7ee2a8">3</text>
+<text x="638" y="402" class="ui" font-size="12.5" font-weight="600" fill="#e6edf3">Run it and get a .blend file</text>
+<rect x="616" y="414" width="320" height="133" rx="12" fill="#0d1117" stroke="#30363d"/>
+<circle cx="632" cy="430" r="4.5" fill="#ff5f56"/>
+<circle cx="646" cy="430" r="4.5" fill="#ffbd2e"/>
+<circle cx="660" cy="430" r="4.5" fill="#27c93f"/>
+<text x="680" y="434" class="mono" font-size="12" fill="#8b949e">terminal</text>
+<path d="M617,445 H935" stroke="#30363d"/>
+<text x="630" y="466" class="mono t0" font-size="12" fill="#e6edf3"><tspan fill="#7ee2a8">$</tspan> cargo run</text>
+<text x="630" y="484" class="mono t1" font-size="12" fill="#e6edf3"><tspan fill="#7ee2a8" font-weight="700">     Running</tspan> `target/debug/staircase`</text>
+<g class="saved"><rect x="626" y="503.0" width="300" height="34" rx="8" fill="#7ee2a8" fill-opacity="0.08" stroke="#7ee2a8" stroke-opacity="0.45"/><g transform="translate(638,520.0)"><circle r="8" fill="#7ee2a8" fill-opacity="0.16" stroke="#7ee2a8"/><path d="M-3.6,0.4L-1,3L3.8,-2.6" fill="none" stroke="#7ee2a8" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></g><text x="654" y="524.5" class="mono" font-size="12.5" font-weight="600" fill="#e6edf3">staircase.blend</text><text x="914" y="524.5" text-anchor="end" class="ui" font-size="11.5" fill="#8b949e">24 steps · saved</text></g>
+<circle cx="604.0" cy="239.0" r="22" fill="none" stroke="#ff9a62" stroke-width="2" class="pulse"/>
+<circle cx="604.0" cy="239.0" r="22" fill="#0d1117" stroke="#30363d"/>
+<g transform="translate(591.0,226.0)"><rect width="26" height="26" rx="8" fill="url(#brand)"/><polygon points="13.0,5.2 19.8,9.1 19.8,16.9 13.0,20.8 6.2,16.9 6.2,9.1" fill="none" stroke="#fff" stroke-width="2" stroke-linejoin="round"/><path d="M6.2,9.1 L13.0,13.0 L19.8,9.1 M13.0,13.0 L13.0,20.8" fill="none" stroke="#fff" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/></g>
+</g>
+</svg>
