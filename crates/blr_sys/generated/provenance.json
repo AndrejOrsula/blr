@@ -1,5 +1,5 @@
 {
-  "manifest_version": 2,
+  "manifest_version": 3,
   "blender": "5.3.0",
   "schema": {
     "path": "schema/rna_5_3.json",
@@ -7,23 +7,20 @@
   },
   "provider": {
     "path": "tools/build_schema_ir.py",
-    "sha256": "778b4d0e7629701ba78a415c6c5738d50bf8641c2bf03d734b785ebb5939bc04"
+    "sha256": "22f65ea6c3b85ba25b6bea163f7eec9b617a2b83b25568996546d21993af80dd"
   },
   "generator": {
-    "revision": "159103778adddadac01e757b73274d744a2d6408",
-    "tree": "d1fd1a1b82a00be9dba78bc87aacf2a81b44e6a4"
+    "revision": "6f8414914894a08dcd57921a00e6b6d01b2c7247",
+    "tree": "d4142fd53aaf2054473a2c113e9ca283dda7d591"
   },
   "pyo3_version": "0.30.1",
   "flags": [
     "--no-inherent-forwarders"
   ],
-  "ir": {
-    "schema_version": 1
-  },
   "output": {
     "path": "generated/blr.rs",
-    "sha256": "9ae48f9e3b8f15571e312ab05aed94b38ec4c0830440bc370e02158b1b9b9d3d",
-    "bytes": 6643371,
+    "sha256": "c3aeeab64cde91ea4d7933610544555ee59d732296815df67f421293d8a665bd",
+    "bytes": 6643313,
     "counts": {
       "classes": 215,
       "enums": 428,
