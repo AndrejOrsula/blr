@@ -7,17 +7,17 @@
 //!
 //! # Installation
 //!
-//! This checkout targets `blr = "0.2.0"`; release preparation uses a local checkout. Adding the
-//! crate does not install Blender. The [Docker setup](https://github.com/AndrejOrsula/blr#docker)
-//! builds the pinned runtime and configures its interpreter and library paths.
+//! Add `blr = "0.2"` under `[dependencies]`. The crate does not install Blender; the repository's
+//! [`Dockerfile`](https://github.com/AndrejOrsula/blr/blob/main/Dockerfile) builds the pinned
+//! runtime and configures its interpreter and library paths.
 //!
 //! # Requirements
 //!
 //! Activation requires `CPython` 3.10 or newer and Blender 5.3.0's `bpy` module
-//! ([`blr_sys::BLENDER_VERSION`]); qualification covers only the documented Python environments.
-//! `PyO3` links against the selected interpreter. Use [`BlenderSession`] to initialize the
-//! process-lifetime runtime. Sessions are owner-thread-bound; Blender cannot be reset in-process,
-//! so start a new process for a fresh runtime.
+//! ([`blr_sys::BLENDER_VERSION`]); `CPython` 3.13 is tested. `PyO3` links against the selected
+//! interpreter. Use [`BlenderSession`] to initialize the process-lifetime runtime. Sessions are
+//! owner-thread-bound; Blender cannot be reset in-process, so start a new process for a fresh
+//! runtime.
 //!
 //! # Features
 //!
@@ -38,7 +38,7 @@
 //! # API layers
 //!
 //! - Use the hand-written modules such as [`types`], [`project`], [`import`], and [`export`] for
-//!   checked operations. This pre-release API may change.
+//!   checked operations. Before 1.0, a minor release may change this API.
 //! - The crate root and [`prelude`] re-export selected hand-written items. The root lists each item
 //!   explicitly, so adding an item to a module does not also add it to the root. Reach nested
 //!   items through [`types`] or [`enums`].

@@ -29,11 +29,9 @@ Semantic Versioning covers the `blr` API. Before 1.0, breaking changes bump the 
   (`CameraCalibration`, `MeshSnapshot`, keyframe outcomes, GLB reports) stay exhaustive. `Default`
   options support struct updates.
 
-## blr [0.2.0] - unreleased
+## blr [0.2.0] - 2026-11-28
 
-This unreleased version targets Blender 5.3.0 and requires Rust 1.92 or newer. The matching
-`blr_sys` package is also unreleased; use the source checkout until compatible packages are
-available.
+Targets Blender 5.3.0, requires Rust 1.92 or newer and depends on `blr_sys` 0.1.0.
 
 ### Changed
 
@@ -75,10 +73,11 @@ available.
   `RuntimeError` (formerly `ImportError`). Paired cleanup and partial-mutation errors chain the primary
   exception as `__cause__`.
 - Safe calls run inside `BlenderSession::run`, which passes owner-checked `SessionAccess` and
-  replaces the unconstrained `Python` token; `BlendProject::Default` is removed. Sessions share runtime liveness and document
-  generations; persistent loads invalidate state. Use `BlendProject::attach_current` after failed,
-  ambiguous or raw/external loads. External ready epochs are claimable once. Pre-dispatch failures
-  preserve the document; uncertain post-dispatch transitions invalidate it. `raw_python()` stays raw.
+  replaces the unconstrained `Python` token; `BlendProject::Default` is removed. Sessions share
+  runtime liveness and document generations; persistent loads invalidate state. Use
+  `BlendProject::attach_current` after failed, ambiguous or raw/external loads. External ready
+  epochs are claimable once. Pre-dispatch failures preserve the document; uncertain post-dispatch
+  transitions invalidate it. `raw_python()` stays raw.
 - The crate root explicitly exports hand-layer names. `blr::objects` and `blr::io` become
   `blr::types::objects` and `blr::enums::io`; generated types move to
   `blr::raw::blr_sys::bpy::types` (for example, `IDMethods`).
@@ -116,10 +115,9 @@ available.
   `ImageExt::pack_into_blend`, `set_base_color_image`, `ObjectExt::try_from_name`, `SceneExt::try_world`,
   `NurbsOptions::default` and `BoneSpec: PartialEq`; lookup helpers distinguish absence from failure.
 - Generated bindings cover the hand layer's `bpy.types` closure (215 classes, 428 enums); operators
-  remain dynamically dispatched through `bpy.ops`. Examples `doctor`, `procedural_asset`,
-  `geometry_nodes`, `camera_turntable` and `object_edit` demonstrate native workflows.
-- Browser playground and gallery tooling changed; the browser protocol stays separate from native
-  `blr`. Page Python executes trusted code, and arbitrary Blender edits may resist rollback.
+  remain dynamically dispatched through `bpy.ops`. Examples `hello_blender`, `doctor`,
+  `procedural_asset`, `geometry_nodes`, `camera_turntable`, `render_observation` and `object_edit`
+  demonstrate native workflows.
 
 ### Fixed
 
@@ -141,24 +139,25 @@ available.
   dispatch execute trusted code; they are not policy filters.
 - `rustix` 1.1.6 clears advisory RUSTSEC-2026-0486. The OpenEXR decoder tree drops archived
   `paste`.
-- Shortened guides and example help. The playground reports empty results and retains GLB previews
-  after cancellation. Shared fixtures cover Blender rollback and browser output limits.
 
-## blr_sys [0.1.0] - unreleased
+## blr_sys [0.1.0] - 2026-11-28
 
-First raw bindings release for Blender 5.3.0, generated with `pyo3_bindgen` 0.6.0. PyO3 0.30.1 is
-the runtime dependency.
+First release of the raw bindings for Blender 5.3.0, generated with `pyo3_bindgen` 0.6.0. PyO3
+0.30.1 is the runtime dependency.
 
-### Changed
+### Added
 
 - `PyCollection::get_item` converts `obj[key]` to `T`, and `try_iter` lazily converts each item with
   fallible errors. `get` maps only `IndexError` to `None`. `get_by_key` maps only `KeyError`. Both
   propagate other Python errors.
 - `PyObjectBase::{try_downcast, downcast}` and generated `impl Trait` methods require `Self: Sized`.
-  These methods no longer work through `?Sized` parameters.
 - Provenance records schema/provider hashes, generator revision, PyO3 version, flags and output
   identity. Schema IR sorts names; schema/output writes atomically replace and sync in the same
   directory. Unsupported platforms fail closed; a post-replacement failure may leave new bytes without
   a durability guarantee.
 - The packaged generated-bindings guide identifies checkout-only schema and generator tools.
 - Both crates use the versioned API documentation on docs.rs.
+
+## blr [0.1.0] - 2024-04-27
+
+Initial release.

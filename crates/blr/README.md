@@ -2,11 +2,16 @@
 
 Create and edit Blender scenes from Rust. Use `blr::raw` when direct Python bindings are needed.
 
-## Requirements
+## Setup
+
+Add `blr = "0.2"` under `[dependencies]`. See [the migration notes](#migration) when upgrading
+from 0.1.
 
 The library targets Blender 5.3.0 and requires CPython 3.10+ with a compatible `bpy` ABI; CPython
-3.13 is tested. Set `PYO3_PYTHON` before building. The first `BlenderSession` owns the process
-runtime and its OS thread; start a fresh process for each independent run.
+3.13 is tested. Set `PYO3_PYTHON` before building. The repository's
+[`Dockerfile`](https://github.com/AndrejOrsula/blr/blob/main/Dockerfile) builds the pinned `bpy`
+module and configures the interpreter and link settings. The first `BlenderSession` owns the
+process runtime and its OS thread; start a fresh process for each independent run.
 
 ## Build a spiral staircase
 
@@ -42,10 +47,6 @@ fn main() -> BlResult<()> {
     Ok(())
 }
 ```
-
-Add `blr = "0.2"` under `[dependencies]` when your registry has `blr` 0.2 and `blr_sys` 0.1.0.
-For a sibling checkout, use `blr = { path = "../blr/crates/blr" }`. See
-[the migration notes](#migration) when upgrading from 0.1.
 
 Safe calls require owner-checked `SessionAccess`; calls from other threads fail. Raw Python values
 and generated handles may expire when Blender replaces a document.

@@ -7,8 +7,7 @@ description = "Generated raw PyO3 bindings for Blender's Python API (bpy), emitt
 edition.workspace = true
 keywords.workspace = true
 license.workspace = true
-# The workspace has no README: this crate ships its raw-layer package README, while the root
-# README documents the repository.
+# This crate ships its raw-layer package README; the root README documents the repository.
 readme = "README.md"
 repository.workspace = true
 homepage.workspace = true
