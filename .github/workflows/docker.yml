@@ -14,9 +14,9 @@ permissions:
   contents: read
 
 jobs:
-  blender-tests:
+  image-fixtures:
     runs-on: ${{ fromJSON(github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev') && vars.BLR_CI_RUNNER || '"ubuntu-24.04"') }}
-    timeout-minutes: 240
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -25,6 +25,41 @@ jobs:
         run: python3 scripts/image_inventory_fixture_test.py
       - name: Image distribution fixtures
         run: python3 scripts/image_distribution_fixture_test.py
+
+  wheel-tests:
+    # The official-wheel image runs the host suite and the unfiltered live suite in its test stage.
+    needs: image-fixtures
+    runs-on: ${{ fromJSON(github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev') && vars.BLR_CI_RUNNER || '"ubuntu-24.04"') }}
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        env:
+          # Keep the build summary without uploading the build record.
+          DOCKER_BUILD_RECORD_UPLOAD: "false"
+        with:
+          context: .
+          file: .docker/Dockerfile.wheel
+          target: test
+          load: true
+          push: false
+          no-cache-filters: test
+          tags: blr-wheel:test
+
+  blender-tests:
+    # Building Blender from source exceeds hosted-runner time and disk, so this job runs only for
+    # main/dev on the runner named by BLR_CI_RUNNER. The wheel-tests job runs the live suite against
+    # the official bpy wheel on every event.
+    needs: image-fixtures
+    if: ${{ github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev') && vars.BLR_CI_RUNNER != '' }}
+    runs-on: ${{ fromJSON(github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev') && vars.BLR_CI_RUNNER || '"ubuntu-24.04"') }}
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
