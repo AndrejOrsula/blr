@@ -24,8 +24,8 @@ Blender pins OpenJPH 0.25.2; this runtime uses 0.33.0 from
 standalone target. The pair passed pthread-Wasm HTJ2K and downstream link checks, but not full sysroot
 or Blender verification.
 
-`build_brotli.sh`, `build_pystring.sh` and `build_zlib.sh` bypass `em_cmake`; their paths are not
-remapped. Archive path leakage remains. Fixes require a sysroot/runtime rebuild.
+`build_brotli.sh`, `build_pystring.sh` and `build_zlib.sh` bypass `em_cmake`. Their archives can
+contain build paths. Rebuild the sysroot and runtime after changing path remapping.
 
 Run the source/macro fixture with pinned Emscripten 7.0.1; it owns an external cache and isolated
 `EM_CACHE`:

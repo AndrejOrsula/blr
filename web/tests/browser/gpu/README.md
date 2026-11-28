@@ -1,7 +1,7 @@
 # Physical-GPU GUI test
 
-This test runs the assembled artifact's Blender editor on a named physical NVIDIA GPU, separately
-from the [headless suite](../README.md). It drives host Chrome through ANGLE/Vulkan on a private
+This test runs the assembled artifact's Blender editor on a physical NVIDIA GPU, separately from the
+[headless suite](../README.md). It drives host Chrome through ANGLE/Vulkan on a private
 authenticated Xvfb display, not the active desktop. The inventory-checking
 [`server.mjs`](../server.mjs) installs nothing, changes no artifact bytes, and evaluates no Blender
 frames. Only `deferred-preview-race` and `gui-startup-503` add network routes. Main-page evaluation
@@ -22,7 +22,7 @@ web/tests/browser/gpu/run.sh \
 ```
 
 Pass the digest recorded for the artifact. The launcher refuses a changed artifact. Optional
-`--gpu REGEX` (default `RTX 4090`), `--chrome PATH` (default `/usr/bin/google-chrome`) and
+`--gpu REGEX` (default matches any NVIDIA device name), `--chrome PATH` (default `/usr/bin/google-chrome`) and
 `--phases a,b` go to `acceptance.mjs`; a subset is exploratory and exits 2. `VK_DRIVER_FILES`
 overrides the NVIDIA ICD.
 

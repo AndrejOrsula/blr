@@ -28,9 +28,8 @@ GLB. Safe preflight refusals do not poison cleanup. Explicit exit or unrecoverab
 corruption disposes the runtime. The [GUI guide](gui/README.md) covers its build and lifecycle checks.
 
 The GUI exports `FS`, `ccall` and `cwrap`, and acquires WebGPU in Blender's proxied owner pthread.
-The filesystem probe passed on Emscripten 6.0.1; the current build pin is 7.0.1. It used
-`-pthread`, `-sPROXY_TO_PTHREAD=1`, `-sFORCE_FILESYSTEM=1` and isolated `EM_CACHE`, but did not test
-Blender GUI behavior. Device acquisition failure or loss triggers the fatal callback.
+It builds with `-pthread`, `-sPROXY_TO_PTHREAD=1`, `-sFORCE_FILESYSTEM=1` and an isolated `EM_CACHE`.
+Device acquisition failure or loss triggers the fatal callback.
 
 Use disjoint external source, cache, sysroot, build, receipt and output roots; build/output paths must
 not exist. Entrypoints set `umask 077`, mark owned caches and do not install global tools or remove
@@ -51,8 +50,8 @@ Set `RUST` to `$RUSTUP_HOME/toolchains/nightly-2026-11-24-x86_64-unknown-linux-g
 rustup records and hash modes, so extra executable-only components do not affect them.
 
 Install the pinned emsdk in a new external directory. Verification normalizes modes, excludes only
-`__pycache__` and `emscripten/cache/sanity.txt`, and rejects unsafe skipped entries. Keep the SDK
-owner-private and `EM_CACHE` isolated during install, activation and builds.
+`__pycache__` and `emscripten/cache/sanity.txt`, and rejects unsafe skipped entries. Keep SDK files
+read-only and `EM_CACHE` isolated during install, activation and builds.
 
 ```sh
 git clone https://github.com/emscripten-core/emsdk.git "$EMSDK"
@@ -150,7 +149,3 @@ web/runtime/build-blender.sh \
 Pass `$RUNTIME_INPUT` to `web/build/assemble.mjs` as `--runtime-input`. Assembly checks the pinned
 compression attestation, verifies gzip expands to the exact raw Wasm bytes and copies the supplied gzip
 without recompressing it.
-
-## Qualification boundary
-
-The headless Blender 5.3.0 build linked the Rust bridge and verified 808 runtime assets and 29 Wasm archives. A local headless Chrome 153 consumer loaded the build with CPython 3.13.18, returned one cube with 8 vertices and 12 triangles, and exited cleanly. The consumer used a copy of the runtime frame with its Blender identity and asset paths set to 5.3. The deployed frame and GUI retain their recorded Blender 5.2.2 artifacts.

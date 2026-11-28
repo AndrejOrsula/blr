@@ -1,10 +1,11 @@
-# Private bounded scene bridge
+# Bounded scene bridge
 
-The private PyO3 bridge adds bounded `run_scene(json_text)` and `run_cube_probe(size)` to
+The PyO3 bridge adds bounded `run_scene(json_text)` and `run_cube_probe(size)` to
 `_blr_browser_probe`. Transient calls return `blr-scene-v1` geometry and remove created IDs; GUI
 calls use a persistent lease. It does not expose the full native API.
 
-The browser uses Blender 5.2.2; native bridge tests use Blender 5.3.0 and Rust 1.92.
+The browser runtime uses Blender 5.2.2; native bridge examples use Blender 5.3.0 and Rust 1.92.
+Emscripten pins are in the [runtime recipe](../runtime/README.md).
 
 ## GUI and Python calls
 
@@ -35,7 +36,8 @@ unused new IDs after snapshotting. If new data attaches to existing data, cleanu
 reports its `bpy.data` collection and `session_uid`, and returns an error. Empty scenes are valid.
 
 Creation applies `run_scene` limits and returns `blr-gui-scene-v2`: `relinquished`, an opaque
-process-local `lease_token`, nested `blr-scene-v1` geometry and `missing`. Blender IDs stay private.
+process-local `lease_token`, nested `blr-scene-v1` geometry and `missing`. Blender IDs remain
+internal to the running process.
 The bridge validates staged meshes, retires old owned IDs and publishes the token. Failed Python
 staging removes only that attempt's IDs and keeps the old lease. Rust cleanup uses captured
 object/mesh identities; uncertain retirement poisons later calls. The last Rust-generated object
@@ -66,7 +68,7 @@ interrupted reset stops after invalidation.
 
 Python is unsandboxed and can change/delete existing data, settings and Python state, write files or
 import modules. Lease cleanup owns new IDs only; it cannot undo baseline changes or interrupt a
-dispatched call. Document load still needs a live browser test.
+dispatched call.
 
 ## Build and native checks
 

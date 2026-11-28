@@ -417,7 +417,7 @@ test('private marker audit scans NUL-containing text files', async (t) => {
   t.after(() => rm(f.root, { recursive: true, force: true }));
   const target = 'notices/NOTICE.txt';
   const entry = f.lock.files.find((item) => item.target === target);
-  const bytes = Buffer.from('license\0AndrejOrsula/blr marker\n');
+  const bytes = Buffer.from('license\0private-source metadata marker\n');
   await writeFile(path.join(f.paths.notices, 'NOTICE.txt'), bytes);
   entry.size = bytes.length;
   entry.sha256 = sha(bytes);
@@ -426,6 +426,39 @@ test('private marker audit scans NUL-containing text files', async (t) => {
   const rejected = f.run();
   assert.notEqual(rejected.status, 0, rejected.stdout);
   assert.match(rejected.stderr, /private marker in artifact: notices\/NOTICE\.txt/);
+});
+
+test('final distribution audit rejects private source coordinates but accepts public upstream coordinates', async (t) => {
+  const f = await fixture();
+  t.after(() => rm(f.root, { recursive: true, force: true }));
+  const target = 'notices/NOTICE.txt';
+  const entry = f.lock.files.find((item) => item.target === target);
+  const writeNotice = async (value) => {
+    const bytes = Buffer.from(value);
+    await writeFile(path.join(f.paths.notices, 'NOTICE.txt'), bytes);
+    entry.size = bytes.length;
+    entry.sha256 = sha(bytes);
+    await writeFile(f.lockPath, JSON.stringify(f.lock));
+  };
+
+  await writeNotice('distribution receipt\0https://github.com/example-org/sample-project_private.git\n');
+  const privateHttps = f.run();
+  assert.notEqual(privateHttps.status, 0, privateHttps.stdout);
+  assert.match(privateHttps.stderr, /private marker in artifact: notices\/NOTICE\.txt/);
+
+  await writeNotice('distribution receipt\0git@github.com:example-org/sample-project-private.git\n');
+  const privateSsh = f.run();
+  assert.notEqual(privateSsh.status, 0, privateSsh.stdout);
+  assert.match(privateSsh.stderr, /private marker in artifact: notices\/NOTICE\.txt/);
+
+  await writeNotice('{"private_source_revision":"fixture-revision"}\n');
+  const privateField = f.run();
+  assert.notEqual(privateField.status, 0, privateField.stdout);
+  assert.match(privateField.stderr, /private marker in artifact: notices\/NOTICE\.txt/);
+
+  await writeNotice('upstream: https://github.com/oligamiq/rust_wasm/releases/tag/v0.2.1-release\n');
+  const publicUpstream = f.run();
+  assert.equal(publicUpstream.status, 0, publicUpstream.stderr);
 });
 
 test('regular file paths sort by UTF-8 byte order', async (t) => {

@@ -149,7 +149,7 @@
       {
         "path": "web/assets.lock.json",
         "size": 73058,
-        "sha256": "893be80ae0a13c626b99e41bd5b3def963599f71ce1948d7e6fe178c13ad2d98"
+        "sha256": "b304e869e5663ef4c01ae892ed4645fab01973be72d5dff3acb4549cad4f397c"
       },
       {
         "path": "web/site/compiler-inputs.js",

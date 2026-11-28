@@ -10,9 +10,7 @@ from pathlib import Path
 BASE = json.loads(
     (Path(__file__).resolve().parents[1] / "pins.json").read_text(encoding="utf-8")
 )["blender"]["revision"]
-DRAFT_QUALIFICATION = (
-    "draft; final source freeze pending GPU/runtime owner completion and root review"
-)
+DRAFT_QUALIFICATION = "draft; source freeze covers supplied inputs only; browser qualification is separate"
 FREEZE_QUALIFICATION = (
     "source frozen for build verification; browser qualification separate"
 )

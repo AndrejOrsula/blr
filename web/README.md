@@ -1,15 +1,14 @@
 # Browser playground
 
-<a id="private-browser-consumer"></a>
-
 Run Blender examples through `blr` on the [playground](https://andrejorsula.github.io/blr/).
 
 <a id="source-map"></a>
 
 ## Files for maintainers
 
-[`site/`](site/) is the frontend; [`guest/`](guest/) has examples/WASI library; [`bridge/`](bridge/)
-is the private companion ([guide](bridge/README.md)). [`protocol/spec.json`](protocol/spec.json)
+[`site/`](site/) is the frontend; [`guest/`](guest/) has examples and the WASI library;
+[`bridge/`](bridge/) contains the bounded scene bridge ([guide](bridge/README.md)).
+[`protocol/spec.json`](protocol/spec.json)
 defines commands/limits; `node web/build/protocol-limits.mjs --write` updates generated regions and
 `--check` verifies them. Rebuild the library when `blr_demo.rs` changes. [`build/`](build/) assembles;
 [`runtime/`](runtime/) pins recipes ([GUI build](runtime/gui/README.md)); [`tests/`](tests/) has
@@ -74,14 +73,14 @@ unmeasured phases stay indeterminate. Drafts use
 replacing an edited draft and never run imported code. Escaping counts toward the limit.
 
 These workflows do not cover EEVEE, Cycles/F12, general `.blend` round trips, the full native API,
-other browsers or mobile.
+other browsers or mobile. Canvas wheel behavior also remains unqualified.
 
 <a id="source-checks"></a>
 
 ## Maintainer checks
 
-Use Node 26.13.1, Rust 1.92.0 and Python from the private [web workflow](../.github/workflows/web.yml).
-Set `PYO3_PYTHON` to that Python and `RUSTUP_TOOLCHAIN=1.92.0` for bridge checks. Run at the repo
+Use Node 26.13.1, Rust 1.92.0 and Python 3.11 or newer. Set `PYO3_PYTHON` to the Python
+interpreter used by PyO3 and `RUSTUP_TOOLCHAIN=1.92.0` for bridge checks. Run at the repository
 root:
 
 ```bash
@@ -93,7 +92,7 @@ RUSTUP_TOOLCHAIN=1.92.0 node web/check.mjs
 the authoring receipt, offline runtime fixtures, and bridge formatting, check, tests, strict Clippy
 and dependency-deny. It does not build Blender with Emscripten or run a browser.
 
-Build the private authoring library with an acquired compiler cache and installed Playwright:
+Build the authoring library with an acquired compiler cache and installed Playwright:
 
 ```bash
 node web/guest/tools/build_authoring_library.mjs --compiler-cache /absolute/compiler-cache --node-modules /absolute/node_modules
@@ -137,8 +136,12 @@ node web/build/acquire.mjs --lock web/assets.lock.json --cache-root /absolute/pa
 ```
 
 Follow the [runtime guide](runtime/README.md). Use its pinned Blender, Cargo and Emscripten inputs.
-For the GUI editor, pass its four-file output and receipt from the [GUI recipe](runtime/gui/README.md)
-with `--gui-runtime-input` and `--gui-build-receipt`. `--runtime-input` remains the headless runtime.
+`--runtime-input` names the headless runtime. The checked-in asset lock also pins GUI runtime
+outputs, so assembling with this lock requires a four-file GUI build output and its build receipt,
+passed as `--gui-runtime-input` and `--gui-build-receipt`. These are caller-supplied build outputs;
+the GUI source patch and matching runtime build are not included here. An arbitrary GUI build will
+not match the existing pins. The assembler verifies supplied files against the lock and receipt
+before including them. With a different lock that omits GUI pins, these GUI options are not used.
 
 <a id="assemble-and-accept-an-artifact"></a>
 
@@ -160,11 +163,12 @@ node web/build/assemble.mjs \
 
 Use either `--web-root` or all five custom-layout options. `--runtime-input` names the headless
 runtime. If the lock pins a GUI runtime, also pass `--gui-runtime-input` and `--gui-build-receipt`;
-both are required. The receipt sits beside the runtime root.
+both are required. The receipt sits beside the runtime root. The checked-in lock pins GUI outputs;
+their source patch and build outputs must be supplied separately and match those pins.
 
-Artifacts include frontend/helper sources and notices, but omit the private native crate, Cargo/build
-files, metadata and source maps. This offers no reverse-engineering guarantee. GLB preview uses the
-pinned local model-viewer module.
+Artifacts include frontend and helper sources and notices, but omit the native Rust crate, Cargo
+build files, metadata and source maps. This offers no reverse-engineering guarantee. GLB preview
+uses the pinned local model-viewer module.
 
 Run the browser suite:
 
@@ -176,11 +180,12 @@ node web/tests/browser/run.mjs \
   --evidence /absolute/path/to/external/browser-evidence
 ```
 
-## Deployed playground
+See the [browser test guide](tests/browser/README.md) for test reports and captures.
 
-Publishing at <https://andrejorsula.github.io/blr/> uses a standalone commit on
-`demo-pages-20261012` in public `AndrejOrsula/blr`. No workflow or script builds, commits or pushes
-it.
+## Playground
+
+Try the [browser playground](https://andrejorsula.github.io/blr/). The public demo is a separate
+deployment from this source tree; use the build instructions above to create a local artifact.
 
 `pages.yml` separately builds `docs/site/showcase.html` with `scripts/build_docs.sh` (default
 `--showcase-only`). Both use `web/site/demo-kit`.
@@ -189,5 +194,8 @@ it.
 
 ## Source release and licensing
 
-Notices and allowlists do not resolve it. Do not claim this is a public source release or that it
-meets corresponding-source terms.
+The site source and runtime binaries have separate distribution requirements. Blender is GPL
+software, and the browser runtime is modified and statically linked with the scene bridge. This
+repository does not provide the complete corresponding Blender source for every runtime binary.
+Review the applicable source and license obligations before redistributing a browser runtime. The
+license and notice files identify the included third-party components.

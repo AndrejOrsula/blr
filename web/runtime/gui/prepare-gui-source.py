@@ -66,7 +66,7 @@ def main():
     parser.add_argument(
         "--freeze-source",
         action="store_true",
-        help="write the fixed source-freeze receipt for the reviewed candidate",
+        help="write a source-freeze receipt for the supplied reviewed inputs",
     )
     args = parser.parse_args()
     source = canonical(args.candidate_source, "candidate-source", strict=True)
@@ -247,7 +247,7 @@ def main():
         shutil.copyfile(assets_manifest_path, packaged_assets)
         receipt = {
             "schema": "blr-runtime-gui-source-draft-v1",
-            "qualification": "draft; final source freeze pending GPU/runtime owner completion and root review",
+            "qualification": "draft; source freeze covers supplied inputs only; browser qualification is separate",
             "blender_base_revision": BASE,
             "patch_sha256": sha(patch_path),
             "patch_bytes": patch_path.stat().st_size,

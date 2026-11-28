@@ -101,7 +101,7 @@ def main() -> None:
         write_json(root / "source-content-inventory.json", inventory)
         draft = {
             "schema": "blr-runtime-gui-source-draft-v1",
-            "qualification": "draft; final source freeze pending GPU/runtime owner completion and root review",
+            "qualification": "draft; source freeze covers supplied inputs only; browser qualification is separate",
             "blender_base_revision": BASE,
             "patch_sha256": sha(patch),
             "patch_bytes": len(patch),
