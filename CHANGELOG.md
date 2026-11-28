@@ -9,8 +9,7 @@ Semantic Versioning covers the `blr` API. Before 1.0, breaking changes bump the 
 
 - **Public paths.** `blr::types`, `blr::enums`, and `blr::domain` are stable. The root and
   `blr::prelude` are convenience paths. `blr::raw` exposes generated bindings. The root exports
-  hand-layer names explicitly, without globs. The facade contract pins the namespace and public
-  `enums` and `types`. Record root changes here.
+  hand-layer names explicitly, without globs. Root namespace changes are recorded here.
 - **Re-exported dependencies.** `blr::{blr_sys, derive_builder, nalgebra, pyo3, semver}` and optional
   `blr::glam` expose dependency versions. Incompatible updates, including a new Blender-version
   `blr_sys`, break `blr`.
@@ -32,26 +31,16 @@ Semantic Versioning covers the `blr` API. Before 1.0, breaking changes bump the 
 
 ## blr [0.2.0] - unreleased
 
-The native library targets Blender 5.3.0. Bindings use its RNA schema and generator revision
-`1591037`. The browser playground uses Blender 5.2.2. MSRV is 1.92. Workspace and bridge use edition
-2024 and resolver 3.
+This unreleased version targets Blender 5.3.0 and requires Rust 1.92 or newer. The matching
+`blr_sys` package is also unreleased; use the source checkout until compatible packages are
+available.
 
 ### Changed
 
-- COLLADA and X3D import and export errors identify the unavailable format without naming an outdated Blender version.
-- Run `scripts/image_distribution.py test` to check Blender offline. The old `smoke` command still works.
-- Gallery GLB downloads preserve the checker texture’s colors. Full-site provenance records the original recipe manifest hashes.
-- Browser checks cover stale runtime inputs, gallery provenance and fallback download links.
-  Rust tests verify that isolated test bodies run in the intended child process.
-- Browser assembly accepts `--web-root web` for the standard layout. Custom layouts take separate
-  paths. Pass compiler, runtime and GUI receipt paths explicitly. [Source checks](web/README.md#source-checks)
-  run before [artifact verification](web/README.md#verify-artifact-pins).
-- Gallery examples share argument and exit handling. The [gallery procedure](scripts/asset_tools/README.md#local-gallery-procedure)
-  builds four variants for both documentation exports. Assembly verifies the Geometry Nodes manifest.
-- Zone nodes validate paired outputs. Both browser scene modes use the same parser.
-- Exporters share destination validation. glTF chooses the suffix for its format. Scene-recipe
-  rollback checks object pointers and session UIDs and reports mismatches with `DatablockIdentity`.
-- Web checks, gallery and Pages builds use Node 26.13.1. Emscripten has its own Node pin.
+- COLLADA and X3D import and export errors identify the unavailable format; Blender does not provide
+  operators for those formats.
+- Exporters validate destinations. glTF chooses the output suffix for its selected format.
+- Scene recipes validate paired node-zone outputs and check object identity during rollback.
 
 ### Changed (breaking changes)
 
@@ -134,26 +123,12 @@ The native library targets Blender 5.3.0. Bindings use its RNA schema and genera
   remain dynamically dispatched through `bpy.ops`. Examples `doctor`, `procedural_asset`,
   `geometry_nodes`, `camera_turntable` and `object_edit` demonstrate native workflows.
 - Browser playground and gallery tooling changed; the browser protocol stays separate from native
-  `blr`. Page Python executes trusted code, and arbitrary Blender edits may resist rollback. Artifact
-  review bundles remain nonpublishable and do not authorize redistribution.
+  `blr`. Page Python executes trusted code, and arbitrary Blender edits may resist rollback.
 
 ### Fixed
 
-- Simplified the scene rendering and axis conversion docs. The standalone site now links
-  inherited tracing methods to the matching version on docs.rs.
-- A document-replacement regression failed 4 of 200 local runs (two wrong errors, two SIGSEGVs).
-  `library_load_with_document_replaced_inside_exit_reports_stale_document` checks that a live runtime
-  returns `BlError::StaleDocument`; `library_load_invalidated_inside_exit_reports_partial_mutation`
-  checks invalidation while an override closes. Failed `__exit__` skips rollback. Loading avoids freed
-  IDs and keeps paired errors; nested/raw loads remain unsupported where Blender may crash.
-- The package check preserves the selected Rust toolchain in temporary workspaces. Relative targets
-  and checkout paths containing spaces, quotes or backslashes work across both package stages;
-  archive checks cover excluded schema, generator and performance sources.
-- The browser notice marks the modified Blender runtime and linked Rust bridge as awaiting publication
-  review. Runtime docs cover document-replacement errors; workflow docs cover borrowed exporters,
-  Blender-image commands and the observation recipe's single JSON output.
-- Headless and GUI builds check recipe identity before compiling and record it in receipts. The
-  assembler accepts the pinned original GUI receipt format and validates new receipt fingerprints.
+- Document replacement now reports stale project state without using invalidated Blender IDs.
+  Cleanup failures retain the primary error, and failed lifecycle callbacks do not trigger rollback.
 - Mutations validate finite/range-limited inputs and Blender enum tokens before dispatch, use checked
   geometry/index arithmetic, and report `BlError::PartialMutation` when dispatched writes may have
   changed data. Material/world writes verify readback and restore prior values when possible;
@@ -166,9 +141,8 @@ The native library targets Blender 5.3.0. Bindings use its RNA schema and genera
   increments use `current * rotation`; Euler increments convert non-XYZ modes to XYZ. Keyframing
   reports per-channel outcomes; `keyframe_transform` remains Euler-only. Use `clear_force_field` instead
   of `None` setup. Ambiguous/foreign physics modifiers remain untouched; fluid remains quarantined.
-- Browser lease/reset reports relinquished datablocks and preserves shared IDs; this private protocol
-  change leaves native `blr` APIs unchanged. `BlendProject::open` uses `use_scripts=False`.
-  `run_bpy_code`, `run_bpy_script` and operator dispatch execute trusted code, not policy filters.
+- `BlendProject::open` uses `use_scripts=False`. `run_bpy_code`, `run_bpy_script` and operator
+  dispatch execute trusted code; they are not policy filters.
 - `rustix` 1.1.6 clears advisory RUSTSEC-2026-0486. The OpenEXR decoder tree drops archived
   `paste`.
 - Shortened guides and example help. The playground reports empty results and retains GLB previews
@@ -176,9 +150,7 @@ The native library targets Blender 5.3.0. Bindings use its RNA schema and genera
 
 ## blr_sys [0.1.0] - unreleased
 
-First raw bindings release for Blender 5.3.0, generated at revision `1591037`. Keep
-`BLENDER_VERSION`, schema and provenance aligned. PyO3 0.30.1 is the runtime dependency. Re-pin only
-to a reviewed generator revision and matching PyO3.
+First raw bindings release for Blender 5.3.0. PyO3 0.30.1 is the runtime dependency.
 
 ### Changed
 
@@ -191,6 +163,5 @@ to a reviewed generator revision and matching PyO3.
   identity. Schema IR sorts names; schema/output writes atomically replace and sync in the same
   directory. Unsupported platforms fail closed; a post-replacement failure may leave new bytes without
   a durability guarantee.
-- The packaged generated-bindings guide identifies checkout-only schema and generator tools; its
-  links and generated index are checked by the package documentation check.
+- The packaged generated-bindings guide identifies checkout-only schema and generator tools.
 - Both crates use the versioned API documentation on docs.rs. GitHub Pages hosts the playground.

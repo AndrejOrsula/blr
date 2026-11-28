@@ -1020,8 +1020,8 @@ mod tests {
 
     #[test]
     fn rollback_trace_omits_private_paths_and_returned_pair_keeps_both_errors() {
-        let primary_path = "/private/users/alice/primary.blend";
-        let cleanup_path = "/private/users/alice/cleanup.blend";
+        let primary_path = "/private/example/user/primary.blend";
+        let cleanup_path = "/private/example/user/cleanup.blend";
         let (result, capture) = test_tracing::with_capture(|| {
             run("private operation", |runner| {
                 runner.register_rollback(|| {

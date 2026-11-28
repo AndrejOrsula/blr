@@ -1106,7 +1106,7 @@ fn force_field_rejects_reused_surface_modifier_pointer() {
     reused_surface_modifier_probe("renamed", |attempt| format!("UserSurface{attempt}"));
 }
 
-/// The same, when the user's replacement takes Blender's default name "Surface", which
+/// Repeat the check when the user's replacement takes Blender's default name "Surface", which
 /// address-and-name ownership could not tell apart.
 #[test]
 #[ignore = "requires a Blender runtime"]

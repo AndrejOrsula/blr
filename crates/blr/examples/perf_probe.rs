@@ -920,7 +920,7 @@ mod probe {
         Ok(())
     }
 
-    /// `BLR-PERF-01` fixtures from the plan: vertex counts up to 1,048,576, mesh positions and
+    /// `BLR-PERF-01` fixtures: vertex counts up to 1,048,576, mesh positions and
     /// normals, scalar/vector point attributes, and square RGBA float images through 2,048².
     const PERF01_OPERATION_ROW: &str = "BLR-PERF-01";
     const PERF01_MESH_CAPACITY_SCOPE: &str = "validation-flattened-rust-output";
@@ -1857,7 +1857,7 @@ mod probe {
         })
     }
 
-    /// `BLR-PERF-02` fixtures from the plan: disjoint polygon fans, 32 corners each, so every
+    /// `BLR-PERF-02` fixtures: disjoint polygon fans, 32 corners each, so every
     /// polygon owns its own vertices and no shared topology can hide an index error.
     const PERF02_CELLS: &[(usize, usize)] =
         &[(256, 32), (1024, 32), (4096, 32), (8192, 32), (16384, 32)];
@@ -2230,7 +2230,7 @@ mod probe {
         })
     }
 
-    /// `BLR-PERF-03` fixtures from the plan: `n x n` grids, snapshot and subset over each kind,
+    /// `BLR-PERF-03` fixtures: `n x n` grids, snapshot and subset over each kind,
     /// with retained aggregates to expose the lifetime cost of cloned handles.
     const PERF03_GRIDS: &[usize] = &[64, 256, 512];
     const PERF03_RETAINED: &[usize] = &[0, 1, 4, 8];

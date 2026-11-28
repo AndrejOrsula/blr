@@ -1,12 +1,12 @@
 # blr
 
-Create and edit Blender scenes in Rust. Use `blr::raw` for direct Python bindings.
+Create and edit Blender scenes from Rust. Use `blr::raw` when direct Python bindings are needed.
 
-## Runtime
+## Requirements
 
-Use CPython 3.10 or newer with an ABI matching Blender 5.3.0's `bpy`. CPython 3.13 is tested. Set
-`PYO3_PYTHON` to that interpreter. In a source checkout, use a path dependency to build against
-the local crate.
+The library targets Blender 5.3.0 and requires CPython 3.10+ with a compatible `bpy` ABI; CPython
+3.13 is tested. Set `PYO3_PYTHON` before building. The first `BlenderSession` owns the process
+runtime and its OS thread; start a fresh process for each independent run.
 
 ## Create and save a cube
 
@@ -34,15 +34,16 @@ fn main() -> BlResult<()> {
 }
 ```
 
-The first session owns the process runtime and its thread. Calls from other threads return
-`BlError::ValueError`. Use owner-checked `SessionAccess` for safe calls. The runtime cannot be reset,
-so clean runs need a fresh process. Raw Python values and generated handles may expire when Blender
-replaces a document.
+Add `blr = "0.2"` under `[dependencies]` when your registry has `blr` 0.2 and `blr_sys` 0.1.0.
+For a sibling checkout, use `blr = { path = "../blr/crates/blr" }`. See
+[the migration notes](#migration) when upgrading from 0.1.
 
-## Importing and exporting
+Safe calls require owner-checked `SessionAccess`; calls from other threads fail. Raw Python values
+and generated handles may expire when Blender replaces a document.
 
-Importers and exporters can be reused. `operator_request` validates and inspects a request without
-dispatching it.
+## Import and export
+
+Reuse importers and exporters. `operator_request` validates and describes a request without dispatch.
 
 ```rust,no_run
 use blr::export::GltfExporter;
@@ -60,21 +61,27 @@ fn transfer(project: &BlendProject, input: &Path, output: &Path) -> BlResult<()>
 }
 ```
 
-Parse operator tokens with `FromStr`. Use typed options such as `GltfFormat::Glb` and primitive
-options like `PrimitivePlacement`, `PrimitiveFill`, and `TorusRadii`. `SceneRecipe` validates
-names, placement, colors, and primitives before Blender access, and attempts cleanup if creation
-fails.
+Use typed options such as `GltfFormat::Glb`, `PrimitivePlacement`, `PrimitiveFill`, and
+`TorusRadii`. `SceneRecipe` validates before Blender access and attempts cleanup after failure.
+Operations can still partially mutate; inspect the error and scene state.
 
-## Features and release
+## Features and compatibility
 
-Default features are empty. `glam` adds math conversions. `python` is a compatibility marker.
+Features default empty. `glam` enables math conversions. `python` is a compatibility marker; Python
+support is always enabled.
 
-## Upgrading from 0.1
+<a id="migration"></a>
 
-Version 0.2.0 breaks compatibility with 0.1.0. Create empty projects with
-`BlendProject::empty(&session)` after initializing a `BlenderSession`, and pass owner-checked
-`SessionAccess` to safe Blender calls. Fallible data constructors use `try_new`, and I/O format
-enums are under `blr::enums::io`.
+## Upgrade from 0.1 to 0.2
 
-Run `cargo doc --all-features --open` for the full API. Licensed under [MIT](LICENSE-MIT) or
-[Apache-2.0](LICENSE-APACHE).
+- Import PyO3 0.30 through `blr::pyo3`. Move `blr::objects` to `blr::types::objects`, `blr::io`
+  to `blr::enums::io`, and generated types to `blr::raw::blr_sys::bpy::types`.
+- Initialize a `BlenderSession` and call `BlendProject::empty(&session)`. Pass owner-checked
+  `SessionAccess` to safe calls. Handle errors from `try_new` and `try_new_*` constructors.
+- Rename `MeshExt::replace_geometry` to `set_geometry`. `MeshExt::from_data` clears UV layers,
+  attributes and vertex-group weights. Inspect the scene after `BlError::PartialMutation`.
+- Replace `PlyImporter {}` with `PlyImporter::default()` or its builder.
+
+Run `cargo doc --all-features --open` for the complete API reference.
+
+Licensed under [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE).

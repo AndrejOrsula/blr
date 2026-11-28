@@ -2344,7 +2344,7 @@ mod tests {
 
     #[test]
     fn compatibility_rejection_trace_omits_path() {
-        let secret_path = "/private/users/alice/blender/python";
+        let secret_path = "/private/example/user/blender/python";
         let error = BlError::DependencyError(format!("interpreter at {secret_path} is invalid"));
         let ((), capture) = test_tracing::with_capture(|| {
             log_compatibility_rejection(&error);

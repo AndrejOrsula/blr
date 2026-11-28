@@ -33,7 +33,7 @@ tracing = { version = "0.1", default-features = false, features = ["std"] }
 which = { version = "8.0" }
 
 [workspace.lints.rust]
-# Declare the opt-in measurement cfg so `-D warnings` accepts both build modes; gates never set it.
+# Declare the opt-in measurement cfg so `-D warnings` accepts both build modes; CI never sets it.
 unexpected_cfgs = { level = "warn", check-cfg = ["cfg(blr_perf_probe)"] }
 # Rust idiom lints not covered by pedantic Clippy.
 rust_2018_idioms = { level = "warn", priority = -1 }

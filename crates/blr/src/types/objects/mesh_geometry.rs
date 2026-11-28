@@ -2071,7 +2071,7 @@ mod tests {
         let _python = test_tracing::python_test_lock();
         Python::initialize();
         Python::attach(|_| {
-            let secret_path = "/private/users/alice/evaluated.blend";
+            let secret_path = "/private/example/user/evaluated.blend";
             let error = PyRuntimeError::new_err(format!("cleanup failed at {secret_path}"));
             let ((), capture) = test_tracing::with_capture(|| {
                 log_evaluated_mesh_drop_cleanup_failure(&error);

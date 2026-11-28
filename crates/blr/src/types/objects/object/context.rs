@@ -2376,8 +2376,9 @@ sys.modules['bpy.types'] = fake_types
         .expect("production mode exit fault child must complete");
     }
 
-    /// The wrapper is installed on `bpy.types.Context.temp_override`, the attribute
-    /// `TempOverride::try_new` resolves.
+    /// The live test enters Edit Mode inside the receiver
+    /// override, whose `__exit__` then fails after exiting Blender's real override. The wrapper is
+    /// installed on `bpy.types.Context.temp_override`, the attribute `TempOverride::try_new` resolves.
     #[test]
     #[ignore = "requires a live bpy runtime; run alone (one process per test) inside the bpy container"]
     fn live_mode_exit_fault_does_not_resave_deferred_snapshot() -> Result<()> {

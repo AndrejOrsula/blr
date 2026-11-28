@@ -80,7 +80,7 @@ mod tracing_tests {
 
     #[test]
     fn lifecycle_failure_trace_omits_path_but_returned_error_keeps_it() {
-        let secret_path = "/private/users/alice/project/missing.blend";
+        let secret_path = "/private/example/user/project/missing.blend";
         let result: result::Result<()> = Err(BlError::ValueError(format!(
             "Filepath '{secret_path}' does not point to a valid file."
         )));

@@ -500,6 +500,7 @@ mod tests {
                     .extract()?)
             };
 
+            // Excluding a shared collection must set the flag in both branches.
             shared.set_excluded(access, &view_layer, true)?;
             assert!(
                 read_exclude("ParentA")?,

@@ -93,27 +93,42 @@ class LinkRepair(HTMLParser):
 
 
 def main() -> int:
-    if len(sys.argv) != 3:
+    if len(sys.argv) != 5:
         print(
-            "usage: fix_rustdoc_tracing_links.py DOC_ROOT TRACING_VERSION",
+            "usage: fix_rustdoc_tracing_links.py DOC_ROOT TRACING_VERSION LEBE_VERSION NALGEBRA_VERSION",
             file=sys.stderr,
         )
         return 2
-    root, version = Path(sys.argv[1]), sys.argv[2]
-    base_url = f"https://docs.rs/tracing/{version}/tracing/"
+    root = Path(sys.argv[1])
+    tracing_version, lebe_version, nalgebra_version = sys.argv[2:]
+    base_url = f"https://docs.rs/tracing/{tracing_version}/tracing/"
+    stale_dependency_hrefs = {
+        "https://docs.rs/lebe/0.5.0/lebe/io/trait.ReadPrimitive.html#method.read_from_native_endian": (
+            f"https://docs.rs/lebe/{lebe_version}/lebe/io/trait.ReadPrimitive.html#method.read_from_native_endian"
+        ),
+        "https://docs.rs/nalgebra/0.25.0/nalgebra/base/unit/struct.Unit.html#method.new_normalize": (
+            f"https://docs.rs/nalgebra/{nalgebra_version}/nalgebra/base/struct.Unit.html#method.new_normalize"
+        ),
+    }
     repaired = 0
     for path in sorted((root / "blr").rglob("*.html")):
         with path.open(encoding="utf-8", newline="") as page:
             original = page.read()
+        dependency_edits = []
+        for match in HREF.finditer(original):
+            replacement = stale_dependency_hrefs.get(match.group(2))
+            if replacement is not None:
+                dependency_edits.append((match.start(2), match.end(2), replacement))
         parser = LinkRepair(original, base_url)
         parser.feed(original)
-        for start, end, replacement in reversed(parser.edits):
+        edits = parser.edits + dependency_edits
+        for start, end, replacement in reversed(edits):
             original = original[:start] + replacement + original[end:]
-        if parser.edits:
+        if edits:
             with path.open("w", encoding="utf-8", newline="") as page:
                 page.write(original)
-            repaired += len(parser.edits)
-    print(f"Repaired inherited tracing rustdoc hrefs: {repaired}")
+            repaired += len(edits)
+    print(f"Repaired inherited rustdoc hrefs: {repaired}")
     return 0
 
 

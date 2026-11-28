@@ -1022,6 +1022,9 @@ class ImageDistributionFixtures(unittest.TestCase):
                 self.assertEqual(manifest["image_id"], self.image_id)
                 self.assertFalse(manifest["publication_ready"])
                 self.assertIsNone(manifest["registry_digest"])
+                self.assertEqual(
+                    manifest["proposed_registry"], "ghcr.io/andrejorsula/blr"
+                )
                 self.assertEqual(manifest["archive"]["config_id"], self.image_id)
                 self.assertEqual(manifest["archive"]["layers"], 1)
                 self.assertEqual(manifest["source"]["dirty"], False)
@@ -1455,6 +1458,17 @@ class ImageDistributionFixtures(unittest.TestCase):
                     "manifest proposed Docker tag is invalid",
                     verified.stderr + verified.stdout,
                 )
+
+    def test_verify_rejects_resealed_noncanonical_proposed_registry(self) -> None:
+        verified = self.resealed_manifest_verify(
+            "proposed-registry",
+            lambda doc: doc.__setitem__("proposed_registry", "ghcr.io/other/blr"),
+        )
+        self.assertNotEqual(verified.returncode, 0)
+        self.assertIn(
+            "manifest proposed registry is not the canonical public image name",
+            verified.stderr + verified.stdout,
+        )
 
     def test_verify_rejects_image_config_and_layer_drift_after_checksums_are_rebound(
         self,

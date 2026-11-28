@@ -1071,7 +1071,7 @@ mod tests {
         let _python = test_tracing::python_test_lock();
         Python::initialize();
         Python::attach(|_| {
-            let secret_path = "/private/users/alice/mesh.blend";
+            let secret_path = "/private/example/user/mesh.blend";
             let operator_error = BlError::ValueError(format!("operator failed at {secret_path}"));
             let cleanup_error = PyRuntimeError::new_err(format!("cleanup failed at {secret_path}"));
             let panic_payload = Box::new(format!("cleanup panic at {secret_path}"));

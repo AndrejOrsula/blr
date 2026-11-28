@@ -328,9 +328,8 @@ mod tests {
         Ok(())
     }
 
-    /// A document replaced inside `__exit__` while a temporary override is open
-    /// terminally invalidates the runtime, so the committed load must report a partial mutation
-    /// rather than return handles or touch the invalid runtime.
+    /// Replacing the document inside `__exit__` invalidates an open temporary override.
+    /// The committed load must report partial mutation and stop using the runtime.
     #[test]
     #[ignore = "requires a live bpy runtime; run with `--ignored` inside the bpy container"]
     fn library_load_invalidated_inside_exit_reports_partial_mutation() -> BlResult<()> {

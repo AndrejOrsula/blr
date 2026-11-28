@@ -20,6 +20,7 @@ from typing import Any
 
 FORMAT = "blr-image-distribution-v1"
 INVENTORY_FORMAT = "blr-image-inventory-v1"
+REGISTRY = "ghcr.io/andrejorsula/blr"
 # The accepted r4 inventory JSON files are about 2 MiB; this leaves substantial
 # room for record growth while keeping parsed metadata bounded.
 MAX_INVENTORY_JSON_BYTES = 16 * 1024 * 1024
@@ -30,7 +31,6 @@ DEFAULT_COMMAND_TIMEOUT_SECONDS = 3600.0
 PROCESS_TERMINATE_GRACE_SECONDS = 2.0
 MAX_COMMAND_STDOUT_BYTES = 16 * 1024 * 1024
 MAX_COMMAND_STDERR_BYTES = 64 * 1024
-REGISTRY = "ghcr.io/andrejorsula/blr"
 EXPECTED_PYTHON = {"source": "3.13.13", "wheel": "3.13.18"}
 EXPECTED_BLENDER_BUILD_HASH = "02f0899d78e3"
 ALLOWLIST = (
@@ -1411,7 +1411,7 @@ def verify(bundle: Path) -> dict[str, Any]:
     if not isinstance(release_tag, str) or not SAFE_TAG.fullmatch(release_tag):
         fail("manifest release tag is invalid")
     if manifest.get("proposed_registry") != REGISTRY:
-        fail("manifest proposed registry does not match the review scope")
+        fail("manifest proposed registry is not the canonical public image name")
     proposed_tag = manifest.get("proposed_tag")
     if not isinstance(proposed_tag, str) or not DOCKER_TAG.fullmatch(proposed_tag):
         fail("manifest proposed Docker tag is invalid")
