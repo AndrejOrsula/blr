@@ -46,6 +46,8 @@ FAKE_DENY
 chmod +x "${fake_deny}"
 printf '[package]\nname = "outside-fixture"\nversion = "0.0.0"\nedition = "2024"\n' >"${tmp}/Cargo.toml"
 
+# The default case resolves `$HOME/.cargo`; a private HOME keeps it hermetic, since a
+# fresh ARM64 runner container has no ~/.cargo.
 mkdir -p "${tmp}/home/.cargo"
 run_checker() {
   env -u CI -u CARGO_HOME HOME="${tmp}/home" \

@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# This probe is intentionally offline: wrapper checks use dry-run argv output, installer checks use
-# a deliberately bad digest and fake downloader, and Docker context checks use a synthetic
-# adversarial inventory.
+#
+# Host-only security contract. This probe is intentionally offline:
+# wrapper checks use dry-run argv output, installer checks use a deliberately bad digest
+# and fake downloader, and Docker context checks use a synthetic adversarial inventory.
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" &>/dev/null && pwd)"
@@ -39,7 +40,7 @@ require_file "${REPOSITORY_DIR}/.dockerignore"
 safe_argv="$(
     BLR_WRAPPER_DRY_RUN=true \
     ENABLE_GPU=false \
-    DOCKERHUB_USER=andrejorsula \
+    DOCKERHUB_USER=example-user \
     CONTAINER_NAME=blr-security-probe \
     "${REPOSITORY_DIR}/.docker/run.bash" echo ok 2>&1
 )"
@@ -91,7 +92,7 @@ trusted_argv="$(
     ENABLE_HOST_NETWORK=true \
     ENABLE_HOST_IPC=true \
     ENABLE_GPU=false \
-    DOCKERHUB_USER=andrejorsula \
+    DOCKERHUB_USER=example-user \
     CONTAINER_NAME=blr-security-trusted \
     "${REPOSITORY_DIR}/.docker/run.bash" --trusted-local-confirm I_UNDERSTAND echo ok 2>&1
 )"
@@ -160,9 +161,9 @@ chmod +x "${join_bin}/docker" "${join_bin}/sudo"
 ## falling back to "blr" only when it is not. This fixture used to hardcode "blr"
 ## on both sides of that, so it asserted correctly only when the checkout
 ## directory happened to be named "blr" -- which is true of a developer clone and
-## false of CI, where `actions/checkout` uses the repository name "sample_private".
+## false in CI, where the checkout directory may have a different name.
 ## There every assertion below failed with
-##   ERROR: There are no active containers with the name "sample_private".
+##   ERROR: There are no active containers with the requested name.
 ## a fixture defect reported as a wrapper defect. Deriving the name the same way
 ## join.bash does keeps each assertion exactly as strict -- exact match, case
 ## sensitivity, near-miss rejection, suffix-prefix collision -- while making none
@@ -410,7 +411,6 @@ for required in \
     "COPY --chown=\${BLR_UID}:\${BLR_GID} Cargo.toml Cargo.lock README.md /workspace/" \
     "COPY --chown=\${BLR_UID}:\${BLR_GID} crates /workspace/crates" \
     "COPY --chown=\${BLR_UID}:\${BLR_GID} scripts/run_live_tests.sh scripts/collect_live_tests.sh scripts/live_quarantine.lib.sh scripts/live_runner.lib.sh scripts/live_quarantine.txt scripts/live_test_baseline.txt scripts/live_runner_fixture_test.sh scripts/perf_samples.py /workspace/scripts/" \
-    "COPY --chown=\${BLR_UID}:\${BLR_GID} scripts/quarantine/mantaflow_fluid_crash.py /workspace/scripts/quarantine/" \
     "install -d -m 1775 -o root -g \"\${BLR_GID}\" /workspace" \
     "RUN printf '%s\\n' 'blr repository metadata excluded marker v1' > /workspace/.blr-repository-meta-excluded" \
     'chown root:root /workspace/.blr-repository-meta-excluded' \

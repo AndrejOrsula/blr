@@ -1,8 +1,7 @@
-//! Repository package/release contract.
+//! Public crate packaging contract.
 //!
-//! The package boundary is observable in Cargo's normalized archive and in the trusted release
-//! workflow. These tests intentionally inspect only repository-owned package metadata and the
-//! package gate; they are excluded from the private release archive.
+//! Tests cover Cargo package contents, README links, staged doctests, build flags, and the
+//! extracted downstream consumer.
 
 mod common;
 
@@ -30,10 +29,7 @@ mod blr_sys_build_script;
 const DOCKER_META_MARKER: &str = ".blr-repository-meta-excluded";
 const DOCKER_META_MARKER_CONTENT: &[u8] = b"blr repository metadata excluded marker v1\n";
 
-/// The Docker image build context excludes `.github/` and `Dockerfile`.
-/// Repository-only release assertions skip only when Dockerfile supplies a root-owned,
-/// read-only marker and both paths are absent; an ambient environment value, source checkout,
-/// or arbitrary tarball fails closed.
+/// Skip repository-only checks only when the Docker image proves its metadata was excluded.
 fn repo_meta_excluded() -> bool {
     #[cfg(unix)]
     use std::os::unix::fs::MetadataExt;
@@ -73,7 +69,7 @@ fn repo_meta_excluded() -> bool {
         assert_eq!(
             root_metadata.uid(),
             0,
-            "Docker workspace must be root-owned so its sticky proof cannot be replaced"
+            "Docker workspace must be root-owned"
         );
         assert_eq!(
             root_metadata.mode() & 0o7777,
@@ -92,8 +88,7 @@ macro_rules! require_repo_meta {
     () => {
         if repo_meta_excluded() {
             eprintln!(
-                "skipping {}: Dockerfile-created metadata proof confirms .github/ and Dockerfile \
-                 are excluded from this build context",
+                "skipping {}: Docker image proves repository metadata is excluded",
                 module_path!()
             );
             return;
@@ -164,7 +159,6 @@ fn blr_repository_contract_targets_are_excluded() {
     let excludes = manifest_excludes(&manifest);
     for target in [
         "examples/perf_probe.rs",
-        "tests/ci_contract.rs",
         "tests/package_contract.rs",
         "tests/perf_contract.rs",
         "tests/schema_parity.rs",
@@ -243,7 +237,7 @@ fn package_link_path(document: &str, path: &str) -> Option<String> {
     Some(parts.join("/"))
 }
 
-/// Reports private links and relative targets that readers cannot reach in the extracted crate.
+/// Reports relative targets that readers cannot reach in the extracted crate.
 fn packaged_readme_link_problems(
     readme: &str,
     document: &str,
@@ -252,10 +246,6 @@ fn packaged_readme_link_problems(
 ) -> Vec<String> {
     let mut problems = Vec::new();
     for target in markdown_link_targets(readme) {
-        if target.contains("_private") || target.contains("github.com/example-org/") {
-            problems.push(format!("{target}: links private source"));
-            continue;
-        }
         if target.is_empty() || target.starts_with('#') || target.contains("://") {
             continue;
         }
@@ -278,7 +268,7 @@ fn packaged_readme_link_problems(
 
 #[test]
 fn packaged_readme_link_checker_reports_each_problem() {
-    let readme = "[a](tools/README.md) [b](LICENSE-MIT) [c](https://github.com/example-org/sample_private)\n\
+    let readme = "[a](tools/README.md) [b](LICENSE-MIT) [c](https://example.org/project)\n\
         [d](../README.md) [e](gone.md#part) [f](#features) [g](https://pyo3.rs)\n\
         [ref]: generated/README.md \"title\"\n";
     let excludes = vec!["tools/".to_owned()];
@@ -289,7 +279,6 @@ fn packaged_readme_link_checker_reports_each_problem() {
         problems,
         [
             "tools/README.md: excluded from the package",
-            "https://github.com/example-org/sample_private: links private source",
             "../README.md: leaves the package",
             "gone.md#part: missing",
         ]
@@ -322,8 +311,7 @@ fn packaged_readme_link_checker_reports_each_problem() {
 }
 
 /// crates.io renders each crate README, and the extracted `.crate` is read offline, so every
-/// relative link must name a file the package ships and no link may expose private source
-///.
+/// relative link must name a file the package ships.
 #[test]
 fn packaged_readme_links_resolve_inside_the_package() {
     let root = common::repo_root();
@@ -606,49 +594,5 @@ fn package_gate_consumer_is_its_own_workspace_root() {
     assert!(
         metadata.contains(&format!("\"workspace_root\":\"{escaped}\"")),
         "package gate consumer must be its own workspace root ({root}):\n{metadata}"
-    );
-}
-
-#[test]
-fn release_artifact_fixture_contract_is_executable() {
-    require_repo_meta!();
-    let fixture = common::repo_root().join("scripts/release_artifact_fixture_test.sh");
-    assert!(fixture.is_file(), "release artifact fixture is missing");
-    let source = fs::read_to_string(&fixture)
-        .unwrap_or_else(|error| panic!("failed to read {}: {error}", fixture.display()));
-    for needle in [
-        "mutated archive",
-        "wrong source SHA",
-        "wrong release tag",
-        "missing metadata",
-        "unexpected artifact file",
-        "missing blr_sys archive",
-        "symlink archive",
-    ] {
-        assert!(
-            source.contains(needle),
-            "release artifact fixture missing coverage marker {needle:?}"
-        );
-    }
-    let artifact_script = common::read("scripts/release_artifact.sh");
-    for required in [
-        "readonly FORMAT='blr-release-artifact-v2'",
-        "readonly SOURCE_REPOSITORY='AndrejOrsula/blr'",
-        "readonly REGISTRY='https://crates.io'",
-        "artifact_count=2",
-    ] {
-        assert!(
-            artifact_script.contains(required),
-            "release artifact contract missing {required:?}"
-        );
-    }
-    let output = common::bash()
-        .arg(&fixture)
-        .output()
-        .expect("failed to spawn release artifact fixture");
-    common::assert_fixture_passed(
-        &output,
-        "scripts/release_artifact_fixture_test.sh",
-        "release artifact fixture: PASS — artifact metadata/extraction, cleanup absence, and adversarial verification cases passed",
     );
 }

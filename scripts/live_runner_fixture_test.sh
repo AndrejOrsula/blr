@@ -500,7 +500,7 @@ check_baseline() {
 }
 
 # Quarantine summary counts tests, matching the inventory and category units.
-quarantined_path="$(write_quarantine summary-quarantine $'# Entry: smoke\n# Reason: fixture\n# Date: 2026-09-03\n# Upstream: scripts/quarantine/mantaflow_fluid_crash.py\nsmoke')"
+quarantined_path="$(write_quarantine summary-quarantine $'# Entry: smoke\n# Reason: fixture\n# Date: 2026-09-03\n# Upstream: scripts/quarantine/README.md\nsmoke')"
 FAKE_QUARANTINE="${quarantined_path}"
 summary_output="$(run_runner_args collect_live_tests.sh one 1 --only smoke)"
 [[ "${summary_output}" == *'LIVE SUMMARY: 0 passed, 0 failed, 1 quarantined test(s)'* ]]
@@ -518,28 +518,28 @@ fi
 valid_entry='# Entry: smoke
 # Reason: fixture metadata
 # Date: 2026-09-03
-# Upstream: scripts/quarantine/mantaflow_fluid_crash.py (fixture reproduction)
+# Upstream: scripts/quarantine/README.md (fixture reference)
 smoke'
 check_quarantine valid pass "${valid_entry}"
 check_quarantine valid-url pass $'# Entry: smoke\n# Reason: fixture metadata\n# Date: 2026-09-03\n# Upstream: https://example.invalid/issues/123 (fixture report)\nsmoke'
 check_quarantine missing-metadata fail $'smoke'
-check_quarantine missing-reason fail $'# Entry: smoke\n# Date: 2026-09-03\n# Upstream: scripts/quarantine/mantaflow_fluid_crash.py\nsmoke'
+check_quarantine missing-reason fail $'# Entry: smoke\n# Date: 2026-09-03\n# Upstream: scripts/quarantine/README.md\nsmoke'
 check_quarantine duplicate-entry fail "${valid_entry}
 ${valid_entry}"
-check_quarantine stale-entry fail $'# Entry: does_not_exist\n# Reason: fixture\n# Date: 2026-09-03\n# Upstream: scripts/quarantine/mantaflow_fluid_crash.py\ndoes_not_exist'
-check_quarantine invalid-entry fail $'# Entry: smoke bad\n# Reason: fixture\n# Date: 2026-09-03\n# Upstream: scripts/quarantine/mantaflow_fluid_crash.py\nsmoke bad'
-check_quarantine malformed-date fail $'# Entry: smoke\n# Reason: fixture\n# Date: yesterday\n# Upstream: scripts/quarantine/mantaflow_fluid_crash.py\nsmoke'
+check_quarantine stale-entry fail $'# Entry: does_not_exist\n# Reason: fixture\n# Date: 2026-09-03\n# Upstream: scripts/quarantine/README.md\ndoes_not_exist'
+check_quarantine invalid-entry fail $'# Entry: smoke bad\n# Reason: fixture\n# Date: 2026-09-03\n# Upstream: scripts/quarantine/README.md\nsmoke bad'
+check_quarantine malformed-date fail $'# Entry: smoke\n# Reason: fixture\n# Date: yesterday\n# Upstream: scripts/quarantine/README.md\nsmoke'
 check_quarantine bogus-upstream fail $'# Entry: smoke\n# Reason: fixture\n# Date: 2026-09-03\n# Upstream: scripts/quarantine/not-a-real-repro.py\nsmoke'
-check_quarantine duplicate-reason fail $'# Entry: smoke\n# Reason: fixture\n# Reason: duplicate\n# Date: 2026-09-03\n# Upstream: scripts/quarantine/mantaflow_fluid_crash.py\nsmoke'
-check_quarantine duplicate-date fail $'# Entry: smoke\n# Reason: fixture\n# Date: 2026-09-03\n# Date: 2026-09-04\n# Upstream: scripts/quarantine/mantaflow_fluid_crash.py\nsmoke'
-check_quarantine duplicate-upstream fail $'# Entry: smoke\n# Reason: fixture\n# Date: 2026-09-03\n# Upstream: scripts/quarantine/mantaflow_fluid_crash.py\n# Upstream: https://example.invalid/issues/123\nsmoke'
-check_quarantine unknown-metadata fail $'# Entry: smoke\n# Reason: fixture\n# Owner: fixture\n# Date: 2026-09-03\n# Upstream: scripts/quarantine/mantaflow_fluid_crash.py\nsmoke'
-check_quarantine metadata-data-mismatch fail $'# Entry: smoke\n# Reason: fixture\n# Date: 2026-09-03\n# Upstream: scripts/quarantine/mantaflow_fluid_crash.py\nother'
-check_quarantine unterminated-metadata fail $'# Entry: smoke\n# Reason: fixture\n# Date: 2026-09-03\n# Upstream: scripts/quarantine/mantaflow_fluid_crash.py'
-check_quarantine invalid-inline-comment fail $'# Entry: smoke\n# Reason: fixture\n# Date: 2026-09-03\n# Upstream: scripts/quarantine/mantaflow_fluid_crash.py\nsmoke#comment'
-check_quarantine indented-comment fail $'# Entry: smoke\n# Reason: fixture\n# Date: 2026-09-03\n# Upstream: scripts/quarantine/mantaflow_fluid_crash.py\n  # hidden comment'
-check_quarantine impossible-calendar-date fail $'# Entry: smoke\n# Reason: fixture\n# Date: 2026-02-29\n# Upstream: scripts/quarantine/mantaflow_fluid_crash.py\nsmoke'
-check_quarantine traversal-upstream fail $'# Entry: smoke\n# Reason: fixture\n# Date: 2026-09-03\n# Upstream: ../scripts/quarantine/mantaflow_fluid_crash.py\nsmoke'
+check_quarantine duplicate-reason fail $'# Entry: smoke\n# Reason: fixture\n# Reason: duplicate\n# Date: 2026-09-03\n# Upstream: scripts/quarantine/README.md\nsmoke'
+check_quarantine duplicate-date fail $'# Entry: smoke\n# Reason: fixture\n# Date: 2026-09-03\n# Date: 2026-09-04\n# Upstream: scripts/quarantine/README.md\nsmoke'
+check_quarantine duplicate-upstream fail $'# Entry: smoke\n# Reason: fixture\n# Date: 2026-09-03\n# Upstream: scripts/quarantine/README.md\n# Upstream: https://example.invalid/issues/123\nsmoke'
+check_quarantine unknown-metadata fail $'# Entry: smoke\n# Reason: fixture\n# Owner: fixture\n# Date: 2026-09-03\n# Upstream: scripts/quarantine/README.md\nsmoke'
+check_quarantine metadata-data-mismatch fail $'# Entry: smoke\n# Reason: fixture\n# Date: 2026-09-03\n# Upstream: scripts/quarantine/README.md\nother'
+check_quarantine unterminated-metadata fail $'# Entry: smoke\n# Reason: fixture\n# Date: 2026-09-03\n# Upstream: scripts/quarantine/README.md'
+check_quarantine invalid-inline-comment fail $'# Entry: smoke\n# Reason: fixture\n# Date: 2026-09-03\n# Upstream: scripts/quarantine/README.md\nsmoke#comment'
+check_quarantine indented-comment fail $'# Entry: smoke\n# Reason: fixture\n# Date: 2026-09-03\n# Upstream: scripts/quarantine/README.md\n  # hidden comment'
+check_quarantine impossible-calendar-date fail $'# Entry: smoke\n# Reason: fixture\n# Date: 2026-02-29\n# Upstream: scripts/quarantine/README.md\nsmoke'
+check_quarantine traversal-upstream fail $'# Entry: smoke\n# Reason: fixture\n# Date: 2026-09-03\n# Upstream: ../scripts/quarantine/README.md\nsmoke'
 check_quarantine absolute-upstream fail $'# Entry: smoke\n# Reason: fixture\n# Date: 2026-09-03\n# Upstream: /etc/passwd\nsmoke'
 
 # The lower bound is a single canonical positive integer. Every malformed

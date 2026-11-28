@@ -1,4 +1,6 @@
-# Exact wheel-only parser used by scripts/check_supply_chain.sh.
+# Exact wheel-only parser used by scripts/check_supply_chain.sh. Hashes cover CPython 3.10–3.13
+# manylinux x86_64 and aarch64 wheels for common development environments.
+# --require-hashes fails closed for every unlisted wheel or source distribution.
 PyYAML==6.0.4 \
     --hash=sha256:41b4669c3a8fd5750e594dff59d3e62d40e321fec467b50449603710ed0a68f3 \
     --hash=sha256:45e37dd647db9d67b757444c74060c064ace5fdaa08f42bf4fda3812275d423e \

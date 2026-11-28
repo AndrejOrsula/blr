@@ -1,12 +1,4 @@
-//! Host-side tooling contract: the Docker/devcontainer wrapper scripts must preserve caller
-//! argument boundaries, local container/installer security must stay fail-closed, and the two
-//! deliberately-mirrored Docker toolchain recipes must not drift apart.
-//!
-//! These tests assert over repository files OUTSIDE the crate. The Docker image build
-//! context deliberately excludes the wrappers and the root `Dockerfile`
-//! (`.dockerignore`), so when these files are absent the tests print an explicit SKIP
-//! note instead of failing: the canonical enforcement point is the host gate / CI
-//! `cargo` job, which always runs on a full checkout where the guard cannot trigger.
+//! Check wrapper arguments, installer defaults, and shared Docker toolchain pins.
 
 mod common;
 #[path = "../src/utils/test_child.rs"]
@@ -78,6 +70,8 @@ fn live_test_deadline_process_contract() {
     }
     let source = fs::read_to_string(&fixture)
         .expect("failed to read scripts/run_live_tests_timeout_fixture_test.sh");
+    // The collector deadline, BLR_LIVE_TEST_JOBS validation and
+    // the deadline measurements must stay in the executed fixture.
     for needle in [
         "hang-then-pass",
         "collect_live_tests.sh",
@@ -1614,7 +1608,7 @@ fn docker_images_replace_python_ca_bundles() {
     }
 }
 
-/// SR-5a: both images install only their MSRV compiler, and the two development containers
+/// Both images install only their MSRV compiler, and the two development containers
 /// that mount the repository pin it through `RUSTUP_TOOLCHAIN`, which outranks the mounted
 /// `rust-toolchain.toml`; without the pin rustup would download the CI stable compiler.
 #[cfg(unix)]
@@ -1667,10 +1661,23 @@ fn generator_readme_uses_narrow_host_mounts() {
     let text = fs::read_to_string(&readme)
         .unwrap_or_else(|error| panic!("failed to read {}: {error}", readme.display()));
 
+    for checkout_root in [
+        r#"BLR="$(git rev-parse --show-toplevel)""#,
+        r#"WS="$(cd "$BLR/.." && pwd)""#,
+        r#"( cd "$BLR/crates/blr_sys" && docker build -t blr-bpy-builder -f tools/Dockerfile.blr . )"#,
+    ] {
+        assert!(
+            text.contains(checkout_root),
+            "generator README must derive its checkout root without assuming a directory name: {checkout_root:?}"
+        );
+    }
+
     for broad_mount in [
         r#"--mount type=bind,src="$WS",dst=/work"#,
         r#"--mount type=bind,src="$WS/external",dst=/work/external"#,
         r#"-v "$WS:/work""#,
+        r#"--mount type=bind,src="$BLR",dst=/work"#,
+        r#"-v "$BLR:/work""#,
     ] {
         assert!(
             !text.contains(broad_mount),
@@ -1682,7 +1689,7 @@ fn generator_readme_uses_narrow_host_mounts() {
         r#"--user "$(id -u):$(id -g)""#,
         r#"--mount type=bind,src="$WS/external/blender-v5.3",dst=/work/blender-v5.3"#,
         r#"--mount type=bind,src="$WS/external/build_linux_bpy",dst=/work/build_linux_bpy"#,
-        r#"--mount type=bind,src="$WS/blr/crates/blr_sys/tools/dump_rna.py",dst=/work/dump_rna.py,readonly"#,
+        r#"--mount type=bind,src="$BLR/crates/blr_sys/tools/dump_rna.py",dst=/work/dump_rna.py,readonly"#,
         r#"--mount type=bind,src="$WS/external/blender-v5.3",dst=/work/blender-v5.3,readonly"#,
         r#"--mount type=bind,src="$WS/external/build_linux_bpy/bin",dst=/work/bpy-bin,readonly"#,
         r#"--mount type=bind,src="$schema_output",dst=/work/output"#,

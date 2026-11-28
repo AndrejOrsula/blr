@@ -168,10 +168,10 @@ scripts/asset_tools/node_modules/
 **/*.[tT][fF][vV][aA][rR][sS]*
 **/*.[tT][fF][sS][tT][aA][tT][eE]*
 
-## Container-mounted caches, stray root lockfile and private GUI source freezes
+## Container-mounted caches, stray root lockfile, scratch and generated GUI source bundles
 ## (none is a build input; the Dockerfiles copy from allowlisted paths only)
 .home/
 **/.home/
 package-lock.json
 web/build/node_modules/
-web/runtime/gui/private-source/
+web/runtime/gui/*source/

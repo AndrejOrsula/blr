@@ -4,10 +4,8 @@
 # observed count naturally. Removing tests or adding a quarantine requires a
 # reviewed change to this baseline and its evidence.
 #
-# Reviewed 2026-10-28 from the runner's own enumeration in Docker CI run
-# 40699253263 at 389d38c (test stage, scripts/run_live_tests.sh): 59 targets list
-# 257 runnable ignored tests and all 257 passed, one process per test; 30 targets
-# list none; physics_fluid stays quarantined and skipped. The 257 equal the 256
-# cases at 3df4f4c plus runtime_document::open_never_auto_runs_embedded_scripts.
-# The bound is the full runnable count, so any removal must update it here.
+# Reviewed 2026-10-28 against the unfiltered Docker live suite: 59 targets list
+# 257 runnable ignored tests and all 257 passed; 30 targets list none. The
+# physics_fluid test stays quarantined and skipped. This minimum is the full
+# runnable count, so review any removal before changing it.
 MIN_RUNNABLE_TESTS=257

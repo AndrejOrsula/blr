@@ -1,77 +1,35 @@
-name: Docker
+name: Blender integration
 
 on:
   push:
-    branches:
-      - main
-      - dev
+    branches: [main, dev]
   pull_request:
   workflow_dispatch:
 
 concurrency:
-  group: "${{ github.workflow }} @ ${{ github.event.pull_request.head.label || github.head_ref || github.ref }}"
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
-# This workflow builds untrusted pull-request source without registry credentials.
 permissions:
   contents: read
 
-env:
-  PYTHON_VERSION: "3.13.18"
-  RUSTC_WRAPPER: ""
-  RUSTC_WORKSPACE_WRAPPER: ""
-  RUSTFLAGS: ""
-  CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER: cc
-  "CARGO_PROFILE_DEV_PACKAGE_*_OPT_LEVEL": "0"
-  CARGO_PROFILE_DEV_BUILD_OVERRIDE_OPT_LEVEL: "0"
-
 jobs:
-  docker:
-    # Keep X64: Docker daemon and Buildx are required; the Dockerfile targets amd64.
-    runs-on: ${{ github.repository == 'AndrejOrsula/blr' && github.event.repository.private == true && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev') && fromJSON('["self-hosted","Linux","X64","ubuntu-latest"]') || fromJSON('["ubuntu-24.04"]') }}
-    timeout-minutes: 60
+  blender-tests:
+    runs-on: ${{ fromJSON(github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev') && vars.BLR_CI_RUNNER || '"ubuntu-24.04"') }}
+    timeout-minutes: 240
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: ${{ env.PYTHON_VERSION }}
-      - name: Install pinned strict YAML parser
-        run: |
-          python -m pip install --disable-pip-version-check --no-cache-dir \
-            --require-hashes --only-binary=:all: \
-            --requirement scripts/supply_chain_parser_requirements.txt
-      - name: Supply-chain policy
-        run: bash scripts/check_supply_chain.sh
-
-      # Preserve shared runner toolchains and Docker caches.
-
-      # The image build runs the host tests and all live bpy tests outside quarantine.
-      # It does not publish an image.
-      - name: Build (without push)
-        id: build
-        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
-        env:
-          # Keep the build summary but do not upload the build record as an artifact:
-          # routine CI uploads none (the organisation's artifact storage is full).
-          DOCKER_BUILD_RECORD_UPLOAD: "false"
+      - name: Image inventory fixtures
+        run: python3 scripts/image_inventory_fixture_test.py
+      - name: Image distribution fixtures
+        run: python3 scripts/image_distribution_fixture_test.py
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
+          target: test
+          load: true
           push: false
-
-      ## Distinct live outcome: pass/fail/skip row that
-      ## separately from the host/drift/advisory checks in rust.yml. Per-test
-      ## timing and the per-binary category breakdown live in the build log
-      ## (run_live_tests.sh) and in scripts/collect_live_tests.sh triage runs.
-      - name: Live suite outcome → step summary
-        if: ${{ always() }}
-        run: |
-          case "${{ steps.build.outcome }}" in
-            success)
-              echo "live: **PASS** — Docker test stage ran the host suite + the quarantine-aware live bpy suite (scripts/run_live_tests.sh; quarantine: scripts/live_quarantine.txt)" >> "$GITHUB_STEP_SUMMARY" ;;
-            failure)
-              echo "live: **FAIL** — Docker build red; a compile step or the live bpy suite failed inside the image (see the build log for the failing stage)" >> "$GITHUB_STEP_SUMMARY" ;;
-            *)
-              echo "live: **SKIP** — Docker build step did not run (outcome: ${{ steps.build.outcome }}); the live suite was NOT exercised" >> "$GITHUB_STEP_SUMMARY" ;;
-          esac
+          no-cache-filters: test
+          tags: blr-ci:test

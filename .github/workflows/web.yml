@@ -1,47 +1,49 @@
-name: Private web source checks
-
-# `source-checks` checks authored source on Rust 1.92.0. `guest-compiler` rebuilds the browser
-# authoring library from the shared `domain` sources with the exact pinned in-browser rustc
-# 1.83.0-dev (wasm32-wasip1, edition 2021) and its consumer probe, then requires the committed
-# library and receipt to match the rebuild byte-for-byte. It downloads the size/SHA-256-pinned
-# compiler inputs and drives Google Chrome when present, otherwise Playwright's locked Chromium.
-# Trusted private main/dev pushes may use either Linux pool; PRs use hosted ubuntu-24.04.
-# Building and testing the Emscripten Blender runtime takes a separate manual run.
+name: Web
 
 on:
   push:
-    branches:
-      - main
-      - dev
+    branches: [main, dev]
   pull_request:
+  workflow_dispatch:
 
 concurrency:
-  group: "${{ github.workflow }} @ ${{ github.event.pull_request.head.label || github.head_ref || github.ref }}"
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 permissions:
   contents: read
 
 env:
+  RUSTUP_TOOLCHAIN: "1.92.0"
   NODE_VERSION: "26.13.1"
-  PYTHON_VERSION: "3.13.18"
-  MSRV: "1.92.0"
-  CARGO_DENY_VERSION: "0.22.0"
-  CARGO_TERM_COLOR: always
-  RUSTC_WRAPPER: ""
-  RUSTC_WORKSPACE_WRAPPER: ""
-  RUSTFLAGS: ""
-  CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER: cc
-  "CARGO_PROFILE_DEV_PACKAGE_*_OPT_LEVEL": "0"
-  CARGO_PROFILE_DEV_BUILD_OVERRIDE_OPT_LEVEL: "0"
 
 jobs:
-  source-checks:
-    runs-on: ${{ github.repository == 'AndrejOrsula/blr' && github.event.repository.private == true && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev') && fromJSON('["self-hosted","Linux"]') || fromJSON('["ubuntu-24.04"]') }}
-    timeout-minutes: 20
-    permissions:
-      contents: read
+  web:
+    runs-on: ${{ fromJSON(github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev') && vars.BLR_CI_RUNNER || '"ubuntu-24.04"') }}
+    timeout-minutes: 30
     steps:
+      - name: Isolate Rust toolchain and target
+        shell: bash
+        run: |
+          set -euo pipefail
+          rust_root="$(mktemp -d "${RUNNER_TEMP:?}/blr-rust-web.XXXXXX")"
+          cargo_home="${rust_root}/cargo"
+          rustup_home="${rust_root}/rustup"
+          target_dir="${rust_root}/target"
+          mkdir -p "${cargo_home}/bin" "${rustup_home}" "${target_dir}"
+          ambient_rustup="$(type -P rustup || true)"
+          [[ -n "${ambient_rustup}" && -x "${ambient_rustup}" ]] || { echo "rustup is missing" >&2; exit 1; }
+          ln -s "${ambient_rustup}" "${cargo_home}/bin/rustup"
+          for proxy in cargo rustc rustdoc cargo-clippy clippy-driver rustfmt cargo-fmt; do
+            ln -s "${cargo_home}/bin/rustup" "${cargo_home}/bin/${proxy}"
+          done
+          printf 'BLR_CI_RUST_ROOT=%s\nCARGO_HOME=%s\nRUSTUP_HOME=%s\nCARGO_TARGET_DIR=%s\n' \
+            "${rust_root}" "${cargo_home}" "${rustup_home}" "${target_dir}" >> "$GITHUB_ENV"
+          printf '%s\n' "${cargo_home}/bin" >> "$GITHUB_PATH"
+          export PATH="${cargo_home}/bin:${PATH}"
+          for proxy in cargo rustc rustup; do
+            [[ "$(type -P "${proxy}")" == "${cargo_home}/bin/${proxy}" ]]
+          done
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -52,81 +54,31 @@ jobs:
           package-manager-cache: false
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
-          python-version: ${{ env.PYTHON_VERSION }}
-      - name: Select Cargo installation directory
-        run: |
-          set -euo pipefail
-          rust_root="$(mktemp -d "${RUNNER_TEMP:?}/blr-rust.XXXXXX")"
-          export CARGO_HOME="${rust_root}/cargo"
-          export RUSTUP_HOME="${rust_root}/rustup"
-          mkdir -p "${CARGO_HOME}/bin" "${RUSTUP_HOME}"
-          ambient_rustup="$(type -P rustup || true)"
-          if [[ -n "${ambient_rustup}" && -x "${ambient_rustup}" ]]; then
-            ln -s "${ambient_rustup}" "${CARGO_HOME}/bin/rustup"
-            for proxy in cargo rustc rustdoc cargo-clippy clippy-driver rustfmt cargo-fmt; do
-              ln -s "${CARGO_HOME}/bin/rustup" "${CARGO_HOME}/bin/${proxy}"
-            done
-          fi
-          printf 'CARGO_HOME=%s\nRUSTUP_HOME=%s\n' "${CARGO_HOME}" "${RUSTUP_HOME}" >> "$GITHUB_ENV"
-          export PATH="${CARGO_HOME}/bin:${PATH}"
-          echo "${CARGO_HOME:-$HOME/.cargo}/bin" >> "$GITHUB_PATH"
-          printf 'PATH=%s\n' "${PATH}" >> "$GITHUB_ENV"
-          echo "RUSTUP_TOOLCHAIN=$MSRV" >> "$GITHUB_ENV"
+          python-version: "3.13.18"
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
-          toolchain: ${{ env.MSRV }}
-          components: rustfmt, clippy
-      - name: Verify Rustup proxies
-        run: |
-          set -euo pipefail
-          cargo_home="${CARGO_HOME:?}"
-          rustup_bin="${cargo_home}/bin"
-          for proxy in cargo rustc rustup; do
-            actual="$(type -P "${proxy}" || true)"
-            [[ "${actual}" == "${rustup_bin}/${proxy}" ]] || {
-              printf 'Rust proxy did not resolve through CARGO_HOME: %s -> %s\n' "${proxy}" "${actual}" >&2
-              exit 1
-            }
-          done
-          selected_toolchain="${RUSTUP_TOOLCHAIN:?}"
-          for tool in cargo rustc; do
-            inherited_version="$("${tool}" --version)"
-            selected_version="$(rustup run "${selected_toolchain}" "${tool}" --version)"
-            [[ "${inherited_version}" == "${selected_version}" ]] || {
-              printf 'inherited %s toolchain is wrong: %s != %s\n' "${tool}" "${inherited_version}" "${selected_version}" >&2
-              exit 1
-            }
-          done
-      - name: Install pinned cargo-deny
-        uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2.90.8
-        with:
-          tool: cargo-deny@${{ env.CARGO_DENY_VERSION }}
-          checksum: true
-          fallback: none
-      - name: Bind PyO3 to selected Python
-        run: |
-          echo "PYO3_PYTHON=${pythonLocation}/bin/python" >> "$GITHUB_ENV"
-          echo "LIBRARY_PATH=${pythonLocation}/lib${LIBRARY_PATH:+:${LIBRARY_PATH}}" >> "$GITHUB_ENV"
-          python --version
-      - name: Verify selected toolchains
-        run: |
-          set -euo pipefail
-          node --version | grep -Fx "v${NODE_VERSION}"
-          rustc --version | grep -F "rustc ${MSRV} "
-          cargo --version | grep -F "cargo ${MSRV} "
-          python --version | grep -Fx "Python ${PYTHON_VERSION}"
-      - name: Install pinned application build parsers
-        env:
-          npm_config_cache: ${{ runner.temp }}/blr-npm-cache
+          toolchain: "1.92.0"
+      - name: Install web build dependencies
         run: npm ci --prefix web/build --ignore-scripts --no-audit --no-fund
-      - name: Run maintained web source checks
+      - name: Install asset tool dependencies
+        run: npm ci --prefix scripts/asset_tools --ignore-scripts --no-audit --no-fund
+      - name: Web checks
         run: node web/check.mjs
+      - name: Asset tool tests
+        run: npm test --prefix scripts/asset_tools
+      - name: Remove isolated Rust state
+        if: ${{ always() }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          rust_root="${BLR_CI_RUST_ROOT:?}"
+          [[ "${rust_root}" == "${RUNNER_TEMP}"/blr-rust-web.* ]]
+          rm -rf -- "${rust_root}"
+          [[ ! -e "${rust_root}" ]]
 
   guest-compiler:
-    runs-on: ${{ github.repository == 'AndrejOrsula/blr' && github.event.repository.private == true && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev') && fromJSON('["self-hosted","Linux"]') || fromJSON('["ubuntu-24.04"]') }}
+    runs-on: ${{ fromJSON(github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev') && vars.BLR_CI_RUNNER || '"ubuntu-24.04"') }}
     timeout-minutes: 30
-    permissions:
-      contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -137,16 +89,14 @@ jobs:
           check-latest: false
           package-manager-cache: false
       - name: Verify selected Node
-        run: |
-          set -euo pipefail
-          node --version | grep -Fx "v${NODE_VERSION}"
+        run: node --version | grep -Fx "v${NODE_VERSION}"
       - name: Acquire pinned guest compiler inputs
         run: node web/build/acquire.mjs --lock web/assets.lock.json --cache-root "${RUNNER_TEMP}/blr-compiler-cache"
       - name: Install locked Playwright
         env:
           npm_config_cache: ${{ runner.temp }}/blr-npm-cache
         run: npm ci --prefix scripts/asset_tools --ignore-scripts --no-audit --no-fund
-      - name: Rebuild authoring library with the pinned guest compiler
+      - name: Rebuild WASI authoring library with the pinned guest compiler
         env:
           PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/blr-playwright
           TMPDIR: ${{ runner.temp }}

@@ -3,11 +3,10 @@
 # Blender's `linux_x64` library is amd64-only.
 #
 # Snapshot dates and exact apt pins are shared with `crates/blr_sys/tools/Dockerfile.blr` and
-# `.docker/Dockerfile.wheel`; `tooling_contract.rs` records all three. Dependabot updates only image
-# digests; `snapshot-security` detects superseded security packages. To re-pin, choose an exact
-# import time, resolve every stage's full package set across all three recipes, update the contract,
-# run its test, and build every stage. Each final image checks its CA bundle and replaces Python's
-# certifi bundles with it.
+# `.docker/Dockerfile.wheel`. Dependabot updates base-image digests; apt package pins require
+# review when changing their source snapshots. To re-pin, choose an exact import time, resolve
+# every stage's full package set across all three recipes, then build every stage. Each final image
+# checks its CA bundle and replaces Python's certifi bundles with it.
 
 ### Stage 1: build the Blender 5.3 `bpy` Python module from source.
 # Build `bpy` from the RNA schema's pinned source tag, independent of wheel availability. Ubuntu
@@ -192,8 +191,7 @@ ENV PYO3_PYTHON="/opt/python/bin/python3.13" \
     BLR_SYS_PYLIB_DIR="/opt/python/lib" \
     BLR_SYS_EMBED_NOPIE="1" \
     RUSTFLAGS="-L native=/opt/python/lib" \
-    # Generated crate debug info exhausted hosted-runner disk (workflow 30690882618); tests do
-    # not need Rust debug symbols.
+    # Tests do not need Rust debug symbols, which reduces build disk use.
     CARGO_PROFILE_DEV_DEBUG="0" \
     CARGO_PROFILE_TEST_DEBUG="0"
 
@@ -244,7 +242,7 @@ WORKDIR /workspace
 COPY --chown=${BLR_UID}:${BLR_GID} Cargo.toml Cargo.lock README.md /workspace/
 COPY --chown=${BLR_UID}:${BLR_GID} crates /workspace/crates
 COPY --chown=${BLR_UID}:${BLR_GID} scripts/run_live_tests.sh scripts/collect_live_tests.sh scripts/live_quarantine.lib.sh scripts/live_runner.lib.sh scripts/live_quarantine.txt scripts/live_test_baseline.txt scripts/live_runner_fixture_test.sh scripts/perf_samples.py /workspace/scripts/
-COPY --chown=${BLR_UID}:${BLR_GID} scripts/quarantine/mantaflow_fluid_crash.py /workspace/scripts/quarantine/
+COPY --chown=${BLR_UID}:${BLR_GID} scripts/quarantine/README.md /workspace/scripts/quarantine/
 # Root-owned, read-only marker proves the preceding COPY came from the Docker build context.
 RUN printf '%s\n' 'blr repository metadata excluded marker v1' > /workspace/.blr-repository-meta-excluded \
     && chown root:root /workspace/.blr-repository-meta-excluded \

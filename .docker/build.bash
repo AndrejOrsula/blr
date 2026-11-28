@@ -14,8 +14,6 @@ case "${DRY_RUN}" in
     *) die 'BLR_WRAPPER_DRY_RUN must be true or false' ;;
 esac
 
-DEFAULT_DOCKERHUB_USER="andrejorsula"
-
 WITH_SUDO=()
 if ! id -nG 2>/dev/null | tr ' ' '\n' | grep -Fxq docker; then
     echo "INFO: The current user $(id -un) is not detected in the docker group. All Docker commands will be run as root."
@@ -26,7 +24,7 @@ fi
 if [[ "$DRY_RUN" != true && "$DRY_RUN" != TRUE && -z "${DOCKERHUB_USER:-}" ]]; then
     DOCKERHUB_USER="$("${WITH_SUDO[@]}" docker info 2>/dev/null | sed '/Username:/!d;s/.* //' || true)"
 fi
-DOCKERHUB_USER="${DOCKERHUB_USER:-${DEFAULT_DOCKERHUB_USER}}"
+DOCKERHUB_USER="${DOCKERHUB_USER:-}"
 SCRIPT_DIR="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" &>/dev/null && pwd)"
 REPOSITORY_DIR="$(dirname "${SCRIPT_DIR}")"
 if [[ -f "${REPOSITORY_DIR}/Dockerfile" ]]; then
@@ -35,7 +33,7 @@ else
     echo >&2 -e "\033[1;31mERROR: Cannot build Docker image because \"${REPOSITORY_DIR}/Dockerfile\" does not exist.\033[0m"
     exit 1
 fi
-IMAGE_NAME="${DOCKERHUB_USER}/${REPOSITORY_NAME}"
+IMAGE_NAME="${DOCKERHUB_USER:+${DOCKERHUB_USER}/}${REPOSITORY_NAME}"
 
 BUILD_ARGS=()
 if (( $# > 0 )); then
