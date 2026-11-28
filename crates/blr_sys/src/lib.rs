@@ -1,8 +1,9 @@
 //! Raw generated Rust bindings for Blender's Python API (`bpy`).
 //!
-//! Enable `python` for the Blender 5.3.0 RNA bindings. To change them, edit their inputs
-//! and run the `generate` example. See `generated/README.md` for the generator version
-//! and checks. [`blr`](https://crates.io/crates/blr) provides the checked API.
+//! Enable `python` for the Blender 5.3.0 RNA bindings. The package ships the committed bindings;
+//! regenerating them needs a repository checkout and the pinned generator described in the
+//! [regeneration guide](https://github.com/AndrejOrsula/blr/blob/main/crates/blr_sys/generated/README.md).
+//! [`blr`](https://crates.io/crates/blr) provides the checked API.
 
 mod version;
 pub use version::BLENDER_VERSION;

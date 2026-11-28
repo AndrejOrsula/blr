@@ -4,8 +4,8 @@ The PyO3 bridge adds bounded `run_scene(json_text)` and `run_cube_probe(size)` t
 `_blr_browser_probe`. Transient calls return `blr-scene-v1` geometry and remove created IDs; GUI
 calls use a persistent lease. It does not expose the full native API.
 
-The browser runtime uses Blender 5.2.2; native bridge examples use Blender 5.3.0 and Rust 1.92.
-Emscripten pins are in the [runtime recipe](../runtime/README.md).
+The pinned browser runtimes use Blender 5.2.2; the [runtime recipe](../runtime/README.md), which
+holds the Emscripten pins, builds 5.3.0. Native bridge examples use Blender 5.3.0 and Rust 1.92.
 
 ## GUI and Python calls
 
@@ -20,8 +20,9 @@ reset_gui_scene(lease_token) -> json_text
 invalidate_gui_scene() -> None
 ```
 
-The Blender UI fork dispatches on its Python owner thread and supplies event-loop and JS/C queue
-APIs. `GuiRuntimeUncertainError` marks uncertain cleanup, context or lease state; drivers stop Rust
+The patched Blender GUI runtime ([build inputs](../runtime/gui/README.md#inputs-and-qualification))
+dispatches on its Python owner thread and supplies event-loop and JS/C queue APIs.
+`GuiRuntimeUncertainError` marks uncertain cleanup, context or lease state; drivers stop Rust
 dispatch, clear the lease and leave the last validated GLB stale. Validation, active-lease,
 stale-token and Edit Mode reset-preflight errors are recoverable `RuntimeError`s. Leave Edit Mode to
 retry. Create calls check uncertainty before parsing and preserve both errors if cleanup also fails.

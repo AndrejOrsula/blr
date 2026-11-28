@@ -10,7 +10,7 @@ Rust interface to Blender's Python API, targeting Blender 5.3.0.
 
 ```toml
 [dependencies]
-blr = "0.2.0"
+blr = "0.2"
 ```
 
 Set `PYO3_PYTHON` to a CPython 3.10+ interpreter compatible with Blender 5.3.0's `bpy` before
@@ -64,5 +64,5 @@ See [`crates/blr/examples`](crates/blr/examples) for more.
 
 - [Crate guide](crates/blr/README.md)
 - [API reference](https://docs.rs/blr)
-- [Browser playground](web/README.md)
+- [Browser playground (experimental)](web/README.md)
 - [Changelog](CHANGELOG.md)

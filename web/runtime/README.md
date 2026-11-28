@@ -4,7 +4,8 @@ This is the source-build recipe for the headless Blender WebAssembly runtime use
 `web/bridge`. It pins Blender 5.3.0 `02f0899d78e374b63e7181d9061e1f7ab03419cc`, Emscripten 7.0.1,
 CPython 3.13.18, Rust `nightly-2026-11-24`, and Node v24.19.0. `pins.json` alone names the Blender
 revision, patch file and CPython version. Headless and GUI scripts read them there. Configure checks
-dependency archive hashes and the staged runtime asset lock.
+dependency archive hashes and the staged runtime asset lock. The site still expects the previously
+pinned Blender 5.2.2 runtimes until both are rebuilt and repinned.
 
 ## GUI request transport
 

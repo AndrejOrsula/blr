@@ -52,7 +52,6 @@ python3 web/runtime/gui/dependencies/export-archive-list.py --dependencies-root 
 The lists feed four ordered GUI library arguments with one Dawn-pinned SPIRV-Tools pair. Stack,
 memory and Node probes check only this shader pipeline.
 
-Historical v2024.4/Emscripten 6.x receipts apply only to their inputs. Current pins passed source/SDK
-checks; a one-job build produced 63 verified archives and Node emitted WGSL. Dawn's `all` target fails
-in its unrelated WebGPU port, so build consumed archives only. GUI/browser checks remain separate. See
+Receipts apply only to the inputs they record. Dawn's `all` target fails in its unrelated WebGPU
+port, so build only the consumed archives. GUI and browser checks are separate; see
 [GUI inputs and qualification](../README.md#inputs-and-qualification) for the source boundary.

@@ -1,6 +1,7 @@
 # Browser playground
 
-Run Blender examples through `blr` in a browser playground that you build and serve locally.
+Run Blender examples through `blr` in an experimental browser playground that you build and serve
+locally. Native Blender is the supported environment.
 
 <a id="source-map"></a>
 
@@ -20,9 +21,10 @@ checks; [`notices/`](notices/) has licenses.
 
 ## What playground users can run
 
-Browser artifacts use Blender 5.2.2 and Rust 1.83.0-dev. Guest code must support that WASI compiler;
-it cannot link the full native crate or arbitrary Cargo dependencies. Native bridge tests use
-Blender 5.3.0 and Rust 1.92.
+The pinned browser artifacts use Blender 5.2.2 and Rust 1.83.0-dev. Guest code must support that
+WASI compiler; it cannot link the full native crate or arbitrary Cargo dependencies. Native bridge
+tests use Blender 5.3.0 and Rust 1.92. The [runtime recipe](runtime/README.md) already builds
+Blender 5.3.0; the site expects 5.2.2 until both browser runtimes are rebuilt and repinned.
 
 Threaded startup needs cross-origin isolation. On secure origins, `site/isolation.js` enables the
 `/blr/` service worker for one marked navigation; the next document removes `__blr_coi_setup=1`.
@@ -36,11 +38,11 @@ Fatal GUI failure returns to GLB, marks the last snapshot stale and leaves the e
 cannot confirm that work stopped.
 
 Rust recipes use `blr::domain` and `pub fn scene() -> Result<SceneRecipe, RecipeError>`; native
-startup uses `access`, while the browser adapter emits bounded commands. Entrypoints may run `main`.
-Legacy `blr::Scene`/`blr::Object` builders and `mod blr_demo;` support saved programs without
-Blender handles. Browser recipes allow 64 objects: cubes, UV spheres, cylinders, cones, toruses or
-planes. Unsupported kinds/options fail; native types support more. Fixtures match after defaults.
-Color is preview tint, not a Blender material.
+startup instantiates them with `SessionAccess`, while the browser adapter emits bounded commands.
+Entrypoints may run `main`. Legacy `blr::Scene`/`blr::Object` builders and `mod blr_demo;` support
+saved programs without Blender handles. Browser recipes allow 64 objects: cubes, UV spheres,
+cylinders, cones, toruses or planes. Unsupported kinds/options fail; native types support more.
+Fixtures match after defaults. Color is preview tint, not a Blender material.
 
 Headless runs snapshot geometry and remove their new IDs; uncertain cleanup blocks later calls.
 Cancel discards the active frame before retry. The editor leases generated meshes: success stages

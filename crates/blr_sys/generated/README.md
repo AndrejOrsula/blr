@@ -31,9 +31,10 @@ BLR_REGEN_INDEX=1 cargo test --locked -p blr_sys --test generated_index
 ## Regeneration
 
 Installing the crate uses the committed bindings; the generator source is not included here. To
-regenerate, supply a clean source checkout containing the exact revision and tree recorded in
-`provenance.json`, with a tracked manifest and lockfile that resolve the recorded PyO3 version.
-Verify the checkout and set `PYO3_BINDGEN_MANIFEST_DIR` to its `Cargo.toml`:
+regenerate, supply a clean [`pyo3_bindgen`](https://github.com/AndrejOrsula/pyo3_bindgen) checkout
+containing the exact revision and tree recorded in `provenance.json`, with a tracked manifest and
+lockfile that resolve the recorded PyO3 version. Verify the checkout and set
+`PYO3_BINDGEN_MANIFEST_DIR` to its `Cargo.toml`:
 
 ```bash
 test "$(git -C /path/to/pyo3_bindgen rev-parse HEAD)" = "6f8414914894a08dcd57921a00e6b6d01b2c7247"
