@@ -243,7 +243,9 @@ if [[ -z ${BLR_CHECK_DENY_TEST_BIN+x} ]]; then
 fi
 # Keep helper resolution deterministic for cargo-deny's child processes too.
 export PATH="${CARGO_HOME_DIR}/bin:/usr/local/bin:/usr/bin:/bin"
-# cargo-deny runs `cargo metadata`, which spawns rustc through any configured wrapper.
+# cargo-deny runs `cargo metadata`, which spawns rustc through any configured wrapper. A
+# checkout below a home whose `.cargo/config.toml` names one would need a tool this PATH no
+# longer reaches; empty values override every config layer.
 export RUSTC_WRAPPER="" RUSTC_WORKSPACE_WRAPPER=""
 ACTUAL="$("${DENY_BIN}" --version)"
 if [[ "${ACTUAL}" != "cargo-deny ${PIN}" ]]; then

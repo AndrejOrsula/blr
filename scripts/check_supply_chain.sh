@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
-# Require a 40-hex commit SHA for actions and hooks, exact Rust and Python versions
-# (PYTHON_RE), hashed installer wheels, and --locked for Cargo dependency resolution.
-# PyYAML must already be installed to check duplicate keys, aliases and inline commands.
+#
+# Repository supply-chain policy.
+#
+# Require commit-SHA GitHub Actions, exact hashed Python requirements and locked Cargo
+# dependency resolution in retained workflows. PyYAML rejects malformed YAML and duplicate keys.
 # The Docker recipe checks live in crates/blr/tests/tooling_contract.rs.
 set -euo pipefail
 
@@ -54,4 +56,4 @@ if ((FAILURES)); then
   echo "supply-chain policy: FAIL (${FAILURES} violation(s))" >&2
   exit 1
 fi
-echo "supply-chain policy: PASS — strict YAML semantics, immutable direct inputs, exact toolchains, pinned pre-commit installer, resolver-backed Cargo commands locked"
+echo "supply-chain checks: PASS — workflow action commits, locked Cargo commands, hashed Python requirements, local Docker wrapper guards"

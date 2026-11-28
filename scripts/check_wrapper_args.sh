@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #
-# TOOL-01 regression probe: the Docker/devcontainer wrapper scripts must preserve
+# Regression probe: the Docker/devcontainer wrapper scripts must preserve
 # caller argument boundaries.
 #
 # Every wrapper assembles its final command as a properly quoted bash array and, under

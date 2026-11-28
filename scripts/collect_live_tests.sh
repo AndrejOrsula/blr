@@ -189,7 +189,7 @@ run_bin() {
     BIN_STATUS[${key}]=quarantined
     BIN_QUARANTINED[${key}]=${#names[@]}
     QUARANTINED+=("${pkg}::${bin}")
-    echo "== live suite: ${pkg}::${bin} — SKIPPED (quarantined; reason + upstream repro in scripts/live_quarantine.txt) =="
+    echo "== live suite: ${pkg}::${bin} — SKIPPED (quarantined; see scripts/live_quarantine.txt) =="
     return 0
   fi
   RUNNABLE_COUNT=$((RUNNABLE_COUNT + ${#names[@]}))

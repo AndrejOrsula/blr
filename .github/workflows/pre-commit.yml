@@ -2,34 +2,19 @@ name: pre-commit
 
 on:
   push:
-    branches:
-      - main
-      - dev
+    branches: [main, dev]
   pull_request:
   workflow_dispatch:
-
-concurrency:
-  group: "${{ github.workflow }} @ ${{ github.event.pull_request.head.label || github.head_ref || github.ref }}"
-  cancel-in-progress: true
 
 permissions:
   contents: read
 
-
 env:
-  PYTHON_VERSION: "3.13.18"
   SKIP: cargo-fmt,cargo-update,cargo-clippy,cargo-check,cargo-test,cargo-test-doc,cargo-doc,cargo-deny-check
-  RUSTC_WRAPPER: ""
-  RUSTC_WORKSPACE_WRAPPER: ""
-  RUSTFLAGS: ""
-  CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER: cc
-  "CARGO_PROFILE_DEV_PACKAGE_*_OPT_LEVEL": "0"
-  CARGO_PROFILE_DEV_BUILD_OVERRIDE_OPT_LEVEL: "0"
 
 jobs:
-  pre-commit:
-    # Keep X64: the hadolint hook runs Docker.
-    runs-on: ${{ github.repository == 'AndrejOrsula/blr' && github.event.repository.private == true && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev') && fromJSON('["self-hosted","Linux","X64","ubuntu-latest"]') || fromJSON('["ubuntu-24.04"]') }}
+  hooks:
+    runs-on: ${{ fromJSON(github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev') && vars.BLR_CI_RUNNER || '"ubuntu-24.04"') }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -37,20 +22,13 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
-          python-version: ${{ env.PYTHON_VERSION }}
-
-      # pre-commit/action installs an unconstrained latest pre-commit release at runtime.
-      # Keep the runner package explicit and reproducible; hook environments remain governed
-      # by the SHA-pinned revisions in .pre-commit-config.yaml.
+          python-version: "3.13.18"
       - name: Install pinned pre-commit
         run: |
           python -m pip install --disable-pip-version-check --no-cache-dir \
             --require-hashes --only-binary=:all: \
             --requirement scripts/pre_commit_requirements.txt
-      - name: Supply-chain policy
-        run: bash scripts/check_supply_chain.sh
-      - name: Run pre-commit
+      - name: Supply-chain policy fixtures
+        run: bash scripts/check_supply_chain_fixture_test.sh
+      - name: Run pre-commit hooks
         run: python -m pre_commit run --all-files
-      - name: Apply fixes from pre-commit
-        uses: pre-commit-ci/lite-action@062bca0919bc9d6e66755cc05074b70c77e111fc # v1.2.0
-        if: always()

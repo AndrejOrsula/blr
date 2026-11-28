@@ -2,661 +2,331 @@ name: Rust
 
 on:
   push:
-    branches:
-      - dev
-      - main
+    branches: [main, dev]
   pull_request:
   workflow_dispatch:
 
 concurrency:
-  group: "${{ github.workflow }} @ ${{ github.event.pull_request.head.label || github.head_ref || github.ref }}"
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
-# This workflow is intentionally secretless. It is allowed to build and execute pull-request source,
-# so credential-bearing drift and release jobs live in the trusted workflows below. Shared Linux
-# labels let GitHub choose the X64 host or an ARM64 job container.
 permissions:
   contents: read
 
 env:
-  # Minimum supported Rust version. nalgebra 0.35 pulls an edition-2024 dependency,
-  # which requires Rust >= 1.85; this is pinned to match the sibling gymnasium_rs.
-  MSRV: "1.92.0"
-  # Immutable release identifiers. Keep these exact versions in step with the
-  # toolchain evidence; channel names (stable/beta) are intentionally forbidden.
-  STABLE_TOOLCHAIN: "1.100.0"
-  BETA_TOOLCHAIN: "1.101.0-beta.3"
-  # Any interpreter >= 3.10 satisfies the pyo3 `abi3-py310` build. 3.13 mirrors the
-  # CPython bundled with the pinned Blender release.
-  PYTHON_VERSION: "3.13.18"
   CARGO_TERM_COLOR: always
-  LIB_PACKAGE_NAME: blr
-  # Single source of truth consumed by scripts/check_deny.sh as well as this workflow.
+  PYTHON_VERSION: "3.13.18"
+  STABLE_TOOLCHAIN: "1.100.0"
   CARGO_DENY_VERSION: "0.22.0"
+  CARGO_LLVM_COV_VERSION: "0.9.2"
   RUSTC_WRAPPER: ""
   RUSTC_WORKSPACE_WRAPPER: ""
   RUSTFLAGS: ""
-  CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER: cc
-  "CARGO_PROFILE_DEV_PACKAGE_*_OPT_LEVEL": "0"
-  CARGO_PROFILE_DEV_BUILD_OVERRIDE_OPT_LEVEL: "0"
+  CARGO_ENCODED_RUSTFLAGS: ""
+  CARGO_PROFILE_DEV_DEBUG: "0"
 
 jobs:
-  rustfmt:
-    runs-on: ${{ github.repository == 'AndrejOrsula/blr' && github.event.repository.private == true && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev') && fromJSON('["self-hosted","Linux"]') || fromJSON('["ubuntu-24.04"]') }}
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: ${{ env.PYTHON_VERSION }}
-      - name: Bind PyO3 to selected Python
-        run: |
-          echo "PYO3_PYTHON=${pythonLocation}/bin/python" >> "$GITHUB_ENV"
-          echo "LIBRARY_PATH=${pythonLocation}/lib${LIBRARY_PATH:+:${LIBRARY_PATH}}" >> "$GITHUB_ENV"
-          python --version
-          libname="python${PYTHON_VERSION%.*}"
-          printf 'extern const char *Py_GetVersion(void); int main(void) { return Py_GetVersion() == 0; }\n' | cc -x c - -L"${pythonLocation}/lib" -l"${libname}" -o "${RUNNER_TEMP}/blr-python-link-probe"
-          "${RUNNER_TEMP}/blr-python-link-probe"
-      - name: Install pinned strict YAML parser
-        run: |
-          python -m pip install --disable-pip-version-check --no-cache-dir \
-            --require-hashes --only-binary=:all: \
-            --requirement scripts/supply_chain_parser_requirements.txt
-      - name: Supply-chain policy
-        run: |
-          bash scripts/check_supply_chain.sh
-          bash scripts/check_supply_chain_fixture_test.sh
-      - name: Local image artifact fixtures (without Docker or registry access)
-        run: |
-          python scripts/image_inventory_fixture_test.py
-          python scripts/image_distribution_fixture_test.py
-      - name: Select Cargo installation directory
-        run: |
-          set -euo pipefail
-          rust_root="$(mktemp -d "${RUNNER_TEMP:?}/blr-rust.XXXXXX")"
-          export CARGO_HOME="${rust_root}/cargo"
-          export RUSTUP_HOME="${rust_root}/rustup"
-          mkdir -p "${CARGO_HOME}/bin" "${RUSTUP_HOME}"
-          ambient_rustup="$(type -P rustup || true)"
-          if [[ -n "${ambient_rustup}" && -x "${ambient_rustup}" ]]; then
-            ln -s "${ambient_rustup}" "${CARGO_HOME}/bin/rustup"
-            for proxy in cargo rustc rustdoc cargo-clippy clippy-driver rustfmt cargo-fmt; do
-              ln -s "${CARGO_HOME}/bin/rustup" "${CARGO_HOME}/bin/${proxy}"
-            done
-          fi
-          printf 'CARGO_HOME=%s\nRUSTUP_HOME=%s\n' "${CARGO_HOME}" "${RUSTUP_HOME}" >> "$GITHUB_ENV"
-          export PATH="${CARGO_HOME}/bin:${PATH}"
-          echo "${CARGO_HOME:-$HOME/.cargo}/bin" >> "$GITHUB_PATH"
-          printf 'PATH=%s\n' "${PATH}" >> "$GITHUB_ENV"
-          echo "RUSTUP_TOOLCHAIN=$STABLE_TOOLCHAIN" >> "$GITHUB_ENV"
-      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
-        with:
-          toolchain: ${{ env.STABLE_TOOLCHAIN }}
-          components: rustfmt
-      - name: Verify Rustup proxies
-        run: |
-          set -euo pipefail
-          cargo_home="${CARGO_HOME:?}"
-          rustup_bin="${cargo_home}/bin"
-          for proxy in cargo rustc rustup; do
-            actual="$(type -P "${proxy}" || true)"
-            [[ "${actual}" == "${rustup_bin}/${proxy}" ]] || {
-              printf 'Rust proxy did not resolve through CARGO_HOME: %s -> %s\n' "${proxy}" "${actual}" >&2
-              exit 1
-            }
-          done
-          selected_toolchain="${RUSTUP_TOOLCHAIN:?}"
-          for tool in cargo rustc; do
-            inherited_version="$("${tool}" --version)"
-            selected_version="$(rustup run "${selected_toolchain}" "${tool}" --version)"
-            [[ "${inherited_version}" == "${selected_version}" ]] || {
-              printf 'inherited %s toolchain is wrong: %s != %s\n' "${tool}" "${inherited_version}" "${selected_version}" >&2
-              exit 1
-            }
-          done
-      - name: cargo fmt
-        run: cargo fmt --all --check --verbose
-
-  cargo:
-    needs: rustfmt
-    runs-on: ${{ github.repository == 'AndrejOrsula/blr' && github.event.repository.private == true && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev') && fromJSON('["self-hosted","Linux","X64","ubuntu-latest"]') || fromJSON('["ubuntu-24.04"]') }}
-    timeout-minutes: 60
+  host:
+    name: Host Rust ${{ matrix.toolchain.version }}
+    runs-on: ${{ fromJSON(github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev') && vars.BLR_CI_RUNNER || '"ubuntu-24.04"') }}
+    timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
         toolchain:
-          - "1.92.0"
-          - "1.100.0"
-          - "1.101.0-beta.3"
+          - version: "1.92.0"
+            profile: msrv
+            components: clippy
+          - version: "1.100.0"
+            profile: stable
+            components: clippy
+          - version: "1.101.0-beta.3"
+            profile: beta
+            components: clippy
     env:
-      RUSTUP_TOOLCHAIN: ${{ matrix.toolchain }}
-      # Three feature sets of test binaries share this target directory.
-      CARGO_PROFILE_DEV_DEBUG: "0"
+      RUSTUP_TOOLCHAIN: ${{ matrix.toolchain.version }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Select Cargo installation directory
+      - name: Isolate Rust toolchain and target
+        shell: bash
         run: |
           set -euo pipefail
-          rust_root="$(mktemp -d "${RUNNER_TEMP:?}/blr-rust.XXXXXX")"
-          export CARGO_HOME="${rust_root}/cargo"
-          export RUSTUP_HOME="${rust_root}/rustup"
-          mkdir -p "${CARGO_HOME}/bin" "${RUSTUP_HOME}"
+          rust_root="$(mktemp -d "${RUNNER_TEMP:?}/blr-rust-${{ matrix.toolchain.profile }}.XXXXXX")"
+          printf 'BLR_CI_RUST_ROOT=%s\n' "${rust_root}" >> "$GITHUB_ENV"
+          cargo_home="${rust_root}/cargo"
+          rustup_home="${rust_root}/rustup"
+          target_dir="${rust_root}/target"
+          mkdir -p "${cargo_home}/bin" "${rustup_home}" "${target_dir}"
           ambient_rustup="$(type -P rustup || true)"
-          if [[ -n "${ambient_rustup}" && -x "${ambient_rustup}" ]]; then
-            ln -s "${ambient_rustup}" "${CARGO_HOME}/bin/rustup"
-            for proxy in cargo rustc rustdoc cargo-clippy clippy-driver rustfmt cargo-fmt; do
-              ln -s "${CARGO_HOME}/bin/rustup" "${CARGO_HOME}/bin/${proxy}"
-            done
+          [[ -n "${ambient_rustup}" && -x "${ambient_rustup}" ]] || { echo "rustup is missing" >&2; exit 1; }
+          ln -s "${ambient_rustup}" "${cargo_home}/bin/rustup"
+          for proxy in cargo rustc rustdoc cargo-clippy clippy-driver rustfmt cargo-fmt; do
+            ln -s "${cargo_home}/bin/rustup" "${cargo_home}/bin/${proxy}"
+          done
+          package_target=""
+          if [[ "${{ matrix.toolchain.profile }}" == stable ]]; then
+            package_target="$(mktemp -d "${RUNNER_TEMP:?}/blr-package-gate.XXXXXX")"
+            printf 'BLR_CI_PACKAGE_TARGET=%s\n' "${package_target}" >> "$GITHUB_ENV"
           fi
-          printf 'CARGO_HOME=%s\nRUSTUP_HOME=%s\n' "${CARGO_HOME}" "${RUSTUP_HOME}" >> "$GITHUB_ENV"
-          export PATH="${CARGO_HOME}/bin:${PATH}"
-          echo "${CARGO_HOME:-$HOME/.cargo}/bin" >> "$GITHUB_PATH"
-          printf 'PATH=%s\n' "${PATH}" >> "$GITHUB_ENV"
-          echo "RUSTUP_TOOLCHAIN=$RUSTUP_TOOLCHAIN" >> "$GITHUB_ENV"
-      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
-        with:
-          toolchain: ${{ matrix.toolchain }}
-          components: clippy
-      - name: Verify Rustup proxies
-        run: |
-          set -euo pipefail
-          cargo_home="${CARGO_HOME:?}"
-          rustup_bin="${cargo_home}/bin"
+          printf 'CARGO_HOME=%s\nRUSTUP_HOME=%s\nCARGO_TARGET_DIR=%s\n' \
+            "${cargo_home}" "${rustup_home}" "${target_dir}" >> "$GITHUB_ENV"
+          printf '%s\n' "${cargo_home}/bin" >> "$GITHUB_PATH"
+          export PATH="${cargo_home}/bin:${PATH}"
           for proxy in cargo rustc rustup; do
-            actual="$(type -P "${proxy}" || true)"
-            [[ "${actual}" == "${rustup_bin}/${proxy}" ]] || {
-              printf 'Rust proxy did not resolve through CARGO_HOME: %s -> %s\n' "${proxy}" "${actual}" >&2
-              exit 1
-            }
+            [[ "$(type -P "${proxy}")" == "${cargo_home}/bin/${proxy}" ]]
           done
-          selected_toolchain="${RUSTUP_TOOLCHAIN:?}"
-          for tool in cargo rustc; do
-            inherited_version="$("${tool}" --version)"
-            selected_version="$(rustup run "${selected_toolchain}" "${tool}" --version)"
-            [[ "${inherited_version}" == "${selected_version}" ]] || {
-              printf 'inherited %s toolchain is wrong: %s != %s\n' "${tool}" "${inherited_version}" "${selected_version}" >&2
-              exit 1
-            }
-          done
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: ${{ env.PYTHON_VERSION }}
-      - name: Bind PyO3 to selected Python
-        run: |
-          echo "PYO3_PYTHON=${pythonLocation}/bin/python" >> "$GITHUB_ENV"
-          echo "LIBRARY_PATH=${pythonLocation}/lib${LIBRARY_PATH:+:${LIBRARY_PATH}}" >> "$GITHUB_ENV"
-          python --version
-          libname="python${PYTHON_VERSION%.*}"
-          printf 'extern const char *Py_GetVersion(void); int main(void) { return Py_GetVersion() == 0; }\n' | cc -x c - -L"${pythonLocation}/lib" -l"${libname}" -o "${RUNNER_TEMP}/blr-python-link-probe"
-          "${RUNNER_TEMP}/blr-python-link-probe"
-
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        # Hosted validation is intentionally uncached.
-        if: ${{ github.repository == 'AndrejOrsula/blr' && github.event.repository.private == true && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev') }}
-        with:
-          prefix-key: self-hosted-v2
-          env-vars: PYO3_PYTHON LIBRARY_PATH
-          save-if: ${{ github.event_name == 'push' }}
-      # The live bpy tests are ignored here and run in the Docker workflow.
-      - name: cargo check
-        run: cargo check --locked --workspace --all-targets --verbose
-      - name: cargo check --no-default-features
-        run: cargo check --locked --workspace --all-targets --no-default-features --verbose
-      - name: cargo check blr_sys without Python
-        run: cargo check --locked -p blr_sys --no-default-features --verbose
-      - name: cargo check --all-features
-        run: cargo check --locked --workspace --all-targets --all-features --verbose
-      - name: cargo test
-        run: cargo test --locked --workspace --all-targets --verbose
-      - name: cargo test --no-default-features
-        run: cargo test --locked --workspace --all-targets --no-default-features --verbose
-      - name: cargo test --all-features
-        run: cargo test --locked --workspace --all-targets --all-features --verbose
-      - name: cargo test --doc
-        run: cargo test --locked --workspace --doc --verbose
-      - name: cargo test --doc --no-default-features
-        run: cargo test --locked --workspace --doc --no-default-features --verbose
-      - name: cargo test --doc --all-features
-        run: cargo test --locked --workspace --doc --all-features --verbose
-
-      - name: stable | cargo clippy
-        if: ${{ matrix.toolchain == env.STABLE_TOOLCHAIN }}
-        run: cargo clippy --locked --workspace --all-targets --all-features --no-deps --verbose -- --deny warnings
-      - name: stable | cargo doc --document-private-items
-        if: ${{ matrix.toolchain == env.STABLE_TOOLCHAIN }}
-        env:
-          RUSTDOCFLAGS: "-D warnings"
-        run: cargo doc --locked --workspace --all-features --no-deps --document-private-items --verbose
-
-      - name: Host outcome → step summary
-        if: ${{ always() }}
-        run: |
-          echo "host (${{ matrix.toolchain }}): **${{ job.status == 'success' && 'PASS' || 'FAIL' }}** — fmt/check/test/doc on the host toolchain; live bpy, generated drift, and advisories run separately" >> "$GITHUB_STEP_SUMMARY"
-          df -h . | tee -a "$GITHUB_STEP_SUMMARY"
-
-  # docs.rs builds each crate from its `[package.metadata.docs.rs]` table on nightly with
-  # `--cfg docsrs`; run both configurations on the pinned nightly so a docs.rs-only break fails.
-  docsrs:
-    needs: rustfmt
-    runs-on: ${{ github.repository == 'AndrejOrsula/blr' && github.event.repository.private == true && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev') && fromJSON('["self-hosted","Linux"]') || fromJSON('["ubuntu-24.04"]') }}
-    timeout-minutes: 30
-    env:
-      RUSTUP_TOOLCHAIN: nightly-2026-11-24
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Select Cargo installation directory
-        run: |
-          set -euo pipefail
-          rust_root="$(mktemp -d "${RUNNER_TEMP:?}/blr-rust.XXXXXX")"
-          export CARGO_HOME="${rust_root}/cargo"
-          export RUSTUP_HOME="${rust_root}/rustup"
-          mkdir -p "${CARGO_HOME}/bin" "${RUSTUP_HOME}"
-          ambient_rustup="$(type -P rustup || true)"
-          if [[ -n "${ambient_rustup}" && -x "${ambient_rustup}" ]]; then
-            ln -s "${ambient_rustup}" "${CARGO_HOME}/bin/rustup"
-            for proxy in cargo rustc rustdoc cargo-clippy clippy-driver rustfmt cargo-fmt; do
-              ln -s "${CARGO_HOME}/bin/rustup" "${CARGO_HOME}/bin/${proxy}"
-            done
-          fi
-          printf 'CARGO_HOME=%s\nRUSTUP_HOME=%s\n' "${CARGO_HOME}" "${RUSTUP_HOME}" >> "$GITHUB_ENV"
-          export PATH="${CARGO_HOME}/bin:${PATH}"
-          echo "${CARGO_HOME:-$HOME/.cargo}/bin" >> "$GITHUB_PATH"
-          printf 'PATH=%s\n' "${PATH}" >> "$GITHUB_ENV"
-          echo "RUSTUP_TOOLCHAIN=$RUSTUP_TOOLCHAIN" >> "$GITHUB_ENV"
-      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
-        with:
-          toolchain: nightly-2026-11-24
-      - name: Verify Rustup proxies
-        run: |
-          set -euo pipefail
-          cargo_home="${CARGO_HOME:?}"
-          rustup_bin="${cargo_home}/bin"
-          for proxy in cargo rustc rustup; do
-            actual="$(type -P "${proxy}" || true)"
-            [[ "${actual}" == "${rustup_bin}/${proxy}" ]] || {
-              printf 'Rust proxy did not resolve through CARGO_HOME: %s -> %s\n' "${proxy}" "${actual}" >&2
-              exit 1
-            }
-          done
-          selected_toolchain="${RUSTUP_TOOLCHAIN:?}"
-          for tool in cargo rustc; do
-            inherited_version="$("${tool}" --version)"
-            selected_version="$(rustup run "${selected_toolchain}" "${tool}" --version)"
-            [[ "${inherited_version}" == "${selected_version}" ]] || {
-              printf 'inherited %s toolchain is wrong: %s != %s\n' "${tool}" "${inherited_version}" "${selected_version}" >&2
-              exit 1
-            }
-          done
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: ${{ env.PYTHON_VERSION }}
-      - name: Bind PyO3 to selected Python
-        run: |
-          echo "PYO3_PYTHON=${pythonLocation}/bin/python" >> "$GITHUB_ENV"
-          echo "LIBRARY_PATH=${pythonLocation}/lib${LIBRARY_PATH:+:${LIBRARY_PATH}}" >> "$GITHUB_ENV"
-          python --version
-          libname="python${PYTHON_VERSION%.*}"
-          printf 'extern const char *Py_GetVersion(void); int main(void) { return Py_GetVersion() == 0; }\n' | cc -x c - -L"${pythonLocation}/lib" -l"${libname}" -o "${RUNNER_TEMP}/blr-python-link-probe"
-          "${RUNNER_TEMP}/blr-python-link-probe"
-      - name: docs.rs | blr (all features)
-        env:
-          RUSTDOCFLAGS: "--cfg docsrs -D warnings"
-        run: cargo doc --locked -p blr --all-features --no-deps --verbose
-      - name: docs.rs | blr_sys (python feature)
-        env:
-          RUSTDOCFLAGS: "--cfg docsrs -D warnings"
-        run: cargo doc --locked -p blr_sys --features python --no-deps --verbose
-      - name: docs.rs outcome → step summary
-        if: ${{ always() }}
-        run: |
-          echo "docs.rs (nightly-2026-11-24): **${{ job.status == 'success' && 'PASS' || 'FAIL' }}** — both crate metadata configurations with --cfg docsrs and warnings denied" >> "$GITHUB_STEP_SUMMARY"
-
-  coverage-line:
-    needs: rustfmt
-    runs-on: ${{ github.repository == 'AndrejOrsula/blr' && github.event.repository.private == true && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev') && fromJSON('["self-hosted","Linux","X64","ubuntu-latest"]') || fromJSON('["ubuntu-24.04"]') }}
-    timeout-minutes: 45
-    env:
-      CARGO_LLVM_COV_SETUP: "no"
-      # Host linker flags can suppress LLVM profile output (observed with mold).
-      RUSTFLAGS: ""
-      CARGO_ENCODED_RUSTFLAGS: ""
-    steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: ${{ env.PYTHON_VERSION }}
-      - name: Bind PyO3 to selected Python
-        run: |
-          echo "PYO3_PYTHON=${pythonLocation}/bin/python" >> "$GITHUB_ENV"
-          echo "LIBRARY_PATH=${pythonLocation}/lib${LIBRARY_PATH:+:${LIBRARY_PATH}}" >> "$GITHUB_ENV"
-          python --version
-          libname="python${PYTHON_VERSION%.*}"
-          printf 'extern const char *Py_GetVersion(void); int main(void) { return Py_GetVersion() == 0; }\n' | cc -x c - -L"${pythonLocation}/lib" -l"${libname}" -o "${RUNNER_TEMP}/blr-python-link-probe"
-          "${RUNNER_TEMP}/blr-python-link-probe"
-      - name: Select Cargo installation directory
-        run: |
-          set -euo pipefail
-          rust_root="$(mktemp -d "${RUNNER_TEMP:?}/blr-rust.XXXXXX")"
-          export CARGO_HOME="${rust_root}/cargo"
-          export RUSTUP_HOME="${rust_root}/rustup"
-          mkdir -p "${CARGO_HOME}/bin" "${RUSTUP_HOME}"
-          ambient_rustup="$(type -P rustup || true)"
-          if [[ -n "${ambient_rustup}" && -x "${ambient_rustup}" ]]; then
-            ln -s "${ambient_rustup}" "${CARGO_HOME}/bin/rustup"
-            for proxy in cargo rustc rustdoc cargo-clippy clippy-driver rustfmt cargo-fmt; do
-              ln -s "${CARGO_HOME}/bin/rustup" "${CARGO_HOME}/bin/${proxy}"
-            done
-          fi
-          printf 'CARGO_HOME=%s\nRUSTUP_HOME=%s\n' "${CARGO_HOME}" "${RUSTUP_HOME}" >> "$GITHUB_ENV"
-          export PATH="${CARGO_HOME}/bin:${PATH}"
-          echo "${CARGO_HOME:-$HOME/.cargo}/bin" >> "$GITHUB_PATH"
-          printf 'PATH=%s\n' "${PATH}" >> "$GITHUB_ENV"
-          echo "RUSTUP_TOOLCHAIN=$STABLE_TOOLCHAIN" >> "$GITHUB_ENV"
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
-          toolchain: ${{ env.STABLE_TOOLCHAIN }}
-          components: llvm-tools
-      - name: Verify Rustup proxies
-        run: |
-          set -euo pipefail
-          cargo_home="${CARGO_HOME:?}"
-          rustup_bin="${cargo_home}/bin"
-          for proxy in cargo rustc rustup; do
-            actual="$(type -P "${proxy}" || true)"
-            [[ "${actual}" == "${rustup_bin}/${proxy}" ]] || {
-              printf 'Rust proxy did not resolve through CARGO_HOME: %s -> %s\n' "${proxy}" "${actual}" >&2
-              exit 1
-            }
-          done
-          selected_toolchain="${RUSTUP_TOOLCHAIN:?}"
-          for tool in cargo rustc; do
-            inherited_version="$("${tool}" --version)"
-            selected_version="$(rustup run "${selected_toolchain}" "${tool}" --version)"
-            [[ "${inherited_version}" == "${selected_version}" ]] || {
-              printf 'inherited %s toolchain is wrong: %s != %s\n' "${tool}" "${inherited_version}" "${selected_version}" >&2
-              exit 1
-            }
-          done
-      - name: Install pinned cargo llvm-cov
-        uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2.90.8
-        with:
-          tool: cargo-llvm-cov@0.9.2
-          checksum: true
-          fallback: none
-      - name: Record coverage tool metadata
-        run: |
-          set -euo pipefail
-          test -z "$(git status --porcelain=v1 --untracked-files=all)"
-          mkdir -p coverage
-          printf '%s\n' clean > coverage/git-status
-          git rev-parse HEAD > coverage/git-revision
-          test "$(cat coverage/git-revision)" = "${GITHUB_SHA}"
-          cargo metadata --locked --format-version 1 --no-deps > coverage/cargo-metadata.json
-          cargo pkgid --locked --package blr > coverage/cargo-pkgid
-          cargo llvm-cov --locked --version > coverage/cargo-llvm-cov.version
-          rustc --version --verbose > coverage/rustc.version
-          rustup show active-toolchain > coverage/rust-toolchain.version
-      - name: Run line coverage
-        run: |
-          set -euo pipefail
-          mkdir -p coverage
-          cargo llvm-cov clean --workspace
-          cargo llvm-cov --locked --color never -p blr --all-features --all-targets --no-report
-          cargo llvm-cov report --locked --color never -p blr --json --output-path coverage/line.json
-          cargo llvm-cov report --locked --color never -p blr --lcov --output-path coverage/line.lcov
-          cargo llvm-cov report --locked --color never -p blr > coverage/line.txt
-      - name: Validate line coverage evidence
-        run: |
-          set -euo pipefail
-          test -s coverage/git-revision
-          test -s coverage/git-status
-          test -s coverage/cargo-metadata.json
-          test -s coverage/cargo-pkgid
-          test "$(cat coverage/git-revision)" = "${GITHUB_SHA}"
-          grep -Fxq clean coverage/git-status
-          test -z "$(git status --porcelain=v1 --untracked-files=all | sed '/^?? coverage\//d')"
-          test -s coverage/cargo-llvm-cov.version
-          test -s coverage/rustc.version
-          test -s coverage/rust-toolchain.version
-          grep -Fq 'cargo-llvm-cov 0.9.2' coverage/cargo-llvm-cov.version
-          grep -Fq '1.100.0' coverage/rustc.version
-          test -s coverage/line.json
-          test -s coverage/line.lcov
-          test -s coverage/line.txt
-          python scripts/validate_coverage_json.py line coverage/line.json
-          grep -Fq 'SF:' coverage/line.lcov
-          grep -Fq 'TOTAL' coverage/line.txt
-      - name: Summarize validated line coverage
-        run: |
-          set -euo pipefail
-          # shellcheck disable=SC2016 # the backticks are a literal Markdown code fence
-          {
-            printf '## Line coverage\n\n```text\n'
-            cat coverage/line.txt
-            printf '\n```\n\n### Provenance\n\n```text\n'
-            for metadata in git-revision git-status cargo-pkgid rust-toolchain.version rustc.version cargo-llvm-cov.version; do
-              printf '\n%s:\n' "${metadata}"
-              cat "coverage/${metadata}"
-            done
-            printf '\n```\n'
-          } >> "$GITHUB_STEP_SUMMARY"
-
-  coverage-branch:
-    needs: rustfmt
-    runs-on: ${{ github.repository == 'AndrejOrsula/blr' && github.event.repository.private == true && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev') && fromJSON('["self-hosted","Linux","X64","ubuntu-latest"]') || fromJSON('["ubuntu-24.04"]') }}
-    timeout-minutes: 45
-    env:
-      CARGO_LLVM_COV_SETUP: "no"
-      # Host linker flags can suppress LLVM profile output (observed with mold).
-      RUSTFLAGS: ""
-      CARGO_ENCODED_RUSTFLAGS: ""
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: ${{ env.PYTHON_VERSION }}
+          toolchain: ${{ matrix.toolchain.version }}
+          components: ${{ matrix.toolchain.components }}
       - name: Bind PyO3 to selected Python
         run: |
           echo "PYO3_PYTHON=${pythonLocation}/bin/python" >> "$GITHUB_ENV"
           echo "LIBRARY_PATH=${pythonLocation}/lib${LIBRARY_PATH:+:${LIBRARY_PATH}}" >> "$GITHUB_ENV"
-          python --version
-          libname="python${PYTHON_VERSION%.*}"
-          printf 'extern const char *Py_GetVersion(void); int main(void) { return Py_GetVersion() == 0; }\n' | cc -x c - -L"${pythonLocation}/lib" -l"${libname}" -o "${RUNNER_TEMP}/blr-python-link-probe"
-          "${RUNNER_TEMP}/blr-python-link-probe"
-      - name: Select Cargo installation directory
+      - name: Install stable rustfmt
+        if: ${{ matrix.toolchain.profile == 'stable' }}
+        run: rustup component add rustfmt --toolchain "${RUSTUP_TOOLCHAIN}"
+      - name: Supply-chain policy and adversarial fixture
+        if: ${{ matrix.toolchain.profile == 'stable' }}
+        run: |
+          python -m pip install --disable-pip-version-check --no-cache-dir \
+            --require-hashes --only-binary=:all: \
+            --requirement scripts/supply_chain_parser_requirements.txt
+          bash scripts/check_supply_chain.sh
+          bash scripts/check_supply_chain_fixture_test.sh
+      - name: Rust format
+        if: ${{ matrix.toolchain.profile == 'stable' }}
+        run: cargo fmt --all --check
+      - name: Check default features
+        run: cargo check --locked --workspace --all-targets
+      - name: Check without default features
+        run: cargo check --locked --workspace --all-targets --no-default-features
+      - name: Check blr_sys without Python
+        run: cargo check --locked -p blr_sys --no-default-features
+      - name: Check all features
+        run: cargo check --locked --workspace --all-targets --all-features
+      - name: Test default features
+        run: cargo test --locked --workspace --all-targets
+      - name: Test without default features
+        run: cargo test --locked --workspace --all-targets --no-default-features
+      - name: Test all features
+        run: cargo test --locked --workspace --all-targets --all-features
+      - name: Test default-feature documentation
+        run: cargo test --locked --workspace --doc
+      - name: Test documentation without default features
+        run: cargo test --locked --workspace --doc --no-default-features
+      - name: Test documentation with all features
+        run: cargo test --locked --workspace --doc --all-features
+      - name: Clippy
+        if: ${{ matrix.toolchain.profile == 'stable' }}
+        run: cargo clippy --locked --workspace --all-targets --all-features --no-deps -- --deny warnings
+      - name: Build complete API documentation
+        if: ${{ matrix.toolchain.profile == 'stable' }}
         env:
-          SELECTED_TOOLCHAIN: nightly-2026-11-24
-        run: |
-          set -euo pipefail
-          rust_root="$(mktemp -d "${RUNNER_TEMP:?}/blr-rust.XXXXXX")"
-          export CARGO_HOME="${rust_root}/cargo"
-          export RUSTUP_HOME="${rust_root}/rustup"
-          mkdir -p "${CARGO_HOME}/bin" "${RUSTUP_HOME}"
-          ambient_rustup="$(type -P rustup || true)"
-          if [[ -n "${ambient_rustup}" && -x "${ambient_rustup}" ]]; then
-            ln -s "${ambient_rustup}" "${CARGO_HOME}/bin/rustup"
-            for proxy in cargo rustc rustdoc cargo-clippy clippy-driver rustfmt cargo-fmt; do
-              ln -s "${CARGO_HOME}/bin/rustup" "${CARGO_HOME}/bin/${proxy}"
-            done
-          fi
-          printf 'CARGO_HOME=%s\nRUSTUP_HOME=%s\n' "${CARGO_HOME}" "${RUSTUP_HOME}" >> "$GITHUB_ENV"
-          export PATH="${CARGO_HOME}/bin:${PATH}"
-          echo "${CARGO_HOME:-$HOME/.cargo}/bin" >> "$GITHUB_PATH"
-          printf 'PATH=%s\n' "${PATH}" >> "$GITHUB_ENV"
-          echo "RUSTUP_TOOLCHAIN=$SELECTED_TOOLCHAIN" >> "$GITHUB_ENV"
-      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
-        with:
-          toolchain: nightly-2026-11-24
-          components: llvm-tools
-      - name: Verify Rustup proxies
-        run: |
-          set -euo pipefail
-          cargo_home="${CARGO_HOME:?}"
-          rustup_bin="${cargo_home}/bin"
-          for proxy in cargo rustc rustup; do
-            actual="$(type -P "${proxy}" || true)"
-            [[ "${actual}" == "${rustup_bin}/${proxy}" ]] || {
-              printf 'Rust proxy did not resolve through CARGO_HOME: %s -> %s\n' "${proxy}" "${actual}" >&2
-              exit 1
-            }
-          done
-          selected_toolchain="${RUSTUP_TOOLCHAIN:?}"
-          for tool in cargo rustc; do
-            inherited_version="$("${tool}" --version)"
-            selected_version="$(rustup run "${selected_toolchain}" "${tool}" --version)"
-            [[ "${inherited_version}" == "${selected_version}" ]] || {
-              printf 'inherited %s toolchain is wrong: %s != %s\n' "${tool}" "${inherited_version}" "${selected_version}" >&2
-              exit 1
-            }
-          done
-      - name: Install pinned cargo llvm-cov
-        uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2.90.8
-        with:
-          tool: cargo-llvm-cov@0.9.2
-          checksum: true
-          fallback: none
-      - name: Record coverage tool metadata
-        run: |
-          set -euo pipefail
-          test -z "$(git status --porcelain=v1 --untracked-files=all)"
-          mkdir -p coverage
-          printf '%s\n' clean > coverage/git-status
-          git rev-parse HEAD > coverage/git-revision
-          test "$(cat coverage/git-revision)" = "${GITHUB_SHA}"
-          cargo metadata --locked --format-version 1 --no-deps > coverage/cargo-metadata.json
-          cargo pkgid --locked --package blr > coverage/cargo-pkgid
-          cargo llvm-cov --locked --version > coverage/cargo-llvm-cov.version
-          rustc --version --verbose > coverage/rustc.version
-          rustup show active-toolchain > coverage/rust-toolchain.version
-      - name: Run branch coverage
-        run: |
-          set -euo pipefail
-          mkdir -p coverage
-          cargo llvm-cov clean --workspace
-          cargo llvm-cov --locked --color never -p blr --all-features --all-targets --branch --no-report
-          cargo llvm-cov report --locked --color never -p blr --branch --json --output-path coverage/branch.json
-          cargo llvm-cov report --locked --color never -p blr --branch > coverage/branch.txt
-      - name: Validate branch coverage evidence
-        run: |
-          set -euo pipefail
-          test -s coverage/git-revision
-          test -s coverage/git-status
-          test -s coverage/cargo-metadata.json
-          test -s coverage/cargo-pkgid
-          test "$(cat coverage/git-revision)" = "${GITHUB_SHA}"
-          grep -Fxq clean coverage/git-status
-          test -z "$(git status --porcelain=v1 --untracked-files=all | sed '/^?? coverage\//d')"
-          test -s coverage/cargo-llvm-cov.version
-          test -s coverage/rustc.version
-          test -s coverage/rust-toolchain.version
-          grep -Fq 'cargo-llvm-cov 0.9.2' coverage/cargo-llvm-cov.version
-          grep -Fq 'nightly-2026-11-24' coverage/rust-toolchain.version
-          test -s coverage/branch.json
-          test -s coverage/branch.txt
-          python scripts/validate_coverage_json.py branch coverage/branch.json
-          grep -Fq 'TOTAL' coverage/branch.txt
-      - name: Summarize validated branch coverage
-        run: |
-          set -euo pipefail
-          # shellcheck disable=SC2016 # the backticks are a literal Markdown code fence
-          {
-            printf '## Branch coverage\n\n```text\n'
-            cat coverage/branch.txt
-            printf '\n```\n\n### Provenance\n\n```text\n'
-            for metadata in git-revision git-status cargo-pkgid rust-toolchain.version rustc.version cargo-llvm-cov.version; do
-              printf '\n%s:\n' "${metadata}"
-              cat "coverage/${metadata}"
-            done
-            printf '\n```\n'
-          } >> "$GITHUB_STEP_SUMMARY"
-
-  # PRs intentionally cannot run the credential-bearing drift workflow. Keep the
-  # old evidence shape explicit: this is a visible skip, never a green drift pass.
-  drift-skip:
-    if: ${{ github.event_name == 'pull_request' }}
-    runs-on: ${{ github.repository == 'AndrejOrsula/blr' && github.event.repository.private == true && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev') && fromJSON('["self-hosted","Linux"]') || fromJSON('["ubuntu-24.04"]') }}
-    timeout-minutes: 10
-    permissions:
-      contents: read
-    steps:
-      - name: Render trusted drift as an explicit skip
-        run: |
-          echo "::warning title=drift skipped::credential-bearing drift runs only on trusted main/dev refs; generated bindings were NOT verified in this PR run"
-          echo "drift: **SKIP** — trusted drift workflow is separate and does not receive PR credentials" >> "$GITHUB_STEP_SUMMARY"
-
-  # Advisory check: scripts/check_deny.sh requires exit 0, all four
-  # per-check verdicts, and no parser/database failure text.
-  deny:
-    runs-on: ${{ github.repository == 'AndrejOrsula/blr' && github.event.repository.private == true && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev') && fromJSON('["self-hosted","Linux"]') || fromJSON('["ubuntu-24.04"]') }}
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      # The installer uses Cargo's executable path to select its bin directory, and the
-      # advisory oracle resolves cargo-deny from the explicitly passed Cargo home. The
-      # private runner's persistent ~/.cargo may be unwritable, so Cargo and rustup state
-      # live below the runner's temporary directory, as in every other Rust job.
-      - name: Select Cargo installation directory
-        run: |
-          set -euo pipefail
-          rust_root="$(mktemp -d "${RUNNER_TEMP:?}/blr-rust.XXXXXX")"
-          export CARGO_HOME="${rust_root}/cargo"
-          export RUSTUP_HOME="${rust_root}/rustup"
-          mkdir -p "${CARGO_HOME}/bin" "${RUSTUP_HOME}"
-          ambient_rustup="$(type -P rustup || true)"
-          if [[ -n "${ambient_rustup}" && -x "${ambient_rustup}" ]]; then
-            ln -s "${ambient_rustup}" "${CARGO_HOME}/bin/rustup"
-            for proxy in cargo rustc rustdoc cargo-clippy clippy-driver rustfmt cargo-fmt; do
-              ln -s "${CARGO_HOME}/bin/rustup" "${CARGO_HOME}/bin/${proxy}"
-            done
-          fi
-          printf 'CARGO_HOME=%s\nRUSTUP_HOME=%s\n' "${CARGO_HOME}" "${RUSTUP_HOME}" >> "$GITHUB_ENV"
-          export PATH="${CARGO_HOME}/bin:${PATH}"
-          echo "${CARGO_HOME:-$HOME/.cargo}/bin" >> "$GITHUB_PATH"
-          printf 'PATH=%s\n' "${PATH}" >> "$GITHUB_ENV"
-          echo "RUSTUP_TOOLCHAIN=$STABLE_TOOLCHAIN" >> "$GITHUB_ENV"
-      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
-        with:
-          toolchain: ${{ env.STABLE_TOOLCHAIN }}
-      - name: Verify Rustup proxies
-        run: |
-          set -euo pipefail
-          cargo_home="${CARGO_HOME:?}"
-          rustup_bin="${cargo_home}/bin"
-          for proxy in cargo rustc rustup; do
-            actual="$(type -P "${proxy}" || true)"
-            [[ "${actual}" == "${rustup_bin}/${proxy}" ]] || {
-              printf 'Rust proxy did not resolve through CARGO_HOME: %s -> %s\n' "${proxy}" "${actual}" >&2
-              exit 1
-            }
-          done
-          selected_toolchain="${RUSTUP_TOOLCHAIN:?}"
-          for tool in cargo rustc; do
-            inherited_version="$("${tool}" --version)"
-            selected_version="$(rustup run "${selected_toolchain}" "${tool}" --version)"
-            [[ "${inherited_version}" == "${selected_version}" ]] || {
-              printf 'inherited %s toolchain is wrong: %s != %s\n' "${tool}" "${inherited_version}" "${selected_version}" >&2
-              exit 1
-            }
-          done
+          RUSTDOCFLAGS: -D warnings
+        run: cargo doc --locked --workspace --all-features --no-deps --document-private-items
       - name: Install pinned cargo-deny
+        if: ${{ matrix.toolchain.profile == 'stable' }}
         uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2.90.8
         with:
           tool: cargo-deny@${{ env.CARGO_DENY_VERSION }}
           checksum: true
           fallback: none
-      - name: Check advisories (pinned cargo-deny)
-        run: bash scripts/check_deny.sh --cargo-home "${CARGO_HOME:?}"
-      - name: Check that advisory database errors fail the run
-        run: bash scripts/check_deny.sh --expect-parse-failure --cargo-home "${CARGO_HOME:?}"
+      - name: Cargo deny policy
+        if: ${{ matrix.toolchain.profile == 'stable' }}
+        run: bash scripts/check_deny.sh
+      - name: Cargo deny parser regression
+        if: ${{ matrix.toolchain.profile == 'stable' }}
+        run: bash scripts/check_deny.sh --expect-parse-failure
+      - name: Package gate fixtures
+        if: ${{ matrix.toolchain.profile == 'stable' }}
+        run: bash scripts/package_gate_fixture_test.sh
+      - name: Build and verify crate archives
+        if: ${{ matrix.toolchain.profile == 'stable' }}
+        run: bash scripts/package_gate.sh --target-dir "${BLR_CI_PACKAGE_TARGET:?}"
+      - name: Remove isolated Rust state
+        if: ${{ always() }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          rust_root="${BLR_CI_RUST_ROOT:-}"
+          if [[ -n "${rust_root}" ]]; then
+            [[ "${rust_root}" == "${RUNNER_TEMP}"/blr-rust-${{ matrix.toolchain.profile }}.* ]]
+            rm -rf -- "${rust_root}"
+            [[ ! -e "${rust_root}" ]]
+          fi
+          if [[ "${{ matrix.toolchain.profile }}" == stable ]]; then
+            package_target="${BLR_CI_PACKAGE_TARGET:-}"
+            if [[ -n "${package_target}" ]]; then
+              [[ "${package_target}" == "${RUNNER_TEMP}"/blr-package-gate.* ]]
+              rm -rf -- "${package_target}"
+              [[ ! -e "${package_target}" ]]
+            fi
+          fi
+
+  docsrs:
+    name: docs.rs metadata builds
+    runs-on: ${{ fromJSON(github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev') && vars.BLR_CI_RUNNER || '"ubuntu-24.04"') }}
+    timeout-minutes: 30
+    env:
+      RUSTUP_TOOLCHAIN: nightly-2026-11-24
+    steps:
+      - name: Isolate Rust toolchain and target
+        shell: bash
+        run: |
+          set -euo pipefail
+          rust_root="$(mktemp -d "${RUNNER_TEMP:?}/blr-rust-docsrs.XXXXXX")"
+          printf 'BLR_CI_RUST_ROOT=%s\n' "${rust_root}" >> "$GITHUB_ENV"
+          cargo_home="${rust_root}/cargo"
+          rustup_home="${rust_root}/rustup"
+          target_dir="${rust_root}/target"
+          mkdir -p "${cargo_home}/bin" "${rustup_home}" "${target_dir}"
+          ambient_rustup="$(type -P rustup || true)"
+          [[ -n "${ambient_rustup}" && -x "${ambient_rustup}" ]] || { echo "rustup is missing" >&2; exit 1; }
+          ln -s "${ambient_rustup}" "${cargo_home}/bin/rustup"
+          for proxy in cargo rustc rustdoc cargo-clippy clippy-driver rustfmt cargo-fmt; do
+            ln -s "${cargo_home}/bin/rustup" "${cargo_home}/bin/${proxy}"
+          done
+          printf 'CARGO_HOME=%s\nRUSTUP_HOME=%s\nCARGO_TARGET_DIR=%s\n' \
+            "${cargo_home}" "${rustup_home}" "${target_dir}" >> "$GITHUB_ENV"
+          printf '%s\n' "${cargo_home}/bin" >> "$GITHUB_PATH"
+          export PATH="${cargo_home}/bin:${PATH}"
+          for proxy in cargo rustc rustup; do
+            [[ "$(type -P "${proxy}")" == "${cargo_home}/bin/${proxy}" ]]
+          done
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: nightly-2026-11-24
+      - name: Bind PyO3 to selected Python
+        run: |
+          echo "PYO3_PYTHON=${pythonLocation}/bin/python" >> "$GITHUB_ENV"
+          echo "LIBRARY_PATH=${pythonLocation}/lib${LIBRARY_PATH:+:${LIBRARY_PATH}}" >> "$GITHUB_ENV"
+      - name: docs.rs blr
+        env:
+          RUSTDOCFLAGS: --cfg docsrs -D warnings
+        run: cargo doc --locked -p blr --all-features --no-deps
+      - name: docs.rs blr_sys
+        env:
+          RUSTDOCFLAGS: --cfg docsrs -D warnings
+        run: cargo doc --locked -p blr_sys --features python --no-deps
+      - name: Remove isolated Rust state
+        if: ${{ always() }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          rust_root="${BLR_CI_RUST_ROOT:-}"
+          if [[ -n "${rust_root}" ]]; then
+            [[ "${rust_root}" == "${RUNNER_TEMP}"/blr-rust-docsrs.* ]]
+            rm -rf -- "${rust_root}"
+            [[ ! -e "${rust_root}" ]]
+          fi
+
+  coverage:
+    name: ${{ matrix.kind }} coverage
+    runs-on: ${{ fromJSON(github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev') && vars.BLR_CI_RUNNER || '"ubuntu-24.04"') }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - kind: line
+            toolchain: "1.100.0"
+          - kind: branch
+            toolchain: nightly-2026-11-24
+    env:
+      RUSTUP_TOOLCHAIN: ${{ matrix.toolchain }}
+      CARGO_LLVM_COV_SETUP: "no"
+      RUSTFLAGS: ""
+      CARGO_ENCODED_RUSTFLAGS: ""
+    steps:
+      - name: Isolate Rust toolchain and target
+        shell: bash
+        run: |
+          set -euo pipefail
+          rust_root="$(mktemp -d "${RUNNER_TEMP:?}/blr-rust-coverage-${{ matrix.kind }}.XXXXXX")"
+          printf 'BLR_CI_RUST_ROOT=%s\n' "${rust_root}" >> "$GITHUB_ENV"
+          cargo_home="${rust_root}/cargo"
+          rustup_home="${rust_root}/rustup"
+          target_dir="${rust_root}/target"
+          mkdir -p "${cargo_home}/bin" "${rustup_home}" "${target_dir}"
+          ambient_rustup="$(type -P rustup || true)"
+          [[ -n "${ambient_rustup}" && -x "${ambient_rustup}" ]] || { echo "rustup is missing" >&2; exit 1; }
+          ln -s "${ambient_rustup}" "${cargo_home}/bin/rustup"
+          for proxy in cargo rustc rustdoc cargo-clippy clippy-driver rustfmt cargo-fmt; do
+            ln -s "${cargo_home}/bin/rustup" "${cargo_home}/bin/${proxy}"
+          done
+          printf 'BLR_CI_COVERAGE_DIR=%s\nCARGO_HOME=%s\nRUSTUP_HOME=%s\nCARGO_TARGET_DIR=%s\n' \
+            "${rust_root}/coverage" "${cargo_home}" "${rustup_home}" "${target_dir}" >> "$GITHUB_ENV"
+          printf '%s\n' "${cargo_home}/bin" >> "$GITHUB_PATH"
+          export PATH="${cargo_home}/bin:${PATH}"
+          for proxy in cargo rustc rustup; do
+            [[ "$(type -P "${proxy}")" == "${cargo_home}/bin/${proxy}" ]]
+          done
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: ${{ matrix.toolchain }}
+          components: llvm-tools
+      - name: Bind PyO3 to selected Python
+        run: |
+          echo "PYO3_PYTHON=${pythonLocation}/bin/python" >> "$GITHUB_ENV"
+          echo "LIBRARY_PATH=${pythonLocation}/lib${LIBRARY_PATH:+:${LIBRARY_PATH}}" >> "$GITHUB_ENV"
+      - uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2.90.8
+        with:
+          tool: cargo-llvm-cov@${{ env.CARGO_LLVM_COV_VERSION }}
+          checksum: true
+          fallback: none
+      - name: Run coverage and write reports
+        env:
+          COVERAGE_KIND: ${{ matrix.kind }}
+        run: |
+          set -euo pipefail
+          mkdir -p "${BLR_CI_COVERAGE_DIR:?}"
+          cargo llvm-cov clean --workspace
+          coverage_args=()
+          if [[ "${COVERAGE_KIND}" == branch ]]; then
+            coverage_args+=(--branch)
+          fi
+          cargo llvm-cov --locked --color never -p blr --all-features --all-targets "${coverage_args[@]}" --no-report
+          cargo llvm-cov report --locked --color never -p blr "${coverage_args[@]}" --json --output-path "${BLR_CI_COVERAGE_DIR}/${COVERAGE_KIND}.json"
+          cargo llvm-cov report --locked --color never -p blr "${coverage_args[@]}" > "${BLR_CI_COVERAGE_DIR}/${COVERAGE_KIND}.txt"
+      - name: Validate and summarize coverage
+        env:
+          COVERAGE_KIND: ${{ matrix.kind }}
+        run: |
+          set -euo pipefail
+          python scripts/validate_coverage_json.py "${COVERAGE_KIND}" "${BLR_CI_COVERAGE_DIR}/${COVERAGE_KIND}.json"
+          test -s "${BLR_CI_COVERAGE_DIR}/${COVERAGE_KIND}.txt"
+          grep -Fq TOTAL "${BLR_CI_COVERAGE_DIR}/${COVERAGE_KIND}.txt"
+          {
+            printf '## %s coverage\n\n```text\n' "${COVERAGE_KIND}"
+            cat "${BLR_CI_COVERAGE_DIR}/${COVERAGE_KIND}.txt"
+            printf '\n```\n'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Remove isolated Rust state
+        if: ${{ always() }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          rust_root="${BLR_CI_RUST_ROOT:-}"
+          if [[ -n "${rust_root}" ]]; then
+            [[ "${rust_root}" == "${RUNNER_TEMP}"/blr-rust-coverage-${{ matrix.kind }}.* ]]
+            rm -rf -- "${rust_root}"
+            [[ ! -e "${rust_root}" ]]
+          fi

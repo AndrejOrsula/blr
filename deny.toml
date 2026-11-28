@@ -44,7 +44,7 @@ private = { ignore = true }
 [bans]
 multiple-versions = "warn"
 wildcards = "deny"
-# The private browser bridge (`publish = false`) path-depends on blr without a version.
+# The browser bridge (`publish = false`) path-depends on blr without a version.
 allow-wildcard-paths = true
 deny = []
 skip = [

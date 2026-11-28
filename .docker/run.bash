@@ -263,10 +263,9 @@ fi
     die 'BLR_CONTAINER_GID must be a positive non-root integer'
 DOCKER_RUN_OPT_ARGS+=(--user "$CONTAINER_UID:$CONTAINER_GID")
 
-DEFAULT_DOCKERHUB_USER=andrejorsula
 DEFAULT_REPOSITORY_NAME=blr
-DOCKERHUB_USER="${DOCKERHUB_USER:-$DEFAULT_DOCKERHUB_USER}"
-[[ "$DOCKERHUB_USER" =~ ^[[:alnum:]][[:alnum:]_.-]*$ ]] ||
+DOCKERHUB_USER="${DOCKERHUB_USER:-}"
+[[ -z "$DOCKERHUB_USER" || "$DOCKERHUB_USER" =~ ^[[:alnum:]][[:alnum:]_.-]*$ ]] ||
     die 'DOCKERHUB_USER contains unsupported image-reference characters'
 if [[ -f "$REPOSITORY_DIR/Dockerfile" ]]; then
     REPOSITORY_NAME="$(basename "$REPOSITORY_DIR")"
@@ -275,7 +274,7 @@ else
 fi
 [[ "$REPOSITORY_NAME" =~ ^[[:alnum:]][[:alnum:]_.-]*$ ]] ||
     die 'REPOSITORY_NAME contains unsupported image-reference characters'
-IMAGE_NAME="${IMAGE_NAME:-$DOCKERHUB_USER/$REPOSITORY_NAME}"
+IMAGE_NAME="${IMAGE_NAME:-${DOCKERHUB_USER:+$DOCKERHUB_USER/}$REPOSITORY_NAME}"
 [[ "$IMAGE_NAME" =~ ^[[:alnum:]][[:alnum:]_.@:/-]*$ ]] ||
     die 'IMAGE_NAME contains unsupported image-reference characters'
 if [[ "$IMAGE_NAME" == *@* ]]; then

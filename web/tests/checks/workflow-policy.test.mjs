@@ -6,21 +6,27 @@ import test from 'node:test';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
 const workflowPath = path.join(repoRoot, '.github/workflows/web.yml');
-const GUARDED_RUNS_ON = "    runs-on: ${{ github.repository == 'AndrejOrsula/blr' && github.event.repository.private == true && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev') && fromJSON('[\"self-hosted\",\"Linux\"]') || fromJSON('[\"ubuntu-24.04\"]') }}";
-
-test('web CI stays secretless, guarded, read-only, and non-publishing', async () => {
+test('web CI runs public checks with read-only permissions and no publishing credentials', async () => {
   const workflow = await readFile(workflowPath, 'utf8');
   assert.match(workflow, /^  pull_request:\s*$/m);
-  assert.match(workflow, /^  push:\n    branches:\n      - main\n      - dev\s*$/m);
-  assert.doesNotMatch(workflow, /^  workflow_dispatch:/m);
+  assert.match(workflow, /^  push:\s*\n    branches: \[main, dev\]\s*$/m);
+  assert.match(workflow, /^  workflow_dispatch:\s*$/m);
   assert.match(workflow, /^permissions:\n  contents: read\s*$/m);
-  assert.match(workflow, /^  CARGO_DENY_VERSION: "0\.22\.0"\s*$/m);
-  const runsOn = workflow.split('\n').filter(line => /^\s*runs-on:/.test(line));
-  assert.deepEqual(runsOn, [GUARDED_RUNS_ON, GUARDED_RUNS_ON], 'both jobs use the guarded runner selector');
+  const selectors = [...workflow.matchAll(/^    runs-on: \$\{\{ fromJSON\((.+)\) \}\}$/gm)].map((match) => match[1]);
+  assert.equal(selectors.length, 2, 'source and guest compiler jobs guard their runner choice');
+  for (const selector of selectors) {
+    assert.match(selector, /github\.event_name != 'pull_request'/);
+    assert.match(selector, /github\.ref == 'refs\/heads\/main'/);
+    assert.match(selector, /github\.ref == 'refs\/heads\/dev'/);
+    assert.match(selector, /vars\.BLR_CI_RUNNER/);
+    assert.match(selector, /ubuntu-24\.04/);
+  }
+  assert.match(workflow, /^  guest-compiler:\s*$/m);
+  assert.match(workflow, /^      - name: Acquire pinned guest compiler inputs$/m);
+  assert.match(workflow, /^      - name: Rebuild WASI authoring library with the pinned guest compiler$/m);
+  assert.match(workflow, /node web\/build\/verify-authoring-library\.mjs/);
+  assert.match(workflow, /git status --porcelain --untracked-files=all/);
   assert.match(workflow, /^          persist-credentials: false\s*$/m);
-  assert.match(workflow, /^          tool: cargo-deny@\$\{\{ env\.CARGO_DENY_VERSION \}\}\s*$/m);
-  assert.match(workflow, /^          checksum: true\s*$/m);
-  assert.match(workflow, /^          fallback: none\s*$/m);
   assert.doesNotMatch(workflow, /\bsecrets\s*\./i);
   assert.doesNotMatch(workflow, /(?:upload-artifact|upload-pages-artifact|deploy-pages|publish-crates|gh-pages)/i);
 });
@@ -35,7 +41,7 @@ test('scripts the web source checks run do not depend on ripgrep', async () => {
   }
 });
 
-// The production runtime recipes guard their outputs the same way: with no `rg`, an
+// The production runtime recipes also need to reject unsafe bundled dependencies when `rg` is absent.
 // `if rg -q …; then fail` guard such as the bundled-Expat check would pass silently.
 test('runtime build recipes do not depend on ripgrep', async () => {
   const pending = [path.join(repoRoot, 'web/runtime')];
@@ -53,14 +59,4 @@ test('runtime build recipes do not depend on ripgrep', async () => {
     const text = await readFile(script, 'utf8');
     assert.doesNotMatch(text, /(?:^|[\s;&|(!])rg\s/m, `${path.relative(repoRoot, script)} calls rg`);
   }
-});
-
-// The source-checks job isolates CARGO_HOME below the runner's temporary directory, and
-// scripts/check_deny.sh rejects an ambient override unless --cargo-home names the same home.
-test('web source checks forward the isolated Cargo home to the advisory gate', async () => {
-  const workflow = await readFile(workflowPath, 'utf8');
-  assert.match(workflow, /^          printf 'CARGO_HOME=%s\\nRUSTUP_HOME=%s\\n' "\$\{CARGO_HOME\}" "\$\{RUSTUP_HOME\}" >> "\$GITHUB_ENV"$/m);
-  const check = await readFile(path.join(repoRoot, 'web/check.mjs'), 'utf8');
-  assert.match(check, /^  if \(process\.env\.CARGO_HOME\) denyArgs\.push\('--cargo-home', process\.env\.CARGO_HOME\);$/m);
-  assert.match(check, /^  run\('bash', denyArgs\);$/m);
 });

@@ -17,6 +17,7 @@
 #   BLR_LIVE_TEST_JOBS sets concurrent single-test processes (default 1). Each gets
 #           one Blender process and a private TMPDIR. Parallel runs share host cores;
 #           Blender sizes task pools to hardware threads. Keep physics_* bakes at or
+#           lower concurrency when Blender's physics tests compete for CPU resources.
 #
 # Every test prints one `== live result:` line with its outcome, raw status, wall time
 # and peak RSS (see scripts/live_runner.lib.sh; peak RSS reads `unavailable` when
@@ -93,7 +94,7 @@ run_bin() {
   DISCOVERED_COUNT=$((DISCOVERED_COUNT + ${#names[@]}))
   if [[ "${quarantined}" == true ]]; then
     QUARANTINED_COUNT=$((QUARANTINED_COUNT + ${#names[@]}))
-    echo "== live suite: ${pkg}::${bin} — SKIPPED (quarantined; reason + upstream repro in scripts/live_quarantine.txt) =="
+    echo "== live suite: ${pkg}::${bin} — SKIPPED (quarantined; see scripts/live_quarantine.txt) =="
     return 0
   fi
   RUNNABLE_COUNT=$((RUNNABLE_COUNT + ${#names[@]}))

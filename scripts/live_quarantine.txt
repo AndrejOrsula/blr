@@ -1,4 +1,4 @@
-# Live-suite quarantine (versioned).
+# Live-suite quarantine.
 #
 # One test-binary name per line (the `<name>` of `crates/blr/tests/<name>.rs` or
 # `crates/blr_sys/tests/<name>.rs`). Lines starting with `#` and blank lines are
@@ -11,22 +11,18 @@
 # regression run for the staleness guard; never commit an override).
 #
 # STALENESS GUARD: an entry that matches no existing test file is a HARD ERROR in
-# both runners, so a renamed or deleted
-# test cannot leave a silent stale quarantine behind.
+# both runners, so a renamed or deleted test cannot leave a silent stale quarantine
+# behind. `scripts/live_runner_fixture_test.sh` covers this guard.
 #
 # Every entry MUST carry a block with: Entry, Reason, Date, Upstream (a concrete
-# http(s) URL or an existing repository-relative reproduction path).
+# http(s) URL or an existing repository-relative reference).
 #
 # ---------------------------------------------------------------------------------
 # Entry: physics_fluid
-# Reason: Blender 5.2's bundled mantaflow Python binding is broken in this release
-#         ("'LevelsetGrid' object has no attribute 'setConst'"); evaluating a Fluid
-#         Domain modifier hard-crashes the embedding process (segfault, exit 139).
-#         Reproduced with pure `bpy` and no blr code involved — upstream Blender
-#         bug, not a blr defect. Re-enable when the mantaflow binding is fixed.
-#         Quarantined 2026-08-02 during the P0 live wave; file versioned 2026-08-14 (P2-CI).
+# Reason: First observed with Blender 5.2; the Mantaflow fluid test did not exit cleanly.
+#         Blender 5.3 is the current target, but this test is not requalified. Keep it
+#         skipped until the test and full live suite pass with Blender 5.3.
 # Date: 2026-08-02
-# Upstream: scripts/quarantine/mantaflow_fluid_crash.py (minimal bpy-only repro;
-#           runs only under the repository's Docker bpy image, crashes upstream)
+# Upstream: scripts/quarantine/README.md (known limitation and regression coverage)
 # ---------------------------------------------------------------------------------
 physics_fluid
