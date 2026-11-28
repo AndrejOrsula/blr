@@ -139,10 +139,10 @@ jobs:
           fallback: none
       - name: Cargo deny policy
         if: ${{ matrix.toolchain.profile == 'stable' }}
-        run: bash scripts/check_deny.sh
+        run: bash scripts/check_deny.sh --cargo-home "${CARGO_HOME:?}"
       - name: Cargo deny parser regression
         if: ${{ matrix.toolchain.profile == 'stable' }}
-        run: bash scripts/check_deny.sh --expect-parse-failure
+        run: bash scripts/check_deny.sh --expect-parse-failure --cargo-home "${CARGO_HOME:?}"
       - name: Package gate fixtures
         if: ${{ matrix.toolchain.profile == 'stable' }}
         run: bash scripts/package_gate_fixture_test.sh
