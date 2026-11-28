@@ -328,8 +328,8 @@
     {
       "source": "notices:compiler-notices.html",
       "target": "compiler-notices.html",
-      "size": 7493,
-      "sha256": "da1e98843f2683bbd1e0131819958aa490188590db5630464dbc420d3ac5b5c2"
+      "size": 7484,
+      "sha256": "418bdfc03b1598e2dde50469e8f43176651850eb45fb161639ab54b2520e6572"
     },
     {
       "source": "site:compiler.js",
@@ -1593,8 +1593,8 @@
     {
       "source": "notices:runtime-notices.html",
       "target": "runtime-notices.html",
-      "size": 4697,
-      "sha256": "c15215b9f6e413aa5a97f16f18ea4f785829e4b400a6b883c6fd92f369461b64"
+      "size": 4769,
+      "sha256": "742fdeb686002a44941d5239789ec706ee40930d7f1ab130913a16341c13c4ca"
     },
     {
       "source": "site:scene-viewer.js",

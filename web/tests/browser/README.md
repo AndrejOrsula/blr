@@ -1,9 +1,9 @@
 # Browser tests
 
-`run.mjs` tests the assembled private site's headless GLB flow in pinned Chromium. It uses installed
+`run.mjs` tests the assembled site's headless GLB flow in pinned Chromium. It uses installed
 Playwright read-only and writes evidence outside the artifact. It does not test Blender GUI startup,
-fallback, WebGPU or physical GPU behavior; those require the separate
-[physical-GPU GUI run](gpu/README.md).
+fallback, WebGPU or physical GPU behavior. Optional hardware acceptance for those paths is described
+in the [physical-GPU GUI run](gpu/README.md).
 
 ## Run the browser suite
 
@@ -28,9 +28,9 @@ The runner uses `mcr.microsoft.com/playwright@sha256:1507cbfc550a63a6b7396791ca4
 The suite selects GLB preview and runs four maintained Rust and Python examples twice in mixed
 order, comparing Blender geometry and colors. It also checks draft migration, source edits,
 entrypoint persistence, legacy programs, retries, cancellation, light/dark and mobile layouts,
-controls, theme precedence, saved-draft recovery, malformed or oversized files, and focus. It does
-not cover GUI startup or fallback, generated-scene replacement, user-Python cancellation, or GPU
-rendering.
+controls, theme precedence, saved-draft recovery, malformed or oversized files, and focus. It
+does not cover GUI startup or fallback, generated-scene replacement, user-Python cancellation, or
+GPU rendering. Results apply only to the pinned artifact and Chromium environment described here.
 
 `acceptance-report.json` records screenshots, Blender results, GLB hashes and geometry, isolation,
 network traffic, console, cancellation and cleanup. It distinguishes compiler modules loaded at

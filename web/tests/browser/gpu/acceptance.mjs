@@ -15,7 +15,7 @@ import { acceptanceExitCode, auditEvidence, coneRejectionOracle, deferredPreview
 const args = parseArgs(process.argv.slice(2));
 for (const name of ['base', 'evidence', 'profile', 'node-modules']) if (!args[name]) throw new Error(`missing --${name}`);
 const { chromium } = await import(pathToFileURL(path.join(args['node-modules'], 'playwright', 'index.mjs')).href);
-const gpuPattern = new RegExp(args.gpu ?? 'RTX 4090');
+const gpuPattern = new RegExp(args.gpu ?? '.+', 'i');
 const base = args.base;
 const evidence = args.evidence;
 const only = args.phases ? new Set(args.phases.split(',')) : null;

@@ -13,9 +13,9 @@ import {
   validatePublicSourcePath, verifyWasmRlib,
 } from './lib.mjs';
 
-const PRIVATE_REPO = /(?:github\.com|githubusercontent\.com)[/:](?:[^\s"']*\/sample_private)/i;
+const PRIVATE_REPO = /(?:https?:\/\/|git@)?(?:www\.)?(?:github\.com|raw\.githubusercontent\.com|githubusercontent\.com)[:/][^/:\s"'<>?#]+\/[^/\s"'<>?#]*[_-]private(?:\.git)?(?=$|[/?#\s"'<>])/i;
 const PRIVATE_PATH = /(?:^|[\s"'=:(])\/(?:tmp|home|root|mnt\/data|workspace|workspaces)\/[^\s"'<>]*/im;
-const PRIVATE_IDENTITY = /(?:source_identity|private[_-]?(?:source|repo|revision)|git[_-]?objects|example-org\/sample_private|sample_private\.git)/i;
+const PRIVATE_IDENTITY = /\b(?:source[_-]?identity|private[_-]?(?:source|repo(?:sitory)?|revision)(?:[_-]?(?:identity|revision))?|git[_-]?objects)/i;
 const BINARY_ARTIFACT_EXTENSIONS = new Set(['.br', '.gz', '.wasm', '.woff2']);
 
 async function sourcePath(base, value, entry) {
