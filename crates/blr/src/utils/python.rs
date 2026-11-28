@@ -35,8 +35,8 @@ use std::path::Path;
 ///
 /// fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
 ///     let session = BlenderSession::initialize()?;
-///     session.with_python(|access| {
-///         run_bpy_code(access, "print(f'Blender version: {bpy.app.version}')")?;
+///     session.run(|bl| {
+///         run_bpy_code(bl, "print(f'Blender version: {bpy.app.version}')")?;
 ///         Ok(())
 ///     })?;
 ///     Ok(())
@@ -57,8 +57,8 @@ use std::path::Path;
 /// fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
 ///     let code = CODE;
 ///     let session = BlenderSession::initialize()?;
-///     session.with_python(|access| {
-///         run_bpy_code(access, code)?;
+///     session.run(|bl| {
+///         run_bpy_code(bl, code)?;
 ///         Ok(())
 ///     })?;
 ///     Ok(())
@@ -103,8 +103,8 @@ pub fn run_bpy_code(access: SessionAccess<'_, '_>, code: &str) -> Result<()> {
 ///
 /// fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
 ///     let session = BlenderSession::initialize()?;
-///     session.with_python(|access| {
-///         run_bpy_script(access, "test.py")?;
+///     session.run(|bl| {
+///         run_bpy_script(bl, "test.py")?;
 ///         Ok(())
 ///     })?;
 ///     Ok(())

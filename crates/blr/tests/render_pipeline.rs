@@ -88,7 +88,7 @@ mod tests {
             assert_eq!(worlds.len()?, world_count, "lookup must not create a world");
 
             // 1. Geometry: a cube with real faces so the render is non-trivial.
-            let cube = Object::try_new_mesh_primitive_cube(
+            let cube = Object::new_mesh_primitive_cube(
                 access,
                 1.0,
                 PrimitiveUvs::Generate,
@@ -98,15 +98,14 @@ mod tests {
             )?;
 
             // 2. Material (slice: materials) — node-based PBR, assigned to the cube.
-            let material = Material::try_new(access, "RedMetal")?;
+            let material = Material::new(access, "RedMetal")?;
             material.set_pbr(access, [0.8, 0.1, 0.1, 1.0], 0.7, 0.3)?;
             cube.add_material(access, &material)?;
 
             // 3. Light (slice: lighting) — a sun, reached via the data-block downcast.
             // set_energy is the LightExt bridge; set_color is the generated LightMethods setter,
             // imported locally for this test.
-            let sun =
-                Object::try_new_light(access, Light_type::Sun, [4.0, 4.0, 8.0], [0.6, 0.0, 0.8])?;
+            let sun = Object::new_light(access, Light_type::Sun, [4.0, 4.0, 8.0], [0.6, 0.0, 0.8])?;
             let light = sun.light_data(access)?;
             light.set_energy(access, 5.0)?;
             light.set_color(py, &[1.0, 0.95, 0.9])?;
@@ -152,7 +151,7 @@ mod tests {
             world.set_background(access, [0.05, 0.05, 0.08, 1.0], 1.0)?;
 
             // 5. Camera (slice: camera) — intrinsics via the data-block, then made the scene camera.
-            let camera = Object::try_new_camera(access, [7.0, -7.0, 5.0], [1.1, 0.0, 0.785])?;
+            let camera = Object::new_camera(access, [7.0, -7.0, 5.0], [1.1, 0.0, 0.785])?;
             let camera_data = camera.camera_data(access)?;
             camera_data.set_clip(access, 0.1, 1000.0)?; // CameraExt combo
             camera_data.set_sensor(access, 36.0, 24.0)?; // CameraExt combo
@@ -250,7 +249,7 @@ mod tests {
             let _blend = BlendProject::empty(&session)?;
             let access = session.access(py)?;
 
-            let euler = Object::try_new_mesh(access, [0.0; 3], [0.0; 3])?;
+            let euler = Object::new_mesh(access, [0.0; 3], [0.0; 3])?;
             let outcome = euler.keyframe_transform(access, Some(1))?;
             assert!(
                 outcome.all_inserted(),
@@ -264,7 +263,7 @@ mod tests {
                 );
             }
 
-            let quaternion = Object::try_new_mesh(access, [2.0, 0.0, 0.0], [0.0; 3])?;
+            let quaternion = Object::new_mesh(access, [2.0, 0.0, 0.0], [0.0; 3])?;
             quaternion.set_rotation_mode(py, &Object_rotation_mode::Quaternion)?;
             quaternion.set_rotation_quaternion(py, &[0.923_879_5, 0.0, 0.382_683_4, 0.0])?;
             let quaternion_outcome = quaternion.keyframe_transform(access, Some(1))?;
@@ -295,7 +294,7 @@ mod tests {
                 "explicit quaternion keyframe must create its active channel: {quaternion_paths:?}"
             );
 
-            let axis_angle = Object::try_new_mesh(access, [4.0, 0.0, 0.0], [0.0; 3])?;
+            let axis_angle = Object::new_mesh(access, [4.0, 0.0, 0.0], [0.0; 3])?;
             axis_angle.set_rotation_mode(py, &Object_rotation_mode::AxisAngle)?;
             axis_angle.set_rotation_axis_angle(py, &[FRAC_PI_3, 0.0, 0.0, 1.0])?;
             assert!(
@@ -345,7 +344,7 @@ mod tests {
                 "factory scene unexpectedly has an active camera"
             );
 
-            let camera = Object::try_new_camera(access, [0.0; 3], [0.0; 3])?;
+            let camera = Object::new_camera(access, [0.0; 3], [0.0; 3])?;
             scene.set_active_camera(access, Some(&camera))?;
             let assigned = scene.active_camera(access)?.expect("assigned camera");
             assert_eq!(
@@ -360,7 +359,7 @@ mod tests {
             );
 
             // A successful camera clear dispatch invalidates any held evaluated-mesh lease.
-            let dispatch_cube = Object::try_new_mesh_primitive_cube(
+            let dispatch_cube = Object::new_mesh_primitive_cube(
                 access,
                 1.0,
                 PrimitiveUvs::Generate,
@@ -411,7 +410,7 @@ mod tests {
                     .extract::<usize>()?
             );
 
-            let cube = Object::try_new_mesh_primitive_cube(
+            let cube = Object::new_mesh_primitive_cube(
                 access,
                 1.0,
                 PrimitiveUvs::Generate,

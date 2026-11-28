@@ -156,7 +156,7 @@ pub struct CubeReport {
 pub fn run_cube_recipe(session: &BlenderSession, size: f64) -> BlResult<CubeReport> {
     ensure_cleanup_certain()?;
     validate_cube_size(size)?;
-    session.with_python(|access| {
+    session.run(|access| {
         let py = access.raw_python();
         let target = CubeTarget::capture(py)?;
         let cube = create_cube(access, size)?;
@@ -265,7 +265,7 @@ fn observe_identified_cube(
 
 fn create_cube(access: SessionAccess<'_, '_>, size: f64) -> BlResult<Object> {
     match panic::catch_unwind(AssertUnwindSafe(|| {
-        Object::try_new_mesh_primitive_cube(
+        Object::new_mesh_primitive_cube(
             access,
             size,
             PrimitiveUvs::Generate,
@@ -1615,7 +1615,7 @@ fn next_gui_lease_token() -> Option<u64> {
 
 fn ensure_gui_reset_mode(py: Python<'_>) -> BlResult<()> {
     let session = BlenderSession::from_attached(py)?;
-    session.with_python(|access| {
+    session.run(|access| {
         let active = access
             .raw_python()
             .import("bpy")?
@@ -1964,7 +1964,7 @@ fn run_python_gui_scene_inner(
 ) -> BlResult<(String, Option<GuiLease>)> {
     let session = BlenderSession::from_attached(py)?;
     let mut execution_for_epoch_failure = None;
-    let result = session.with_python(|access| {
+    let result = session.run(|access| {
         let py = access.raw_python();
         let data = py.import("bpy")?.getattr("data")?;
         let objects = data.getattr("objects")?;
@@ -2221,7 +2221,7 @@ fn run_python_gui_scene_inner(
 fn run_python_scene_inner(py: Python<'_>, source: &str) -> BlResult<String> {
     let epoch = GUI_LEASE_EPOCH.load(Ordering::Acquire);
     let session = BlenderSession::from_attached(py)?;
-    session.with_python(|access| {
+    session.run(|access| {
         let py = access.raw_python();
         let data = py.import("bpy")?.getattr("data")?;
         let objects = data.getattr("objects")?;
@@ -2664,7 +2664,7 @@ fn create_gui_scene_recipe(
     scene: &ValidatedScene,
     epoch: u64,
 ) -> BlResult<(SceneOutput, Vec<GuiObjectIdentity>)> {
-    session.with_python(|access| {
+    session.run(|access| {
         ensure_gui_epoch(epoch)?;
         let py = access.raw_python();
         let data = py.import("bpy")?.getattr("data")?;
@@ -2940,7 +2940,7 @@ fn select_gui_objects(
 
 fn snapshot_gui_scene_inner(py: Python<'_>, lease: &GuiLease, epoch: u64) -> BlResult<String> {
     let session = BlenderSession::from_attached(py)?;
-    let (objects, missing) = session.with_python(|access| {
+    let (objects, missing) = session.run(|access| {
         ensure_gui_epoch(epoch)?;
         let py = access.raw_python();
         let data_objects = py.import("bpy")?.getattr("data")?.getattr("objects")?;
@@ -3103,7 +3103,7 @@ fn scene_output_object(
 
 fn reset_gui_scene_inner(py: Python<'_>, lease: &GuiLease, epoch: u64) -> BlResult<GuiResetOutput> {
     let session = BlenderSession::from_attached(py)?;
-    let (removed, missing, relinquished) = session.with_python(|access| {
+    let (removed, missing, relinquished) = session.run(|access| {
         ensure_gui_epoch(epoch)?;
         let py = access.raw_python();
         let data = py.import("bpy")?.getattr("data")?;
@@ -3206,7 +3206,7 @@ fn reset_gui_scene_inner(py: Python<'_>, lease: &GuiLease, epoch: u64) -> BlResu
 )]
 fn run_scene_recipe(session: &BlenderSession, scene: &ValidatedScene) -> BlResult<String> {
     let epoch = GUI_LEASE_EPOCH.load(Ordering::Acquire);
-    session.with_python(|access| {
+    session.run(|access| {
         ensure_gui_epoch(epoch)?;
         let py = access.raw_python();
         let data = py.import("bpy")?.getattr("data")?;
@@ -3526,7 +3526,7 @@ fn create_primitive(
             minor_segments,
             radii,
             generate_uvs,
-        } => Object::try_new_mesh_primitive_torus(
+        } => Object::new_mesh_primitive_torus(
             access,
             item.placement.location,
             item.placement.rotation,
@@ -3539,7 +3539,7 @@ fn create_primitive(
                 PrimitiveUvs::Skip
             },
         ),
-        primitive => Object::try_new_mesh_primitive(
+        primitive => Object::new_mesh_primitive(
             access,
             primitive,
             PrimitivePlacement {

@@ -26,7 +26,7 @@ fn explicit_close_rejects_out_of_order_and_restores_nested_scene_context() -> Bl
 
         let outer_overrides = PyDict::new(py);
         outer_overrides.set_item("scene", &outer_scene)?;
-        let mut outer = TempOverride::try_new(access, &outer_overrides)?;
+        let mut outer = TempOverride::new(access, &outer_overrides)?;
         assert_eq!(scene_name(py)?, "blr_temp_override_outer");
 
         let inner_overrides = PyDict::new(py);
@@ -37,7 +37,7 @@ fn explicit_close_rejects_out_of_order_and_restores_nested_scene_context() -> Bl
                 .getattr("scenes")?
                 .call_method1("get", (baseline.as_str(),))?,
         )?;
-        let mut inner = TempOverride::try_new(access, &inner_overrides)?;
+        let mut inner = TempOverride::new(access, &inner_overrides)?;
         assert_eq!(scene_name(py)?, baseline);
 
         let Err(error) = outer.close(access) else {
@@ -72,7 +72,7 @@ fn out_of_order_drop_defers_scene_restoration_until_inner_close() -> BlResult<()
 
         let outer_overrides = PyDict::new(py);
         outer_overrides.set_item("scene", &outer_scene)?;
-        let outer = TempOverride::try_new(access, &outer_overrides)?;
+        let outer = TempOverride::new(access, &outer_overrides)?;
         let inner_overrides = PyDict::new(py);
         inner_overrides.set_item("scene", scenes.call_method1("get", (baseline.as_str(),))?)?;
         TempOverride::with(access, &inner_overrides, |_| {
@@ -147,10 +147,10 @@ bpy.context = _BlrFailingOverrideProxy(bpy.context)
         py.run(code.as_c_str(), None, None)?;
         let proxy = bpy.getattr("context")?;
         let initial_scene = proxy.getattr("scene")?;
-        let result = session.with_python(|access| {
+        let result = session.run(|access| {
             let overrides = PyDict::new(access.raw_python());
             let follow_up_overrides = PyDict::new(access.raw_python());
-            let mut guard = TempOverride::try_new(access, &overrides)?;
+            let mut guard = TempOverride::new(access, &overrides)?;
             let exit_error = guard.close(access).expect_err("override exit error");
             assert!(
                 exit_error
@@ -179,7 +179,7 @@ bpy.context = _BlrFailingOverrideProxy(bpy.context)
                 matches!(&operator_result, Err(OperatorExecutionError::Adapter(_))),
                 "operator after failed cleanup: {operator_result:?}"
             );
-            let follow_up_result = TempOverride::try_new(access, &follow_up_overrides);
+            let follow_up_result = TempOverride::new(access, &follow_up_overrides);
             assert!(
                 matches!(&follow_up_result, Err(BlError::DependencyError(_))),
                 "override after failed cleanup: {follow_up_result:?}"

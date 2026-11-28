@@ -267,7 +267,7 @@ impl BlendProject {
     ) -> Result<ObjectInventory> {
         validate_limit(limit)?;
         self.ensure_current()?;
-        let result = self.with_python(|access| inventory(access, self.epoch, scope, limit));
+        let result = self.run(|access| inventory(access, self.epoch, scope, limit));
         self.finish_document_operation(result)
     }
 
@@ -289,7 +289,7 @@ impl BlendProject {
     /// from reading Blender objects are propagated.
     pub fn inspect_object(&self, selector: ObjectSelector) -> Result<Option<ObjectSnapshot>> {
         self.ensure_selector_current(selector)?;
-        let result = self.with_python(|access| {
+        let result = self.run(|access| {
             let Some(object) = reacquire_object(access, self.epoch, selector)? else {
                 return Ok(None);
             };
@@ -327,7 +327,7 @@ impl BlendProject {
         self.ensure_selector_current(selector)?;
         let expected = edit.expected.validated()?;
         let target = edit.target.validated()?;
-        let result = self.with_python(|access| {
+        let result = self.run(|access| {
             let Some(object) = reacquire_object(access, self.epoch, selector)? else {
                 return Ok(None);
             };

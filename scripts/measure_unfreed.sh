@@ -16,7 +16,7 @@
 # min/median/max. Growth probe: the blr cases repeat their core operation 1x/10x/100x
 # inside ONE process (for `session`, whose initialize/teardown is process-lifetime and
 # cannot repeat in-process, the repeatable core operation is owner-checked Python
-# access acquisition via `with_python`).
+# access acquisition via `run`).
 #
 # Classification rule:
 #   `blr-attributable retention` iff the case median exceeds the bpy floor beyond the
@@ -150,15 +150,15 @@ fn main() {
         // initialize/teardown itself is process-lifetime and cannot repeat here.
         "session" => {
             for _ in 0..reps {
-                session.with_python(|_access| Ok(())).expect("with_python");
+                session.run(|_access| Ok(())).expect("run");
             }
         }
         // Core op: BMesh create + close.
         "bmesh" => {
             session
-                .with_python(|access| {
+                .run(|access| {
                     for _ in 0..reps {
-                        let mut bmesh = BMesh::try_new(access)?;
+                        let mut bmesh = BMesh::new(access)?;
                         bmesh.close(access)?;
                     }
                     Ok(())
@@ -168,9 +168,9 @@ fn main() {
         // Core op: evaluated-mesh acquire + close (one cube + depsgraph as fixture).
         "evaluated" => {
             session
-                .with_python(|access| {
+                .run(|access| {
                     let py = access.raw_python();
-                    let cube = Object::try_new_mesh_primitive_cube(
+                    let cube = Object::new_mesh_primitive_cube(
                         access,
                         2.0,
                         PrimitiveUvs::Generate,

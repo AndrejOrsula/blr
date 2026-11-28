@@ -21,7 +21,7 @@ mod tests {
             let session = BlenderSession::from_attached(py).expect("session");
             let _blend = BlendProject::empty(&session).expect("factory reset");
             let access = session.access(py).expect("access");
-            let cube = Object::try_new_mesh_primitive_cube(
+            let cube = Object::new_mesh_primitive_cube(
                 access,
                 2.0,
                 PrimitiveUvs::Generate,
@@ -106,7 +106,7 @@ mod tests {
             let session = BlenderSession::from_attached(py).expect("session");
             let _blend = BlendProject::empty(&session).expect("factory reset");
             let access = session.access(py).expect("access");
-            let cube = Object::try_new_mesh_primitive_cube(
+            let cube = Object::new_mesh_primitive_cube(
                 access,
                 2.0,
                 PrimitiveUvs::Generate,
@@ -155,9 +155,9 @@ mod tests {
             let session = BlenderSession::from_attached(py).expect("session");
             let _blend = BlendProject::empty(&session).expect("factory reset");
             let access = session.access(py).expect("access");
-            let owner = Object::try_new_mesh(access, [0.0; 3], [0.0; 3]).expect("owner");
+            let owner = Object::new_mesh(access, [0.0; 3], [0.0; 3]).expect("owner");
             let foreign_owner =
-                Object::try_new_mesh(access, [3.0, 0.0, 0.0], [0.0; 3]).expect("foreign owner");
+                Object::new_mesh(access, [3.0, 0.0, 0.0], [0.0; 3]).expect("foreign owner");
             let local = owner
                 .add_vertex_group(access, "Shared")
                 .expect("local group");
@@ -267,7 +267,7 @@ mod tests {
             let session = BlenderSession::from_attached(py).expect("session");
             let _blend = BlendProject::empty(&session).expect("factory reset");
             let access = session.access(py).expect("access");
-            let cube = Object::try_new_mesh_primitive_cube(
+            let cube = Object::new_mesh_primitive_cube(
                 access,
                 2.0,
                 PrimitiveUvs::Generate,

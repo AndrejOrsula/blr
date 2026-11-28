@@ -34,8 +34,7 @@ mod tests {
             let _blend = BlendProject::empty(&session).expect("factory reset");
             let access = session.access(py).expect("access");
 
-            let empty_object =
-                Object::try_new_mesh(access, [0.0; 3], [0.0; 3]).expect("empty object");
+            let empty_object = Object::new_mesh(access, [0.0; 3], [0.0; 3]).expect("empty object");
             let empty_mesh: Mesh = empty_object
                 .bind(py)
                 .getattr(intern!(py, "data"))
@@ -61,7 +60,7 @@ mod tests {
                 "empty snapshot omits corner normals"
             );
 
-            let object = Object::try_new_mesh(access, [0.0; 3], [0.0; 3]).expect("mesh object");
+            let object = Object::new_mesh(access, [0.0; 3], [0.0; 3]).expect("mesh object");
             let mesh: Mesh = object
                 .bind(py)
                 .getattr(intern!(py, "data"))
@@ -271,7 +270,7 @@ mod tests {
             let session = BlenderSession::from_attached(py).expect("session");
             let _blend = BlendProject::empty(&session).expect("factory reset");
             let access = session.access(py).expect("access");
-            let object = Object::try_new_mesh(access, [0.0; 3], [0.0; 3]).expect("mesh object");
+            let object = Object::new_mesh(access, [0.0; 3], [0.0; 3]).expect("mesh object");
             let mesh: Mesh = object
                 .bind(py)
                 .getattr(intern!(py, "data"))

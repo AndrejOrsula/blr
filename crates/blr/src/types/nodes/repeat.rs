@@ -14,22 +14,22 @@
 //! fn main() -> BlResult<()> {
 //!     let session = BlenderSession::initialize()?;
 //!     let _blend = BlendProject::empty(&session)?;
-//!     session.with_python(|access| {
-//!         let tree = GeometryNodeTree::try_new(access, "Repeat")?;
+//!     session.run(|bl| {
+//!         let tree = GeometryNodeTree::new(bl, "Repeat")?;
 //!
 //!         // Zone pairing: the input/output node pair defines the repeat zone. The output node is
 //!         // created WITH the default "Geometry" repeat item in a geometry tree.
-//!         let (repeat_in, repeat_out) = tree.add_repeat_zone(access)?;
+//!         let (repeat_in, repeat_out) = tree.add_repeat_zone(bl)?;
 //!         // `name` is an explicit generated-layer accessor.
-//!         let py = access.raw_python();
-//!         assert_eq!(repeat_in.paired_output_node(access)?.name(py)?, repeat_out.name(py)?);
+//!         let py = bl.raw_python();
+//!         assert_eq!(repeat_in.paired_output_node(bl)?.name(py)?, repeat_out.name(py)?);
 //!
 //!         // The loop count is the `Iterations` input socket on the input node.
-//!         repeat_in.set_input(access, "Iterations", 4_i64)?;
+//!         repeat_in.set_input(bl, "Iterations", 4_i64)?;
 //!
 //!         // Extra carried values are repeat items on the OUTPUT node.
-//!         let fac = repeat_out.add_repeat_item(access, SocketItemType::Float, "Fac")?;
-//!         assert_eq!(SocketItemType::from(fac.socket_type(access)?), SocketItemType::Float);
+//!         let fac = repeat_out.add_repeat_item(bl, SocketItemType::Float, "Fac")?;
+//!         assert_eq!(SocketItemType::from(fac.socket_type(bl)?), SocketItemType::Float);
 //!         Ok(())
 //!     })?;
 //!     Ok(())

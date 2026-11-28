@@ -107,7 +107,7 @@ fn verify_saved_asset(output: &Path, gltf: bool) -> BlResult<()> {
     } else {
         BlendProject::open(&session, output.join("asset.blend"))?
     };
-    session.with_python(|access| {
+    session.run(|access| {
         let py = access.raw_python();
         let globals = PyDict::new(py);
         globals.set_item("bpy", py.import("bpy")?)?;
@@ -246,7 +246,7 @@ fn checker_image_state(
 ) -> BlResult<CheckerImageState> {
     use pyo3::types::PyDictMethods;
 
-    session.with_python(|access| {
+    session.run(|access| {
         let py = access.raw_python();
         let globals = PyDict::new(py);
         globals.set_item("bpy", py.import("bpy")?)?;
@@ -283,7 +283,7 @@ image_state = (
 fn verify_export_error_restores_checker(output: &Path) -> BlResult<()> {
     let session = BlenderSession::initialize()?;
     let _project = BlendProject::open(&session, output.join("asset.blend"))?;
-    let source_image = session.with_python(|access| {
+    let source_image = session.run(|access| {
         Image::try_from_name(access, "CheckerSource")?
             .ok_or_else(|| BlError::ValueError("missing CheckerSource image".to_owned()))
     })?;

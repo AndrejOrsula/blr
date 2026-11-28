@@ -28,13 +28,13 @@
 //! fn main() -> blr::BlResult<()> {
 //!     let session = BlenderSession::initialize()?;
 //!     let _blend = BlendProject::empty(&session)?;
-//!     session.with_python(|access| {
-//!         let obj = Object::try_new_mesh(access, [0.0; 3], [0.0; 3])?;
-//!         obj.set_custom_property(access, "class_id", 3_i64)?;
-//!         let class_id: Option<i64> = obj.custom_property(access, "class_id")?;
+//!     session.run(|bl| {
+//!         let obj = Object::new_mesh(bl, [0.0; 3], [0.0; 3])?;
+//!         obj.set_custom_property(bl, "class_id", 3_i64)?;
+//!         let class_id: Option<i64> = obj.custom_property(bl, "class_id")?;
 //!         assert_eq!(class_id, Some(3));
-//!         assert!(obj.has_custom_property(access, "class_id")?);
-//!         assert!(obj.remove_custom_property(access, "class_id")?);
+//!         assert!(obj.has_custom_property(bl, "class_id")?);
+//!         assert!(obj.remove_custom_property(bl, "class_id")?);
 //!         Ok(())
 //!     })?;
 //!     Ok(())

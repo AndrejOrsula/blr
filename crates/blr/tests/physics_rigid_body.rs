@@ -105,7 +105,7 @@ fn rigid_body_round_trip() {
     Python::attach(|py| {
         let session = BlenderSession::from_attached(py).expect("attach Blender test session");
         let access = session.access(py).expect("get round-trip session access");
-        let cube = Object::try_new_mesh_primitive_cube(
+        let cube = Object::new_mesh_primitive_cube(
             access,
             2.0,
             PrimitiveUvs::Generate,
@@ -182,7 +182,7 @@ fn rigid_body_round_trip() {
             0.25
         );
 
-        let other = Object::try_new_mesh_primitive_cube(
+        let other = Object::new_mesh_primitive_cube(
             access,
             2.0,
             PrimitiveUvs::Generate,
@@ -291,7 +291,7 @@ fn invalid_rigid_body_numbers_fail_before_role_or_world_creation() {
     Python::attach(|py| -> BlResult<()> {
         let session = BlenderSession::from_attached(py)?;
         let access = session.access(py)?;
-        let object = Object::try_new_empty(access, [0.0; 3], [0.0; 3])?;
+        let object = Object::new_empty(access, [0.0; 3], [0.0; 3])?;
         let scene = bpy::context::scene(py)?.expect("live test requires a scene");
         let world_before = scene.bind(py).getattr(intern!(py, "rigidbody_world"))?;
 
@@ -307,7 +307,7 @@ fn invalid_rigid_body_numbers_fail_before_role_or_world_creation() {
             "invalid mass leaves the object without a rigid body"
         );
 
-        let other = Object::try_new_empty(access, [1.0, 0.0, 0.0], [0.0; 3])?;
+        let other = Object::new_empty(access, [1.0, 0.0, 0.0], [0.0; 3])?;
         let error = object
             .enable_rigid_body_constraint(
                 access,
@@ -339,7 +339,7 @@ fn rigid_body_operators_preserve_selection_and_active_on_success_and_failure() {
         let session = BlenderSession::from_attached(py)?;
         let _project = BlendProject::empty(&session)?;
         let access = session.access(py)?;
-        let first = Object::try_new_mesh_primitive_cube(
+        let first = Object::new_mesh_primitive_cube(
             access,
             2.0,
             PrimitiveUvs::Generate,
@@ -347,7 +347,7 @@ fn rigid_body_operators_preserve_selection_and_active_on_success_and_failure() {
             [0.0; 3],
             [1.0; 3],
         )?;
-        let second = Object::try_new_mesh_primitive_cube(
+        let second = Object::new_mesh_primitive_cube(
             access,
             2.0,
             PrimitiveUvs::Generate,
@@ -419,7 +419,7 @@ fn injected_rigid_body_operator_failures_preserve_selection_and_active() {
         let session = BlenderSession::from_attached(py)?;
         let _project = BlendProject::empty(&session)?;
         let access = session.access(py)?;
-        let first = Object::try_new_mesh_primitive_cube(
+        let first = Object::new_mesh_primitive_cube(
             access,
             2.0,
             PrimitiveUvs::Generate,
@@ -427,7 +427,7 @@ fn injected_rigid_body_operator_failures_preserve_selection_and_active() {
             [0.0; 3],
             [1.0; 3],
         )?;
-        let second = Object::try_new_mesh_primitive_cube(
+        let second = Object::new_mesh_primitive_cube(
             access,
             2.0,
             PrimitiveUvs::Generate,
@@ -435,7 +435,7 @@ fn injected_rigid_body_operator_failures_preserve_selection_and_active() {
             [0.0; 3],
             [1.0; 3],
         )?;
-        let third = Object::try_new_mesh(access, [6.0, 0.0, 0.0], [0.0; 3])?;
+        let third = Object::new_mesh(access, [6.0, 0.0, 0.0], [0.0; 3])?;
         for selected in bpy::context_manifest::selected_objects(py)? {
             select_object(py, &selected, false)?;
         }
@@ -591,7 +591,7 @@ fn failed_rigid_body_composition_retains_new_world_after_body_rollback() -> BlRe
                 .is_none(),
             "test requires a scene without a rigid-body world"
         );
-        let cube = Object::try_new_mesh(access, [0.0; 3], [0.0; 3])?;
+        let cube = Object::new_mesh(access, [0.0; 3], [0.0; 3])?;
 
         // The wrapped operator commits the body, then raises. The body rollback is therefore
         // observable while the newly created shared world remains a deliberate partial side effect.
@@ -637,8 +637,8 @@ fn failed_rigid_body_constraint_composition_retains_new_world_after_constraint_r
                 .is_none(),
             "test requires a scene without a rigid-body world"
         );
-        let first = Object::try_new_mesh(access, [0.0; 3], [0.0; 3])?;
-        let second = Object::try_new_mesh(access, [2.0, 0.0, 0.0], [0.0; 3])?;
+        let first = Object::new_mesh(access, [0.0; 3], [0.0; 3])?;
+        let second = Object::new_mesh(access, [2.0, 0.0, 0.0], [0.0; 3])?;
 
         // Constraint creation commits the role, then raises. Its exact role rollback must leave
         // the newly created shared world as the deliberate partial side effect.

@@ -156,12 +156,12 @@ impl BlendProject {
         let _entered = span.enter();
         let result: Result<Self> = (|| {
             let mut transition = session.document_transition_guard();
-            session.with_python_runtime(|access| {
+            session.run_runtime(|access| {
                 let py = access.checked_python()?;
                 preflight_load_operator(py, "wm", "read_factory_settings")
             })?;
             transition.begin()?;
-            let operation = session.with_python_transition(|access| {
+            let operation = session.run_transition(|access| {
                 let py = access.checked_python()?;
                 let kwargs = PyDict::new(py);
                 kwargs.set_item(intern!(py, "use_empty"), true)?;
@@ -222,13 +222,13 @@ impl BlendProject {
             }
 
             let mut transition = session.document_transition_guard();
-            session.with_python_runtime(|access| {
+            session.run_runtime(|access| {
                 let py = access.checked_python()?;
                 bpy::filepath_arg(filepath)?;
                 preflight_load_operator(py, "wm", "open_mainfile")
             })?;
             transition.begin()?;
-            let operation = session.with_python_transition(|access| {
+            let operation = session.run_transition(|access| {
                 let py = access.checked_python()?;
                 let kwargs = PyDict::new(py);
                 kwargs.set_item(intern!(py, "filepath"), bpy::filepath_arg(filepath)?)?;
@@ -280,7 +280,7 @@ impl BlendProject {
             self.ensure_current()?;
             let filepath = Self::check_save_filepath(filepath)?;
 
-            self.with_python(|access| {
+            self.run(|access| {
                 let py = access.checked_python()?;
                 let kwargs = PyDict::new(py);
                 kwargs.set_item(
@@ -316,7 +316,7 @@ impl BlendProject {
     pub fn import<I: BlendImport>(&self, importer: &I, filepath: impl AsRef<Path>) -> Result<()> {
         self.ensure_current()?;
         let filepath = filepath.as_ref();
-        self.with_python(|access| importer.import(access, filepath))
+        self.run(|access| importer.import(access, filepath))
     }
 
     /// Imports an asset into the current Blender project from a given `filepath`. The importer is
@@ -335,7 +335,7 @@ impl BlendProject {
         self.ensure_current()?;
         let importer = BlendImporter::from_filepath_extension(&filepath)?;
         let filepath = filepath.as_ref();
-        self.with_python(|access| importer.import(access, filepath))
+        self.run(|access| importer.import(access, filepath))
     }
 
     /// Exports the current Blender project to a given `filepath` using a given `exporter`.
@@ -360,7 +360,7 @@ impl BlendProject {
     ) -> Result<PathBuf> {
         self.ensure_current()?;
         let filepath = filepath.as_ref();
-        self.with_python(|access| exporter.export(access, filepath))
+        self.run(|access| exporter.export(access, filepath))
     }
 
     /// Exports a GLB and returns owned observations of the options, selected candidates and file.
@@ -387,7 +387,7 @@ impl BlendProject {
         filepath: impl AsRef<Path>,
     ) -> result::Result<GlbExportReport, GlbConversionError<GlbExportReport>> {
         let result = self
-            .with_python(|access| Ok(gltf::export_glb_observed(access, exporter, filepath)))
+            .run(|access| Ok(gltf::export_glb_observed(access, exporter, filepath)))
             .map_err(gltf::preflight_error)?;
         gltf::check_document_after(result, self.ensure_current())
     }
@@ -419,7 +419,7 @@ impl BlendProject {
         filepath: impl AsRef<Path>,
     ) -> result::Result<GlbImportReport, GlbConversionError<GlbImportReport>> {
         let result = self
-            .with_python(|access| Ok(gltf::import_glb_observed(access, importer, filepath)))
+            .run(|access| Ok(gltf::import_glb_observed(access, importer, filepath)))
             .map_err(gltf::preflight_error)?;
         gltf::check_document_after(result, self.ensure_current())
     }
@@ -440,7 +440,7 @@ impl BlendProject {
         self.ensure_current()?;
         let exporter = BlendExporter::from_filepath_extension(&filepath)?;
         let filepath = filepath.as_ref();
-        self.with_python(|access| exporter.export(access, filepath))
+        self.run(|access| exporter.export(access, filepath))
     }
 
     /// Attaches a safe project handle to the document currently exposed by Blender.
@@ -473,12 +473,12 @@ impl BlendProject {
         self.session.ensure_document(self.epoch)
     }
 
-    pub(super) fn with_python<R>(
+    pub(super) fn run<R>(
         &self,
         f: impl for<'py> FnOnce(SessionAccess<'_, 'py>) -> Result<R>,
     ) -> Result<R> {
         self.ensure_current()?;
-        self.session.with_python_runtime(f)
+        self.session.run_runtime(f)
     }
 
     pub(crate) fn session(&self) -> ProjectSession<'_> {
@@ -526,11 +526,11 @@ pub(crate) struct ProjectSession<'project> {
 }
 
 impl ProjectSession<'_> {
-    pub(crate) fn with_python<R>(
+    pub(crate) fn run<R>(
         &self,
         f: impl for<'py> FnOnce(SessionAccess<'_, 'py>) -> Result<R>,
     ) -> Result<R> {
-        self.project.with_python(f)
+        self.project.run(f)
     }
 
     /// Checks that the project still owns the current document, without touching Python.

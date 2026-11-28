@@ -949,7 +949,7 @@ pub(crate) fn set_force_field(
     transaction::run("enable force field", |runner| {
         let bound = object.bind(py);
         let overrides = python_helpers::single_object_override(py, bound.as_any())?;
-        let mut guard = runner.non_restorable_step(|| TempOverride::try_new(access, &overrides))?;
+        let mut guard = runner.non_restorable_step(|| TempOverride::new(access, &overrides))?;
         transactional::run_first_shared_pd_allocation(
             runner,
             || {
@@ -1118,7 +1118,7 @@ mod tests {
             let session = BlenderSession::from_attached(py)
                 .expect("fake bpy must activate a runtime session");
 
-            let invalidated_access = session.with_python(|access| {
+            let invalidated_access = session.run(|access| {
                 let _ = thread::spawn(|| {
                     let _owners = surface_modifier_owners()
                         .lock()
@@ -1149,10 +1149,7 @@ mod tests {
                 "session operation must report runtime invalidation"
             );
             assert!(
-                matches!(
-                    session.with_python(|_| Ok(())),
-                    Err(BlError::DependencyError(_))
-                ),
+                matches!(session.run(|_| Ok(())), Err(BlError::DependencyError(_))),
                 "invalidated session must reject later operations"
             );
             assert!(

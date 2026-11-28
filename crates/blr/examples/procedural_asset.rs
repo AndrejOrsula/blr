@@ -245,11 +245,11 @@ fn checker_pixels(seed: u32) -> Vec<f32> {
 }
 
 pub(crate) fn author_scene(
-    access: SessionAccess<'_, '_>,
+    bl: SessionAccess<'_, '_>,
     options: &Options,
     output: &Path,
 ) -> BlResult<(Scene, Image)> {
-    author_geometry(access, options, output, geometry(options))
+    author_geometry(bl, options, output, geometry(options))
 }
 
 #[expect(
@@ -257,30 +257,30 @@ pub(crate) fn author_scene(
     reason = "the geometry_nodes example passes freshly built geometry by value"
 )]
 pub(crate) fn author_geometry(
-    access: SessionAccess<'_, '_>,
+    bl: SessionAccess<'_, '_>,
     options: &Options,
     output: &Path,
     data: Geometry,
 ) -> BlResult<(Scene, Image)> {
     use blr::{CameraExt, LightExt, MeshAttributeExt, MeshExt, WorldExt};
 
-    let py = access.raw_python();
-    let scene = Scene::current(access)?.ok_or_else(|| invalid("empty scene is missing"))?;
-    let asset = Object::try_new_mesh(access, [0.0; 3], [0.0; 3])?;
+    let py = bl.raw_python();
+    let scene = Scene::current(bl)?.ok_or_else(|| invalid("empty scene is missing"))?;
+    let asset = Object::new_mesh(bl, [0.0; 3], [0.0; 3])?;
     asset.set_name(py, "ProceduralAsset")?;
     let mesh: Mesh = asset.bind(py).getattr("data")?.extract()?;
-    mesh.set_geometry(access, &data.vertices, &[], &data.faces)?;
-    mesh.set_uv_map(access, "UVMap", &data.uvs)?;
+    mesh.set_geometry(bl, &data.vertices, &[], &data.faces)?;
+    mesh.set_uv_map(bl, "UVMap", &data.uvs)?;
 
-    let image = Image::try_new(access, "CheckerSource", 64, 64)?;
-    image.write_pixels(access, &checker_pixels(options.seed))?;
+    let image = Image::new(bl, "CheckerSource", 64, 64)?;
+    image.write_pixels(bl, &checker_pixels(options.seed))?;
     let texture_path = output.join("checker.png");
-    image.save_as(access, &texture_path)?;
-    let material = Material::try_new(access, "CheckerMaterial")?;
-    material.set_pbr(access, [1.0; 4], 0.0, 0.55)?;
-    material.set_base_color_image(access, &image)?;
-    asset.add_material(access, &material)?;
-    image.pack_into_blend(access)?;
+    image.save_as(bl, &texture_path)?;
+    let material = Material::new(bl, "CheckerMaterial")?;
+    material.set_pbr(bl, [1.0; 4], 0.0, 0.55)?;
+    material.set_base_color_image(bl, &image)?;
+    asset.add_material(bl, &material)?;
+    image.pack_into_blend(bl)?;
 
     let extent = options.height.max(options.radius * 2.0);
     let location = [
@@ -301,24 +301,24 @@ pub(crate) fn author_geometry(
         .call_method1("to_track_quat", ("-Z", "Y"))?
         .call_method0("to_euler")?
         .extract()?;
-    let camera = Object::try_new_camera(access, location, rotation)?;
+    let camera = Object::new_camera(bl, location, rotation)?;
     camera.set_name(py, "AssetCamera")?;
-    let camera_data = camera.camera_data(access)?;
+    let camera_data = camera.camera_data(bl)?;
     camera_data.set_lens(py, 50.0)?;
-    camera_data.set_sensor(access, 36.0, 24.0)?;
-    camera_data.set_clip(access, 0.05, 250.0)?;
-    scene.set_active_camera(access, Some(&camera))?;
-    let sun = Object::try_new_light(access, Light_type::Sun, [0.0; 3], rotation)?;
+    camera_data.set_sensor(bl, 36.0, 24.0)?;
+    camera_data.set_clip(bl, 0.05, 250.0)?;
+    scene.set_active_camera(bl, Some(&camera))?;
+    let sun = Object::new_light(bl, Light_type::Sun, [0.0; 3], rotation)?;
     sun.set_name(py, "AssetSun")?;
-    sun.light_data(access)?.set_energy(access, 3.0)?;
+    sun.light_data(bl)?.set_energy(bl, 3.0)?;
     scene
-        .ensure_world(access)?
-        .set_background(access, [0.08, 0.08, 0.08, 1.0], 0.5)?;
-    scene.set_render_engine(access, "CYCLES")?;
-    scene.set_render_resolution(access, options.resolution, options.resolution)?;
-    scene.set_render_format(access, ImageFormatSettings_file_format::Png)?;
-    scene.set_render_film_transparent(access, true)?;
-    scene.set_frame(access, 1)?;
+        .ensure_world(bl)?
+        .set_background(bl, [0.08, 0.08, 0.08, 1.0], 0.5)?;
+    scene.set_render_engine(bl, "CYCLES")?;
+    scene.set_render_resolution(bl, options.resolution, options.resolution)?;
+    scene.set_render_format(bl, ImageFormatSettings_file_format::Png)?;
+    scene.set_render_film_transparent(bl, true)?;
+    scene.set_frame(bl, 1)?;
     let raw_scene = scene.bind(py);
     let cycles = raw_scene.getattr("cycles")?;
     cycles.setattr("device", "CPU")?;
@@ -352,7 +352,7 @@ pub(crate) fn author_geometry(
         object?.call_method1("select_set", (false,))?;
     }
     asset.bind(py).call_method1("select_set", (true,))?;
-    asset.set_active(access)?;
+    asset.set_active(bl)?;
     Ok((scene, image))
 }
 
@@ -363,8 +363,8 @@ pub(crate) fn export_with_checker_image<T>(
     checker_path: &Path,
     export: impl FnOnce() -> BlResult<T>,
 ) -> BlResult<T> {
-    let export_image = session.with_python(|access| -> BlResult<_> {
-        let py = access.raw_python();
+    let export_image = session.run(|bl| -> BlResult<_> {
+        let py = bl.raw_python();
         let images = py.import("bpy")?.getattr("data")?.getattr("images")?;
         let kwargs = PyDict::new(py);
         kwargs.set_item("check_existing", false)?;
@@ -376,15 +376,15 @@ pub(crate) fn export_with_checker_image<T>(
             .unbind())
     })?;
     let result = session
-        .with_python(|access| {
+        .run(|bl| {
             source_image
-                .bind(access.raw_python())
-                .call_method1("user_remap", (export_image.bind(access.raw_python()),))?;
+                .bind(bl.raw_python())
+                .call_method1("user_remap", (export_image.bind(bl.raw_python()),))?;
             Ok(())
         })
         .and_then(|()| export());
-    let cleanup = session.with_python(|access| {
-        let py = access.raw_python();
+    let cleanup = session.run(|bl| {
+        let py = bl.raw_python();
         export_image
             .bind(py)
             .call_method1("user_remap", (source_image.bind(py),))?;
@@ -414,14 +414,14 @@ pub(crate) fn sha256(py: Python<'_>, bytes: &[u8]) -> BlResult<String> {
 }
 
 pub(crate) fn manifest_record<'py>(
-    access: SessionAccess<'_, 'py>,
+    bl: SessionAccess<'_, 'py>,
     options: &Options,
     output: &Path,
     scene: &Scene,
 ) -> BlResult<Bound<'py, PyDict>> {
     use blr::MeshGeometryExt;
 
-    let py = access.raw_python();
+    let py = bl.raw_python();
     let record = PyDict::new(py);
     record.set_item("schema_version", 1)?;
     record.set_item("recipe", "procedural_asset")?;
@@ -443,7 +443,7 @@ pub(crate) fn manifest_record<'py>(
     )?;
     record.set_item("source", source)?;
     let runtime = PyDict::new(py);
-    runtime.set_item("blender", blr::bpy_version(access)?.to_string())?;
+    runtime.set_item("blender", blr::bpy_version(bl)?.to_string())?;
     let build_hash: Vec<u8> = py
         .import("bpy")?
         .getattr("app")?
@@ -477,17 +477,17 @@ pub(crate) fn manifest_record<'py>(
     color.set_item("gamma", 1.0)?;
     record.set_item("color", color)?;
     let camera = scene
-        .active_camera(access)?
+        .active_camera(bl)?
         .ok_or_else(|| invalid("scene has no camera"))?;
     let matrix: Vec<Vec<f64>> = camera.bind(py).getattr("matrix_world")?.extract()?;
     record.set_item("camera_to_world", matrix)?;
     record.set_item("camera_lens_mm", 50.0)?;
     record.set_item("camera_sensor_mm", [36.0, 24.0])?;
-    let asset = Object::from_name(access, "ProceduralAsset")?;
+    let asset = Object::from_name(bl, "ProceduralAsset")?;
     let depsgraph = bpy::evaluated_depsgraph_get(py)?;
     let (vertices, triangles) =
-        asset.with_evaluated_mesh(access, &depsgraph, DataLayers::Minimal, |access, mesh| {
-            Ok((mesh.positions(access)?.len(), mesh.triangles(access)?.len()))
+        asset.with_evaluated_mesh(bl, &depsgraph, DataLayers::Minimal, |bl, mesh| {
+            Ok((mesh.positions(bl)?.len(), mesh.triangles(bl)?.len()))
         })?;
     let statistics = PyDict::new(py);
     statistics.set_item("vertices", vertices)?;
@@ -563,14 +563,14 @@ fn manifest_relative_output_path(output: &Path, actual_path: &Path) -> BlResult<
 }
 
 fn manifest_record_with_glb<'py>(
-    access: SessionAccess<'_, 'py>,
+    bl: SessionAccess<'_, 'py>,
     options: &Options,
     output: &Path,
     scene: &Scene,
     glb_report: &GlbExportReport,
 ) -> BlResult<Bound<'py, PyDict>> {
-    let py = access.raw_python();
-    let record = manifest_record(access, options, output, scene)?;
+    let py = bl.raw_python();
+    let record = manifest_record(bl, options, output, scene)?;
     add_glb_conversion_record(py, &record, output, glb_report)?;
     Ok(record)
 }
@@ -665,7 +665,7 @@ pub(crate) fn run_with_checkpoint(
     let output = fs::canonicalize(&options.output)?;
     let session = BlenderSession::initialize()?;
     let project = BlendProject::empty(&session)?;
-    let (scene, texture) = session.with_python(|access| author_scene(access, options, &output))?;
+    let (scene, texture) = session.run(|bl| author_scene(bl, options, &output))?;
     let glb_report =
         export_with_checker_image(&session, &texture, &output.join("checker.png"), || {
             project
@@ -676,17 +676,17 @@ pub(crate) fn run_with_checkpoint(
                 .map_err(observed_glb_error)
         })?;
     before_render(&output)?;
-    session.with_python(|access| scene.render_to_file(access, &output.join("preview.png")))?;
-    session.with_python(|access| {
+    session.run(|bl| scene.render_to_file(bl, &output.join("preview.png")))?;
+    session.run(|bl| {
         // Store paths relative to the saved Blender file after writing the requested outputs.
-        texture.set_filepath_raw(access.raw_python(), "//checker.png")?;
-        scene.set_render_filepath(access, Path::new("//preview.png"))
+        texture.set_filepath_raw(bl.raw_python(), "//checker.png")?;
+        scene.set_render_filepath(bl, Path::new("//preview.png"))
     })?;
     project.save(output.join("asset.blend"))?;
-    session.with_python(|access| {
+    session.run(|bl| {
         write_manifest(
             &output,
-            &manifest_record_with_glb(access, options, &output, &scene, &glb_report)?,
+            &manifest_record_with_glb(bl, options, &output, &scene, &glb_report)?,
         )
     })
 }

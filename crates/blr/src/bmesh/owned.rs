@@ -75,7 +75,7 @@ fn reserve_bmesh_id(ids: &AtomicU64) -> Result<u64> {
 /// In an embedded `bpy` build the auxiliary C modules (`bmesh`, `mathutils`, ...) are registered in
 /// `sys.modules` only as a side effect of importing `bpy`; an `import bmesh` issued before the first
 /// `import bpy` raises `ModuleNotFoundError`. Every `bmesh` entry point routes through here so the
-/// API is call-order independent — e.g. `BMesh::try_new` works even as the very first Blender
+/// API is call-order independent — e.g. `BMesh::new` works even as the very first Blender
 /// interaction in a process, not only after some unrelated `bpy.data` access has imported `bpy`.
 fn import_bmesh(py: Python<'_>) -> Result<Bound<'_, PyModule>> {
     py.import(intern!(py, "bpy"))?;
@@ -209,7 +209,7 @@ impl BMesh {
     /// Returns [`BlError::ValueError`] when called off the session's owner thread or when the
     /// process-wide bmesh identity space is exhausted. Python exceptions from importing `bmesh` or
     /// calling `bmesh.new()` are propagated.
-    pub fn try_new(access: SessionAccess<'_, '_>) -> Result<Self> {
+    pub fn new(access: SessionAccess<'_, '_>) -> Result<Self> {
         ensure_access_thread(access)?;
         let id = reserve_bmesh_id(&NEXT_BMESH_ID)?;
         let py = access.checked_python()?;
@@ -418,8 +418,8 @@ impl BMesh {
     /// use blr::{BMesh, BlResult, SessionAccess};
     ///
     /// fn replace_owner(access: SessionAccess<'_, '_>) -> BlResult<()> {
-    ///     BMesh::try_new(access)?.with(access, |access, scope| {
-    ///         let replacement = BMesh::try_new(access)?;
+    ///     BMesh::new(access)?.with(access, |access, scope| {
+    ///         let replacement = BMesh::new(access)?;
     ///         let original = std::mem::replace(&mut **scope, replacement);
     ///         drop(original);
     ///         Ok(())
@@ -431,7 +431,7 @@ impl BMesh {
     /// use blr::{BMesh, BlResult, SessionAccess};
     ///
     /// fn return_owner(access: SessionAccess<'_, '_>) -> BlResult<BMesh> {
-    ///     BMesh::try_new(access)?.with(access, |_access, scope| Ok(**scope))
+    ///     BMesh::new(access)?.with(access, |_access, scope| Ok(**scope))
     /// }
     /// ```
     ///
@@ -439,7 +439,7 @@ impl BMesh {
     /// use blr::{BMesh, BlResult, SessionAccess};
     ///
     /// fn return_borrowed_owner<'a>(access: SessionAccess<'_, '_>) -> BlResult<&'a BMesh> {
-    ///     BMesh::try_new(access)?.with(access, |_access, scope| Ok(&**scope))
+    ///     BMesh::new(access)?.with(access, |_access, scope| Ok(&**scope))
     /// }
     /// ```
     pub fn with<R>(
@@ -1205,12 +1205,12 @@ mod tests {
     #[ignore = "requires a live bpy runtime; run alone (one process per test) inside the bpy container"]
     fn drop_releases_real_bmesh_handle_without_gc() -> Result<()> {
         let session = BlenderSession::initialize()?;
-        session.with_python(|access| -> Result<()> {
+        session.run(|access| -> Result<()> {
             let py = access.checked_python()?;
 
             // Keep a Python reference after Rust drops BMesh. This makes Blender's deterministic
             // use-after-free guard observable without depending on Python garbage collection.
-            let mut bmesh = BMesh::try_new(access)?;
+            let mut bmesh = BMesh::new(access)?;
             let raw = bmesh
                 .obj
                 .as_ref()
@@ -1243,7 +1243,7 @@ mod tests {
         Python::attach(|py| -> Result<()> {
             let stats = install_fake_bmesh(py)?;
             let session = BlenderSession::from_attached(py)?;
-            session.with_python(|access| -> Result<()> {
+            session.run(|access| -> Result<()> {
                 let mesh_obj = py.import("bpy.types")?.getattr("Mesh")?.call0()?;
                 let mesh = Mesh::from_py_any(mesh_obj)?;
 
@@ -1276,7 +1276,7 @@ mod tests {
                 assert_eq!(stat(&stats, "free")?, 2);
 
                 stats.set_item("free_error", false)?;
-                let mut closed = BMesh::try_new(access)?;
+                let mut closed = BMesh::new(access)?;
                 let _ = closed.add_vert(access, [0.0, 0.0, 0.0])?;
                 closed.close(access)?;
                 py.import("gc")?.call_method0("collect")?;
@@ -1288,7 +1288,7 @@ mod tests {
                 assert_eq!(stat(&stats, "free")?, 3);
 
                 stats.set_item("free_error", true)?;
-                let mut failed_close = BMesh::try_new(access)?;
+                let mut failed_close = BMesh::new(access)?;
                 let _ = failed_close.add_vert(access, [0.0, 0.0, 0.0])?;
                 assert!(
                     failed_close.close(access).is_err(),
@@ -1342,8 +1342,8 @@ mod tests {
         Python::attach(|py| -> Result<()> {
             let stats = install_fake_bmesh(py)?;
             let session = BlenderSession::from_attached(py)?;
-            session.with_python(|access| -> Result<()> {
-                let mut bmesh = BMesh::try_new(access)?;
+            session.run(|access| -> Result<()> {
+                let mut bmesh = BMesh::new(access)?;
                 if matches!(
                     scenario.as_ref(),
                     "cleanup-error" | "both-errors" | "panic-cleanup-error"
@@ -1438,8 +1438,8 @@ mod tests {
         Python::attach(|py| -> Result<()> {
             let stats = install_fake_bmesh(py)?;
             let session = BlenderSession::from_attached(py)?;
-            session.with_python(|access| -> Result<()> {
-                let mut bmesh = BMesh::try_new(access)?;
+            session.run(|access| -> Result<()> {
+                let mut bmesh = BMesh::new(access)?;
                 let _ = bmesh.add_vert(access, [0.0, 0.0, 0.0])?;
 
                 drop(bmesh);
@@ -1468,8 +1468,8 @@ mod tests {
         Python::attach(|py| -> Result<()> {
             let stats = install_fake_bmesh_operator_failure(py)?;
             let session = BlenderSession::from_attached(py)?;
-            session.with_python(|access| -> Result<()> {
-                let mut bmesh = BMesh::try_new(access)?;
+            session.run(|access| -> Result<()> {
+                let mut bmesh = BMesh::new(access)?;
                 let geom = bmesh.stamp(super::BmGeom {
                     verts: vec![py.None()],
                     ..Default::default()
@@ -1623,10 +1623,10 @@ mod tests {
         Python::attach(|py| -> Result<()> {
             install_fake_bmesh(py)?;
             let session = BlenderSession::from_attached(py)?;
-            session.with_python(|access| -> Result<()> {
+            session.run(|access| -> Result<()> {
                 let mesh_obj = py.import("bpy.types")?.getattr("Mesh")?.call0()?;
                 let mesh = Mesh::from_py_any(mesh_obj)?;
-                let bmesh = BMesh::try_new(access)?;
+                let bmesh = BMesh::new(access)?;
                 let events = PyList::empty(py);
                 if scenario != "lookup" {
                     let globals = PyDict::new(py);
@@ -1762,8 +1762,8 @@ mod tests {
             py.import("bmesh")?.setattr("ops", ops)?;
 
             let session = BlenderSession::from_attached(py)?;
-            session.with_python(|access| -> Result<()> {
-                let mut bmesh = BMesh::try_new(access)?;
+            session.run(|access| -> Result<()> {
+                let mut bmesh = BMesh::new(access)?;
                 let token = bmesh.add_vert(access, [0.0; 3])?;
                 let geom = bmesh.stamp(super::BmGeom {
                     verts: vec![bmesh.verts[0].clone_ref(py)],
@@ -1825,7 +1825,7 @@ mod tests {
                 drop(bmesh);
                 assert_eq!(stat(&stats, "free")?, 1);
 
-                let mut exhausted = BMesh::try_new(access)?;
+                let mut exhausted = BMesh::new(access)?;
                 exhausted.generation = u64::MAX;
                 let exhausted_token = exhausted.add_vert(access, [0.0; 3])?;
                 let exhausted_geom = exhausted.stamp(super::BmGeom::default());

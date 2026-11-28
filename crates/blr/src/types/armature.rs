@@ -1,6 +1,6 @@
 //! Armature and bone ergonomics: the `BoneSpec` skeleton descriptor and the armature types.
 //!
-//! The armature *methods* live on [`crate::ObjectExt`] (`try_new_armature` / `add_bones` /
+//! The armature *methods* live on [`crate::ObjectExt`] (`new_armature` / `add_bones` /
 //! `bones` / `bone`) because bones are created in the object's EDIT mode.
 //!
 //! # Example
@@ -12,10 +12,10 @@
 //! # fn main() -> BlResult<()> {
 //! let session = BlenderSession::initialize()?;
 //! let _blend = BlendProject::empty(&session)?;
-//! session.with_python(|access| {
-//!     let armature = Object::try_new_armature(access, [0.0; 3], [0.0; 3])?;
+//! session.run(|bl| {
+//!     let armature = Object::new_armature(bl, [0.0; 3], [0.0; 3])?;
 //!     armature.add_bones(
-//!         access,
+//!         bl,
 //!         &[
 //!             BoneSpec {
 //!                 name: "root".into(),
@@ -32,7 +32,7 @@
 //!             },
 //!         ],
 //!     )?;
-//!     let _root = armature.bone(access, "root")?;
+//!     let _root = armature.bone(bl, "root")?;
 //!     Ok(())
 //! })?;
 //! # Ok(())

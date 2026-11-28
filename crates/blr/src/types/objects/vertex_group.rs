@@ -17,18 +17,18 @@
 //! fn main() -> BlResult<()> {
 //!     let session = BlenderSession::initialize()?;
 //!     let _blend = BlendProject::empty(&session)?;
-//!     session.with_python(|access| {
-//!         let cube = Object::try_new_mesh_primitive_cube(
-//!             access,
+//!     session.run(|bl| {
+//!         let cube = Object::new_mesh_primitive_cube(
+//!             bl,
 //!             1.0,
 //!             PrimitiveUvs::Generate,
 //!             [0.0; 3],
 //!             [0.0; 3],
 //!             [1.0; 3],
 //!         )?;
-//!         let group = cube.add_vertex_group(access, "Group")?;
-//!         group.assign(access, &[0, 1, 2], 0.5, VertexGroupAssign::Replace)?;
-//!         let _w: Option<f64> = group.vertex_weight(access, 0)?;
+//!         let group = cube.add_vertex_group(bl, "Group")?;
+//!         group.assign(bl, &[0, 1, 2], 0.5, VertexGroupAssign::Replace)?;
+//!         let _w: Option<f64> = group.vertex_weight(bl, 0)?;
 //!         Ok(())
 //!     })?;
 //!     Ok(())

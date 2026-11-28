@@ -233,13 +233,13 @@ fn apply_with_recovery(
 pub(crate) fn run() -> Result<(), ObjectEditError> {
     let session = BlenderSession::initialize()?;
     let project = BlendProject::empty(&session)?;
-    session.with_python(|access| {
+    session.run(|bl| {
         use blr::blr_sys::bpy::types::IDMethods;
         use blr::types::{ObjectPrimitivesExt, PrimitiveUvs};
 
-        let py = access.raw_python();
-        let cube = Object::try_new_mesh_primitive_cube(
-            access,
+        let py = bl.raw_python();
+        let cube = Object::new_mesh_primitive_cube(
+            bl,
             1.0,
             PrimitiveUvs::Generate,
             [0.0; 3],

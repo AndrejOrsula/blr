@@ -54,20 +54,7 @@ pub trait NodeTreeNewExt: Sized {
     /// validation failures trigger an exact-identity removal attempt; a failed removal is reported
     /// alongside the error. If the call raises after mutating Blender without returning a handle,
     /// the created group cannot be identified safely and may remain.
-    fn try_new(access: SessionAccess<'_, '_>, name: &str) -> Result<Self>;
-
-    /// Former name of [`NodeTreeNewExt::try_new`], kept while downstream callers migrate.
-    ///
-    /// # Errors
-    ///
-    /// Same as [`NodeTreeNewExt::try_new`].
-    #[deprecated(
-        since = "0.2.0",
-        note = "renamed to `try_new`, the style guide's name for a constructor that returns `Result`"
-    )]
-    fn new(access: SessionAccess<'_, '_>, name: &str) -> Result<Self> {
-        Self::try_new(access, name)
-    }
+    fn new(access: SessionAccess<'_, '_>, name: &str) -> Result<Self>;
 }
 
 fn tree_storage_identity(tree: &Bound<'_, PyAny>) -> Result<(u64, i64)> {
@@ -175,7 +162,7 @@ fn remove_created_tree(
 macro_rules! impl_node_tree_new {
     ($($tree:ty),+ $(,)?) => {$(
         impl NodeTreeNewExt for $tree {
-            fn try_new(access: SessionAccess<'_, '_>, name: &str) -> Result<Self> {
+            fn new(access: SessionAccess<'_, '_>, name: &str) -> Result<Self> {
                 let py = access.checked_python()?;
                 let node_groups = py
                     .import(intern!(py, "bpy"))?
@@ -695,12 +682,12 @@ pub trait NodeTreeExt: NodeTreeMethods {
     /// fn main() -> Result<(), Box<dyn std::error::Error>> {
     ///     let session = BlenderSession::initialize()?;
     ///     let _blend = BlendProject::empty(&session)?;
-    ///     session.with_python(|access| {
-    ///         let shader = ShaderNodeTree::try_new(access, "shader")?;
-    ///         let main = GeometryNodeTree::try_new(access, "main")?;
+    ///     session.run(|bl| {
+    ///         let shader = ShaderNodeTree::new(bl, "shader")?;
+    ///         let main = GeometryNodeTree::new(bl, "main")?;
     ///         // A GeometryNodeGroup requires a &GeometryNodeTree sub-group — passing a
     ///         // &ShaderNodeTree is a compile error.
-    ///         let _ = main.add_group::<GeometryNodeGroup>(access, &shader)?;
+    ///         let _ = main.add_group::<GeometryNodeGroup>(bl, &shader)?;
     ///         Ok(())
     ///     })?;
     ///     Ok(())
@@ -715,18 +702,18 @@ pub trait NodeTreeExt: NodeTreeMethods {
     /// fn main() -> Result<(), Box<dyn std::error::Error>> {
     ///     let session = BlenderSession::initialize()?;
     ///     let _blend = BlendProject::empty(&session)?;
-    ///     session.with_python(|access| {
-    ///         let geo = GeometryNodeTree::try_new(access, "geo")?;
-    ///         let geo_sub = GeometryNodeTree::try_new(access, "geo_sub")?;
-    ///         let _ = geo.add_group::<GeometryNodeGroup>(access, &geo_sub)?;
+    ///     session.run(|bl| {
+    ///         let geo = GeometryNodeTree::new(bl, "geo")?;
+    ///         let geo_sub = GeometryNodeTree::new(bl, "geo_sub")?;
+    ///         let _ = geo.add_group::<GeometryNodeGroup>(bl, &geo_sub)?;
     ///
-    ///         let shader = ShaderNodeTree::try_new(access, "shader")?;
-    ///         let shader_sub = ShaderNodeTree::try_new(access, "shader_sub")?;
-    ///         let _ = shader.add_group::<ShaderNodeGroup>(access, &shader_sub)?;
+    ///         let shader = ShaderNodeTree::new(bl, "shader")?;
+    ///         let shader_sub = ShaderNodeTree::new(bl, "shader_sub")?;
+    ///         let _ = shader.add_group::<ShaderNodeGroup>(bl, &shader_sub)?;
     ///
-    ///         let comp = CompositorNodeTree::try_new(access, "comp")?;
-    ///         let comp_sub = CompositorNodeTree::try_new(access, "comp_sub")?;
-    ///         let _ = comp.add_group::<CompositorNodeGroup>(access, &comp_sub)?;
+    ///         let comp = CompositorNodeTree::new(bl, "comp")?;
+    ///         let comp_sub = CompositorNodeTree::new(bl, "comp_sub")?;
+    ///         let _ = comp.add_group::<CompositorNodeGroup>(bl, &comp_sub)?;
     ///         Ok(())
     ///     })?;
     ///     Ok(())

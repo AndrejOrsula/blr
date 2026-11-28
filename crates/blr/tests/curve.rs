@@ -43,7 +43,7 @@ mod tests {
             let object_count = objects.len()?;
 
             // Curve: poly + auto-bezier + explicit-bezier splines, plus a generated setter.
-            let curve = Curve::try_new(access, "Path")?;
+            let curve = Curve::new(access, "Path")?;
             assert_eq!(curves.len()?, curve_count + 1);
             curve.add_poly_spline(
                 access,
@@ -281,7 +281,7 @@ mod tests {
             );
 
             // Text: create, set body via generated setter, make object.
-            let text = TextCurve::try_new(access, "Label")?;
+            let text = TextCurve::new(access, "Label")?;
             assert_eq!(curves.len()?, curve_count + 2);
             text.set_body(py, "Hello")?; // generated TextCurveMethods setter via prelude
             let body: String = text.body(py)?;

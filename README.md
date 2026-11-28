@@ -20,9 +20,9 @@ use blr::prelude::*;
 fn main() -> BlResult<()> {
     let session = BlenderSession::initialize()?;
     let project = BlendProject::empty(&session)?;
-    session.with_python(|access| {
-        Object::try_new_mesh_primitive(
-            access,
+    session.run(|bl| {
+        Object::new_mesh_primitive(
+            bl,
             MeshPrimitive::Cube { size: 1.0, calc_uvs: true },
             PrimitivePlacement::default(),
         )?;

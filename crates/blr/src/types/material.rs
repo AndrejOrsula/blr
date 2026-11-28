@@ -99,7 +99,7 @@ where
 /// Ergonomic extension methods for the generated [`Material`] newtype.
 ///
 /// Bring this trait into scope to create and shade materials, e.g. `use blr::types::MaterialExt;`
-/// then `let mat = Material::try_new(access, "Red")?; mat.set_base_color(access, [0.8, 0.1, 0.1, 1.0])?;`.
+/// then `let mat = Material::new(access, "Red")?; mat.set_base_color(access, [0.8, 0.1, 0.1, 1.0])?;`.
 ///
 /// Shading convenience methods target the first Principled BSDF in node collection order. They
 /// do not trace links from the active Material Output. For a material with multiple Principled
@@ -115,7 +115,7 @@ pub trait MaterialExt: Sized {
     /// [`BlError::PartialMutation`]. After creation returned a material, that material is removed
     /// first; if removal also fails, [`BlError::PrimaryAndCleanup`] retains both errors. When the
     /// creation call itself raises, no material handle exists to remove.
-    fn try_new(access: SessionAccess<'_, '_>, name: &str) -> Result<Self>;
+    fn new(access: SessionAccess<'_, '_>, name: &str) -> Result<Self>;
     /// Returns this material's node tree typed as a [`ShaderNodeTree`] when it has one, for driving
     /// it through the node core. Existing materials may have node use disabled and no node tree.
     ///
@@ -255,7 +255,7 @@ pub trait MaterialExt: Sized {
 }
 
 impl MaterialExt for Material {
-    fn try_new(access: SessionAccess<'_, '_>, name: &str) -> Result<Self> {
+    fn new(access: SessionAccess<'_, '_>, name: &str) -> Result<Self> {
         let py = access.checked_python()?;
         let materials = py
             .import(intern!(py, "bpy"))?

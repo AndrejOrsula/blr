@@ -45,10 +45,6 @@ available.
 ### Changed (breaking changes)
 
 - PyO3 0.30.1 replaces 0.29.3, changing the public `blr::pyo3` alias and exposed types.
-- Fallible constructors become `try_new`/`try_new_*` for `BMesh`, `TempOverride`, `MaterialExt`,
-  `ImageExt`, `CollectionExt`, `CurveExt`, `TextCurveExt`, `NodeTreeNewExt`, `ViewLayerExt`, object
-  constructors, view-layer copy/empty constructors and mesh primitives. `NodeTreeNewExt::new` remains
-  a deprecated forwarder; other old names are removed.
 - `MeshExt::replace_geometry` becomes `set_geometry`. `MeshExt::from_data(&self)` clears and
   repopulates the mesh, returning `Result<()>`; clearing removes UV layers, attributes and
   vertex-group weights. Later failures report `BlError::PartialMutation`. NURBS uses
@@ -78,8 +74,8 @@ available.
   borrows inputs; `to_kwargs_raw` bridges PyO3. `BlError::DependencyError` maps to Python
   `RuntimeError` (formerly `ImportError`). Paired cleanup and partial-mutation errors chain the primary
   exception as `__cause__`.
-- Safe calls require process-lifetime `BlenderSession` and owner-checked `SessionAccess`, replacing
-  the unconstrained `Python` token; `BlendProject::Default` is removed. Sessions share runtime liveness and document
+- Safe calls run inside `BlenderSession::run`, which passes owner-checked `SessionAccess` and
+  replaces the unconstrained `Python` token; `BlendProject::Default` is removed. Sessions share runtime liveness and document
   generations; persistent loads invalidate state. Use `BlendProject::attach_current` after failed,
   ambiguous or raw/external loads. External ready epochs are claimable once. Pre-dispatch failures
   preserve the document; uncertain post-dispatch transitions invalidate it. `raw_python()` stays raw.

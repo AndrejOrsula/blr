@@ -95,7 +95,7 @@ pub fn child(test: &str, phase: &str, output: &Path) -> BlResult<()> {
 pub fn verify(session: &BlenderSession, output: &Path, script: &CStr) -> BlResult<()> {
     use blr::pyo3::types::PyDictMethods;
 
-    session.with_python(|access| {
+    session.run(|access| {
         let py = access.raw_python();
         let globals = PyDict::new(py);
         globals.set_item("root", output.to_str().expect("UTF-8 test path"))?;

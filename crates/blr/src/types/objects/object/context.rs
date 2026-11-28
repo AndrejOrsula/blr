@@ -535,7 +535,7 @@ fn run_receiver_override_parts<'py, R>(
 ) -> Result<(Result<R>, Result<()>)> {
     let py = access.checked_python()?;
     let overrides = python_helpers::single_object_override(py, object.bind(py).as_any())?;
-    let mut guard = TempOverride::try_new(access, &overrides)?;
+    let mut guard = TempOverride::new(access, &overrides)?;
     let primary = operation(py);
     let cleanup = guard.close(access);
     Ok((primary, cleanup))
@@ -2378,7 +2378,7 @@ sys.modules['bpy.types'] = fake_types
 
     /// The live test enters Edit Mode inside the receiver
     /// override, whose `__exit__` then fails after exiting Blender's real override. The wrapper is
-    /// installed on `bpy.types.Context.temp_override`, the attribute `TempOverride::try_new` resolves.
+    /// installed on `bpy.types.Context.temp_override`, the attribute `TempOverride::new` resolves.
     #[test]
     #[ignore = "requires a live bpy runtime; run alone (one process per test) inside the bpy container"]
     fn live_mode_exit_fault_does_not_resave_deferred_snapshot() -> Result<()> {

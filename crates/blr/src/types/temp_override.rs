@@ -614,7 +614,7 @@ impl TempOverride {
     ///
     /// # Errors
     ///
-    /// Returns any error from [`TempOverride::try_new`] without calling `f`. Otherwise returns the
+    /// Returns any error from [`TempOverride::new`] without calling `f`. Otherwise returns the
     /// error from `f` or from [`TempOverride::close`], or [`BlError::PrimaryAndCleanup`] when both
     /// fail.
     pub fn with<'session, 'py, R>(
@@ -623,7 +623,7 @@ impl TempOverride {
         f: impl FnOnce(SessionAccess<'session, 'py>) -> Result<R>,
     ) -> Result<R> {
         access.ensure_live()?;
-        let mut guard = Self::try_new(access, overrides)?;
+        let mut guard = Self::new(access, overrides)?;
         let primary = f(access);
         let cleanup = guard.close(access);
         python_helpers::finish_with_cleanup(primary, cleanup)
@@ -640,7 +640,7 @@ impl TempOverride {
     /// `__enter__` raises. After a failed `__enter__`, `__exit__` is still attempted; a cleanup
     /// failure is returned with the primary error as [`BlError::PrimaryAndCleanup`] and invalidates
     /// the runtime.
-    pub fn try_new<'py>(
+    pub fn new<'py>(
         access: SessionAccess<'_, 'py>,
         overrides: &Bound<'py, PyDict>,
     ) -> Result<Self> {
@@ -1053,7 +1053,7 @@ sys.modules['bpy'] = fake_bpy
             let context = py.import("bpy")?.getattr("context")?;
             context.setattr("fail_enter", true)?;
             context.setattr("fail_exit", true)?;
-            let Err(error) = TempOverride::try_new(access, &overrides) else {
+            let Err(error) = TempOverride::new(access, &overrides) else {
                 panic!("injected __enter__ must fail");
             };
             match error {
@@ -1245,11 +1245,7 @@ sys.modules['bpy'] = fake_bpy
                     events,
                     panic_on: 2,
                 },
-                || {
-                    panic::catch_unwind(AssertUnwindSafe(|| {
-                        TempOverride::try_new(access, &overrides)
-                    }))
-                },
+                || panic::catch_unwind(AssertUnwindSafe(|| TempOverride::new(access, &overrides))),
             );
             assert!(result.is_err(), "the second enter event must panic");
             assert!(
@@ -1281,8 +1277,8 @@ sys.modules['bpy'] = fake_bpy
             outer_overrides.set_item("name", "outer")?;
             let inner_overrides = PyDict::new(py);
             inner_overrides.set_item("name", "inner")?;
-            let outer = TempOverride::try_new(access, &outer_overrides)?;
-            let mut inner = TempOverride::try_new(access, &inner_overrides)?;
+            let outer = TempOverride::new(access, &outer_overrides)?;
+            let mut inner = TempOverride::new(access, &inner_overrides)?;
             drop(outer);
 
             let result = subscriber::with_default(
@@ -1326,8 +1322,8 @@ sys.modules['bpy'] = fake_bpy
             outer_overrides.set_item("name", "outer")?;
             let inner_overrides = PyDict::new(py);
             inner_overrides.set_item("name", "inner")?;
-            let outer = TempOverride::try_new(access, &outer_overrides)?;
-            let inner = TempOverride::try_new(access, &inner_overrides)?;
+            let outer = TempOverride::new(access, &outer_overrides)?;
+            let inner = TempOverride::new(access, &inner_overrides)?;
             drop(outer);
 
             let context = py.import("bpy")?.getattr("context")?;
@@ -1371,8 +1367,8 @@ sys.modules['bpy'] = fake_bpy
             outer_overrides.set_item("name", "outer")?;
             let inner_overrides = PyDict::new(py);
             inner_overrides.set_item("name", "inner")?;
-            let mut outer = TempOverride::try_new(access, &outer_overrides)?;
-            let mut inner = TempOverride::try_new(access, &inner_overrides)?;
+            let mut outer = TempOverride::new(access, &outer_overrides)?;
+            let mut inner = TempOverride::new(access, &inner_overrides)?;
 
             let error = outer
                 .close(access)
@@ -1421,8 +1417,8 @@ sys.modules['bpy'] = fake_bpy
             outer_overrides.set_item("name", "outer")?;
             let inner_overrides = PyDict::new(py);
             inner_overrides.set_item("name", "inner")?;
-            let outer = TempOverride::try_new(access, &outer_overrides)?;
-            let mut inner = TempOverride::try_new(access, &inner_overrides)?;
+            let outer = TempOverride::new(access, &outer_overrides)?;
+            let mut inner = TempOverride::new(access, &inner_overrides)?;
             drop(outer);
 
             let context = py.import("bpy")?.getattr("context")?;
@@ -1459,7 +1455,7 @@ sys.modules['bpy'] = fake_bpy
                 None,
             )?;
             let overrides = PyDict::new(py);
-            let Err(error) = TempOverride::try_new(access, &overrides) else {
+            let Err(error) = TempOverride::new(access, &overrides) else {
                 panic!("reentrant document transition must reject the guard");
             };
             assert!(matches!(error, BlError::StaleDocument { .. }), "reentrant transition rejects the override");
@@ -1487,7 +1483,7 @@ sys.modules['bpy'] = fake_bpy
             let access = session.access(py)?;
             let invalidation_probe = access.temp_override_invalidation_probe();
             let overrides = PyDict::new(py);
-            let mut guard = TempOverride::try_new(access, &overrides)?;
+            let mut guard = TempOverride::new(access, &overrides)?;
             let context = py.import("bpy")?.getattr("context")?;
             let on_del = PyCFunction::new_closure(
                 py,
@@ -1546,7 +1542,7 @@ sys.modules['bpy'] = fake_bpy
             let session = BlenderSession::from_attached(py)?;
             let access = session.access(py)?;
             let overrides = PyDict::new(py);
-            let guard = TempOverride::try_new(access, &overrides)?;
+            let guard = TempOverride::new(access, &overrides)?;
             let error = session
                 .begin_document_transition()
                 .expect_err("project transitions must reject live overrides");
@@ -1578,7 +1574,7 @@ sys.modules['bpy'] = fake_bpy
             let session = BlenderSession::from_attached(py)?;
             let access = session.access(py)?;
             let overrides = PyDict::new(py);
-            let mut guard = TempOverride::try_new(access, &overrides)?;
+            let mut guard = TempOverride::new(access, &overrides)?;
             py.run(
                 c"import bpy\nbpy.context.reenter_on_exit = lambda: bpy.app.handlers.load_pre[0]()\n",
                 None,
@@ -1633,7 +1629,7 @@ sys.modules['bpy'] = fake_bpy
             context.setattr("on_del", on_del)?;
 
             let overrides = PyDict::new(py);
-            let mut guard = TempOverride::try_new(access, &overrides)?;
+            let mut guard = TempOverride::new(access, &overrides)?;
             context.setattr("last_override", py.None())?;
             context.setattr("fail_exit", true)?;
             let error = guard
@@ -1684,7 +1680,7 @@ sys.modules['bpy'] = fake_bpy
             context.setattr("on_del", on_del)?;
 
             let overrides = PyDict::new(py);
-            let guard = TempOverride::try_new(access, &overrides)?;
+            let guard = TempOverride::new(access, &overrides)?;
             context.setattr("last_override", py.None())?;
             assert!(
                 invalidate_all(),
@@ -1716,7 +1712,7 @@ sys.modules['bpy'] = fake_bpy
             let session = BlenderSession::from_attached(py)?;
             let access = session.access(py)?;
             let overrides = PyDict::new(py);
-            let mut guard = TempOverride::try_new(access, &overrides)?;
+            let mut guard = TempOverride::new(access, &overrides)?;
             let context = py.import("bpy")?.getattr("context")?;
             context.setattr("fail_exit", true)?;
             let error = guard

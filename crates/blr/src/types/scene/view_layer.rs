@@ -244,7 +244,7 @@ pub trait ViewLayerExt: Sized {
     /// every new layer and restoration of the previous active layer are attempted; a cleanup
     /// failure, including a layer count or order that cannot be verified as restored, is paired
     /// with it.
-    fn try_new(access: SessionAccess<'_, '_>) -> Result<Self>;
+    fn new(access: SessionAccess<'_, '_>) -> Result<Self>;
     /// Adds a new view layer copied from the active one.
     ///
     /// # Errors
@@ -256,7 +256,7 @@ pub trait ViewLayerExt: Sized {
     /// every new layer and restoration of the previous active layer are attempted; a cleanup
     /// failure, including a layer count or order that cannot be verified as restored, is paired
     /// with it.
-    fn try_new_copy(access: SessionAccess<'_, '_>) -> Result<ViewLayer>;
+    fn new_copy(access: SessionAccess<'_, '_>) -> Result<ViewLayer>;
     /// Adds a new, empty view layer.
     ///
     /// # Errors
@@ -268,7 +268,7 @@ pub trait ViewLayerExt: Sized {
     /// of every new layer and restoration of the previous active layer are attempted; a cleanup
     /// failure, including a layer count or order that cannot be verified as restored, is paired
     /// with it.
-    fn try_new_empty(access: SessionAccess<'_, '_>) -> Result<ViewLayer>;
+    fn new_empty(access: SessionAccess<'_, '_>) -> Result<ViewLayer>;
     /// Enables (or disables) the render passes most useful as observation channels in one call:
     /// depth (`use_pass_z`), surface `use_pass_normal`, and `use_pass_object_index` (segmentation
     /// keyed by each object's `pass_index`). The three flags are read back before success is
@@ -378,15 +378,15 @@ fn add_view_layer(access: SessionAccess<'_, '_>, kind: &str) -> Result<ViewLayer
 }
 
 impl ViewLayerExt for ViewLayer {
-    fn try_new(access: SessionAccess<'_, '_>) -> Result<Self> {
+    fn new(access: SessionAccess<'_, '_>) -> Result<Self> {
         add_view_layer(access, "NEW")
     }
 
-    fn try_new_copy(access: SessionAccess<'_, '_>) -> Result<ViewLayer> {
+    fn new_copy(access: SessionAccess<'_, '_>) -> Result<ViewLayer> {
         add_view_layer(access, "COPY")
     }
 
-    fn try_new_empty(access: SessionAccess<'_, '_>) -> Result<ViewLayer> {
+    fn new_empty(access: SessionAccess<'_, '_>) -> Result<ViewLayer> {
         add_view_layer(access, "EMPTY")
     }
 
@@ -867,7 +867,7 @@ sys.modules['bpy.types'] = fake_types
             // operator leaves the old layer active, so success depends on the pointer delta and
             // the inverse must remove the new pointer captured by the production path.
             reset_view_layer_fake(py, "exact", "wrong")?;
-            let error = ViewLayer::try_new_copy(access)
+            let error = ViewLayer::new_copy(access)
                 .expect_err("a wrong active handoff must fail the postcondition");
             assert!(
                 matches!(error, BlError::PartialMutation { .. }),
@@ -893,7 +893,7 @@ sys.modules['bpy.types'] = fake_types
 
             for remove_mode in ["noop", "wrong", "collateral"] {
                 reset_view_layer_fake(py, remove_mode, "wrong")?;
-                let error = ViewLayer::try_new_empty(access)
+                let error = ViewLayer::new_empty(access)
                     .expect_err("a failed inverse must retain paired diagnostics");
                 assert!(
                     matches!(error, BlError::PrimaryAndCleanup { .. }),
@@ -945,7 +945,7 @@ sys.modules['bpy.types'] = fake_types
             // before the multi-create error is returned. The successful removals leave nothing
             // for the restore validation to pair, so the error stays a plain partial mutation.
             reset_view_layer_fake_creating(py, "exact", "new", 2)?;
-            let error = ViewLayer::try_new(access).expect_err("a two-layer delta must fail");
+            let error = ViewLayer::new(access).expect_err("a two-layer delta must fail");
             let BlError::PartialMutation {
                 operation,
                 completed_steps,
@@ -978,7 +978,7 @@ sys.modules['bpy.types'] = fake_types
             // A scan that fails on the second new layer still removes the first one it
             // identified; the layer it could not identify stays for the restore to report.
             reset_view_layer_fake_failing(py, "exact", "new", 2, 1)?;
-            let error = ViewLayer::try_new(access).expect_err("a failed identity scan must fail");
+            let error = ViewLayer::new(access).expect_err("a failed identity scan must fail");
             assert!(
                 matches!(error, BlError::PrimaryAndCleanup { .. }),
                 "{error:?}"

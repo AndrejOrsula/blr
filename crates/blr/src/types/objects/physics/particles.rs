@@ -365,7 +365,7 @@ fn particle_operator(
         Ok(overrides) => overrides,
         Err(error) => return DispatchOutcome::Blocked(error),
     };
-    let mut guard = match TempOverride::try_new(access, &overrides) {
+    let mut guard = match TempOverride::new(access, &overrides) {
         Ok(guard) => guard,
         Err(error) => return DispatchOutcome::Blocked(error),
     };
@@ -578,7 +578,7 @@ pub(crate) fn remove_particle_system(
     })?;
     let bound = object.bind(py);
     let overrides = python_helpers::single_object_override(py, bound.as_any())?;
-    let mut guard = TempOverride::try_new(access, &overrides)?;
+    let mut guard = TempOverride::new(access, &overrides)?;
     let primary = transaction::run("remove particle system", |runner| {
         let py = access.checked_python()?;
         let systems = object.particle_systems(py)?;

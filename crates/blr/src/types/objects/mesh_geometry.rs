@@ -21,10 +21,10 @@
 //!     let session = BlenderSession::initialize()?;
 //!     let _blend = BlendProject::empty(&session)?;
 //!     session
-//!         .with_python(|access| {
-//!             let py = access.raw_python();
-//!             let cube = Object::try_new_mesh_primitive_cube(
-//!                 access,
+//!         .run(|bl| {
+//!             let py = bl.raw_python();
+//!             let cube = Object::new_mesh_primitive_cube(
+//!                 bl,
 //!                 1.0,
 //!                 PrimitiveUvs::Generate,
 //!                 [0.0; 3],
@@ -33,12 +33,12 @@
 //!             )?;
 //!             // This is an explicit dynamic `bpy` operation, so it uses the raw Python token.
 //!             let depsgraph = blr::bpy::evaluated_depsgraph_get(py)?;
-//!             let mut evaluated = cube.evaluated_mesh(access, &depsgraph)?;
-//!             let positions = evaluated.positions(access)?;
-//!             let _normals = evaluated.normals(access)?;
-//!             let _tris = evaluated.triangles(access)?;
-//!             let _faces = evaluated.polygon_indices(access)?;
-//!             evaluated.close(access)?;
+//!             let mut evaluated = cube.evaluated_mesh(bl, &depsgraph)?;
+//!             let positions = evaluated.positions(bl)?;
+//!             let _normals = evaluated.normals(bl)?;
+//!             let _tris = evaluated.triangles(bl)?;
+//!             let _faces = evaluated.polygon_indices(bl)?;
+//!             evaluated.close(bl)?;
 //!             println!("{} vertices", positions.len());
 //!             Ok(())
 //!         })?;

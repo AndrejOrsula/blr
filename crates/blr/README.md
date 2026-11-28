@@ -17,9 +17,9 @@ fn main() -> BlResult<()> {
     let session = BlenderSession::initialize()?;
     let project = BlendProject::empty(&session)?;
 
-    session.with_python(|access| {
-        Object::try_new_mesh_primitive(
-            access,
+    session.run(|bl| {
+        Object::new_mesh_primitive(
+            bl,
             MeshPrimitive::Cube {
                 size: 1.0,
                 calc_uvs: true,
@@ -76,8 +76,8 @@ support is always enabled.
 
 - Import PyO3 0.30 through `blr::pyo3`. Move `blr::objects` to `blr::types::objects`, `blr::io`
   to `blr::enums::io`, and generated types to `blr::raw::blr_sys::bpy::types`.
-- Initialize a `BlenderSession` and call `BlendProject::empty(&session)`. Pass owner-checked
-  `SessionAccess` to safe calls. Handle errors from `try_new` and `try_new_*` constructors.
+- Initialize a `BlenderSession` and call `BlendProject::empty(&session)`. Make safe calls inside
+  `session.run(|bl| ...)`, which passes the owner-checked `SessionAccess`.
 - Rename `MeshExt::replace_geometry` to `set_geometry`. `MeshExt::from_data` clears UV layers,
   attributes and vertex-group weights. Inspect the scene after `BlError::PartialMutation`.
 - Replace `PlyImporter {}` with `PlyImporter::default()` or its builder.

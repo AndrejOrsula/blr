@@ -115,7 +115,7 @@ struct Evidence {
 fn main() -> BlResult<()> {
     let (example, output) = arguments()?;
     let session = BlenderSession::initialize()?;
-    let version = session.with_python(|access| {
+    let version = session.run(|access| {
         let value = access
             .raw_python()
             .import("bpy")?
@@ -133,7 +133,7 @@ fn main() -> BlResult<()> {
     // Reset through the public project lifecycle before each authoring path. This keeps the
     // Python comparison independent of both the factory document and native recipe identities.
     let _project = BlendProject::empty(&session)?;
-    let native = session.with_python(|access| {
+    let native = session.run(|access| {
         let recipe = (example.rust_scene)()
             .map_err(|error| BlError::ValueError(format!("{} Rust recipe: {error}", example.id)))?;
         let objects = recipe.instantiate(access)?;
@@ -146,7 +146,7 @@ fn main() -> BlResult<()> {
     let _project = BlendProject::empty(&session)?;
     let mut native = native?;
 
-    let python = session.with_python(|access| {
+    let python = session.run(|access| {
         let py = access.raw_python();
         let source = CString::new(example.python_source).map_err(|error| {
             BlError::ValueError(format!(

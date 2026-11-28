@@ -879,7 +879,7 @@ impl BlendProject {
         let names = requested_names(names);
         let link = load == LibraryLoad::Link;
         let session = self.session();
-        let outcome = session.with_python(|access| {
+        let outcome = session.run(|access| {
             let py = access.checked_python()?;
             load_ids(
                 py,

@@ -19,7 +19,7 @@ mod tests {
     fn cube(access: SessionAccess<'_, '_>) -> Object {
         use blr::prelude::ObjectPrimitivesExt;
 
-        Object::try_new_mesh_primitive_cube(
+        Object::new_mesh_primitive_cube(
             access,
             2.0,
             PrimitiveUvs::Generate,
@@ -164,7 +164,7 @@ mod tests {
             let _blend = BlendProject::empty(&session)?;
             let access = session.access(py)?;
             let object = cube(access);
-            let target = Object::try_new_empty(access, [2.0, 4.0, 6.0], [0.0; 3])?;
+            let target = Object::new_empty(access, [2.0, 4.0, 6.0], [0.0; 3])?;
             let constraint = object
                 .bind(py)
                 .getattr(intern!(py, "constraints"))?
@@ -355,7 +355,7 @@ mod tests {
             let _blend = BlendProject::empty(&session)?;
             let access = session.access(py)?;
             let mesh = cube(access);
-            let non_mesh = Object::try_new_empty(access, [1.0, 2.0, 3.0], [0.0; 3])?;
+            let non_mesh = Object::new_empty(access, [1.0, 2.0, 3.0], [0.0; 3])?;
             let depsgraph = bpy::evaluated_depsgraph_get(py)?;
             let mut held = mesh.evaluated_mesh(access, &depsgraph)?;
             let context = py.import(intern!(py, "bpy"))?.getattr(intern!(py, "context"))?;

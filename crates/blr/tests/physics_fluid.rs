@@ -17,7 +17,7 @@ fn fluid_round_trip() {
             .access(py)
             .expect("session owns attached Python thread");
         let cube_at = |location: [f64; 3]| {
-            Object::try_new_mesh_primitive_cube(
+            Object::new_mesh_primitive_cube(
                 access,
                 2.0,
                 PrimitiveUvs::Generate,

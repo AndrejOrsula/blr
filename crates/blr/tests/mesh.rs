@@ -144,7 +144,7 @@ mod tests {
     fn setup() -> BlResult<(BlenderSession, Mesh)> {
         let session = BlenderSession::initialize()?;
         let _project = BlendProject::empty(&session)?;
-        let mesh = session.with_python(|access| {
+        let mesh = session.run(|access| {
             let py = access.raw_python();
             new_mesh(py, "MeshReceiver")
         })?;
@@ -155,7 +155,7 @@ mod tests {
     #[ignore = "requires a live bpy runtime; run alone inside the bpy container"]
     fn from_data_rejects_knowable_shape_and_index_errors_before_mutation() -> BlResult<()> {
         let (session, mesh) = setup()?;
-        session.with_python(|access| {
+        session.run(|access| {
             let py = access.raw_python();
             let before = mesh_counts(&mesh, py)?;
             let receiver_pointer_before = common::rna_pointer(mesh.bind(py).as_any())?;
@@ -222,11 +222,11 @@ mod tests {
     fn from_data_preflight_preserves_evaluation_but_dispatch_invalidates_it() -> BlResult<()> {
         let session = BlenderSession::initialize()?;
         let _project = BlendProject::empty(&session)?;
-        let mesh = session.with_python(|access| {
+        let mesh = session.run(|access| {
             let py = access.raw_python();
             new_mesh(py, "MeshEvaluationBoundary")
         })?;
-        session.with_python(|access| {
+        session.run(|access| {
             let py = access.raw_python();
             mesh.from_data(
                 access,
@@ -331,7 +331,7 @@ mod tests {
         use blr::IdExt;
 
         let (session, mesh) = setup()?;
-        session.with_python(|access| {
+        session.run(|access| {
             let py = access.raw_python();
             let meshes = py
                 .import(intern!(py, "bpy"))?
@@ -391,7 +391,7 @@ mod tests {
         use blr::IdExt;
 
         let (session, mesh) = setup()?;
-        session.with_python(|access| {
+        session.run(|access| {
             let py = access.raw_python();
             mesh.from_data(
                 access,
@@ -560,7 +560,7 @@ mod tests {
         let project = BlendProject::empty(&session)?;
         let directory = tempfile::tempdir()?;
         let filepath = directory.path().join("mesh_receiver_linked.blend");
-        let source = session.with_python(|access| {
+        let source = session.run(|access| {
             let py = access.raw_python();
             let source = new_mesh(py, "LinkedMesh")?;
             source.from_data(
@@ -586,7 +586,7 @@ mod tests {
         // A fresh document makes the loaded mesh unambiguously library-linked rather than the
         // local source mesh that was just saved.
         let _current_project = BlendProject::empty(&session)?;
-        let (linked, overridden) = session.with_python(|access| {
+        let (linked, overridden) = session.run(|access| {
             let py = access.raw_python();
             let loader = PyModule::from_code(
                 py,
@@ -613,7 +613,7 @@ def load_linked_mesh(path, name):
                 .extract::<(Mesh, Mesh)>()
                 .map_err(Into::into)
         })?;
-        session.with_python(|access| {
+        session.run(|access| {
             let py = access.raw_python();
             let linked_library = linked.bind(py).getattr(intern!(py, "library"))?;
             assert!(
@@ -746,7 +746,7 @@ def load_linked_mesh(path, name):
     #[ignore = "requires a live bpy runtime; run alone inside the bpy container"]
     fn from_data_rejects_shape_keys_without_state_delta() -> BlResult<()> {
         let (session, mesh) = setup()?;
-        session.with_python(|access| {
+        session.run(|access| {
             let py = access.raw_python();
             mesh.from_data(
                 access,
@@ -842,7 +842,7 @@ def load_linked_mesh(path, name):
     #[ignore = "requires a live bpy runtime; run alone inside the bpy container"]
     fn from_data_rejects_mesh_animation_without_state_delta() -> BlResult<()> {
         let (session, mesh) = setup()?;
-        session.with_python(|access| {
+        session.run(|access| {
             let py = access.raw_python();
             mesh.from_data(
                 access,
@@ -921,7 +921,7 @@ def load_linked_mesh(path, name):
     #[ignore = "requires a live bpy runtime; run alone inside the bpy container"]
     fn from_data_shared_receiver_is_retained_without_cleanup() -> BlResult<()> {
         let (session, mesh) = setup()?;
-        session.with_python(|access| {
+        session.run(|access| {
             let py = access.raw_python();
             let mesh_count_before = py
                 .import(intern!(py, "bpy"))?
@@ -997,7 +997,7 @@ def load_linked_mesh(path, name):
     #[ignore = "requires a live bpy runtime; run alone inside the bpy container"]
     fn from_data_borrowed_receiver_remains_usable_after_success() -> BlResult<()> {
         let (session, mesh) = setup()?;
-        session.with_python(|access| {
+        session.run(|access| {
             let py = access.raw_python();
             let receiver_pointer = common::rna_pointer(mesh.bind(py).as_any())?;
             let returned = mesh.from_data(
@@ -1021,7 +1021,7 @@ def load_linked_mesh(path, name):
     #[ignore = "requires a live bpy runtime; run alone inside the bpy container"]
     fn set_geometry_preflight_preserves_evaluation_and_success_invalidates_it() -> BlResult<()> {
         let (session, mesh) = setup()?;
-        session.with_python(|access| {
+        session.run(|access| {
             let py = access.raw_python();
             mesh.from_data(
                 access,
@@ -1092,7 +1092,7 @@ def load_linked_mesh(path, name):
     #[ignore = "requires a live bpy runtime; run alone inside the bpy container"]
     fn set_geometry_borrows_inputs_and_uses_receiver_name_in_diagnostics() -> BlResult<()> {
         let (session, mesh) = setup()?;
-        session.with_python(|access| {
+        session.run(|access| {
             let py = access.raw_python();
             mesh.bind(py)
                 .setattr(intern!(py, "name"), "BorrowedGeometryActualName")?;
@@ -1139,10 +1139,10 @@ def load_linked_mesh(path, name):
         use blr::raw::blr_sys::bpy::types::ViewLayerMethods;
 
         let (session, mesh) = setup()?;
-        session.with_python(|access| {
+        session.run(|access| {
             let py = access.raw_python();
             let parent: Object = link_mesh_object(py, &mesh, "MeshEditParent")?.extract()?;
-            let other = Object::try_new_mesh(access, [3.0, 0.0, 0.0], [0.0; 3])?;
+            let other = Object::new_mesh(access, [3.0, 0.0, 0.0], [0.0; 3])?;
             for selected in bpy::context_manifest::selected_objects(py)? {
                 select_object(py, &selected, false)?;
             }
@@ -1199,7 +1199,7 @@ def load_linked_mesh(path, name):
     #[ignore = "requires a live bpy runtime; run with `--ignored` inside the bpy container"]
     fn shared_mesh_edit_mode_prefers_the_current_view_layer_parent() -> BlResult<()> {
         let (session, mesh) = setup()?;
-        session.with_python(|access| {
+        session.run(|access| {
             let py = access.raw_python();
             // Create the unlinked user first so bpy.data.objects order would select it under the
             // old implementation. The linked user is the only suitable current-view-layer

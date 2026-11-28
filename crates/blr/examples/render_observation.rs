@@ -214,20 +214,20 @@ fn run(path: &Path) -> BlResult<()> {
     let operation = (|| {
         let session = BlenderSession::initialize()?;
         let _project = BlendProject::empty(&session)?;
-        let observation = session.with_python(|access| {
-            let py = access.raw_python();
-            let scene = Scene::current(access)?
+        let observation = session.run(|bl| {
+            let py = bl.raw_python();
+            let scene = Scene::current(bl)?
                 .ok_or_else(|| BlError::ValueError("missing current scene".into()))?;
-            scene.set_render_engine(access, "CYCLES")?;
-            scene.set_render_resolution(access, 64, 48)?;
+            scene.set_render_engine(bl, "CYCLES")?;
+            scene.set_render_resolution(bl, 64, 48)?;
             let cycles = scene.bind(py).getattr(pyo3::intern!(py, "cycles"))?;
             cycles.setattr(pyo3::intern!(py, "device"), "CPU")?;
             cycles.setattr(pyo3::intern!(py, "samples"), 4)?;
             cycles.setattr(pyo3::intern!(py, "seed"), 7)?;
             cycles.setattr(pyo3::intern!(py, "use_denoising"), false)?;
 
-            let cube = Object::try_new_mesh_primitive_cube(
-                access,
+            let cube = Object::new_mesh_primitive_cube(
+                bl,
                 1.0,
                 PrimitiveUvs::Generate,
                 [0.0; 3],
@@ -235,15 +235,14 @@ fn run(path: &Path) -> BlResult<()> {
                 [1.0; 3],
             )?;
             cube.bind(py).setattr(pyo3::intern!(py, "pass_index"), 7)?;
-            let camera = Object::try_new_camera(access, [0.0, -6.0, 0.0], [FRAC_PI_2, 0.0, 0.0])?;
-            scene.set_active_camera(access, Some(&camera))?;
-            let sun =
-                Object::try_new_light(access, Light_type::Sun, [-3.0, -4.0, 5.0], [0.5, 0.0, 0.8])?;
-            let light = sun.light_data(access)?;
-            light.set_energy(access, 4.0)?;
+            let camera = Object::new_camera(bl, [0.0, -6.0, 0.0], [FRAC_PI_2, 0.0, 0.0])?;
+            scene.set_active_camera(bl, Some(&camera))?;
+            let sun = Object::new_light(bl, Light_type::Sun, [-3.0, -4.0, 5.0], [0.5, 0.0, 0.8])?;
+            let light = sun.light_data(bl)?;
+            light.set_energy(bl, 4.0)?;
 
             let observation = scene.render_observation(
-                access,
+                bl,
                 &RenderObservationOptions {
                     passes: ObservationPasses {
                         color: true,
@@ -256,8 +255,7 @@ fn run(path: &Path) -> BlResult<()> {
             )?;
             Ok(observation)
         })?;
-        let json =
-            session.with_python(|access| json_artifact(access.raw_python(), &observation))?;
+        let json = session.run(|bl| json_artifact(bl.raw_python(), &observation))?;
         output.write_all(json.as_bytes())?;
         output.write_all(b"\n")?;
         output.sync_all()?;

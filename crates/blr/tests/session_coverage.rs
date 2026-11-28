@@ -355,7 +355,7 @@ fn raw_python_scope_allowed(file: &Path, scope: &str) -> Option<RawPythonAllowan
             Some(RawPythonAllowance::CloneRef { clone_calls: 1 })
         }
         ("perf.rs", "production_f32_read") => Some(RawPythonAllowance::Probe),
-        ("runtime/session.rs", "reentrant_load_post_fail_invalidates_with_python_success") => {
+        ("runtime/session.rs", "reentrant_load_post_fail_invalidates_run_success") => {
             Some(RawPythonAllowance::Test)
         }
         (

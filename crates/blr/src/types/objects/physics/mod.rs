@@ -17,13 +17,13 @@
 //! use blr::{BlenderSession, Object, ObjectPhysicsExt, RigidBodyObjectMethods, RigidBodySpec};
 //! # fn demo(object: Object) -> blr::BlResult<()> {
 //! let session = BlenderSession::initialize()?;
-//! session.with_python(|access| {
-//!     let rb = object.enable_rigid_body(access, &RigidBodySpec::default().mass(2.0))?;
+//! session.run(|bl| {
+//!     let rb = object.enable_rigid_body(bl, &RigidBodySpec::default().mass(2.0))?;
 //!     // `mass` is an explicit generated-layer getter.
-//!     let py = access.raw_python();
+//!     let py = bl.raw_python();
 //!     let _ = rb.mass(py)?;
-//!     assert!(object.rigid_body_object(access)?.is_some());
-//!     object.remove_rigid_body(access)?;
+//!     assert!(object.rigid_body_object(bl)?.is_some());
+//!     object.remove_rigid_body(bl)?;
 //!     Ok(())
 //! })?;
 //! # Ok(())

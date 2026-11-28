@@ -37,7 +37,7 @@ mod tests {
             let session = BlenderSession::from_attached(py)?;
             let _blend = BlendProject::empty(&session)?;
             let access = session.access(py)?;
-            let tree = GeometryNodeTree::try_new(access, "RepeatZone")?;
+            let tree = GeometryNodeTree::new(access, "RepeatZone")?;
 
             // Zone pairing + typed round-trip back to the output node.
             let node_count = tree.nodes(py)?.len(py)?;
@@ -121,7 +121,7 @@ mod tests {
             let session = BlenderSession::from_attached(py)?;
             let _blend = BlendProject::empty(&session)?;
             let access = session.access(py)?;
-            let tree = GeometryNodeTree::try_new(access, "StaleRepeatKeys")?;
+            let tree = GeometryNodeTree::new(access, "StaleRepeatKeys")?;
             let (_, repeat_out) = tree.add_repeat_zone(access)?;
 
             let cross_wrapper =
@@ -202,7 +202,7 @@ mod tests {
             let session = BlenderSession::from_attached(py)?;
             let _blend = BlendProject::empty(&session)?;
             let access = session.access(py)?;
-            let cube = Object::try_new_mesh_primitive_cube(
+            let cube = Object::new_mesh_primitive_cube(
                 access,
                 2.0,
                 PrimitiveUvs::Generate,
@@ -216,7 +216,7 @@ mod tests {
             let baseline_max_z =
                 node_workflow::evaluated_max_z(&cube, access, &baseline_depsgraph)?;
 
-            let tree = GeometryNodeTree::try_new(access, "RepeatZoneE2E")?;
+            let tree = GeometryNodeTree::new(access, "RepeatZoneE2E")?;
             let interface = tree.interface(py)?.expect("node tree interface");
             interface.add_geometry_io(access)?;
             let group_in = tree.add_node::<NodeGroupInput>(access)?;
