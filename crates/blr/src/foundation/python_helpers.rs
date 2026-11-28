@@ -506,10 +506,10 @@ mod tests {
         let (result, log) = test_tracing::with_capture(|| {
             super::finish_with_cleanup::<()>(
                 Err(BlError::ValueError(
-                    "/private/users/alice/primary.blend".to_owned(),
+                    "/private/example/user/primary.blend".to_owned(),
                 )),
                 Err(BlError::ValueError(
-                    "/private/users/alice/cleanup.blend".to_owned(),
+                    "/private/example/user/cleanup.blend".to_owned(),
                 )),
             )
         });
@@ -519,13 +519,13 @@ mod tests {
         assert!(
             primary
                 .to_string()
-                .contains("/private/users/alice/primary.blend"),
+                .contains("/private/example/user/primary.blend"),
             "primary failure details must be preserved"
         );
         assert!(
             cleanup
                 .to_string()
-                .contains("/private/users/alice/cleanup.blend"),
+                .contains("/private/example/user/cleanup.blend"),
             "cleanup failure details must be preserved"
         );
         assert_eq!(
@@ -538,7 +538,7 @@ mod tests {
         assert_eq!(event.field("primary_category"), Some("value"));
         assert_eq!(event.field("cleanup_category"), Some("value"));
         assert!(
-            !format!("{event:?}").contains("/private/users/alice/"),
+            !format!("{event:?}").contains("/private/example/user/"),
             "cleanup warning must not expose file paths"
         );
 

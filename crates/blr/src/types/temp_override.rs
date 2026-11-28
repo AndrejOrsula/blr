@@ -902,7 +902,7 @@ mod tests {
 
     #[test]
     fn override_cleanup_trace_omits_path_and_keeps_returned_error() {
-        let secret_path = "/private/users/alice/context.blend";
+        let secret_path = "/private/example/user/context.blend";
         let error = BlError::ValueError(format!("context cleanup failed at {secret_path}"));
         let ((), capture) = test_tracing::with_capture(|| log_override_cleanup_failure(&error));
         let event =

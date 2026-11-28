@@ -17,7 +17,6 @@ version = "0.2.0"
 # them from the package.
 exclude = [
     "examples/perf_probe.rs",
-    "tests/ci_contract.rs",
     "tests/package_contract.rs",
     "tests/perf_contract.rs",
     "tests/schema_parity.rs",

@@ -1,5 +1,5 @@
-//! The `DirectionXYZ` type documentation must not present a bare `DirectionXYZ` as
-//! the value of the C++ IO operators' `forward_axis`/`up_axis` fields. Those fields take
+//! Public API documentation must not present bare `DirectionXYZ` as the value of the C++ IO
+//! operators' `forward_axis`/`up_axis` fields. Those fields take
 //! `AxisEnum`, which emits `NEGATIVE_X`, while a bare `DirectionXYZ` displays as `-X`.
 
 use blr::{AxisEnum, DirectionXYZ};

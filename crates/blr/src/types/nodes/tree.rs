@@ -2217,7 +2217,7 @@ groups = FakeGroups()
                 "from types import SimpleNamespace\n\
                  def socket(identifier, node):\n    return SimpleNamespace(bl_rna=SimpleNamespace(identifier=identifier), node=node)\n\
                  def node(identifier):\n    return SimpleNamespace(bl_rna=SimpleNamespace(identifier=identifier))\n\
-                 class BrokenNode:\n    @property\n    def bl_rna(self):\n        raise RuntimeError('blr-b134-node-inspection-failed')\n\
+                 class BrokenNode:\n    @property\n    def bl_rna(self):\n        raise RuntimeError('blr-node-inspection-failed')\n\
                  virtual = socket('NodeSocketVirtual', node('GeometryNodeRepeatInput'))\n\
                  orphan = socket('NodeSocketVirtual', None)\n\
                  bake = socket('NodeSocketVirtual', node('GeometryNodeBake'))\n\
@@ -2246,7 +2246,7 @@ groups = FakeGroups()
                 matches!(
                     reject_virtual_socket(&fake("broken")?, "source"),
                     Err(BlError::PyError(error))
-                        if error.to_string().contains("blr-b134-node-inspection-failed")
+                        if error.to_string().contains("blr-node-inspection-failed")
                 ),
                 "a Python error while inspecting the owning node must propagate"
             );

@@ -5,8 +5,9 @@
 //! is reproduced by a live unit test in `types::objects::object::context`, because its evidence
 //! is crate-private cache state.
 //!
-//! Every test is `#[ignore]`d because it needs the embedded `bpy`; run with `bash
-//! scripts/run_live_tests.sh --only rollback_hardening`.
+//! Blender's own operators never create two view layers, so this test wraps the real operator with an
+//! injected `bpy.ops.scene` attribute that calls it twice. Every test is `#[ignore]`d because it
+//! needs the embedded `bpy`; run with `bash scripts/run_live_tests.sh --only rollback_hardening`.
 
 mod common;
 
@@ -206,8 +207,10 @@ def view_layer_add(**kwargs):
         })
     }
 
-    /// Blender 5.2 rejects unknown and wrong-family types before inserting, and reports (but does
-    /// not raise) an exception from a Python node's `init` after inserting.
+    /// `add_node` relies on this behavior: `nodes.new` is an irreversible step whose
+    /// error path registers no inverse, which is sound only while every `nodes.new` error precedes
+    /// insertion. Blender 5.2 rejects unknown and wrong-family types before inserting, and reports
+    /// (but does not raise) an exception from a Python node's `init` after inserting.
     #[test]
     #[ignore = "requires a live bpy runtime; run alone in an isolated Blender process"]
     fn node_factory_errors_precede_insertion() -> BlResult<()> {

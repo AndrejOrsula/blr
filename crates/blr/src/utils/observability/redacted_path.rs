@@ -26,7 +26,7 @@ mod tests {
     #[test]
     fn redacted_path_records_only_the_file_name() {
         assert_eq!(
-            super::redacted_path(Path::new("/home/someone/secret-project/scene.blend")),
+            super::redacted_path(Path::new("/example/secret-project/scene.blend")),
             "scene.blend"
         );
         assert_eq!(

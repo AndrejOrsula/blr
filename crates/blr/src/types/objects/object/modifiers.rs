@@ -699,7 +699,7 @@ mod tests {
 
     #[test]
     fn evaluated_mesh_callback_cleanup_trace_omits_path() {
-        let secret_path = "/private/users/alice/evaluated.blend";
+        let secret_path = "/private/example/user/evaluated.blend";
         let error = BlError::ValueError(format!("cleanup failed at {secret_path}"));
         let ((), capture) = test_tracing::with_capture(|| {
             log_evaluated_mesh_cleanup_after_callback_panic(&error);

@@ -274,6 +274,7 @@ mod tests {
                     .get_item("bpy")?
                     .is_some_and(|module| module.is(expected)))
             };
+            // Exercise an early return after installation.
             let fails_after_install = || -> Result<()> {
                 let _fake_bpy = FakeBpyGuard::install(py, &fake)?;
                 assert!(bound_to(&fake)?, "the fake must be installed");
@@ -354,8 +355,8 @@ fake_bpy.ops.test = types.SimpleNamespace()\n\
 fake_bpy.ops.test.finished = lambda **kwargs: {'FINISHED'}\n\
 fake_bpy.ops.test.cancelled = lambda **kwargs: {'CANCELLED'}\n\
 fake_bpy.ops.test.malformed = lambda **kwargs: []\n\
-fake_bpy.ops.test.unknown = lambda **kwargs: {'/private/users/alice/unknown-status.blend'}\n\
-def failed(**kwargs): raise RuntimeError('/private/users/alice/operator.blend')\n\
+fake_bpy.ops.test.unknown = lambda **kwargs: {'/private/example/user/unknown-status.blend'}\n\
+def failed(**kwargs): raise RuntimeError('/private/example/user/operator.blend')\n\
 fake_bpy.ops.test.failed = failed\n",
             )
             .expect("test Python source has no interior NUL");
@@ -547,8 +548,8 @@ fake_bpy.ops.test = types.SimpleNamespace()\n\
 fake_bpy.ops.test.finished = lambda **kwargs: {'FINISHED'}\n\
 fake_bpy.ops.test.cancelled = lambda **kwargs: {'CANCELLED'}\n\
 fake_bpy.ops.test.malformed = lambda **kwargs: []\n\
-fake_bpy.ops.test.unknown = lambda **kwargs: {'/private/users/alice/unknown-status.blend'}\n\
-def failed(**kwargs): raise RuntimeError('/private/users/alice/operator.blend')\n\
+fake_bpy.ops.test.unknown = lambda **kwargs: {'/private/example/user/unknown-status.blend'}\n\
+def failed(**kwargs): raise RuntimeError('/private/example/user/operator.blend')\n\
 fake_bpy.ops.test.failed = failed\n",
             )
             .expect("test Python source has no interior NUL");
@@ -608,7 +609,7 @@ fake_bpy.ops.test.failed = failed\n",
 
             // A Python exception may include a private path; the caller keeps it while tracing
             // records only the adapter category.
-            let secret_path = "/private/users/alice/operator.blend";
+            let secret_path = "/private/example/user/operator.blend";
             let (result, log) =
                 test_tracing::with_capture(|| ops_call(py, "test", "failed", &kwargs));
             let error = result.expect_err("the fake operator must fail");
@@ -640,7 +641,7 @@ fake_bpy.ops.test.failed = failed\n",
 
             // Unknown operator statuses are preserved in the returned error and represented by
             // a bounded marker in both trace events.
-            let secret_status = "/private/users/alice/unknown-status.blend";
+            let secret_status = "/private/example/user/unknown-status.blend";
             let (result, log) =
                 test_tracing::with_capture(|| ops_call(py, "test", "unknown", &kwargs));
             let error = result.expect_err("unknown status must be rejected");

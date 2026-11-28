@@ -1079,7 +1079,7 @@ mod tests {
 
     #[test]
     fn library_failure_trace_omits_path_but_error_keeps_it() {
-        let secret_path = "/private/users/alice/assets/missing.blend";
+        let secret_path = "/private/example/user/assets/missing.blend";
         let error = BlError::ValueError(format!("cannot load `{secret_path}`"));
         let ((), capture) = test_tracing::with_capture(|| super::log_library_failure(&error));
         let events = capture.events_named("library load failed");

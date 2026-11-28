@@ -1108,6 +1108,8 @@ mod tests {
         FRAME_CHANGE_CALLBACKS.with(|callbacks| callbacks.borrow().get(&key).cloned())
     }
 
+    /// `set_frame` must invalidate a held evaluated mesh before `frame_set` runs Python
+    /// frame-change handlers, not only after it returns.
     #[test]
     #[ignore = "requires a live bpy interpreter; run in the bpy container"]
     #[expect(
