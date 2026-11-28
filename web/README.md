@@ -1,5 +1,7 @@
 # Browser playground
 
+Run Blender examples through `blr` in a browser playground that you build and serve locally.
+
 <a id="source-map"></a>
 
 ## Files for maintainers
@@ -181,13 +183,6 @@ node web/tests/browser/run.mjs \
 ```
 
 See the [browser test guide](tests/browser/README.md) for test reports and captures.
-
-## Playground
-
-The public demo is a separate deployment from this source tree; use the build instructions above
-to create a local artifact.
-
-Both use `web/site/demo-kit`.
 
 <a id="distribution-boundary"></a>
 

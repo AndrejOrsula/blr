@@ -43,7 +43,8 @@ See [`crates/blr/examples`](crates/blr/examples) for more.
 ## Documentation
 
 - [Crate guide](crates/blr/README.md)
-- [Browser demo](web/README.md)
+- [API reference](https://docs.rs/blr)
+- [Browser playground](web/README.md)
 - [Changelog](CHANGELOG.md)
 
 ## Docker
