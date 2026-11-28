@@ -33,8 +33,7 @@ use std::os::unix::fs::OpenOptionsExt;
 use std::os::unix::fs::PermissionsExt;
 use std::process;
 
-const EXPECTED_MANIFEST_VERSION: u64 = 1;
-const EXPECTED_GENERATOR_REPOSITORY: &str = "https://github.com/AndrejOrsula/pyo3_bindgen";
+const EXPECTED_MANIFEST_VERSION: u64 = 2;
 const EXPECTED_PYO3_VERSION: &str = "0.30.1";
 const EXPECTED_IR_SCHEMA_VERSION: u64 = 1;
 const EXPECTED_SCHEMA_PATH: &str = "schema/rna_5_3.json";
@@ -555,7 +554,7 @@ pub struct Provenance {
     pub schema_sha256: String,
     pub provider_path: PathBuf,
     pub provider_sha256: String,
-    pub generator_repository: String,
+    pub generator_tree: String,
     pub generator_revision: String,
     pub pyo3_version: String,
     pub emit_flags: Vec<String>,
@@ -638,8 +637,8 @@ exact_object(document["provider"], ["path", "sha256"], "provider")
 provider_path = string(document["provider"]["path"], "provider.path")
 provider_sha256 = string(document["provider"]["sha256"], "provider.sha256")
 
-exact_object(document["generator"], ["repository", "revision"], "generator")
-generator_repository = string(document["generator"]["repository"], "generator.repository")
+exact_object(document["generator"], ["revision", "tree"], "generator")
+generator_tree = string(document["generator"]["tree"], "generator.tree")
 generator_revision = string(document["generator"]["revision"], "generator.revision")
 pyo3_version = string(document["pyo3_version"], "pyo3_version")
 
@@ -675,7 +674,7 @@ emit("schema.path", schema_path)
 emit("schema.sha256", schema_sha256)
 emit("provider.path", provider_path)
 emit("provider.sha256", provider_sha256)
-emit("generator.repository", generator_repository)
+emit("generator.tree", generator_tree)
 emit("generator.revision", generator_revision)
 emit("pyo3_version", pyo3_version)
 emit("flags", "\x1f".join(flags))
@@ -715,11 +714,21 @@ for key in ["classes", "enums", "module_anchors", "operators_dropped"]:
             "generated/provenance.json declares Blender {blender}, but this crate is pinned to {expected_blender}"
         ));
     }
-    let generator_repository = field("generator.repository")?;
-    if generator_repository != EXPECTED_GENERATOR_REPOSITORY {
-        return Err(format!(
-            "generated/provenance.json declares generator repository {generator_repository}, expected {EXPECTED_GENERATOR_REPOSITORY}"
-        ));
+    let generator_tree = field("generator.tree")?;
+    if generator_tree.len() != 40
+        || !generator_tree
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+    {
+        return Err("generator.tree must be a full 40-character lowercase hex tree ID".to_owned());
+    }
+    let generator_revision = field("generator.revision")?;
+    if generator_revision.len() != 40
+        || !generator_revision
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+    {
+        return Err("generator.revision must be a full 40-character lowercase commit".to_owned());
     }
     let pyo3_version = field("pyo3_version")?;
     if pyo3_version != EXPECTED_PYO3_VERSION {
@@ -781,8 +790,8 @@ for key in ["classes", "enums", "module_anchors", "operators_dropped"]:
         schema_sha256: field("schema.sha256")?,
         provider_path,
         provider_sha256: field("provider.sha256")?,
-        generator_repository,
-        generator_revision: field("generator.revision")?,
+        generator_tree,
+        generator_revision,
         pyo3_version,
         emit_flags: flags,
         ir_schema_version,
@@ -974,28 +983,6 @@ fn try_cargo_executable() -> ValidationResult<OsString> {
         }
     }
     Ok(candidate)
-}
-
-fn repository_identity(value: &str) -> String {
-    let value = value.trim().trim_end_matches('/');
-    let value = if let Some(rest) = value.strip_prefix("git@") {
-        rest.split_once(':')
-            .map_or_else(|| rest.to_owned(), |(host, path)| format!("{host}/{path}"))
-    } else if let Some(rest) = value.strip_prefix("ssh://git@") {
-        rest.to_owned()
-    } else if let Some(rest) = value.strip_prefix("https://") {
-        rest.to_owned()
-    } else if let Some(rest) = value.strip_prefix("http://") {
-        rest.to_owned()
-    } else if let Some(rest) = value.strip_prefix("git://") {
-        rest.to_owned()
-    } else {
-        value.to_owned()
-    };
-    value
-        .trim_end_matches('/')
-        .trim_end_matches(".git")
-        .to_ascii_lowercase()
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -1718,7 +1705,8 @@ if not isinstance(document["schema"], dict):
         clippy::too_many_lines,
         reason = "one fail-closed check covers every pinned-checkout precondition in sequence"
     )]
-    fn try_assert_checkout_pinned(&self, manifest: &Path) -> ValidationResult<()> {
+    /// Verify that a supplied generator manifest belongs to the exact clean checkout pinned here.
+    pub fn try_assert_checkout_pinned(&self, manifest: &Path) -> ValidationResult<()> {
         if manifest.file_name() != Some(OsStr::new("Cargo.toml")) {
             return Err(format!(
                 "generator manifest {} must be named Cargo.toml",
@@ -1736,8 +1724,8 @@ if not isinstance(document["schema"], dict):
             .parent()
             .ok_or_else(|| format!("{} has no parent directory", manifest.display()))?;
         let fix = format!(
-            "fix (clean scratch clone at the pin):\n  git clone {} <scratch> && git -C <scratch> checkout {}\n  export PYO3_BINDGEN_MANIFEST_DIR=<scratch>/Cargo.toml",
-            self.generator_repository, self.generator_revision
+            "fix (supply a clean generator checkout at the pinned revision):\n  git -C <generator-checkout> checkout {}\n  export PYO3_BINDGEN_MANIFEST_DIR=<generator-checkout>/Cargo.toml",
+            self.generator_revision
         );
 
         let root_output = Command::new("git")
@@ -1766,29 +1754,6 @@ if not isinstance(document["schema"], dict):
             ));
         }
 
-        let remote = Command::new("git")
-            .arg("-C")
-            .arg(&git_root)
-            .args(["remote", "get-url", "origin"])
-            .output()
-            .map_err(|error| {
-                format!("failed to spawn git to verify the generator repository remote: {error}")
-            })?;
-        if !remote.status.success() {
-            return Err(format!(
-                "generator checkout {} has no readable origin remote; refusing to run an unbound source tree\n{fix}",
-                git_root.display()
-            ));
-        }
-        let actual_remote = repository_identity(&String::from_utf8_lossy(&remote.stdout));
-        let expected_remote = repository_identity(&self.generator_repository);
-        if actual_remote != expected_remote {
-            return Err(format!(
-                "generator checkout {} origin remote {actual_remote:?} is not bound to the manifest repository {expected_remote:?}; refusing to run an ambiguously sourced generator\n{fix}",
-                git_root.display()
-            ));
-        }
-
         let head = Command::new("git")
             .arg("-C")
             .arg(&git_root)
@@ -1811,6 +1776,31 @@ if not isinstance(document["schema"], dict):
                 git_root.display(),
                 head,
                 self.generator_revision
+            ));
+        }
+
+        let tree = Command::new("git")
+            .arg("-C")
+            .arg(&git_root)
+            .args(["rev-parse", "HEAD^{tree}"])
+            .output()
+            .map_err(|error| {
+                format!("failed to spawn git to verify the generator tree: {error}")
+            })?;
+        if !tree.status.success() {
+            return Err(format!(
+                "could not resolve the generator tree at {}:\n{}\n{fix}",
+                git_root.display(),
+                String::from_utf8_lossy(&tree.stderr)
+            ));
+        }
+        let tree = String::from_utf8_lossy(&tree.stdout).trim().to_owned();
+        if tree != self.generator_tree {
+            return Err(format!(
+                "generator checkout {} has tree {}, but generated/provenance.json pins {}; refusing to run an unpinned generator tree\n{fix}",
+                git_root.display(),
+                tree,
+                self.generator_tree
             ));
         }
 

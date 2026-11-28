@@ -5,7 +5,7 @@ to build Blender; dumper and provider runs use local inputs.
 
 - `dump_rna.py` calls `_rna_info.BuildRNAInfo()`, exits on introspection errors, and imports `_rna_info` from `bpy` script paths or `$BLR_BLENDER_SOURCE_DIR/scripts/modules`.
 - `build_schema_ir.py` reduces the dump for the generic generator. [generated/README.md](../generated/README.md) covers its keep-set, validation, reserved output, and publication.
-- `Dockerfile.blr` builds on amd64 with gcc-14. Match its base, signed apt snapshot, packages, and installer pins to the root Dockerfile; contract tests enforce this. Recipes hold canonical versions.
+- `Dockerfile.blr` builds on amd64 with gcc-14. Match its base, signed apt snapshot, and package pins to the root Dockerfile; contract tests enforce this. Recipes hold canonical versions.
 
 `dump_rna.py` writes `rna_dump.json` by default or accepts one output path. `--help`/`-h` prints
 usage. Invalid arguments fail before importing `bpy`; prefix a leading-dash path with
@@ -14,11 +14,12 @@ usage. Invalid arguments fail before importing `bpy`; prefix a leading-dash path
 ## Producing the pinned dump
 
 To reproduce the pinned schema without an external wheel, build `bpy` from Blender `v5.3.0`
-in the toolchain container, then run the dumper with Blender’s bundled Python. `$WS` is the
-checkout’s parent; source and build output go in its sibling `external/` directory.
+in the toolchain container, then run the dumper with Blender’s bundled Python. `$BLR` is this
+checkout; `$WS` is its parent, where Blender source and build output go under `external/`.
 
 ```bash
-WS="$(cd "$(git rev-parse --show-toplevel)/.." && pwd)"   # parent of the repo checkout
+BLR="$(git rev-parse --show-toplevel)"
+WS="$(cd "$BLR/.." && pwd)"
 
 # 1. Fetch pinned Blender source and libraries outside the checkout.
 git clone --branch v5.3.0 --depth 1 \
@@ -29,7 +30,7 @@ git clone --branch v5.3.0 --depth 1 \
 
 # 2. Build bpy in the gcc-14 container. Docker defaults to root. These bind mounts sit outside
 # the build context and `.dockerignore`; --user keeps new files caller-owned.
-( cd "$WS/blr/crates/blr_sys" && docker build -t blr-bpy-builder -f tools/Dockerfile.blr . )
+( cd "$BLR/crates/blr_sys" && docker build -t blr-bpy-builder -f tools/Dockerfile.blr . )
 mkdir -p "$WS/external/build_linux_bpy"
 docker run --rm \
   --user "$(id -u):$(id -g)" \
@@ -44,7 +45,7 @@ schema_output="$(mktemp -d "${TMPDIR:-/tmp}/blr-rna-output.XXXXXX")"
 trap 'rm -rf -- "$schema_output"' EXIT
 docker run --rm \
   --user "$(id -u):$(id -g)" \
-  --mount type=bind,src="$WS/blr/crates/blr_sys/tools/dump_rna.py",dst=/work/dump_rna.py,readonly \
+  --mount type=bind,src="$BLR/crates/blr_sys/tools/dump_rna.py",dst=/work/dump_rna.py,readonly \
   --mount type=bind,src="$WS/external/blender-v5.3",dst=/work/blender-v5.3,readonly \
   --mount type=bind,src="$WS/external/build_linux_bpy/bin",dst=/work/bpy-bin,readonly \
   --mount type=bind,src="$schema_output",dst=/work/output \
@@ -54,11 +55,11 @@ docker run --rm \
   PYBIN=/work/blender-v5.3/lib/linux_x64/python/bin/python3.13
   LD_LIBRARY_PATH="$BIN/lib:$BIN" PYTHONPATH="$BIN" BLR_BLENDER_SOURCE_DIR=/work/blender-v5.3 \
     "$PYBIN" /work/dump_rna.py /work/output/rna_5_3.json'
-cp "$schema_output/rna_5_3.json" "$WS/blr/crates/blr_sys/schema/rna_5_3.json"
+cp "$schema_output/rna_5_3.json" "$BLR/crates/blr_sys/schema/rna_5_3.json"
 
 # Optional: regenerate and self-check the generic IR.
-python3 "$WS/blr/crates/blr_sys/tools/build_schema_ir.py" \
-  "$WS/blr/crates/blr_sys/schema/rna_5_3.json" "$schema_output/schema_ir.json"
+python3 "$BLR/crates/blr_sys/tools/build_schema_ir.py" \
+  "$BLR/crates/blr_sys/schema/rna_5_3.json" "$schema_output/schema_ir.json"
 ```
 
 After updating the schema, regenerate bindings and provenance. Run freshness checks, enforced

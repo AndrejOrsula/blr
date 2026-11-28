@@ -1,4 +1,4 @@
-//! Drift-checked compact navigation index for the generated binding (TOOL-01).
+//! Drift-checked compact navigation index for the generated binding.
 //!
 //! `generated/blr.rs` is a single 6.5 MB file; editors and code indexers struggle to
 //! navigate it. `generated/INDEX.md` is a small committed map — every public

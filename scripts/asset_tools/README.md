@@ -3,8 +3,7 @@
 Use Node.js 26.13.1 and the committed npm lockfile. The pinned Khronos glTF Validator checks
 standalone recipe GLBs, not Blender behavior or visual equivalence. Native Rust tests cover geometry,
 materials, textures, and render semantics. Validation rejects external resources, errors, warnings,
-unsupported extensions, and truncated reports without fetching resources. Retain each JSON report
-and SHA-256 with workflow evidence.
+unsupported extensions, and truncated reports without fetching resources.
 
 ```bash
 npm ci --prefix scripts/asset_tools --ignore-scripts --no-audit --no-fund

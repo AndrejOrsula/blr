@@ -161,11 +161,11 @@ fn provenance_fixture_with_output(path: &Path, output_path: &str, classes: &str,
     let output_hash = provenance::sha256_file(&path.join("generated/blr.rs"));
     let manifest = format!(
         r#"{{
-  "manifest_version": 1,
+  "manifest_version": 2,
   "blender": "5.3.0",
   "schema": {{"path": "schema/rna_5_3.json", "sha256": "{hash}"}},
   "provider": {{"path": "tools/build_schema_ir.py", "sha256": "{hash}"}},
-  "generator": {{"repository": "https://github.com/AndrejOrsula/pyo3_bindgen", "revision": "{revision}"}},
+  "generator": {{"revision": "{revision}", "tree": "{tree}"}},
   "pyo3_version": "0.30.1",
   "flags": ["--no-inherent-forwarders"],
   "ir": {{"schema_version": 1}},
@@ -174,6 +174,7 @@ fn provenance_fixture_with_output(path: &Path, output_path: &str, classes: &str,
         hash = "0".repeat(64),
         output_bytes = output.len(),
         revision = "0".repeat(40),
+        tree = "0".repeat(40),
     );
     fs::write(path.join("generated/provenance.json"), manifest).expect("write fixture manifest");
 }
@@ -198,11 +199,11 @@ fn schema_count_fixture(path: &Path, types_count: &str) {
     let provider_hash = provenance::sha256_file(&path.join("tools/build_schema_ir.py"));
     let manifest = format!(
         r#"{{
-  "manifest_version": 1,
+  "manifest_version": 2,
   "blender": "5.3.0",
   "schema": {{"path": "schema/rna_5_3.json", "sha256": "{schema_hash}"}},
   "provider": {{"path": "tools/build_schema_ir.py", "sha256": "{provider_hash}"}},
-  "generator": {{"repository": "https://github.com/AndrejOrsula/pyo3_bindgen", "revision": "{revision}"}},
+  "generator": {{"revision": "{revision}", "tree": "{tree}"}},
   "pyo3_version": "0.30.1",
   "flags": ["--no-inherent-forwarders"],
   "ir": {{"schema_version": 1}},
@@ -210,6 +211,7 @@ fn schema_count_fixture(path: &Path, types_count: &str) {
 }}"#,
         hash = "0".repeat(64),
         revision = "0".repeat(40),
+        tree = "0".repeat(40),
     );
     fs::write(path.join("generated/provenance.json"), manifest).expect("write fixture manifest");
 }
@@ -851,6 +853,137 @@ fn provenance_rejects_corrupt_count_type() {
 }
 
 #[test]
+fn provenance_rejects_noncanonical_generator_identity() {
+    for (field, invalid, expected) in [
+        (
+            "revision",
+            "A".repeat(40),
+            "generator.revision must be a full 40-character lowercase commit",
+        ),
+        (
+            "tree",
+            "A".repeat(40),
+            "generator.tree must be a full 40-character lowercase hex tree ID",
+        ),
+    ] {
+        let fixture = fixture_dir(&format!("generator_identity_{field}"));
+        schema_count_fixture(&fixture, "0");
+        let manifest_path = fixture.join("generated/provenance.json");
+        let mut manifest = fs::read_to_string(&manifest_path).expect("read fixture provenance");
+        let key = format!("\"{field}\": \"{}\"", "0".repeat(40));
+        let replacement = format!("\"{field}\": \"{invalid}\"");
+        assert!(manifest.contains(&key), "fixture lacks {field} identity");
+        manifest = manifest.replacen(&key, &replacement, 1);
+        fs::write(&manifest_path, manifest).expect("write malformed identity fixture");
+        let result = provenance::try_load(&fixture);
+        let _ = fs::remove_dir_all(&fixture);
+        assert_rejection(result, expected, &format!("noncanonical generator {field}"));
+    }
+}
+
+#[test]
+fn generator_checkout_rejects_revision_and_tree_mismatches() {
+    let fixture = SecureTempDir::new("generator_identity_checkout");
+    let checkout = fixture.directory().join("checkout");
+    fs::create_dir_all(&checkout).expect("create generator checkout");
+    let manifest = checkout.join("Cargo.toml");
+    fs::write(
+        &manifest,
+        "[package]\nname = \"fixture_generator\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+    )
+    .expect("write generator root manifest");
+
+    let mut init = Command::new("git");
+    clear_git_path_overrides(&mut init);
+    let initialized = init
+        .args(["init", "--quiet"])
+        .current_dir(&checkout)
+        .status()
+        .expect("initialize generator fixture");
+    assert!(
+        initialized.success(),
+        "generator fixture git init failed: {initialized}"
+    );
+    let mut add = Command::new("git");
+    clear_git_path_overrides(&mut add);
+    let added = add
+        .arg("-C")
+        .arg(&checkout)
+        .args(["add", "--", "Cargo.toml"])
+        .status()
+        .expect("add generator manifest");
+    assert!(added.success(), "generator fixture git add failed: {added}");
+    let mut commit = Command::new("git");
+    clear_git_path_overrides(&mut commit);
+    let committed = commit
+        .arg("-C")
+        .arg(&checkout)
+        .args([
+            "-c",
+            "user.name=Fixture",
+            "-c",
+            "user.email=fixture@example.invalid",
+            "commit",
+            "--quiet",
+            "-m",
+            "fixture",
+        ])
+        .status()
+        .expect("commit generator fixture");
+    assert!(
+        committed.success(),
+        "generator fixture commit failed: {committed}"
+    );
+
+    let run_git = |args: &[&str]| {
+        let mut command = Command::new("git");
+        clear_git_path_overrides(&mut command);
+        let output = command
+            .arg("-C")
+            .arg(&checkout)
+            .args(args)
+            .output()
+            .expect("query generator fixture identity");
+        assert!(
+            output.status.success(),
+            "git {:?} failed: {}",
+            args,
+            String::from_utf8_lossy(&output.stderr)
+        );
+        String::from_utf8(output.stdout)
+            .expect("git identity is UTF-8")
+            .trim()
+            .to_owned()
+    };
+    let head = run_git(&["rev-parse", "HEAD"]);
+    let tree = run_git(&["rev-parse", "HEAD^{tree}"]);
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let mut provenance = provenance::try_load(&root).expect("load committed provenance");
+
+    let revision_error = provenance
+        .try_assert_checkout_pinned(&manifest)
+        .expect_err("different generator commit must be rejected");
+    assert!(
+        revision_error.contains("is at revision") && revision_error.contains("pins"),
+        "unexpected revision mismatch: {revision_error}"
+    );
+
+    provenance.generator_revision = head;
+    provenance.generator_tree = "0".repeat(40);
+    assert_ne!(
+        tree, provenance.generator_tree,
+        "fixture tree unexpectedly equals sentinel"
+    );
+    let tree_error = provenance
+        .try_assert_checkout_pinned(&manifest)
+        .expect_err("different generator tree must be rejected");
+    assert!(
+        tree_error.contains("has tree") && tree_error.contains("pins"),
+        "unexpected tree mismatch: {tree_error}"
+    );
+}
+
+#[test]
 fn provenance_rejects_mismatched_generated_count() {
     let fixture = fixture_dir("provenance_count_value");
     provenance_fixture(&fixture, "generated/blr.rs", "1");
@@ -1382,7 +1515,7 @@ fn generator_rejects_nested_manifest_path() {
         schema_sha256: "0".repeat(64),
         provider_path: root.join("tools/build_schema_ir.py"),
         provider_sha256: "0".repeat(64),
-        generator_repository: "https://github.com/AndrejOrsula/pyo3_bindgen".to_owned(),
+        generator_tree: "0".repeat(40),
         generator_revision: "0".repeat(40),
         pyo3_version: "0.30.1".to_owned(),
         emit_flags: Vec::new(),

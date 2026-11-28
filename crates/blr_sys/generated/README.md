@@ -1,5 +1,8 @@
 # Generated bindings
 
+This guide describes the repository source checkout. Published crates include committed bindings;
+the RNA schema and regeneration tools are excluded.
+
 Edit generator inputs, then regenerate `blr.rs`; `build.rs` stages it in `OUT_DIR` with `python`.
 [provenance.json](provenance.json) records pinned inputs and output hashes/counts. Generation and
 freshness checks reject malformed, stale, or mismatched provenance.
@@ -18,8 +21,8 @@ unless `is_never_none`. Enum names use the pinned ASCII mirror; non-ASCII identi
 `self` becomes `VSelf`. Add required classes to `USED_TYPES`, then regenerate and verify all
 targets.
 
-[INDEX.md](INDEX.md) is derived navigation checked by `tests/generated_index.rs`. After binding
-bytes change, regenerate it:
+[INDEX.md](INDEX.md) is derived navigation checked by [the generated-index
+test](../tests/generated_index.rs). After binding bytes change, regenerate it:
 
 ```bash
 BLR_REGEN_INDEX=1 cargo test --locked -p blr_sys --test generated_index
@@ -27,14 +30,23 @@ BLR_REGEN_INDEX=1 cargo test --locked -p blr_sys --test generated_index
 
 ## Regeneration
 
-From the repository root, set `PYO3_BINDGEN_MANIFEST_DIR` to the `Cargo.toml` of a clean scratch
-clone at the exact `pyo3_bindgen` revision in `provenance.json`. Its tracked manifest and lockfile
-must resolve the recorded PyO3 version; dirty or ahead clones fail. The default is
-`../pyo3_bindgen/Cargo.toml`. Despite its name, the variable takes a manifest path. Run:
+Installing the crate uses the committed bindings; the generator source is not included here. To
+regenerate, supply a clean source checkout containing the exact revision and tree recorded in
+`provenance.json`, with a tracked manifest and lockfile that resolve the recorded PyO3 version.
+Verify the checkout and set `PYO3_BINDGEN_MANIFEST_DIR` to its `Cargo.toml`:
+
+```bash
+test "$(git -C /path/to/pyo3_bindgen rev-parse HEAD)" = "159103778adddadac01e757b73274d744a2d6408"
+test "$(git -C /path/to/pyo3_bindgen rev-parse 'HEAD^{tree}')" = "d1fd1a1b82a00be9dba78bc87aacf2a81b44e6a4"
+export PYO3_BINDGEN_MANIFEST_DIR=/path/to/pyo3_bindgen/Cargo.toml
+```
+
+Then run from the repository root:
 
 ```bash
 cargo run --locked -p blr_sys --example generate
 cargo run --locked -p blr_sys --example generate -- --check
+cargo test --locked -p blr_sys --test codegen_contract -- --test-threads=1
 BLR_CHECK_GENERATED=1 cargo test --locked -p blr_sys --test generated_drift -- --test-threads=1
 ```
 
@@ -43,11 +55,14 @@ usage. Unknown or extra arguments fail before work or output.
 
 `PYO3_PYTHON` selects the interpreter (default `python3`). The child reads PyO3 from provenance and
 builds `--locked` in a private target. `PYO3_BINDGEN_BIN` skips checkout verification only with `PYO3_BINDGEN_BIN_UNPINNED_OK=1`;
-release evidence requires a pinned run.
+published bindings require a pinned run.
 
-When input or output bytes change, update provenance hashes, counts, and sizes. For changed
-bindings, run all-target compilation, host tests, enforced generated binding tests, and the isolated
-Blender suite. Ordinary host tests can skip regeneration.
+When inputs or output bytes change, update provenance hashes, counts, and sizes. To change the
+generator pin, verify the new commit/tree pair against the supplied checkout, update
+`generator.revision` and `generator.tree` in provenance, then regenerate and verify the output
+hashes. For changed bindings, regenerate the index, then run the codegen contract, freshness, and
+enforced generated-binding checks above. Also run all-target compilation, host tests, and the
+isolated Blender suite. Ordinary host tests can skip regeneration.
 
 ## Output durability
 
@@ -62,6 +77,6 @@ closed. Interrupted serialization may leave a staging file but preserves the old
 directory-sync error after replacement may leave new bytes without proven durability. Same-UID
 interference after checks is outside the trust boundary.
 
-`../schema/schema_ir.json` and `blr.report.json` are ignored scratch, not evidence. Remove them after inspection. For
-schema re-dumps, see `crates/blr_sys/tools/README.md` in a source checkout; schema and tools are not in the published
-crate.
+`../schema/schema_ir.json` and `blr.report.json` are ignored scratch files. Remove them
+after inspection. The repository's schema re-dump procedure is in
+`crates/blr_sys/tools/README.md` (not included in the published crate).

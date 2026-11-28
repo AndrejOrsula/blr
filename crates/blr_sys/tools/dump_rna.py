@@ -1,13 +1,5 @@
 #!/usr/bin/env python3
-"""Bet 1 deliverable: dump Blender's full RNA schema via _rna_info.BuildRNAInfo().
-
-Proves the load-bearing claim: the RNA introspection path yields RICH typed schema
-(inheritance chains, typed pointer/collection targets via fixed_type, enum variants,
-subtypes, ranges, flags) — strictly richer than api_dump()'s lossy JSON — and is
-headless-capable from a bpy module. Emits JSON + scale counts to drive blr_sys codegen.
-
-Run with the python that bpy was BUILT against (the bundled lib/.../python).
-"""
+"""Dump Blender RNA with bpy and _rna_info to a JSON schema."""
 
 import argparse
 import json
@@ -31,45 +23,6 @@ def parse_args(argv):
     if argv == ["--"]:
         parser.error("'--' must be followed by an output path")
     return parser.parse_args(argv)
-
-
-args = parse_args(sys.argv[1:])
-out_path = args.output
-t0 = time.time()
-
-try:
-    import bpy
-except Exception as e:  # noqa
-    print("FATAL: import bpy failed:", repr(e))
-    raise
-
-# _rna_info lives in scripts/modules; bpy normally puts it on sys.path. Fallbacks: bpy's own
-# script paths, then the scripts/modules directory of the Blender source tree configured through
-# BLR_BLENDER_SOURCE_DIR (the documented dump mounts it at /work/blender-v5.2).
-try:
-    import _rna_info
-except ImportError:
-    try:
-        import bpy.utils
-
-        for p in bpy.utils.script_paths(subdir="modules"):
-            if p not in sys.path:
-                sys.path.append(p)
-    except Exception:
-        pass
-    blender_source_dir = os.environ.get("BLR_BLENDER_SOURCE_DIR")
-    if blender_source_dir:
-        sys.path.append(os.path.join(blender_source_dir, "scripts", "modules"))
-    try:
-        import _rna_info
-    except ImportError as exc:
-        raise RuntimeError(
-            "_rna_info is not importable from bpy's script paths; set BLR_BLENDER_SOURCE_DIR "
-            "to the Blender source tree whose scripts/modules provides it"
-        ) from exc
-
-print("bpy:", bpy.app.version_string, "| building RNA info ...")
-structs, funcs, ops, _ = _rna_info.BuildRNAInfo()
 
 
 def required_attr(obj, name, owner):
@@ -306,109 +259,151 @@ def func_dump(fn):  # InfoFunctionRNA: args + return_values (InfoPropertyRNA)
     }
 
 
-types_out, prop_total, enum_props, typed_ptrs = {}, 0, 0, 0
-func_total, func_arg_total = 0, 0
-for _key, s in structs.items():
-    identifier = required_str(s, "identifier", "RNA type")
-    if identifier in types_out:
-        raise ValueError("duplicate RNA type identifier %r" % identifier)
+if __name__ == "__main__":
+
+    args = parse_args(sys.argv[1:])
+    out_path = args.output
+    t0 = time.time()
+
     try:
-        plist = [prop_dump(p) for p in s.properties]
+        import bpy
     except Exception as e:  # noqa
-        # A missing property list changes the schema surface and must never be
-        # laundered into a successful, incomplete dump. Build the whole result
-        # in memory and abort before opening the output path.
-        raise RuntimeError(
-            "property introspection failed for RNA type %r: %r" % (_key, e)
-        ) from e
-    base = required_attr(s, "base", "RNA type")
-    nested = required_attr(s, "nested", "RNA type")
-    module_name = required_str(s, "module_name", "RNA type")
-    functions = required_sequence(s, "functions", "RNA type")
-    prop_total += len(plist)
-    enum_props += sum(1 for p in plist if p["type"] == "enum")
-    typed_ptrs += sum(1 for p in plist if p["fixed_type"])
-    flist = [func_dump(fn) for fn in functions]
-    func_total += len(flist)
-    func_arg_total += sum(len(f["args"]) for f in flist)
-    types_out[identifier] = {
-        "module": module_name,
-        "base": (
-            required_str(base, "identifier", "RNA type base")
-            if base is not None
-            else None
-        ),
-        "bases": base_chain(s),
-        "nested": (
-            required_str(nested, "identifier", "RNA nested type")
-            if nested is not None
-            else None
-        ),
-        "n_functions": len(flist),
-        "functions": flist,
-        "properties": plist,
+        print("FATAL: import bpy failed:", repr(e))
+        raise
+
+    # _rna_info lives in scripts/modules; bpy normally puts it on sys.path. Fallbacks: bpy's own
+    # script paths, then the scripts/modules directory of the Blender source tree configured through
+    # BLR_BLENDER_SOURCE_DIR.
+    try:
+        import _rna_info
+    except ImportError:
+        try:
+            import bpy.utils
+
+            for p in bpy.utils.script_paths(subdir="modules"):
+                if p not in sys.path:
+                    sys.path.append(p)
+        except Exception:
+            pass
+        blender_source_dir = os.environ.get("BLR_BLENDER_SOURCE_DIR")
+        if blender_source_dir:
+            sys.path.append(os.path.join(blender_source_dir, "scripts", "modules"))
+        try:
+            import _rna_info
+        except ImportError as exc:
+            raise RuntimeError(
+                "_rna_info is not importable from bpy's script paths; set BLR_BLENDER_SOURCE_DIR "
+                "to the Blender source tree whose scripts/modules provides it"
+            ) from exc
+
+    print("bpy:", bpy.app.version_string, "| building RNA info ...")
+    structs, funcs, ops, _ = _rna_info.BuildRNAInfo()
+
+    types_out, prop_total, enum_props, typed_ptrs = {}, 0, 0, 0
+    func_total, func_arg_total = 0, 0
+    for _key, s in structs.items():
+        identifier = required_str(s, "identifier", "RNA type")
+        if identifier in types_out:
+            raise ValueError("duplicate RNA type identifier %r" % identifier)
+        try:
+            plist = [prop_dump(p) for p in s.properties]
+        except Exception as e:  # noqa
+            # A missing property list changes the schema surface and must never be
+            # laundered into a successful, incomplete dump. Build the whole result
+            # in memory and abort before opening the output path.
+            raise RuntimeError(
+                "property introspection failed for RNA type %r: %r" % (_key, e)
+            ) from e
+        base = required_attr(s, "base", "RNA type")
+        nested = required_attr(s, "nested", "RNA type")
+        module_name = required_str(s, "module_name", "RNA type")
+        functions = required_sequence(s, "functions", "RNA type")
+        prop_total += len(plist)
+        enum_props += sum(1 for p in plist if p["type"] == "enum")
+        typed_ptrs += sum(1 for p in plist if p["fixed_type"])
+        flist = [func_dump(fn) for fn in functions]
+        func_total += len(flist)
+        func_arg_total += sum(len(f["args"]) for f in flist)
+        types_out[identifier] = {
+            "module": module_name,
+            "base": (
+                required_str(base, "identifier", "RNA type base")
+                if base is not None
+                else None
+            ),
+            "bases": base_chain(s),
+            "nested": (
+                required_str(nested, "identifier", "RNA nested type")
+                if nested is not None
+                else None
+            ),
+            "n_functions": len(flist),
+            "functions": flist,
+            "properties": plist,
+        }
+
+    ops_out = {}
+    op_arg_total = 0
+    for _key, o in ops.items():
+        ident = getattr(o, "identifier", None) or ".".join(str(x) for x in _key)
+        if not isinstance(ident, str) or not ident:
+            raise TypeError("RNA operator identifier must be a non-empty string")
+        if ident in ops_out:
+            raise ValueError("duplicate RNA operator identifier %r" % ident)
+        module_name = required_str(o, "module_name", "RNA operator")
+        oargs = [prop_dump(p) for p in required_sequence(o, "args", "RNA operator")]
+        op_arg_total += len(oargs)
+        ops_out[ident] = {
+            "module": module_name,
+            "n_args": len(oargs),
+            "args": oargs,
+        }
+
+    try:
+        top_level_func_total = len(funcs)
+    except TypeError as exc:
+        raise TypeError("RNA function registry must have a length") from exc
+    if top_level_func_total != func_total:
+        raise ValueError(
+            "RNA function count diverges: BuildRNAInfo returned %d functions, "
+            "but type records contain %d" % (top_level_func_total, func_total)
+        )
+
+    # Summarize the deepest inheritance chains.
+    depths = sorted(((len(v["bases"]), k) for k, v in types_out.items()), reverse=True)
+    result = {
+        "blender_version": list(bpy.app.version),
+        "blender_version_string": bpy.app.version_string,
+        "counts": {
+            "types": len(types_out),
+            "operators": len(ops_out),
+            "functions": top_level_func_total,
+            "functions_on_types": func_total,
+            "function_args_total": func_arg_total,
+            "operator_args_total": op_arg_total,
+            "properties_total": prop_total,
+            "enum_properties": enum_props,
+            "typed_pointer_props": typed_ptrs,
+            "max_inheritance_depth": depths[0][0] if depths else 0,
+        },
+        "types": types_out,
+        "operators": ops_out,
     }
 
-ops_out = {}
-op_arg_total = 0
-for _key, o in ops.items():
-    ident = getattr(o, "identifier", None) or ".".join(str(x) for x in _key)
-    if not isinstance(ident, str) or not ident:
-        raise TypeError("RNA operator identifier must be a non-empty string")
-    if ident in ops_out:
-        raise ValueError("duplicate RNA operator identifier %r" % ident)
-    module_name = required_str(o, "module_name", "RNA operator")
-    oargs = [prop_dump(p) for p in required_sequence(o, "args", "RNA operator")]
-    op_arg_total += len(oargs)
-    ops_out[ident] = {
-        "module": module_name,
-        "n_args": len(oargs),
-        "args": oargs,
-    }
+    atomic_write_json(out_path, result)
 
-try:
-    top_level_func_total = len(funcs)
-except TypeError as exc:
-    raise TypeError("RNA function registry must have a length") from exc
-if top_level_func_total != func_total:
-    raise ValueError(
-        "RNA function count diverges: BuildRNAInfo returned %d functions, "
-        "but type records contain %d" % (top_level_func_total, func_total)
-    )
-
-# max inheritance depth + a few deepest chains (validates D4 supertrait feasibility)
-depths = sorted(((len(v["bases"]), k) for k, v in types_out.items()), reverse=True)
-result = {
-    "blender_version": list(bpy.app.version),
-    "blender_version_string": bpy.app.version_string,
-    "counts": {
-        "types": len(types_out),
-        "operators": len(ops_out),
-        "functions": top_level_func_total,
-        "functions_on_types": func_total,
-        "function_args_total": func_arg_total,
-        "operator_args_total": op_arg_total,
-        "properties_total": prop_total,
-        "enum_properties": enum_props,
-        "typed_pointer_props": typed_ptrs,
-        "max_inheritance_depth": depths[0][0] if depths else 0,
-    },
-    "types": types_out,
-    "operators": ops_out,
-}
-
-atomic_write_json(out_path, result)
-
-c = result["counts"]
-print("=== RNA DUMP OK (%.1fs) ===" % (time.time() - t0))
-for k, v in c.items():
-    print("  %-22s %s" % (k, v))
-print("  deepest chains:", [(k, d) for d, k in depths[:5]])
-obj = types_out.get("Object")
-if obj:
-    print("  Object.bases:", obj["bases"])
-    sample = [
-        (p["identifier"], p["fixed_type"]) for p in obj["properties"] if p["fixed_type"]
-    ][:6]
-    print("  Object typed-pointer props (sample):", sample)
-print("  wrote:", out_path, "(%.1f MB)" % (os.path.getsize(out_path) / 1e6))
+    c = result["counts"]
+    print("=== RNA DUMP OK (%.1fs) ===" % (time.time() - t0))
+    for k, v in c.items():
+        print("  %-22s %s" % (k, v))
+    print("  deepest chains:", [(k, d) for d, k in depths[:5]])
+    obj = types_out.get("Object")
+    if obj:
+        print("  Object.bases:", obj["bases"])
+        sample = [
+            (p["identifier"], p["fixed_type"])
+            for p in obj["properties"]
+            if p["fixed_type"]
+        ][:6]
+        print("  Object typed-pointer props (sample):", sample)
+    print("  wrote:", out_path, "(%.1f MB)" % (os.path.getsize(out_path) / 1e6))
