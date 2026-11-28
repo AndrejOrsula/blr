@@ -41,7 +41,6 @@ repos:
         # These Python scripts run directly.
         exclude: ^web/guest/tests/(check_examples|run_native_recipe_parity)\.py$
       - id: requirements-txt-fixer
-      - id: sort-simple-yaml
       - id: trailing-whitespace
         exclude: ^(web/runtime/patches/blender-[0-9]+\.[0-9]+\.[0-9]+-emscripten-headless\.patch$|web/notices/|web/site/compiler/browser-wasi-shim/|web/site/compiler/notices/|web/site/vendor/|web/site/demo-kit/(theme\.js|tokens\.css)$)
 
@@ -69,6 +68,8 @@ repos:
     rev: 2eece55955ced00200be9729e9728cb7dacca505 # v2.15.1
     hooks:
       - id: hadolint-docker
+        # The hook's default entry runs the mutable `latest` image; pin the release image.
+        entry: ghcr.io/hadolint/hadolint:v2.15.1@sha256:32dac94127fd60b7b7e3fbfc65e1383b9b5e25c9bfd7b8536de7a539fe68a12d hadolint
         # The Blender toolchain uses unpinned apt packages. Separate layers cache the library
         # download, Blender build, host tests and live tests independently.
         args: [--ignore, DL3008, --ignore, DL3059, --ignore, SC1091]
