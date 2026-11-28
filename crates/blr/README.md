@@ -8,28 +8,37 @@ The library targets Blender 5.3.0 and requires CPython 3.10+ with a compatible `
 3.13 is tested. Set `PYO3_PYTHON` before building. The first `BlenderSession` owns the process
 runtime and its OS thread; start a fresh process for each independent run.
 
-## Create and save a cube
+## Build a spiral staircase
 
 ```rust,no_run
-use blr::prelude::*;
+use blr::{Material, prelude::*};
+use std::f64::consts::TAU;
 
 fn main() -> BlResult<()> {
     let session = BlenderSession::initialize()?;
     let project = BlendProject::empty(&session)?;
 
     session.run(|bl| {
-        Object::new_mesh_primitive(
-            bl,
-            MeshPrimitive::Cube {
-                size: 1.0,
-                calc_uvs: true,
-            },
-            PrimitivePlacement::default(),
-        )?;
+        for i in 0..24 {
+            let t = f64::from(i) / 23.0;
+            let angle = 1.25 * TAU * t;
+            let step = Object::new_mesh_primitive(
+                bl,
+                MeshPrimitive::Cube { size: 1.0, calc_uvs: false },
+                PrimitivePlacement {
+                    location: [0.8 * angle.cos(), 0.8 * angle.sin(), 3.2 * t],
+                    rotation: [0.0, 0.0, angle],
+                    scale: [0.6, 0.2, 0.08],
+                },
+            )?;
+            let paint = Material::new(bl, &format!("Step {i}"))?;
+            paint.set_base_color(bl, [t, 0.25, 1.0 - t, 1.0])?;
+            step.add_material(bl, &paint)?;
+        }
         Ok(())
     })?;
 
-    project.save("scene.blend")?;
+    project.save("staircase.blend")?;
     Ok(())
 }
 ```
