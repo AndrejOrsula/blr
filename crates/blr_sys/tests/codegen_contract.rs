@@ -161,14 +161,13 @@ fn provenance_fixture_with_output(path: &Path, output_path: &str, classes: &str,
     let output_hash = provenance::sha256_file(&path.join("generated/blr.rs"));
     let manifest = format!(
         r#"{{
-  "manifest_version": 2,
+  "manifest_version": 3,
   "blender": "5.3.0",
   "schema": {{"path": "schema/rna_5_3.json", "sha256": "{hash}"}},
   "provider": {{"path": "tools/build_schema_ir.py", "sha256": "{hash}"}},
   "generator": {{"revision": "{revision}", "tree": "{tree}"}},
   "pyo3_version": "0.30.1",
   "flags": ["--no-inherent-forwarders"],
-  "ir": {{"schema_version": 1}},
   "output": {{"path": "{output_path}", "sha256": "{output_hash}", "bytes": {output_bytes}, "counts": {{"classes": {classes}, "enums": 0, "module_anchors": 2, "operators_dropped": 0}}}}
 }}"#,
         hash = "0".repeat(64),
@@ -199,14 +198,13 @@ fn schema_count_fixture(path: &Path, types_count: &str) {
     let provider_hash = provenance::sha256_file(&path.join("tools/build_schema_ir.py"));
     let manifest = format!(
         r#"{{
-  "manifest_version": 2,
+  "manifest_version": 3,
   "blender": "5.3.0",
   "schema": {{"path": "schema/rna_5_3.json", "sha256": "{schema_hash}"}},
   "provider": {{"path": "tools/build_schema_ir.py", "sha256": "{provider_hash}"}},
   "generator": {{"revision": "{revision}", "tree": "{tree}"}},
   "pyo3_version": "0.30.1",
   "flags": ["--no-inherent-forwarders"],
-  "ir": {{"schema_version": 1}},
   "output": {{"path": "generated/blr.rs", "sha256": "{hash}", "bytes": 7, "counts": {{"classes": 0, "enums": 0, "module_anchors": 0, "operators_dropped": 0}}}}
 }}"#,
         hash = "0".repeat(64),
@@ -819,22 +817,27 @@ fn provenance_rejects_boolean_or_float_schema_counts() {
 }
 
 #[test]
-fn provenance_rejects_boolean_or_float_ir_schema_version() {
-    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    let provenance = provenance::try_load(&root).expect("load committed provenance");
-    let temp = SecureTempDir::new("ir_version");
+fn provenance_rejects_malformed_ir_envelope() {
+    let temp = SecureTempDir::new("ir_envelope");
     let ir = temp.create_file("schema_ir.json");
-    for (label, version) in [("bool", "true"), ("float", "1.0")] {
-        fs::write(
-            ir.path(),
-            format!(r#"{{"schema_version":{version},"schema":{{}}}}"#),
-        )
-        .expect("write IR version fixture");
-        let result = provenance.try_assert_ir_bound(ir.path());
+    for (label, document, message) in [
+        (
+            "versioned",
+            r#"{"schema_version":1,"schema":{}}"#,
+            "IR envelope must contain exactly schema",
+        ),
+        (
+            "array schema",
+            r#"{"schema":[]}"#,
+            "IR envelope schema must be an object",
+        ),
+    ] {
+        fs::write(ir.path(), document).expect("write IR envelope fixture");
+        let result = Provenance::try_assert_ir_bound(ir.path());
         assert_rejection(
             result,
-            "IR envelope schema_version must be an integer",
-            &format!("provenance non-integer IR schema version ({label})"),
+            message,
+            &format!("provenance malformed IR envelope ({label})"),
         );
     }
 }
@@ -1519,7 +1522,6 @@ fn generator_rejects_nested_manifest_path() {
         generator_revision: "0".repeat(40),
         pyo3_version: "0.30.1".to_owned(),
         emit_flags: Vec::new(),
-        ir_schema_version: 1,
         output_path: root.join("generated/blr.rs"),
         output_sha256: "0".repeat(64),
         output_bytes: 0,

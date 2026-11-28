@@ -150,7 +150,8 @@ available.
 
 ## blr_sys [0.1.0] - unreleased
 
-First raw bindings release for Blender 5.3.0. PyO3 0.30.1 is the runtime dependency.
+First raw bindings release for Blender 5.3.0, generated with `pyo3_bindgen` 0.6.0. PyO3 0.30.1 is
+the runtime dependency.
 
 ### Changed
 

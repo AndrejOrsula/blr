@@ -1161,17 +1161,17 @@ if __name__ == "__main__":
         ]
     }
 
-    # Versioned envelope (wire shape v1). Envelope documents reject unknown fields
-    # outside `extensions`, so this also keeps the emitted IR honest against the
-    # generator's checked-in `schemas/schema_ir.v1.json`. Transport-only: the
+    # Generator envelope. Envelope documents reject unknown fields outside
+    # `extensions`, so this also keeps the emitted IR honest against the
+    # generator's checked-in `schemas/schema_ir.json`. Transport-only: the
     # envelope never changes the emitted Rust bytes.
     if _reserved_output:
         with open_reserved_json_output(out_path) as output:
-            json.dump({"schema_version": 1, "schema": schema_ir}, output)
+            json.dump({"schema": schema_ir}, output)
             output.flush()
             os.fsync(output.fileno())
     else:
-        atomic_write_json(out_path, {"schema_version": 1, "schema": schema_ir})
+        atomic_write_json(out_path, {"schema": schema_ir})
 
     n_props = sum(len(c["properties"]) for c in classes)
     n_methods = sum(len(c["methods"]) for c in classes)

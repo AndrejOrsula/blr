@@ -10,7 +10,7 @@ freshness checks reject malformed, stale, or mismatched provenance.
 ## Surface and ownership
 
 The full RNA dump (`crates/blr_sys/schema/rna_5_3.json`, checkout-only) feeds `crates/blr_sys/tools/build_schema_ir.py` (checkout-only), which reduces it to
-the versioned generic `SchemaIr` envelope (`{"schema_version": 1, "schema": {...}}`) for pinned `pyo3_bindgen`. The audited `USED_TYPES`
+the generic `SchemaIr` envelope (`{"schema": {...}}`) for pinned `pyo3_bindgen`. The audited `USED_TYPES`
 set plus ancestors retain the hand-layer and test surface. Missing entries fail except for reviewed
 absence-allowlist entries; `--allow-absent-used-types` is only for synthetic tests.
 
@@ -36,8 +36,8 @@ regenerate, supply a clean source checkout containing the exact revision and tre
 Verify the checkout and set `PYO3_BINDGEN_MANIFEST_DIR` to its `Cargo.toml`:
 
 ```bash
-test "$(git -C /path/to/pyo3_bindgen rev-parse HEAD)" = "159103778adddadac01e757b73274d744a2d6408"
-test "$(git -C /path/to/pyo3_bindgen rev-parse 'HEAD^{tree}')" = "d1fd1a1b82a00be9dba78bc87aacf2a81b44e6a4"
+test "$(git -C /path/to/pyo3_bindgen rev-parse HEAD)" = "6f8414914894a08dcd57921a00e6b6d01b2c7247"
+test "$(git -C /path/to/pyo3_bindgen rev-parse 'HEAD^{tree}')" = "d4142fd53aaf2054473a2c113e9ca283dda7d591"
 export PYO3_BINDGEN_MANIFEST_DIR=/path/to/pyo3_bindgen/Cargo.toml
 ```
 

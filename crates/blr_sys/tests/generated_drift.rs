@@ -67,7 +67,7 @@ fn committed_blr_rs_matches_pinned_schema() {
         .expect("failed to spawn the provider interpreter for build_schema_ir.py");
     assert!(step1.success(), "RNA -> SchemaIr provider failed");
     ir_out.assert_path_identity();
-    provenance.assert_ir_bound(ir_out.path());
+    provenance::Provenance::assert_ir_bound(ir_out.path());
 
     // Step 2 — generic SchemaIr -> Rust, in `--check` mode (diff, do not write).
     // `-o` doubles as the existing-file comparison target the CLI's `--check` needs.
@@ -152,7 +152,7 @@ fn enum_variant_mirror_matches_generator() {
     );
     dump.assert_path_identity();
     ir.assert_path_identity();
-    provenance.assert_ir_bound(ir.path());
+    provenance::Provenance::assert_ir_bound(ir.path());
 
     // Step 2 — the generator must accept the provider's kept set without a collision/reject.
     let mut command = provenance.generator_command();

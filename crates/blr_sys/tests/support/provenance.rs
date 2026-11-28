@@ -33,9 +33,8 @@ use std::os::unix::fs::OpenOptionsExt;
 use std::os::unix::fs::PermissionsExt;
 use std::process;
 
-const EXPECTED_MANIFEST_VERSION: u64 = 2;
+const EXPECTED_MANIFEST_VERSION: u64 = 3;
 const EXPECTED_PYO3_VERSION: &str = "0.30.1";
-const EXPECTED_IR_SCHEMA_VERSION: u64 = 1;
 const EXPECTED_SCHEMA_PATH: &str = "schema/rna_5_3.json";
 const EXPECTED_PROVIDER_PATH: &str = "tools/build_schema_ir.py";
 const EXPECTED_OUTPUT_PATH: &str = "generated/blr.rs";
@@ -558,7 +557,6 @@ pub struct Provenance {
     pub generator_revision: String,
     pub pyo3_version: String,
     pub emit_flags: Vec<String>,
-    pub ir_schema_version: u64,
     pub output_path: PathBuf,
     pub output_sha256: String,
     pub output_bytes: u64,
@@ -625,7 +623,7 @@ def string(value, label):
         raise TypeError("%s must be a non-empty string without control separators" % label)
     return value
 
-exact_object(document, ["manifest_version", "blender", "schema", "provider", "generator", "pyo3_version", "flags", "ir", "output"], "manifest")
+exact_object(document, ["manifest_version", "blender", "schema", "provider", "generator", "pyo3_version", "flags", "output"], "manifest")
 manifest_version = integer(document["manifest_version"], "manifest_version")
 blender = string(document["blender"], "blender")
 
@@ -645,9 +643,6 @@ pyo3_version = string(document["pyo3_version"], "pyo3_version")
 flags = document["flags"]
 if not isinstance(flags, list) or any(not isinstance(flag, str) or not flag or any(c in flag for c in "\t\n\x1f") for flag in flags):
     raise TypeError("flags must be a list of non-empty strings")
-
-exact_object(document["ir"], ["schema_version"], "ir")
-ir_schema_version = integer(document["ir"]["schema_version"], "ir.schema_version")
 
 exact_object(document["output"], ["path", "sha256", "bytes", "counts"], "output")
 output_path = string(document["output"]["path"], "output.path")
@@ -678,7 +673,6 @@ emit("generator.tree", generator_tree)
 emit("generator.revision", generator_revision)
 emit("pyo3_version", pyo3_version)
 emit("flags", "\x1f".join(flags))
-emit("ir.schema_version", ir_schema_version)
 emit("output.path", output_path)
 emit("output.sha256", output_sha256)
 emit("output.bytes", output_bytes)
@@ -747,12 +741,6 @@ for key in ["classes", "enums", "module_anchors", "operators_dropped"]:
                 .to_owned(),
         );
     }
-    let ir_schema_version = try_parse_u64(&field("ir.schema_version")?, "ir.schema_version")?;
-    if ir_schema_version != EXPECTED_IR_SCHEMA_VERSION {
-        return Err(format!(
-            "generated/provenance.json records IR schema version {ir_schema_version}, but the provider emits v{EXPECTED_IR_SCHEMA_VERSION}"
-        ));
-    }
 
     let schema_raw = field("schema.path")?;
     let provider_raw = field("provider.path")?;
@@ -794,7 +782,6 @@ for key in ["classes", "enums", "module_anchors", "operators_dropped"]:
         generator_revision,
         pyo3_version,
         emit_flags: flags,
-        ir_schema_version,
         output_path,
         output_sha256: field("output.sha256")?,
         output_bytes: try_parse_u64(&field("output.bytes")?, "output.bytes")?,
@@ -1582,46 +1569,40 @@ impl Provenance {
             .unwrap_or_else(|error| panic!("{error}"));
     }
 
-    /// Verify that the provider emitted the IR envelope version recorded by the
-    /// manifest before handing the file to the generator.
-    pub fn try_assert_ir_bound(&self, ir_path: &Path) -> ValidationResult<()> {
+    /// Verify that the provider emitted the generator's unversioned IR envelope
+    /// before handing the file to the generator.
+    pub fn try_assert_ir_bound(ir_path: &Path) -> ValidationResult<()> {
         let output = try_run_python(
             r#"
 import json, sys
 with open(sys.argv[1], encoding="utf-8") as stream:
     document = json.load(stream)
-if not isinstance(document, dict) or set(document) != {"schema_version", "schema"}:
-    raise ValueError("IR envelope must contain exactly schema_version and schema")
-if isinstance(document["schema_version"], bool) or not isinstance(document["schema_version"], int):
-    raise TypeError("IR envelope schema_version must be an integer")
-if document["schema_version"] != int(sys.argv[2]):
-    raise ValueError("IR envelope schema_version %r does not match manifest %s" % (document["schema_version"], sys.argv[2]))
+if not isinstance(document, dict) or set(document) != {"schema"}:
+    raise ValueError("IR envelope must contain exactly schema")
 if not isinstance(document["schema"], dict):
     raise TypeError("IR envelope schema must be an object")
 "#,
-            &[ir_path, Path::new(&self.ir_schema_version.to_string())],
+            &[ir_path],
             &format!("validate generated IR envelope {}", ir_path.display()),
         )?;
         if !output.status.success() {
             return Err(format!(
-                "provider IR {} does not match provenance ir.schema_version {}:\n{}",
+                "provider IR {} is not a valid generator envelope:\n{}",
                 ir_path.display(),
-                self.ir_schema_version,
                 String::from_utf8_lossy(&output.stderr)
             ));
         }
         Ok(())
     }
 
-    /// Assert that a provider output uses the manifest's IR envelope version.
+    /// Assert that a provider output uses the generator's IR envelope.
     ///
     /// # Panics
     ///
     /// Panics if Python cannot start, the file cannot be read, or its envelope
     /// is invalid. Use [`Self::try_assert_ir_bound`] to handle errors.
-    pub fn assert_ir_bound(&self, ir_path: &Path) {
-        self.try_assert_ir_bound(ir_path)
-            .unwrap_or_else(|error| panic!("{error}"));
+    pub fn assert_ir_bound(ir_path: &Path) {
+        Self::try_assert_ir_bound(ir_path).unwrap_or_else(|error| panic!("{error}"));
     }
 
     /// Return the exact, manifest-bound emitter flags.

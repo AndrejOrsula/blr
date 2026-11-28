@@ -114,7 +114,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         return Err("RNA -> SchemaIr provider (tools/build_schema_ir.py) failed".into());
     }
     ir_out.assert_path_identity();
-    provenance.assert_ir_bound(ir_out.path());
+    provenance::Provenance::assert_ir_bound(ir_out.path());
     eprintln!("[1/2] SchemaIr ready -> {}", ir_out.path().display());
 
     // Check mode compares the existing bindings. Regeneration writes to a temporary

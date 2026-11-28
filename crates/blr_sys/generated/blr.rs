@@ -127,9 +127,9 @@ pub trait PyTypeMarker: ::core::marker::Sized + PyObjectBase {
 )]
 ///Resolve a dotted Python class path to its runtime type object.
 ///
-///Imports the module prefix (everything before the final `.`) and
-///`getattr`s the final segment. Generic helper emitted once per
-///generation; powers the checked downcasts on [`PyObjectBase`].
+///Checked downcasts on [`PyObjectBase`] share one helper per generation. It imports the
+///module prefix (everything before the final `.`) and looks up the last
+///segment with `getattr`.
 pub fn __pyo3_bindgen_resolve_py_type<'py>(
     py: ::pyo3::marker::Python<'py>,
     py_class: &::core::primitive::str,
@@ -160,10 +160,10 @@ pub fn __pyo3_bindgen_resolve_py_type<'py>(
 )]
 ///Lazy, typed view over an opaque Python object.
 ///
-///Extraction performs no protocol or element validation; each operation
-///checks the corresponding Python behavior when called. Provides length,
-///integer indexing, string-keyed lookup, and iteration. Emitted once per
-///generation; a collection property binds to `PyCollection<Element>`.
+///Wrapping an object leaves its protocol and elements unchecked. Python checks
+///each operation when you ask for the length, index by integer or string,
+///or iterate. Collection properties share one `PyCollection<Element>` wrapper
+///per generation.
 #[derive(Debug)]
 #[repr(transparent)]
 pub struct PyCollection<T> {
@@ -232,10 +232,9 @@ impl<T> PyCollection<T> {
     unused
 )]
 impl<T> PyCollection<T> {
-    ///Element at integer `index`, or `None` only for Python `IndexError`.
-    ///
-    ///Python `IndexError` becomes `None`; `KeyError`, `TypeError`, and
-    ///all other Python errors propagate.
+    ///Extract the element at `obj[index]`. Only a lookup `IndexError` returns
+    ///`None`. Other lookup errors and all extraction errors propagate,
+    ///including `KeyError` and `TypeError`.
     pub fn get<'py>(
         &self,
         py: ::pyo3::marker::Python<'py>,
@@ -261,10 +260,9 @@ impl<T> PyCollection<T> {
             ::std::result::Result::Err(err) => ::std::result::Result::Err(err),
         }
     }
-    ///Element keyed by `key` (`obj[key]`), or `None` only for Python `KeyError`.
-    ///
-    ///Python `KeyError` becomes `None`; `IndexError`, `TypeError`, and all
-    ///other Python errors propagate.
+    ///Extract the element at `obj[key]`. Only a lookup `KeyError` returns
+    ///`None`. Other lookup errors and all extraction errors propagate,
+    ///including `IndexError` and `TypeError`.
     pub fn get_by_key<'py>(
         &self,
         py: ::pyo3::marker::Python<'py>,
