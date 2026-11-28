@@ -161,6 +161,10 @@ mod tests {
     use pyo3::types::{PyAnyMethods, PyList};
 
     #[test]
+    #[allow(
+        clippy::float_cmp,
+        reason = "the injected setter writes the literal 1.0 before it fails"
+    )]
     fn failed_dispatched_position_write_is_partial_mutation() -> result::Result<()> {
         let _python = test_tracing::python_test_lock();
         Python::initialize();
