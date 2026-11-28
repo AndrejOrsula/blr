@@ -67,3 +67,23 @@ jobs:
           [[ "${rust_root}" == "${RUNNER_TEMP}"/blr-rust-audit.* ]]
           rm -rf -- "${rust_root}"
           [[ ! -e "${rust_root}" ]]
+
+  pip-audit:
+    runs-on: ${{ fromJSON((github.event_name == 'schedule' || (github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev'))) && vars.BLR_CI_RUNNER || '"ubuntu-24.04"') }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13.18"
+      - name: Install pinned pip-audit
+        run: |
+          python -m venv "${RUNNER_TEMP:?}/pip-audit"
+          "${RUNNER_TEMP}/pip-audit/bin/python" -m pip install --disable-pip-version-check --no-cache-dir --require-hashes --only-binary=:all: --requirement scripts/advisory_requirements.txt
+      - name: Audit hashed Python requirements
+        run: |
+          for requirements in scripts/*requirements.txt; do
+            "${RUNNER_TEMP}/pip-audit/bin/pip-audit" --requirement "${requirements}" --require-hashes --disable-pip --progress-spinner off
+          done
