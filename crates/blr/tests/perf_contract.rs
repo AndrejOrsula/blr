@@ -108,7 +108,7 @@ fn probe_seams_are_cfg_gated_not_feature_gated() {
         "the perf module must be cfg-gated and hidden, so an ordinary build never exposes it"
     );
 
-    let items = common::read("crates/blr/src/types/nodes/items.rs");
+    let items = common::read("crates/blr/src/types/nodes/items/mod.rs");
     assert!(
         items.contains("#[cfg(blr_perf_probe)]\n#[doc(hidden)]\npub mod perf_probe;")
             && items.contains("#[cfg(blr_perf_probe)]\n#[doc(hidden)]\npub mod runtime_probe;"),
