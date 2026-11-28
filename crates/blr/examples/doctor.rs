@@ -151,9 +151,7 @@ fn diagnose() -> Report {
 
     let session = BlenderSession::initialize();
     let metadata = match &session {
-        Ok(session) => {
-            session.with_python(|access| inspect_runtime(access.raw_python(), &mut report))
-        }
+        Ok(session) => session.run(|bl| inspect_runtime(bl.raw_python(), &mut report)),
         Err(error) => {
             report.errors.push(("session.error", error.to_string()));
             // The main thread just attempted initialization and still owns this fresh process.

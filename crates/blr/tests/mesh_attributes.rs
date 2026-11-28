@@ -88,7 +88,7 @@ mod tests {
             let session = BlenderSession::from_attached(py).expect("session");
             let _blend = BlendProject::empty(&session).expect("factory reset");
             let access = session.access(py).expect("access");
-            let _cube = Object::try_new_mesh_primitive_cube(
+            let _cube = Object::new_mesh_primitive_cube(
                 access,
                 2.0,
                 PrimitiveUvs::Skip,
@@ -762,7 +762,7 @@ mod tests {
             let session = BlenderSession::from_attached(py).expect("session");
             let _blend = BlendProject::empty(&session).expect("factory reset");
             let access = session.access(py).expect("access");
-            let _cube = Object::try_new_mesh_primitive_cube(
+            let _cube = Object::new_mesh_primitive_cube(
                 access,
                 2.0,
                 PrimitiveUvs::Skip,
@@ -917,7 +917,7 @@ mod tests {
             let session = BlenderSession::from_attached(py).expect("session");
             let _blend = BlendProject::empty(&session).expect("factory reset");
             let access = session.access(py).expect("access");
-            let _cube = Object::try_new_mesh_primitive_cube(
+            let _cube = Object::new_mesh_primitive_cube(
                 access,
                 2.0,
                 PrimitiveUvs::Generate,

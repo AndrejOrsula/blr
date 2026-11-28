@@ -1,8 +1,8 @@
 //! Safe creation, linking, and view-layer exclusion for [`Collection`].
 //!
-//! Collections group objects in a nested scene tree. [`CollectionExt::try_new`] creates an
+//! Collections group objects in a nested scene tree. [`CollectionExt::new`] creates an
 //! unlinked datablock; link it to the scene or a parent collection before it becomes visible.
-//! [`crate::ObjectExt::try_new_collection_instance`] creates an object from a collection.
+//! [`crate::ObjectExt::new_collection_instance`] creates an object from a collection.
 //!
 //! # Example
 //!
@@ -14,19 +14,19 @@
 //!     let session = BlenderSession::initialize()?;
 //!     let _blend = BlendProject::empty(&session)?;
 //!     session
-//!         .with_python(|access| {
-//!             let props = Collection::try_new(access, "Props")?;
-//!             props.link_to_scene(access)?;
-//!             let cube = Object::try_new_mesh_primitive_cube(
-//!                 access,
+//!         .run(|bl| {
+//!             let props = Collection::new(bl, "Props")?;
+//!             props.link_to_scene(bl)?;
+//!             let cube = Object::new_mesh_primitive_cube(
+//!                 bl,
 //!                 1.0,
 //!                 PrimitiveUvs::Generate,
 //!                 [0.0; 3],
 //!                 [0.0; 3],
 //!                 [1.0; 3],
 //!             )?;
-//!             props.link_object(access, &cube)?;
-//!             let _instance = Object::try_new_collection_instance(access, &props, [3.0, 0.0, 0.0])?;
+//!             props.link_object(bl, &cube)?;
+//!             let _instance = Object::new_collection_instance(bl, &props, [3.0, 0.0, 0.0])?;
 //!             Ok(())
 //!         })?;
 //!     Ok(())
@@ -164,7 +164,7 @@ pub trait CollectionExt: Sized {
     ///
     /// Propagates the Python exception if `bpy.data.collections.new` raises or returns a value that
     /// is not a `Collection`.
-    fn try_new(access: SessionAccess<'_, '_>, name: &str) -> Result<Self>;
+    fn new(access: SessionAccess<'_, '_>, name: &str) -> Result<Self>;
 
     /// Returns the collection named `name`, or `None` if there is none such
     /// (`bpy.data.collections.get`).
@@ -255,7 +255,7 @@ pub trait CollectionExt: Sized {
 }
 
 impl CollectionExt for Collection {
-    fn try_new(access: SessionAccess<'_, '_>, name: &str) -> Result<Self> {
+    fn new(access: SessionAccess<'_, '_>, name: &str) -> Result<Self> {
         let py = access.checked_python()?;
         Ok(py
             .import(intern!(py, "bpy"))?

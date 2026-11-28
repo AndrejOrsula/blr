@@ -85,29 +85,26 @@ pub(crate) fn run_with_checkpoint(
         let mut variant = options.clone();
         variant.height *= scale;
         let project = BlendProject::empty(&session)?;
-        let ((scene, texture), snapshot) = session.with_python(|access| {
-            let py = access.raw_python();
-            let scene =
-                procedural_asset::author_geometry(access, &variant, &directory, grid(options))?;
-            let object = Object::from_name(access, "ProceduralAsset")?;
-            let tree = GeometryNodeTree::try_new(access, "ExtrudedGrid")?;
+        let ((scene, texture), snapshot) = session.run(|bl| {
+            let py = bl.raw_python();
+            let scene = procedural_asset::author_geometry(bl, &variant, &directory, grid(options))?;
+            let object = Object::from_name(bl, "ProceduralAsset")?;
+            let tree = GeometryNodeTree::new(bl, "ExtrudedGrid")?;
             let interface = tree
-                .group_interface(access)?
+                .group_interface(bl)?
                 .ok_or_else(|| procedural_asset::invalid("missing node interface"))?;
-            interface.add_geometry_io(access)?;
-            interface.add_input::<NodeSocketFloat>(access, "Height")?;
-            let input = tree.add_node::<NodeGroupInput>(access)?;
-            let output = tree.add_node::<NodeGroupOutput>(access)?;
-            let extrude = tree.add_node::<GeometryNodeExtrudeMesh>(access)?;
-            extrude.set_input(access, "Individual", false)?;
-            tree.link(access, &input, "Geometry", &extrude, "Mesh")?;
-            tree.link(access, &input, "Height", &extrude, "Offset Scale")?;
-            tree.link(access, &extrude, "Mesh", &output, "Geometry")?;
-            object.add_geometry_nodes(access, &tree)?.set_input(
-                access,
-                "Height",
-                variant.height,
-            )?;
+            interface.add_geometry_io(bl)?;
+            interface.add_input::<NodeSocketFloat>(bl, "Height")?;
+            let input = tree.add_node::<NodeGroupInput>(bl)?;
+            let output = tree.add_node::<NodeGroupOutput>(bl)?;
+            let extrude = tree.add_node::<GeometryNodeExtrudeMesh>(bl)?;
+            extrude.set_input(bl, "Individual", false)?;
+            tree.link(bl, &input, "Geometry", &extrude, "Mesh")?;
+            tree.link(bl, &input, "Height", &extrude, "Offset Scale")?;
+            tree.link(bl, &extrude, "Mesh", &output, "Geometry")?;
+            object
+                .add_geometry_nodes(bl, &tree)?
+                .set_input(bl, "Height", variant.height)?;
             // The owned result keeps the UV corner mapping after temporary data is removed.
             let graph = bpy::evaluated_depsgraph_get(py)?;
             let mut snapshot_options = MeshSnapshotOptions::default();
@@ -115,7 +112,7 @@ pub(crate) fn run_with_checkpoint(
             snapshot_options.attributes = vec!["UVMap".to_owned()];
             snapshot_options.preserve_all_data_layers = true;
             let snapshot = object.mesh_snapshot(
-                access,
+                bl,
                 MeshSnapshotSource::Evaluated(&graph),
                 MeshCoordinateSpace::Local,
                 &snapshot_options,
@@ -150,15 +147,15 @@ pub(crate) fn run_with_checkpoint(
             || project.export(&exporter, directory.join("asset.glb")),
         )?;
         before_render(&directory)?;
-        session.with_python(|access| {
-            scene.render_to_file(access, &directory.join("preview.png"))?;
-            scene.set_render_filepath(access, Path::new("//preview.png"))?;
-            texture.set_filepath_raw(access.raw_python(), "//checker.png")?;
+        session.run(|bl| {
+            scene.render_to_file(bl, &directory.join("preview.png"))?;
+            scene.set_render_filepath(bl, Path::new("//preview.png"))?;
+            texture.set_filepath_raw(bl.raw_python(), "//checker.png")?;
             Ok(())
         })?;
         project.save(directory.join("asset.blend"))?;
-        session.with_python(|access| {
-            let record = procedural_asset::manifest_record(access, &variant, &directory, &scene)?;
+        session.run(|bl| {
+            let record = procedural_asset::manifest_record(bl, &variant, &directory, &scene)?;
             record.set_item("recipe", "geometry_nodes")?;
             record.set_item("variant", name)?;
             let source = record
@@ -166,20 +163,17 @@ pub(crate) fn run_with_checkpoint(
                 .ok_or_else(|| procedural_asset::invalid("missing source"))?;
             source.set_item(
                 "shared_recipe_sha256",
-                procedural_asset::sha256(
-                    access.raw_python(),
-                    include_bytes!("procedural_asset.rs"),
-                )?,
+                procedural_asset::sha256(bl.raw_python(), include_bytes!("procedural_asset.rs"))?,
             )?;
             source.set_item(
                 "recipe_sha256",
-                procedural_asset::sha256(access.raw_python(), include_bytes!("geometry_nodes.rs"))?,
+                procedural_asset::sha256(bl.raw_python(), include_bytes!("geometry_nodes.rs"))?,
             )?;
             procedural_asset::write_manifest(&directory, &record)
         })?;
     }
-    session.with_python(|access| {
-        let py = access.raw_python();
+    session.run(|bl| {
+        let py = bl.raw_python();
         let record = py.import("json")?.call_method1(
             "loads",
             (fs::read_to_string(output.join("high/manifest.json"))?,),

@@ -737,7 +737,7 @@ fn rigidbody_operator(
         Ok(overrides) => overrides,
         Err(error) => return DispatchOutcome::Blocked(error),
     };
-    let mut guard = match TempOverride::try_new(access, &overrides) {
+    let mut guard = match TempOverride::new(access, &overrides) {
         Ok(guard) => guard,
         Err(error) => return DispatchOutcome::Blocked(error),
     };

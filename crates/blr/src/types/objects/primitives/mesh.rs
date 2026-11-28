@@ -570,7 +570,7 @@ fn dispatch_polyhedral_new_primitive(
         scale,
     } = placement;
     match primitive {
-        MeshPrimitive::Cube { size, calc_uvs } => Some(Object::try_new_mesh_primitive_cube(
+        MeshPrimitive::Cube { size, calc_uvs } => Some(Object::new_mesh_primitive_cube(
             access,
             size,
             PrimitiveUvs::from_generate_flag(calc_uvs),
@@ -583,7 +583,7 @@ fn dispatch_polyhedral_new_primitive(
             y_subdivisions,
             size,
             calc_uvs,
-        } => Some(Object::try_new_mesh_primitive_grid(
+        } => Some(Object::new_mesh_primitive_grid(
             access,
             x_subdivisions,
             y_subdivisions,
@@ -597,7 +597,7 @@ fn dispatch_polyhedral_new_primitive(
             subdivisions,
             radius,
             calc_uvs,
-        } => Some(Object::try_new_mesh_primitive_ico_sphere(
+        } => Some(Object::new_mesh_primitive_ico_sphere(
             access,
             subdivisions,
             radius,
@@ -606,7 +606,7 @@ fn dispatch_polyhedral_new_primitive(
             rotation,
             scale,
         )),
-        MeshPrimitive::Monkey { size, calc_uvs } => Some(Object::try_new_mesh_primitive_monkey(
+        MeshPrimitive::Monkey { size, calc_uvs } => Some(Object::new_mesh_primitive_monkey(
             access,
             size,
             PrimitiveUvs::from_generate_flag(calc_uvs),
@@ -614,7 +614,7 @@ fn dispatch_polyhedral_new_primitive(
             rotation,
             scale,
         )),
-        MeshPrimitive::Plane { size, calc_uvs } => Some(Object::try_new_mesh_primitive_plane(
+        MeshPrimitive::Plane { size, calc_uvs } => Some(Object::new_mesh_primitive_plane(
             access,
             size,
             PrimitiveUvs::from_generate_flag(calc_uvs),
@@ -643,7 +643,7 @@ fn dispatch_curved_new_primitive(
             radius,
             fill_type,
             calc_uvs,
-        } => Object::try_new_mesh_primitive_circle(
+        } => Object::new_mesh_primitive_circle(
             access,
             vertices,
             radius,
@@ -660,7 +660,7 @@ fn dispatch_curved_new_primitive(
             depth,
             end_fill_type,
             calc_uvs,
-        } => Object::try_new_mesh_primitive_cone(
+        } => Object::new_mesh_primitive_cone(
             access,
             vertices,
             radius1,
@@ -678,7 +678,7 @@ fn dispatch_curved_new_primitive(
             depth,
             end_fill_type,
             calc_uvs,
-        } => Object::try_new_mesh_primitive_cylinder(
+        } => Object::new_mesh_primitive_cylinder(
             access,
             vertices,
             radius,
@@ -694,7 +694,7 @@ fn dispatch_curved_new_primitive(
             minor_segments,
             radii,
             generate_uvs,
-        } => Object::try_new_mesh_primitive_torus(
+        } => Object::new_mesh_primitive_torus(
             access,
             location,
             rotation,
@@ -708,7 +708,7 @@ fn dispatch_curved_new_primitive(
             ring_count,
             radius,
             calc_uvs,
-        } => Object::try_new_mesh_primitive_uv_sphere(
+        } => Object::new_mesh_primitive_uv_sphere(
             access,
             segments,
             ring_count,
@@ -759,8 +759,8 @@ pub trait ObjectPrimitivesExt: Sized {
     ///
     /// Returns [`BlError::ValueError`] if `primitive` is a torus and `placement.scale` is not
     /// `[1.0; 3]`, because Blender's torus operator has no scale argument; otherwise returns the
-    /// errors of the matching `try_new_mesh_primitive_*` constructor.
-    fn try_new_mesh_primitive(
+    /// errors of the matching `new_mesh_primitive_*` constructor.
+    fn new_mesh_primitive(
         access: SessionAccess<'_, '_>,
         primitive: MeshPrimitive,
         placement: PrimitivePlacement,
@@ -778,7 +778,7 @@ pub trait ObjectPrimitivesExt: Sized {
     /// or its magnitude exceeds that limit. Errors from forcing the active object back to Object
     /// mode are propagated. If the operator fails, or the new active object cannot be resolved or
     /// is not a new object, the error is [`BlError::PartialMutation`].
-    fn try_new_mesh_primitive_circle(
+    fn new_mesh_primitive_circle(
         access: SessionAccess<'_, '_>,
         vertices: u32,
         radius: f64,
@@ -798,7 +798,7 @@ pub trait ObjectPrimitivesExt: Sized {
     /// `scale` component is non-finite or its magnitude exceeds that limit. Errors from forcing the
     /// active object back to Object mode are propagated. If the operator fails, or the new active
     /// object cannot be resolved or is not a new object, the error is [`BlError::PartialMutation`].
-    fn try_new_mesh_primitive_cone(
+    fn new_mesh_primitive_cone(
         access: SessionAccess<'_, '_>,
         vertices: u32,
         radius1: f64,
@@ -820,7 +820,7 @@ pub trait ObjectPrimitivesExt: Sized {
     /// from forcing the active object back to Object mode are propagated. If the operator fails, or
     /// the new active object cannot be resolved or is not a new object, the error is
     /// [`BlError::PartialMutation`].
-    fn try_new_mesh_primitive_cube(
+    fn new_mesh_primitive_cube(
         access: SessionAccess<'_, '_>,
         size: f64,
         uvs: PrimitiveUvs,
@@ -838,7 +838,7 @@ pub trait ObjectPrimitivesExt: Sized {
     /// non-finite or its magnitude exceeds that limit. Errors from forcing the active object back
     /// to Object mode are propagated. If the operator fails, or the new active object cannot be
     /// resolved or is not a new object, the error is [`BlError::PartialMutation`].
-    fn try_new_mesh_primitive_cylinder(
+    fn new_mesh_primitive_cylinder(
         access: SessionAccess<'_, '_>,
         vertices: u32,
         radius: f64,
@@ -864,7 +864,7 @@ pub trait ObjectPrimitivesExt: Sized {
     /// limit. Errors from forcing the active object back to Object mode are propagated. If the
     /// operator fails, or the new active object cannot be resolved or is not a new object, the
     /// error is [`BlError::PartialMutation`].
-    fn try_new_mesh_primitive_grid(
+    fn new_mesh_primitive_grid(
         access: SessionAccess<'_, '_>,
         x_subdivisions: u32,
         y_subdivisions: u32,
@@ -884,7 +884,7 @@ pub trait ObjectPrimitivesExt: Sized {
     /// or its magnitude exceeds that limit. Errors from forcing the active object back to Object
     /// mode are propagated. If the operator fails, or the new active object cannot be resolved or
     /// is not a new object, the error is [`BlError::PartialMutation`].
-    fn try_new_mesh_primitive_ico_sphere(
+    fn new_mesh_primitive_ico_sphere(
         access: SessionAccess<'_, '_>,
         subdivisions: u32,
         radius: f64,
@@ -903,7 +903,7 @@ pub trait ObjectPrimitivesExt: Sized {
     /// from forcing the active object back to Object mode are propagated. If the operator fails, or
     /// the new active object cannot be resolved or is not a new object, the error is
     /// [`BlError::PartialMutation`].
-    fn try_new_mesh_primitive_monkey(
+    fn new_mesh_primitive_monkey(
         access: SessionAccess<'_, '_>,
         size: f64,
         uvs: PrimitiveUvs,
@@ -921,7 +921,7 @@ pub trait ObjectPrimitivesExt: Sized {
     /// from forcing the active object back to Object mode are propagated. If the operator fails, or
     /// the new active object cannot be resolved or is not a new object, the error is
     /// [`BlError::PartialMutation`].
-    fn try_new_mesh_primitive_plane(
+    fn new_mesh_primitive_plane(
         access: SessionAccess<'_, '_>,
         size: f64,
         uvs: PrimitiveUvs,
@@ -940,7 +940,7 @@ pub trait ObjectPrimitivesExt: Sized {
     /// the active object back to Object mode are propagated. If the operator fails, or the new
     /// active object cannot be resolved or is not a new object, the error is
     /// [`BlError::PartialMutation`].
-    fn try_new_mesh_primitive_torus(
+    fn new_mesh_primitive_torus(
         access: SessionAccess<'_, '_>,
         location: [f64; 3],
         rotation: [f64; 3],
@@ -959,7 +959,7 @@ pub trait ObjectPrimitivesExt: Sized {
     /// component is non-finite or its magnitude exceeds that limit. Errors from forcing the active
     /// object back to Object mode are propagated. If the operator fails, or the new active object
     /// cannot be resolved or is not a new object, the error is [`BlError::PartialMutation`].
-    fn try_new_mesh_primitive_uv_sphere(
+    fn new_mesh_primitive_uv_sphere(
         access: SessionAccess<'_, '_>,
         segments: u32,
         ring_count: u32,
@@ -972,7 +972,7 @@ pub trait ObjectPrimitivesExt: Sized {
 }
 
 impl ObjectPrimitivesExt for Object {
-    fn try_new_mesh_primitive_circle(
+    fn new_mesh_primitive_circle(
         access: SessionAccess<'_, '_>,
         vertices: u32,
         radius: f64,
@@ -993,7 +993,7 @@ impl ObjectPrimitivesExt for Object {
         creation::operator_created_object(access, "mesh", "primitive_circle_add", &kwargs)
     }
 
-    fn try_new_mesh_primitive_cone(
+    fn new_mesh_primitive_cone(
         access: SessionAccess<'_, '_>,
         vertices: u32,
         radius1: f64,
@@ -1025,7 +1025,7 @@ impl ObjectPrimitivesExt for Object {
         creation::operator_created_object(access, "mesh", "primitive_cone_add", &kwargs)
     }
 
-    fn try_new_mesh_primitive_cube(
+    fn new_mesh_primitive_cube(
         access: SessionAccess<'_, '_>,
         size: f64,
         uvs: PrimitiveUvs,
@@ -1043,7 +1043,7 @@ impl ObjectPrimitivesExt for Object {
         creation::operator_created_object(access, "mesh", "primitive_cube_add", &kwargs)
     }
 
-    fn try_new_mesh_primitive_cylinder(
+    fn new_mesh_primitive_cylinder(
         access: SessionAccess<'_, '_>,
         vertices: u32,
         radius: f64,
@@ -1073,7 +1073,7 @@ impl ObjectPrimitivesExt for Object {
         creation::operator_created_object(access, "mesh", "primitive_cylinder_add", &kwargs)
     }
 
-    fn try_new_mesh_primitive_grid(
+    fn new_mesh_primitive_grid(
         access: SessionAccess<'_, '_>,
         x_subdivisions: u32,
         y_subdivisions: u32,
@@ -1101,7 +1101,7 @@ impl ObjectPrimitivesExt for Object {
         creation::operator_created_object(access, "mesh", "primitive_grid_add", &kwargs)
     }
 
-    fn try_new_mesh_primitive_ico_sphere(
+    fn new_mesh_primitive_ico_sphere(
         access: SessionAccess<'_, '_>,
         subdivisions: u32,
         radius: f64,
@@ -1121,7 +1121,7 @@ impl ObjectPrimitivesExt for Object {
         creation::operator_created_object(access, "mesh", "primitive_ico_sphere_add", &kwargs)
     }
 
-    fn try_new_mesh_primitive_monkey(
+    fn new_mesh_primitive_monkey(
         access: SessionAccess<'_, '_>,
         size: f64,
         uvs: PrimitiveUvs,
@@ -1139,7 +1139,7 @@ impl ObjectPrimitivesExt for Object {
         creation::operator_created_object(access, "mesh", "primitive_monkey_add", &kwargs)
     }
 
-    fn try_new_mesh_primitive_plane(
+    fn new_mesh_primitive_plane(
         access: SessionAccess<'_, '_>,
         size: f64,
         uvs: PrimitiveUvs,
@@ -1157,7 +1157,7 @@ impl ObjectPrimitivesExt for Object {
         creation::operator_created_object(access, "mesh", "primitive_plane_add", &kwargs)
     }
 
-    fn try_new_mesh_primitive_torus(
+    fn new_mesh_primitive_torus(
         access: SessionAccess<'_, '_>,
         location: [f64; 3],
         rotation: [f64; 3],
@@ -1181,7 +1181,7 @@ impl ObjectPrimitivesExt for Object {
         creation::operator_created_object(access, "mesh", "primitive_torus_add", &kwargs)
     }
 
-    fn try_new_mesh_primitive_uv_sphere(
+    fn new_mesh_primitive_uv_sphere(
         access: SessionAccess<'_, '_>,
         segments: u32,
         ring_count: u32,

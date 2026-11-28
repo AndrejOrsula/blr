@@ -90,7 +90,7 @@ mod tests {
             );
 
             // set_compositor re-assigns a different group.
-            let replacement_compositor = CompositorNodeTree::try_new(access, "Comp2")?;
+            let replacement_compositor = CompositorNodeTree::new(access, "Comp2")?;
             scene.set_compositor(access, &replacement_compositor)?;
             let assigned: String = scene
                 .compositor(access)?
@@ -103,18 +103,18 @@ mod tests {
             // Nested compositor group: add_group::<CompositorNodeGroup> assigns the sub-tree and the
             // instance exposes the sub-group's interface sockets — the third NodeGroupInstance family
             // (geometry + shader are covered in node_group.rs).
-            let compositor_sub = CompositorNodeTree::try_new(access, "CompSub")?;
+            let compositor_sub = CompositorNodeTree::new(access, "CompSub")?;
             let compositor_interface = compositor_sub.interface(py)?.expect("node tree interface");
             compositor_interface.add_input::<NodeSocketColor>(access, "Image")?;
             compositor_interface.add_output::<NodeSocketColor>(access, "Image")?;
-            let compositor_main = CompositorNodeTree::try_new(access, "CompMain")?;
+            let compositor_main = CompositorNodeTree::new(access, "CompMain")?;
             let compositor_group =
                 compositor_main.add_group::<CompositorNodeGroup>(access, &compositor_sub)?;
             compositor_group.input(access, "Image")?;
             compositor_group.output(access, "Image")?;
 
             // Create a texture tree and add a node through the generic core.
-            let texture = TextureNodeTree::try_new(access, "Tex")?;
+            let texture = TextureNodeTree::new(access, "Tex")?;
             texture.add_node_by_name(access, "TextureNodeChecker")?;
             assert_eq!(
                 texture.nodes(py)?.iter(py)?.len(),

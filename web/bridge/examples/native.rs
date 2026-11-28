@@ -2663,7 +2663,7 @@ mod scene_qualification_tests {
     use serde_json::json;
     use std::fmt::Debug;
 
-    fn with_python<T>(test: impl FnOnce(Python<'_>) -> T) -> T {
+    fn run<T>(test: impl FnOnce(Python<'_>) -> T) -> T {
         Python::initialize();
         Python::attach(test)
     }
@@ -2691,7 +2691,7 @@ mod scene_qualification_tests {
 
     #[test]
     fn scene_parity_accepts_valid_matching_scene() {
-        with_python(|_| {
+        run(|_| {
             let scene = sample_scene();
             assert_eq!(
                 ensure_python_scene_parity("fixture", &scene, &scene)
@@ -2711,7 +2711,7 @@ mod scene_qualification_tests {
 
     #[test]
     fn scene_parity_rejects_two_missing_object_arrays() {
-        with_python(|_| {
+        run(|_| {
             let expected = json!({"schema":"blr-scene-v1"});
             let actual = expected.clone();
             assert_assertion_error(
@@ -2727,7 +2727,7 @@ mod scene_qualification_tests {
 
     #[test]
     fn scene_parity_rejects_nonnumeric_color_and_coordinate() {
-        with_python(|_| {
+        run(|_| {
             let expected = sample_scene();
             let mut actual = expected.clone();
             actual["objects"][0]["color"][2] = json!("blue");
@@ -2747,7 +2747,7 @@ mod scene_qualification_tests {
 
     #[test]
     fn scene_parity_rejects_wrong_coordinate_dimensions() {
-        with_python(|_| {
+        run(|_| {
             let expected = sample_scene();
             let mut actual = expected.clone();
             actual["objects"][0]["positions"][1] = json!([1.0, 0.0]);

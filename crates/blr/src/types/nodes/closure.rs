@@ -20,26 +20,26 @@
 //! fn main() -> blr::BlResult<()> {
 //!     let session = BlenderSession::initialize()?;
 //!     let _blend = BlendProject::empty(&session)?;
-//!     session.with_python(|access| {
-//!         let tree = GeometryNodeTree::try_new(access, "Closures")?;
+//!     session.run(|bl| {
+//!         let tree = GeometryNodeTree::new(bl, "Closures")?;
 //!
 //!         // Zone pairing: the input/output node pair defines the closure.
-//!         let (closure_input, closure_output) = tree.add_closure_zone(access)?;
+//!         let (closure_input, closure_output) = tree.add_closure_zone(bl)?;
 //!         // `name` is an explicit generated-layer accessor.
-//!         let py = access.raw_python();
+//!         let py = bl.raw_python();
 //!         assert_eq!(
-//!             closure_input.paired_output_node(access)?.name(py)?,
+//!             closure_input.paired_output_node(bl)?.name(py)?,
 //!             closure_output.name(py)?
 //!         );
 //!
 //!         // Signature editing lives on the OUTPUT node.
-//!         closure_output.add_input_item(access, SocketItemType::Geometry, "geo")?;
-//!         closure_output.add_output_item(access, SocketItemType::Geometry, "out")?;
+//!         closure_output.add_input_item(bl, SocketItemType::Geometry, "geo")?;
+//!         closure_output.add_output_item(bl, SocketItemType::Geometry, "out")?;
 //!
 //!         // Call-site items on NodeEvaluateClosure mirror the same grammar.
-//!         let eval = tree.add_node::<NodeEvaluateClosure>(access)?;
-//!         eval.add_input_item(access, SocketItemType::Geometry, "geo")?;
-//!         eval.add_output_item(access, SocketItemType::Geometry, "out")?;
+//!         let eval = tree.add_node::<NodeEvaluateClosure>(bl)?;
+//!         eval.add_input_item(bl, SocketItemType::Geometry, "geo")?;
+//!         eval.add_output_item(bl, SocketItemType::Geometry, "out")?;
 //!         Ok(())
 //!     })?;
 //!     Ok(())

@@ -928,25 +928,25 @@ impl SessionRuntime {
         }
     }
 
-    fn with_python<'session, R>(
+    fn run<'session, R>(
         &'session self,
         session: &'session BlenderSession,
         f: impl for<'py> FnOnce(SessionAccess<'session, 'py>) -> BlResult<R>,
     ) -> BlResult<R> {
         let entry = PythonEntry::Stable(self.entry_state(SessionEntry::Stable)?.document);
-        self.with_python_entry(session, f, entry)
+        self.run_entry(session, f, entry)
     }
 
-    fn with_python_transition<'session, R>(
+    fn run_transition<'session, R>(
         &'session self,
         session: &'session BlenderSession,
         f: impl for<'py> FnOnce(SessionAccess<'session, 'py>) -> BlResult<R>,
     ) -> BlResult<R> {
         self.entry_state(SessionEntry::ProjectTransition)?;
-        self.with_python_entry(session, f, PythonEntry::ProjectTransition)
+        self.run_entry(session, f, PythonEntry::ProjectTransition)
     }
 
-    fn with_python_entry<'session, R>(
+    fn run_entry<'session, R>(
         &'session self,
         session: &'session BlenderSession,
         f: impl for<'py> FnOnce(SessionAccess<'session, 'py>) -> BlResult<R>,
@@ -1008,7 +1008,7 @@ impl SessionRuntime {
     }
 
     fn verify_compatibility(&self, session: &BlenderSession) -> BlResult<()> {
-        self.with_python(session, |access| {
+        self.run(session, |access| {
             verify_runtime_compatibility(access.checked_python()?)
         })
     }
@@ -1088,7 +1088,7 @@ impl SessionRuntime {
             DocumentState::Transitioning(_) => return Err(stale_document(0, None)),
             DocumentState::Ready { epoch, .. } => return Err(stale_document(0, Some(epoch))),
         }
-        self.with_python_entry(
+        self.run_entry(
             session,
             |access| {
                 access.checked_python()?.import("bpy")?.getattr("data")?;
@@ -1577,8 +1577,8 @@ fn verify_handlers(py: Python<'_>, expected: Option<HandlerIdentities>) -> BlRes
 /// fn run() -> BlResult<()> {
 ///     let session = BlenderSession::initialize()?;
 ///     let _project = BlendProject::empty(&session)?;
-///     session.with_python(|access| {
-///         let py = access.raw_python();
+///     session.run(|bl| {
+///         let py = bl.raw_python();
 ///         py.import("bpy")?;
 ///         Ok(())
 ///     })?;
@@ -1703,25 +1703,25 @@ impl BlenderSession {
     /// error from `f` is returned; if the post-body lifecycle or handler check also fails, both
     /// are returned as [`BlError::PrimaryAndCleanup`], and a post-body failure alone is returned
     /// even when `f` succeeded.
-    pub fn with_python<'session, R>(
+    pub fn run<'session, R>(
         &'session self,
         f: impl for<'py> FnOnce(SessionAccess<'session, 'py>) -> BlResult<R>,
     ) -> BlResult<R> {
-        self.runtime.with_python(self, f)
+        self.runtime.run(self, f)
     }
 
-    pub(crate) fn with_python_runtime<'session, R>(
+    pub(crate) fn run_runtime<'session, R>(
         &'session self,
         f: impl for<'py> FnOnce(SessionAccess<'session, 'py>) -> BlResult<R>,
     ) -> BlResult<R> {
-        self.runtime.with_python(self, f)
+        self.runtime.run(self, f)
     }
 
-    pub(crate) fn with_python_transition<'session, R>(
+    pub(crate) fn run_transition<'session, R>(
         &'session self,
         f: impl for<'py> FnOnce(SessionAccess<'session, 'py>) -> BlResult<R>,
     ) -> BlResult<R> {
-        self.runtime.with_python_transition(self, f)
+        self.runtime.run_transition(self, f)
     }
 
     /// Returns the thread which owns this session and its Blender runtime.
@@ -2539,7 +2539,7 @@ mod tests {
         let closure_called = Cell::new(false);
 
         session.runtime.invalidate();
-        let result = clone.with_python(|_| {
+        let result = clone.run(|_| {
             closure_called.set(true);
             Ok(())
         });
@@ -2627,7 +2627,7 @@ mod tests {
             );
 
             let overrides = PyDict::new(py);
-            let mut guard = TempOverride::try_new(access, &overrides)?;
+            let mut guard = TempOverride::new(access, &overrides)?;
             assert!(
                 matches!(guard.close(access), Err(BlError::PyError(_))),
                 "closing the override must return the injected Python exit error",
@@ -2649,7 +2649,7 @@ mod tests {
             );
             assert!(
                 matches!(
-                    TempOverride::try_new(access, &overrides),
+                    TempOverride::new(access, &overrides),
                     Err(BlError::DependencyError(message)) if message.contains("invalidated")
                 ),
                 "invalidated access must refuse to open another override",
@@ -3167,9 +3167,9 @@ mod tests {
     }
 
     #[test]
-    fn reentrant_load_post_fail_invalidates_with_python_success() {
+    fn reentrant_load_post_fail_invalidates_run_success() {
         if test_child::run_if_parent(
-            "runtime::session::tests::reentrant_load_post_fail_invalidates_with_python_success",
+            "runtime::session::tests::reentrant_load_post_fail_invalidates_run_success",
         ) {
             return;
         }
@@ -3180,7 +3180,7 @@ mod tests {
             let session = BlenderSession::from_attached(py)?;
             let project = BlendProject::empty(&session)?;
             let entered = Cell::new(false);
-            let result = session.with_python(|access| {
+            let result = session.run(|access| {
                 entered.set(true);
                 let handlers = access
                     .raw_python()
@@ -3243,7 +3243,7 @@ mod tests {
         );
 
         let entered = Cell::new(false);
-        let result = session.with_python(|_| {
+        let result = session.run(|_| {
             entered.set(true);
             Ok::<(), BlError>(())
         });
@@ -3608,7 +3608,7 @@ del registry._blr_load_pre_callback._bpy_persistent\n",
             )?;
 
             let entered = Cell::new(false);
-            let result = session.with_python(|_| {
+            let result = session.run(|_| {
                 entered.set(true);
                 Ok(())
             });
@@ -3651,7 +3651,7 @@ registry._blr_load_pre_callback._bpy_persistent = True\n",
             )?;
 
             let entered = Cell::new(false);
-            let result = session.with_python(|_| {
+            let result = session.run(|_| {
                 entered.set(true);
                 Ok(())
             });
@@ -4085,7 +4085,7 @@ bpy.ops.wm.read_factory_settings = op\n",
             );
             handlers.getattr("load_pre")?.call_method0("clear")?;
             let entered = Cell::new(false);
-            let integrity = session.with_python(|_| {
+            let integrity = session.run(|_| {
                 entered.set(true);
                 Ok(())
             });
@@ -4193,7 +4193,7 @@ bpy.ops.wm.read_factory_settings = op\n",
                 let session = BlenderSession::from_attached(py)
                     .expect("fake bpy matching the generated runtime must activate");
                 session
-                    .with_python(|access| {
+                    .run(|access| {
                         let mut executor = BlenderOperatorExecutor::new(access);
                         let request = OperatorRequest::new(
                             OperatorId::new("test", "finished"),

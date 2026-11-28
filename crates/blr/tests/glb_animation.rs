@@ -18,7 +18,7 @@ struct EvaluatedMesh {
 
 fn observe_mesh(session: &BlenderSession, name: &str, frame: i32) -> EvaluatedMesh {
     session
-        .with_python(|access| {
+        .run(|access| {
             let py = access.raw_python();
             let bpy = py.import("bpy")?;
             let scene = bpy.getattr("context")?.getattr("scene")?;
@@ -156,7 +156,7 @@ fn animated_scene_preset_roundtrips_evaluated_transforms_and_geometry() {
         let glb = directory.path().join("animated.glb");
 
         session
-            .with_python(|access| {
+            .run(|access| {
                 access.raw_python().run(
                     cr"import bpy
 scene = bpy.context.scene

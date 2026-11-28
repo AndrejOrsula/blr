@@ -57,7 +57,7 @@ fn owned_mesh_attribute_reads_cover_supported_storage_and_uv_membership() {
         assert_eq!(empty.info.len, 0);
         assert_eq!(empty.data, MeshAttributeData::Float(Vec::new()));
 
-        let cube = Object::try_new_mesh_primitive_cube(
+        let cube = Object::new_mesh_primitive_cube(
             access,
             1.0,
             PrimitiveUvs::Skip,

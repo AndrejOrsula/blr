@@ -18,7 +18,7 @@ mod tests {
     use pyo3::{Python, intern};
     use std::f64::consts::PI;
 
-    fn try_new_mesh(py: Python<'_>, name: &str) -> BlResult<Mesh> {
+    fn new_mesh(py: Python<'_>, name: &str) -> BlResult<Mesh> {
         Ok(py
             .import(intern!(py, "bpy"))?
             .getattr(intern!(py, "data"))?
@@ -78,7 +78,7 @@ mod tests {
     #[ignore = "requires a live bpy runtime; run alone (one test per process) inside the bpy container"]
     fn bmesh_build_quad() -> BlResult<()> {
         let session = BlenderSession::initialize()?;
-        session.with_python(|access| -> BlResult<()> {
+        session.run(|access| -> BlResult<()> {
             let py = access.raw_python();
             // An empty mesh data-block to receive the bmesh geometry. `bpy.data.meshes.new` is a
             // dynamic (non-RNA-generated collection constructor) call.
@@ -90,7 +90,7 @@ mod tests {
                 .extract()?;
 
             // Build a unit quad: four corners, one face.
-            let v0 = BMesh::try_new(access)?.with(access, |access, bm| -> BlResult<_> {
+            let v0 = BMesh::new(access)?.with(access, |access, bm| -> BlResult<_> {
                 let v0 = bm.add_vert(access, [0.0, 0.0, 0.0])?;
                 let v1 = bm.add_vert(access, [1.0, 0.0, 0.0])?;
                 let v2 = bm.add_vert(access, [1.0, 1.0, 0.0])?;
@@ -123,7 +123,7 @@ mod tests {
             // `v0` belongs to `bm`; used against the distinct `bm2` it fails the owner-id check in
             // `resolve` (never a bounds- or use-after-free hazard). The stale-after-op case is
             // covered by `bmesh_stale_vert_rejected`. The token remains inert after scoped cleanup.
-            let mut bm2 = BMesh::try_new(access)?;
+            let mut bm2 = BMesh::new(access)?;
             let foreign = bm2.add_edge(access, v0, v0);
             assert!(
                 matches!(foreign, Err(BlError::ValueError(_))),
@@ -139,8 +139,8 @@ mod tests {
     #[ignore = "requires a live bpy runtime; run alone (one test per process) inside the bpy container"]
     fn bmesh_close_is_idempotent_and_rejects_use_after_close() -> BlResult<()> {
         let session = BlenderSession::initialize()?;
-        session.with_python(|access| -> BlResult<()> {
-            let mut bm = BMesh::try_new(access)?;
+        session.run(|access| -> BlResult<()> {
+            let mut bm = BMesh::new(access)?;
             let _vertex = bm.add_vert(access, [0.0, 0.0, 0.0])?;
             let geom = bm.all_verts(access)?;
 
@@ -170,8 +170,8 @@ mod tests {
     #[ignore = "requires a live bpy runtime; run alone (one test per process) inside the bpy container"]
     fn bmesh_add_vert_rejects_invalid_coords_without_state_loss() -> BlResult<()> {
         let session = BlenderSession::initialize()?;
-        session.with_python(|access| -> BlResult<()> {
-            let mut bm = BMesh::try_new(access)?;
+        session.run(|access| -> BlResult<()> {
+            let mut bm = BMesh::new(access)?;
             let v0 = bm.add_vert(access, [0.0, 0.0, 0.0])?;
             let v1 = bm.add_vert(access, [1.0, 0.0, 0.0])?;
             let snapshot = bm.all_verts(access)?;
@@ -214,8 +214,8 @@ mod tests {
     #[ignore = "requires a live bpy runtime; run alone (one test per process) inside the bpy container"]
     fn bmesh_stale_vert_rejected() -> BlResult<()> {
         let session = BlenderSession::initialize()?;
-        session.with_python(|access| -> BlResult<()> {
-            let mut bm = BMesh::try_new(access)?;
+        session.run(|access| -> BlResult<()> {
+            let mut bm = BMesh::new(access)?;
             // Two coincident verts plus a third; `remove_doubles` welds v1 into v0, freeing a C
             // vertex and bumping the topology generation.
             let v0 = bm.add_vert(access, [0.0, 0.0, 0.0])?;
@@ -247,7 +247,7 @@ mod tests {
     #[ignore = "requires a live bpy runtime; run alone (one test per process) inside the bpy container"]
     fn bmesh_ops_edit_chain() -> BlResult<()> {
         let session = BlenderSession::initialize()?;
-        session.with_python(|access| -> BlResult<()> {
+        session.run(|access| -> BlResult<()> {
             let py = access.raw_python();
             let mesh: Mesh = py
                 .import(intern!(py, "bpy"))?
@@ -257,7 +257,7 @@ mod tests {
                 .extract()?;
 
             // Base quad (built through the construction API).
-            let mut bm = BMesh::try_new(access)?;
+            let mut bm = BMesh::new(access)?;
             let v0 = bm.add_vert(access, [0.0, 0.0, 0.0])?;
             let v1 = bm.add_vert(access, [1.0, 0.0, 0.0])?;
             let v2 = bm.add_vert(access, [1.0, 1.0, 0.0])?;
@@ -294,10 +294,10 @@ mod tests {
     )]
     fn bmesh_numeric_preflight_preserves_geometry() -> BlResult<()> {
         let session = BlenderSession::initialize()?;
-        session.with_python(|access| -> BlResult<()> {
+        session.run(|access| -> BlResult<()> {
             let py = access.raw_python();
-            let mesh = try_new_mesh(py, "NumericPreflightQuad")?;
-            let mut bm = BMesh::try_new(access)?;
+            let mesh = new_mesh(py, "NumericPreflightQuad")?;
+            let mut bm = BMesh::new(access)?;
             let v0 = bm.add_vert(access, [0.0, 0.0, 0.0])?;
             let v1 = bm.add_vert(access, [1.0, 0.0, 0.0])?;
             let v2 = bm.add_vert(access, [1.0, 1.0, 0.0])?;
@@ -406,7 +406,7 @@ mod tests {
     #[ignore = "requires a live bpy runtime; run alone (one test per process) inside the bpy container"]
     fn bmesh_cleanup_chain() -> BlResult<()> {
         let session = BlenderSession::initialize()?;
-        session.with_python(|access| -> BlResult<()> {
+        session.run(|access| -> BlResult<()> {
             let py = access.raw_python();
             let mesh: Mesh = py
                 .import(intern!(py, "bpy"))?
@@ -416,7 +416,7 @@ mod tests {
                 .extract()?;
 
             // Base quad (construction API).
-            let mut bm = BMesh::try_new(access)?;
+            let mut bm = BMesh::new(access)?;
             let v0 = bm.add_vert(access, [0.0, 0.0, 0.0])?;
             let v1 = bm.add_vert(access, [1.0, 0.0, 0.0])?;
             let v2 = bm.add_vert(access, [1.0, 1.0, 0.0])?;
@@ -443,7 +443,7 @@ mod tests {
     #[ignore = "requires a live bpy runtime; run alone (one test per process) inside the bpy container"]
     fn bmesh_topology_spin() -> BlResult<()> {
         let session = BlenderSession::initialize()?;
-        session.with_python(|access| -> BlResult<()> {
+        session.run(|access| -> BlResult<()> {
             let py = access.raw_python();
             let mesh: Mesh = py
                 .import(intern!(py, "bpy"))?
@@ -453,7 +453,7 @@ mod tests {
                 .extract()?;
 
             // Base quad (construction API).
-            let mut bm = BMesh::try_new(access)?;
+            let mut bm = BMesh::new(access)?;
             let v0 = bm.add_vert(access, [0.0, 0.0, 0.0])?;
             let v1 = bm.add_vert(access, [1.0, 0.0, 0.0])?;
             let v2 = bm.add_vert(access, [1.0, 1.0, 0.0])?;
@@ -485,10 +485,10 @@ mod tests {
     #[ignore = "requires a live bpy runtime; run alone (one test per process) inside the bpy container"]
     fn bmesh_subdivide_edges_builds_quad_grid() -> BlResult<()> {
         let session = BlenderSession::initialize()?;
-        session.with_python(|access| -> BlResult<()> {
+        session.run(|access| -> BlResult<()> {
             let py = access.raw_python();
-            let mesh = try_new_mesh(py, "SubdivideQuad")?;
-            let mut bm = BMesh::try_new(access)?;
+            let mesh = new_mesh(py, "SubdivideQuad")?;
+            let mut bm = BMesh::new(access)?;
             let v0 = bm.add_vert(access, [0.0, 0.0, 0.0])?;
             let v1 = bm.add_vert(access, [1.0, 0.0, 0.0])?;
             let v2 = bm.add_vert(access, [1.0, 1.0, 0.0])?;
@@ -536,10 +536,10 @@ mod tests {
     #[ignore = "requires a live bpy runtime; run alone (one test per process) inside the bpy container"]
     fn bmesh_inset_faces_creates_inner_region() -> BlResult<()> {
         let session = BlenderSession::initialize()?;
-        session.with_python(|access| -> BlResult<()> {
+        session.run(|access| -> BlResult<()> {
             let py = access.raw_python();
-            let mesh = try_new_mesh(py, "InsetQuad")?;
-            let mut bm = BMesh::try_new(access)?;
+            let mesh = new_mesh(py, "InsetQuad")?;
+            let mut bm = BMesh::new(access)?;
             let v0 = bm.add_vert(access, [0.0, 0.0, 0.0])?;
             let v1 = bm.add_vert(access, [1.0, 0.0, 0.0])?;
             let v2 = bm.add_vert(access, [1.0, 1.0, 0.0])?;
@@ -601,10 +601,10 @@ mod tests {
     #[ignore = "requires a live bpy runtime; run alone (one test per process) inside the bpy container"]
     fn bmesh_delete_faces_only_preserves_boundary() -> BlResult<()> {
         let session = BlenderSession::initialize()?;
-        session.with_python(|access| -> BlResult<()> {
+        session.run(|access| -> BlResult<()> {
             let py = access.raw_python();
-            let mesh = try_new_mesh(py, "DeleteQuad")?;
-            let mut bm = BMesh::try_new(access)?;
+            let mesh = new_mesh(py, "DeleteQuad")?;
+            let mut bm = BMesh::new(access)?;
             let v0 = bm.add_vert(access, [0.0, 0.0, 0.0])?;
             let v1 = bm.add_vert(access, [1.0, 0.0, 0.0])?;
             let v2 = bm.add_vert(access, [1.0, 1.0, 0.0])?;
@@ -643,10 +643,10 @@ mod tests {
     #[ignore = "requires a live bpy runtime; run alone (one test per process) inside the bpy container"]
     fn bmesh_dissolve_faces_merges_adjacent_quads() -> BlResult<()> {
         let session = BlenderSession::initialize()?;
-        session.with_python(|access| -> BlResult<()> {
+        session.run(|access| -> BlResult<()> {
             let py = access.raw_python();
-            let mesh = try_new_mesh(py, "DissolveFaces")?;
-            let mut bm = BMesh::try_new(access)?;
+            let mesh = new_mesh(py, "DissolveFaces")?;
+            let mut bm = BMesh::new(access)?;
             let v0 = bm.add_vert(access, [0.0, 0.0, 0.0])?;
             let v1 = bm.add_vert(access, [1.0, 0.0, 0.0])?;
             let v2 = bm.add_vert(access, [2.0, 0.0, 0.0])?;
@@ -697,10 +697,10 @@ mod tests {
     #[ignore = "requires a live bpy runtime; run alone (one test per process) inside the bpy container"]
     fn bmesh_dissolve_edges_removes_grid_interior() -> BlResult<()> {
         let session = BlenderSession::initialize()?;
-        session.with_python(|access| -> BlResult<()> {
+        session.run(|access| -> BlResult<()> {
             let py = access.raw_python();
-            let mesh = try_new_mesh(py, "DissolveEdges")?;
-            let mut bm = BMesh::try_new(access)?;
+            let mesh = new_mesh(py, "DissolveEdges")?;
+            let mut bm = BMesh::new(access)?;
             let v0 = bm.add_vert(access, [0.0, 0.0, 0.0])?;
             let v1 = bm.add_vert(access, [1.0, 0.0, 0.0])?;
             let v2 = bm.add_vert(access, [1.0, 1.0, 0.0])?;
@@ -756,10 +756,10 @@ mod tests {
     #[ignore = "requires a live bpy runtime; run alone (one test per process) inside the bpy container"]
     fn bmesh_dissolve_verts_removes_extruded_shell() -> BlResult<()> {
         let session = BlenderSession::initialize()?;
-        session.with_python(|access| -> BlResult<()> {
+        session.run(|access| -> BlResult<()> {
             let py = access.raw_python();
-            let mesh = try_new_mesh(py, "DissolveVerts")?;
-            let mut bm = BMesh::try_new(access)?;
+            let mesh = new_mesh(py, "DissolveVerts")?;
+            let mut bm = BMesh::new(access)?;
             let v0 = bm.add_vert(access, [0.0, 0.0, 0.0])?;
             let v1 = bm.add_vert(access, [1.0, 0.0, 0.0])?;
             let v2 = bm.add_vert(access, [1.0, 1.0, 0.0])?;
@@ -809,10 +809,10 @@ mod tests {
     #[ignore = "requires a live bpy runtime; run alone (one test per process) inside the bpy container"]
     fn bmesh_connect_verts_splits_subdivided_faces() -> BlResult<()> {
         let session = BlenderSession::initialize()?;
-        session.with_python(|access| -> BlResult<()> {
+        session.run(|access| -> BlResult<()> {
             let py = access.raw_python();
-            let mesh = try_new_mesh(py, "ConnectVerts")?;
-            let mut bm = BMesh::try_new(access)?;
+            let mesh = new_mesh(py, "ConnectVerts")?;
+            let mut bm = BMesh::new(access)?;
             let v0 = bm.add_vert(access, [0.0, 0.0, 0.0])?;
             let v1 = bm.add_vert(access, [1.0, 0.0, 0.0])?;
             let v2 = bm.add_vert(access, [1.0, 1.0, 0.0])?;
@@ -903,10 +903,10 @@ mod tests {
     #[ignore = "requires a live bpy runtime; run alone (one test per process) inside the bpy container"]
     fn bmesh_bridge_loops_creates_quad_band() -> BlResult<()> {
         let session = BlenderSession::initialize()?;
-        session.with_python(|access| -> BlResult<()> {
+        session.run(|access| -> BlResult<()> {
             let py = access.raw_python();
-            let mesh = try_new_mesh(py, "BridgeLoops")?;
-            let mut bm = BMesh::try_new(access)?;
+            let mesh = new_mesh(py, "BridgeLoops")?;
+            let mut bm = BMesh::new(access)?;
             let lower = [
                 bm.add_vert(access, [0.0, 0.0, 0.0])?,
                 bm.add_vert(access, [1.0, 0.0, 0.0])?,

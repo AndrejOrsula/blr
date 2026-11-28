@@ -48,7 +48,7 @@ mod tests {
             let session = BlenderSession::from_attached(py)?;
             let _blend = BlendProject::empty(&session)?;
             let access = session.access(py)?;
-            let cube = Object::try_new_mesh_primitive_cube(
+            let cube = Object::new_mesh_primitive_cube(
                 access,
                 1.0,
                 PrimitiveUvs::Generate, // calc_uvs
@@ -87,7 +87,7 @@ mod tests {
                 Ok(())
             };
 
-            let collection = Collection::try_new(access, "PreflightCollection")?;
+            let collection = Collection::new(access, "PreflightCollection")?;
             let invalid_collection_locations = [
                 [f64::NAN, 0.0, 0.0],
                 [0.0, f64::INFINITY, 0.0],
@@ -97,7 +97,7 @@ mod tests {
                 let object_count = objects.len()?;
                 let armature_count = armatures.len()?;
                 let context = context_state(py)?;
-                let error = Object::try_new_collection_instance(access, &collection, location)
+                let error = Object::new_collection_instance(access, &collection, location)
                     .expect_err("invalid collection-instance location must fail");
                 assert!(
                     matches!(error, BlError::ValueError(_)),
@@ -121,7 +121,7 @@ mod tests {
                 let object_count = objects.len()?;
                 let armature_count = armatures.len()?;
                 let context = context_state(py)?;
-                let error = Object::try_new_armature(access, location, rotation)
+                let error = Object::new_armature(access, location, rotation)
                     .expect_err("invalid armature transform must fail");
                 assert!(
                     matches!(error, BlError::ValueError(_)),
@@ -155,9 +155,9 @@ mod tests {
             let session = BlenderSession::from_attached(py)?;
             let _blend = BlendProject::empty(&session)?;
             let access = session.access(py)?;
-            let collection = Collection::try_new(access, "ValidConstructorCollection")?;
+            let collection = Collection::new(access, "ValidConstructorCollection")?;
             let instance =
-                Object::try_new_collection_instance(access, &collection, [1.25, -2.5, 3.75])?;
+                Object::new_collection_instance(access, &collection, [1.25, -2.5, 3.75])?;
             assert_eq!(instance.name(py)?, "Collection Instance");
             let instance_location = instance.bind(py).getattr(intern!(py, "location"))?;
             let instance_location = [
@@ -167,8 +167,7 @@ mod tests {
             ];
             assert_eq!(instance_location, [1.25, -2.5, 3.75]);
 
-            let armature =
-                Object::try_new_armature(access, [-4.0, 5.5, 6.25], [0.125, -0.25, 0.5])?;
+            let armature = Object::new_armature(access, [-4.0, 5.5, 6.25], [0.125, -0.25, 0.5])?;
             assert_eq!(armature.name(py)?, "Armature");
             let location = armature.bind(py).getattr(intern!(py, "location"))?;
             let rotation = armature.bind(py).getattr(intern!(py, "rotation_euler"))?;

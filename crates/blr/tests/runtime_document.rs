@@ -51,7 +51,7 @@ fn run_isolated_live_test(test_name: &str, child_variable: &str) {
 
 fn assert_handler_tampering_blocks_safe_access(session: &BlenderSession, expected_message: &str) {
     let entered = Cell::new(false);
-    let result = session.with_python(|_| {
+    let result = session.run(|_| {
         entered.set(true);
         Ok::<(), BlError>(())
     });
@@ -153,10 +153,7 @@ fn empty_open_and_failed_load_update_document_epoch() -> BlResult<()> {
 
         handlers.getattr("load_pre")?.call_method0("clear")?;
         assert!(
-            matches!(
-                session.with_python(|_| Ok(())),
-                Err(BlError::DependencyError(_))
-            ),
+            matches!(session.run(|_| Ok(())), Err(BlError::DependencyError(_))),
             "cleared load handler must invalidate safe access"
         );
         Ok(())

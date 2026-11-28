@@ -26,7 +26,7 @@ mod tests {
             let session = BlenderSession::from_attached(py).expect("session");
             let _blend = BlendProject::empty(&session).expect("factory reset");
             let access = session.access(py).expect("access");
-            let armature = Object::try_new_armature(access, [0.0; 3], [0.0; 3]).expect("armature");
+            let armature = Object::new_armature(access, [0.0; 3], [0.0; 3]).expect("armature");
             armature
                 .add_bones(
                     access,

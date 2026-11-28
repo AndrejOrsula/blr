@@ -23,9 +23,9 @@
 //! fn main() -> BlResult<()> {
 //!     let session = BlenderSession::initialize()?;
 //!     let _project = BlendProject::empty(&session)?;
-//!     session.with_python(|access| {
-//!         let cube = Object::try_new_mesh_primitive_cube(
-//!             access,
+//!     session.run(|bl| {
+//!         let cube = Object::new_mesh_primitive_cube(
+//!             bl,
 //!             1.0,
 //!             PrimitiveUvs::Generate,
 //!             [0.0, 0.0, 0.0],
@@ -33,23 +33,23 @@
 //!             [1.0, 1.0, 1.0],
 //!         )?;
 //!
-//!         let tree = GeometryNodeTree::try_new(access, "Extrude")?;
+//!         let tree = GeometryNodeTree::new(bl, "Extrude")?;
 //!         let iface = tree
-//!             .group_interface(access)?
+//!             .group_interface(bl)?
 //!             .expect("a new node tree has an interface");
-//!         iface.add_geometry_io(access)?;
-//!         iface.add_input::<NodeSocketFloat>(access, "Scale")?;
+//!         iface.add_geometry_io(bl)?;
+//!         iface.add_input::<NodeSocketFloat>(bl, "Scale")?;
 //!
-//!         let group_in = tree.add_node::<NodeGroupInput>(access)?;
-//!         let group_out = tree.add_node::<NodeGroupOutput>(access)?;
-//!         let extrude = tree.add_node::<GeometryNodeExtrudeMesh>(access)?;
-//!         tree.link(access, &group_in, "Geometry", &extrude, "Mesh")?;
-//!         tree.link(access, &group_in, "Scale", &extrude, "Offset Scale")?;
-//!         tree.link(access, &extrude, "Mesh", &group_out, "Geometry")?;
-//!         extrude.set_input(access, "Individual", false)?;
+//!         let group_in = tree.add_node::<NodeGroupInput>(bl)?;
+//!         let group_out = tree.add_node::<NodeGroupOutput>(bl)?;
+//!         let extrude = tree.add_node::<GeometryNodeExtrudeMesh>(bl)?;
+//!         tree.link(bl, &group_in, "Geometry", &extrude, "Mesh")?;
+//!         tree.link(bl, &group_in, "Scale", &extrude, "Offset Scale")?;
+//!         tree.link(bl, &extrude, "Mesh", &group_out, "Geometry")?;
+//!         extrude.set_input(bl, "Individual", false)?;
 //!
-//!         let modifier = cube.add_geometry_nodes(access, &tree)?;
-//!         modifier.set_input(access, "Scale", 3.0)?;
+//!         let modifier = cube.add_geometry_nodes(bl, &tree)?;
+//!         modifier.set_input(bl, "Scale", 3.0)?;
 //!         Ok(())
 //!     })?;
 //!     Ok(())

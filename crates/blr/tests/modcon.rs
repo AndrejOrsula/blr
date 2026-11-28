@@ -214,7 +214,7 @@ mod tests {
             let _blend = BlendProject::empty(&session)?;
             let access = session.access(py)?;
 
-            let cube = Object::try_new_mesh_primitive_cube(
+            let cube = Object::new_mesh_primitive_cube(
                 access,
                 1.0,
                 PrimitiveUvs::Generate,
@@ -222,7 +222,7 @@ mod tests {
                 [0.0, 0.0, 0.0],
                 [1.0, 1.0, 1.0],
             )?;
-            let target = Object::try_new_mesh_primitive_cube(
+            let target = Object::new_mesh_primitive_cube(
                 access,
                 1.0,
                 PrimitiveUvs::Generate,
@@ -280,8 +280,8 @@ mod tests {
             let session = BlenderSession::from_attached(py)?;
             let _blend = BlendProject::empty(&session)?;
             let access = session.access(py)?;
-            let owner = Object::try_new_mesh(access, [0.0; 3], [0.0; 3])?;
-            let foreign_owner = Object::try_new_mesh(access, [3.0, 0.0, 0.0], [0.0; 3])?;
+            let owner = Object::new_mesh(access, [0.0; 3], [0.0; 3])?;
+            let foreign_owner = Object::new_mesh(access, [3.0, 0.0, 0.0], [0.0; 3])?;
             let local = owner.add_constraint(access, Constraint_type::TrackTo)?;
             let foreign = foreign_owner.add_constraint(access, Constraint_type::TrackTo)?;
             local.bind(py).setattr(intern!(py, "name"), "Shared")?;
@@ -352,8 +352,8 @@ mod tests {
             let session = BlenderSession::from_attached(py)?;
             let _blend = BlendProject::empty(&session)?;
             let access = session.access(py)?;
-            let receiver = Object::try_new_mesh(access, [0.0; 3], [0.0; 3])?;
-            let foreign = Object::try_new_mesh(access, [3.0, 0.0, 0.0], [0.0; 3])?;
+            let receiver = Object::new_mesh(access, [0.0; 3], [0.0; 3])?;
+            let foreign = Object::new_mesh(access, [3.0, 0.0, 0.0], [0.0; 3])?;
             let receiver_modifier = receiver.add_modifier(access, Modifier_type::Bevel)?;
             let foreign_modifier = foreign.add_modifier(access, Modifier_type::Bevel)?;
             let receiver_pointer = common::rna_pointer(receiver_modifier.bind(py).as_any())?;
@@ -400,7 +400,7 @@ mod tests {
             let _blend = BlendProject::empty(&session)?;
             let access = session.access(py)?;
 
-            let mixed = Object::try_new_mesh(access, [0.0; 3], [0.0; 3])?;
+            let mixed = Object::new_mesh(access, [0.0; 3], [0.0; 3])?;
             let mixed_before = mixed.add_modifier(access, Modifier_type::Bevel)?;
             let mixed_before_pointer = common::rna_pointer(mixed_before.bind(py).as_any())?;
             let original_ops = install_modifier_add_mutator(py, "mixed")?;
@@ -418,7 +418,7 @@ mod tests {
                 "the exact new modifier remains when the old one was also removed"
             );
 
-            let reordered = Object::try_new_mesh(access, [3.0, 0.0, 0.0], [0.0; 3])?;
+            let reordered = Object::new_mesh(access, [3.0, 0.0, 0.0], [0.0; 3])?;
             let reordered_before = reordered.add_modifier(access, Modifier_type::Bevel)?;
             let reordered_before_pointer = common::rna_pointer(reordered_before.bind(py).as_any())?;
             let original_ops = install_modifier_add_mutator(py, "reorder")?;
@@ -437,7 +437,7 @@ mod tests {
                 "the exact new modifier remains when the old order changed"
             );
 
-            let wrong_type = Object::try_new_mesh(access, [6.0, 0.0, 0.0], [0.0; 3])?;
+            let wrong_type = Object::new_mesh(access, [6.0, 0.0, 0.0], [0.0; 3])?;
             let wrong_type_before = wrong_type.add_modifier(access, Modifier_type::Bevel)?;
             let wrong_type_before_pointer =
                 common::rna_pointer(wrong_type_before.bind(py).as_any())?;
@@ -470,7 +470,7 @@ mod tests {
             let session = BlenderSession::from_attached(py)?;
             let _blend = BlendProject::empty(&session)?;
             let access = session.access(py)?;
-            let object = Object::try_new_mesh(access, [0.0; 3], [0.0; 3])?;
+            let object = Object::new_mesh(access, [0.0; 3], [0.0; 3])?;
             let first = object.add_modifier(access, Modifier_type::Bevel)?;
             let second = object.add_modifier(access, Modifier_type::Cast)?;
             let first_pointer = common::rna_pointer(first.bind(py).as_any())?;
@@ -513,7 +513,7 @@ mod tests {
             let session = BlenderSession::from_attached(py)?;
             let _blend = BlendProject::empty(&session)?;
             let access = session.access(py)?;
-            let object = Object::try_new_mesh(access, [0.0; 3], [0.0; 3])?;
+            let object = Object::new_mesh(access, [0.0; 3], [0.0; 3])?;
             for _ in 0..3 {
                 object.add_modifier(access, Modifier_type::Bevel)?;
             }
@@ -583,7 +583,7 @@ mod tests {
             let _blend = BlendProject::empty(&session)?;
             let access = session.access(py)?;
 
-            let cube = Object::try_new_mesh_primitive_cube(
+            let cube = Object::new_mesh_primitive_cube(
                 access,
                 1.0,
                 PrimitiveUvs::Generate,
@@ -646,7 +646,7 @@ mod tests {
             let _blend = BlendProject::empty(&session)?;
             let access = session.access(py)?;
 
-            let obj = Object::try_new_mesh_primitive_cube(
+            let obj = Object::new_mesh_primitive_cube(
                 access,
                 1.0,
                 PrimitiveUvs::Generate,
@@ -705,7 +705,7 @@ mod tests {
             let _blend = BlendProject::empty(&session)?;
             let access = session.access(py)?;
 
-            let obj = Object::try_new_mesh_primitive_cube(
+            let obj = Object::new_mesh_primitive_cube(
                 access,
                 1.0,
                 PrimitiveUvs::Generate,
@@ -753,7 +753,7 @@ mod tests {
             let session = BlenderSession::from_attached(py)?;
             let _blend = BlendProject::empty(&session)?;
             let access = session.access(py)?;
-            let obj = Object::try_new_mesh_primitive_cube(
+            let obj = Object::new_mesh_primitive_cube(
                 access,
                 1.0,
                 PrimitiveUvs::Generate,
@@ -859,7 +859,7 @@ mod tests {
             let session = BlenderSession::from_attached(py)?;
             let _blend = BlendProject::empty(&session)?;
             let access = session.access(py)?;
-            let cube = Object::try_new_mesh_primitive_cube(
+            let cube = Object::new_mesh_primitive_cube(
                 access,
                 1.0,
                 PrimitiveUvs::Generate,
@@ -920,7 +920,7 @@ mod tests {
             let session = BlenderSession::from_attached(py)?;
             let _blend = BlendProject::empty(&session)?;
             let access = session.access(py)?;
-            let obj = Object::try_new_mesh_primitive_cube(
+            let obj = Object::new_mesh_primitive_cube(
                 access,
                 1.0,
                 PrimitiveUvs::Generate,
@@ -990,7 +990,7 @@ mod tests {
             let session = BlenderSession::from_attached(py)?;
             let _blend = BlendProject::empty(&session)?;
             let access = session.access(py)?;
-            let receiver = Object::try_new_mesh_primitive_cube(
+            let receiver = Object::new_mesh_primitive_cube(
                 access,
                 1.0,
                 PrimitiveUvs::Generate,
@@ -998,7 +998,7 @@ mod tests {
                 [0.0; 3],
                 [1.0; 3],
             )?;
-            let foreign = Object::try_new_mesh_primitive_cube(
+            let foreign = Object::new_mesh_primitive_cube(
                 access,
                 1.0,
                 PrimitiveUvs::Generate,
@@ -1050,7 +1050,7 @@ mod tests {
             let session = BlenderSession::from_attached(py)?;
             let _blend = BlendProject::empty(&session)?;
             let access = session.access(py)?;
-            let receiver = Object::try_new_mesh_primitive_cube(
+            let receiver = Object::new_mesh_primitive_cube(
                 access,
                 1.0,
                 PrimitiveUvs::Generate,
@@ -1058,7 +1058,7 @@ mod tests {
                 [0.0; 3],
                 [1.0; 3],
             )?;
-            let other = Object::try_new_mesh_primitive_cube(
+            let other = Object::new_mesh_primitive_cube(
                 access,
                 1.0,
                 PrimitiveUvs::Generate,

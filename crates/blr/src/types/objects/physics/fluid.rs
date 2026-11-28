@@ -1041,7 +1041,7 @@ sys.modules['bpy'] = fake_bpy
                 .expect("fake object satisfies generated Object wrapper");
 
             session
-                .with_python(|access| {
+                .run(|access| {
                     let domain_integer = FluidDomainSpec::default().resolution_max(i64::MAX);
                     assert_rejected_before_object_access(&fake_object, || {
                         object.enable_fluid_domain(access, &domain_integer)
@@ -1303,7 +1303,7 @@ fake_bpy.ops = types.SimpleNamespace(object=types.SimpleNamespace(
             )?;
             py.run(FLUID_CLASSES, None, None)?;
             py.run(FLUID_OPERATORS, None, None)?;
-            BlenderSession::from_attached(py)?.with_python(test)
+            BlenderSession::from_attached(py)?.run(test)
         })
         .expect("fake fluid session must complete");
     }

@@ -17,10 +17,10 @@
 //!     let session = BlenderSession::initialize()?;
 //!     let _blend = BlendProject::empty(&session)?;
 //!     session
-//!         .with_python(|access| {
-//!             let armature = Object::try_new_armature(access, [0.0; 3], [0.0; 3])?;
+//!         .run(|bl| {
+//!             let armature = Object::new_armature(bl, [0.0; 3], [0.0; 3])?;
 //!             armature.add_bones(
-//!                 access,
+//!                 bl,
 //!                 &[BoneSpec {
 //!                     name: "root".into(),
 //!                     head: [0.0; 3],
@@ -29,12 +29,12 @@
 //!                 }],
 //!             )?;
 //!             let root = armature
-//!                 .pose_bone(access, "root")?
+//!                 .pose_bone(bl, "root")?
 //!                 .expect("root pose bone");
 //!             // `set_location` is an explicit generated-layer operation.
-//!             let py = access.raw_python();
+//!             let py = bl.raw_python();
 //!             root.set_location(py, &[1.0, 0.0, 0.0])?;
-//!             root.set_rotation(access, UnitQuaternion::from_euler_angles(0.0, 0.0, 1.0))?;
+//!             root.set_rotation(bl, UnitQuaternion::from_euler_angles(0.0, 0.0, 1.0))?;
 //!             Ok(())
 //!         })?;
 //!     Ok(())

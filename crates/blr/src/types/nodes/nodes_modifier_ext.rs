@@ -1547,7 +1547,7 @@ impl NodesModifierExt for NodesModifier {
         let ids = bake_ids(self, py)?;
         let completed_steps = ids.len();
         let (overrides, session_uid, name) = bake_context(self, py)?;
-        let mut guard = TempOverride::try_new(access, &overrides)?;
+        let mut guard = TempOverride::new(access, &overrides)?;
         let primary = run_checked_uncertain_batch(
             "bake geometry-node modifier",
             ids,
@@ -1574,7 +1574,7 @@ impl NodesModifierExt for NodesModifier {
         let bake_ids = bake_ids(self, py)?;
         validate_bake_id(bake_id, &bake_ids)?;
         let (overrides, session_uid, name) = bake_context(self, py)?;
-        let mut guard = TempOverride::try_new(access, &overrides)?;
+        let mut guard = TempOverride::new(access, &overrides)?;
         let primary =
             run_uncertain_batch("bake single geometry-node entry", [bake_id], |bake_id| {
                 bake_op_single(py, "geometry_node_bake_single", session_uid, &name, bake_id)
@@ -1593,7 +1593,7 @@ impl NodesModifierExt for NodesModifier {
         let ids = bake_ids(self, py)?;
         let completed_steps = ids.len();
         let (overrides, session_uid, name) = bake_context(self, py)?;
-        let mut guard = TempOverride::try_new(access, &overrides)?;
+        let mut guard = TempOverride::new(access, &overrides)?;
         let primary = run_checked_uncertain_batch(
             "delete geometry-node modifier bakes",
             ids,
@@ -1619,7 +1619,7 @@ impl NodesModifierExt for NodesModifier {
     fn bake_simulations(&self, access: SessionAccess<'_, '_>) -> Result<()> {
         let py = access.checked_python()?;
         let (overrides, ..) = bake_context(self, py)?;
-        let mut guard = TempOverride::try_new(access, &overrides)?;
+        let mut guard = TempOverride::new(access, &overrides)?;
         let primary = run_uncertain_batch("bake geometry-node simulations", [()], |()| {
             sim_op(py, "simulation_nodes_cache_bake")
         });
@@ -1634,7 +1634,7 @@ impl NodesModifierExt for NodesModifier {
     fn delete_simulations(&self, access: SessionAccess<'_, '_>) -> Result<()> {
         let py = access.checked_python()?;
         let (overrides, ..) = bake_context(self, py)?;
-        let mut guard = TempOverride::try_new(access, &overrides)?;
+        let mut guard = TempOverride::new(access, &overrides)?;
         let primary = run_uncertain_batch("delete geometry-node simulations", [()], |()| {
             sim_op(py, "simulation_nodes_cache_delete")
         });

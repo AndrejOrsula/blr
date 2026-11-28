@@ -396,7 +396,7 @@ fn render_scene(
     let py = access.checked_python()?;
     let overrides = PyDict::new(py);
     overrides.set_item(intern!(py, "scene"), scene.bind(py))?;
-    let mut guard = TempOverride::try_new(access, &overrides)?;
+    let mut guard = TempOverride::new(access, &overrides)?;
     let primary = (|| {
         let kwargs = PyDict::new(py);
         kwargs.set_item(flag, true)?;
@@ -1183,7 +1183,7 @@ impl SceneExt for Scene {
         if rigidbody_world_pointer(self, py)?.is_none() {
             let overrides = PyDict::new(py);
             overrides.set_item(intern!(py, "scene"), self.bind(py))?;
-            let mut guard = TempOverride::try_new(access, &overrides)?;
+            let mut guard = TempOverride::new(access, &overrides)?;
             let primary: Result<RigidBodyWorld> = transaction::run(
                 "ensure rigid-body world",
                 |runner| {

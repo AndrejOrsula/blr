@@ -204,7 +204,7 @@ fn rename_preserves_selector_but_delete_recreate_and_scene_change_do_not_rebind(
     Python::attach(|py| -> BlResult<()> {
         let (session, project) = start_project(py)?;
         let access = session.access(py)?;
-        let object = Object::try_new_empty(access, [0.0; 3], [0.0; 3])?;
+        let object = Object::new_empty(access, [0.0; 3], [0.0; 3])?;
         object
             .bind(py)
             .setattr(intern!(py, "name"), "Edit Stable Name")?;
@@ -230,7 +230,7 @@ fn rename_preserves_selector_but_delete_recreate_and_scene_change_do_not_rebind(
             project.inspect_object(selector)?.is_none(),
             "deleted selector no longer resolves"
         );
-        let replacement = Object::try_new_empty(session.access(py)?, [0.0; 3], [0.0; 3])?;
+        let replacement = Object::new_empty(session.access(py)?, [0.0; 3], [0.0; 3])?;
         replacement
             .bind(py)
             .setattr(intern!(py, "name"), "Edit Stable Name")?;
@@ -254,7 +254,7 @@ fn rename_preserves_selector_but_delete_recreate_and_scene_change_do_not_rebind(
             .extract::<Scene>()?;
         let overrides = PyDict::new(py);
         overrides.set_item(intern!(py, "scene"), &other_scene)?;
-        let mut scene_override = TempOverride::try_new(session.access(py)?, &overrides)?;
+        let mut scene_override = TempOverride::new(session.access(py)?, &overrides)?;
         assert!(
             project.inspect_object(scene_selector)?.is_none(),
             "selector does not resolve in alternate scene"
@@ -286,7 +286,7 @@ fn checked_transform_applies_noops_conflicts_and_preserves_context_for_all_rotat
     Python::initialize();
     Python::attach(|py| -> BlResult<()> {
         let (session, project) = start_project(py)?;
-        let object = Object::try_new_empty(session.access(py)?, [0.0; 3], [0.0; 3])?;
+        let object = Object::new_empty(session.access(py)?, [0.0; 3], [0.0; 3])?;
         object
             .bind(py)
             .setattr(intern!(py, "name"), "Edit Edit Target")?;
@@ -429,7 +429,7 @@ fn preflight_and_noop_preserve_held_evaluated_mesh_before_setter_invalidation() 
     Python::attach(|py| -> BlResult<()> {
         let (session, project) = start_project(py)?;
         let access = session.access(py)?;
-        let object = Object::try_new_mesh_primitive_cube(
+        let object = Object::new_mesh_primitive_cube(
             access,
             1.0,
             PrimitiveUvs::Generate,
@@ -511,7 +511,7 @@ fn failed_setter_attempt_is_partial_and_invalidates_held_evaluated_mesh() -> BlR
     Python::initialize();
     Python::attach(|py| -> BlResult<()> {
         let (session, project) = start_project(py)?;
-        let object = Object::try_new_mesh_primitive_cube(
+        let object = Object::new_mesh_primitive_cube(
             session.access(py)?,
             1.0,
             PrimitiveUvs::Generate,
@@ -582,7 +582,7 @@ fn invalid_edits_are_rejected_before_context_or_transform_mutation() -> BlResult
     Python::initialize();
     Python::attach(|py| -> BlResult<()> {
         let (session, project) = start_project(py)?;
-        let object = Object::try_new_empty(session.access(py)?, [1.0, 0.0, 0.0], [0.0; 3])?;
+        let object = Object::new_empty(session.access(py)?, [1.0, 0.0, 0.0], [0.0; 3])?;
         object
             .bind(py)
             .setattr(intern!(py, "name"), "Edit Invalid Edit")?;
@@ -650,7 +650,7 @@ fn injected_setter_failure_reports_production_partial_steps_and_applied_prefix()
     Python::initialize();
     Python::attach(|py| -> BlResult<()> {
         let (session, project) = start_project(py)?;
-        let object = Object::try_new_empty(session.access(py)?, [0.0; 3], [0.0; 3])?;
+        let object = Object::new_empty(session.access(py)?, [0.0; 3], [0.0; 3])?;
         object
             .bind(py)
             .setattr(intern!(py, "name"), "Edit Setter Failure")?;
@@ -702,7 +702,7 @@ fn injected_readback_failure_reports_production_partial_steps_and_keeps_target()
     Python::initialize();
     Python::attach(|py| -> BlResult<()> {
         let (session, project) = start_project(py)?;
-        let object = Object::try_new_empty(session.access(py)?, [0.0; 3], [0.0; 3])?;
+        let object = Object::new_empty(session.access(py)?, [0.0; 3], [0.0; 3])?;
         object
             .bind(py)
             .setattr(intern!(py, "name"), "Edit Readback Failure")?;

@@ -23,7 +23,7 @@ mod tests {
             let dir = tempfile::tempdir().expect("temp dir");
 
             // Create a 4x4 image; generated ImageMethods::size reports [width, height].
-            let image = Image::try_new(access, "Tex", 4, 4).expect("new image");
+            let image = Image::new(access, "Tex", 4, 4).expect("new image");
             assert_eq!(
                 image.size(py).expect("size"),
                 [4, 4],

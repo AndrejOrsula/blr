@@ -60,7 +60,7 @@ fn data_contains_object(
     Ok(false)
 }
 
-pub(super) fn try_new_camera(
+pub(super) fn new_camera(
     access: SessionAccess<'_, '_>,
     location: [f64; 3],
     rotation: [f64; 3],
@@ -74,7 +74,7 @@ pub(super) fn try_new_camera(
     })
 }
 
-pub(super) fn try_new_empty(
+pub(super) fn new_empty(
     access: SessionAccess<'_, '_>,
     location: [f64; 3],
     rotation: [f64; 3],
@@ -89,7 +89,7 @@ pub(super) fn try_new_empty(
     })
 }
 
-pub(super) fn try_new_light(
+pub(super) fn new_light(
     access: SessionAccess<'_, '_>,
     r#type: Light_type,
     location: [f64; 3],
@@ -105,7 +105,7 @@ pub(super) fn try_new_light(
     })
 }
 
-pub(super) fn try_new_mesh(
+pub(super) fn new_mesh(
     access: SessionAccess<'_, '_>,
     location: [f64; 3],
     rotation: [f64; 3],
@@ -121,7 +121,7 @@ pub(super) fn try_new_mesh(
     })
 }
 
-pub(super) fn try_new_pointcloud(
+pub(super) fn new_pointcloud(
     access: SessionAccess<'_, '_>,
     location: [f64; 3],
     rotation: [f64; 3],
@@ -135,7 +135,7 @@ pub(super) fn try_new_pointcloud(
     })
 }
 
-pub(super) fn try_new_text(
+pub(super) fn new_text(
     access: SessionAccess<'_, '_>,
     location: [f64; 3],
     rotation: [f64; 3],
@@ -150,7 +150,7 @@ pub(super) fn try_new_text(
     })
 }
 
-pub(super) fn try_new_volume(
+pub(super) fn new_volume(
     access: SessionAccess<'_, '_>,
     location: [f64; 3],
     rotation: [f64; 3],
@@ -281,7 +281,7 @@ pub(super) fn light_data(object: &Object, access: SessionAccess<'_, '_>) -> Resu
         .downcast::<Light>(py)?)
 }
 
-pub(super) fn try_new_collection_instance(
+pub(super) fn new_collection_instance(
     access: SessionAccess<'_, '_>,
     collection: &Collection,
     location: [f64; 3],
@@ -289,7 +289,7 @@ pub(super) fn try_new_collection_instance(
     creation::collection_instance(access, collection, location)
 }
 
-pub(super) fn try_new_armature(
+pub(super) fn new_armature(
     access: SessionAccess<'_, '_>,
     location: [f64; 3],
     rotation: [f64; 3],

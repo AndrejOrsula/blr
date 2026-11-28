@@ -44,13 +44,13 @@ pub(crate) fn run_with_checkpoint(
     let session = BlenderSession::initialize()?;
     let project = BlendProject::empty(&session)?;
     let (scene, texture) =
-        session.with_python(|access| procedural_asset::author_scene(access, options, &output))?;
-    session.with_python(|access| {
-        let py = access.raw_python();
+        session.run(|bl| procedural_asset::author_scene(bl, options, &output))?;
+    session.run(|bl| {
+        let py = bl.raw_python();
         let camera = scene
-            .active_camera(access)?
+            .active_camera(bl)?
             .ok_or_else(|| procedural_asset::invalid("missing camera"))?;
-        let sun = Object::from_name(access, "AssetSun")?;
+        let sun = Object::from_name(bl, "AssetSun")?;
         let extent = options.height.max(2.0 * options.radius);
         let start_angle = (-2.6_f64).atan2(1.8);
         for frame in 1..=FRAME_COUNT {
@@ -75,7 +75,7 @@ pub(crate) fn run_with_checkpoint(
             camera.set_location(py, &location)?;
             camera.bind(py).setattr("rotation_mode", "QUATERNION")?;
             camera.set_rotation_quaternion(py, &rotation)?;
-            let inserted = camera.keyframe_transform_for_rotation_mode(access, Some(frame))?;
+            let inserted = camera.keyframe_transform_for_rotation_mode(bl, Some(frame))?;
             if !inserted.all_inserted() {
                 return Err(procedural_asset::invalid(
                     "camera keyframe insertion returned false",
@@ -89,14 +89,14 @@ pub(crate) fn run_with_checkpoint(
                 .call_method0("to_euler")?
                 .extract()?;
             sun.set_rotation_euler(py, &light_rotation)?;
-            let light_inserted = sun.keyframe_transform_for_rotation_mode(access, Some(frame))?;
+            let light_inserted = sun.keyframe_transform_for_rotation_mode(bl, Some(frame))?;
             if !light_inserted.all_inserted() {
                 return Err(procedural_asset::invalid(
                     "light keyframe insertion returned false",
                 ));
             }
         }
-        scene.set_frame_range(access, 1, FRAME_COUNT)?;
+        scene.set_frame_range(bl, 1, FRAME_COUNT)?;
         scene
             .bind(py)
             .getattr("render")?
@@ -116,12 +116,12 @@ pub(crate) fn run_with_checkpoint(
     let mut matrices = Vec::<Vec<Vec<f64>>>::new();
     for frame in 1..=FRAME_COUNT {
         before_render(&output, frame)?;
-        let matrix = session.with_python(|access| {
-            scene.set_frame(access, frame)?;
-            scene.render_to_file(access, &output.join(format!("frames/frame-{frame:04}.png")))?;
-            let py = access.raw_python();
+        let matrix = session.run(|bl| {
+            scene.set_frame(bl, frame)?;
+            scene.render_to_file(bl, &output.join(format!("frames/frame-{frame:04}.png")))?;
+            let py = bl.raw_python();
             Ok(scene
-                .active_camera(access)?
+                .active_camera(bl)?
                 .ok_or_else(|| procedural_asset::invalid("missing camera"))?
                 .bind(py)
                 .getattr("matrix_world")?
@@ -133,16 +133,16 @@ pub(crate) fn run_with_checkpoint(
         output.join("frames/frame-0001.png"),
         output.join("preview.png"),
     )?;
-    session.with_python(|access| {
-        scene.set_frame(access, 1)?;
-        scene.set_render_filepath(access, Path::new("//frames/frame-####"))?;
-        texture.set_filepath_raw(access.raw_python(), "//checker.png")?;
+    session.run(|bl| {
+        scene.set_frame(bl, 1)?;
+        scene.set_render_filepath(bl, Path::new("//frames/frame-####"))?;
+        texture.set_filepath_raw(bl.raw_python(), "//checker.png")?;
         Ok(())
     })?;
     project.save(output.join("asset.blend"))?;
-    session.with_python(|access| {
-        let py = access.raw_python();
-        let record = procedural_asset::manifest_record(access, options, &output, &scene)?;
+    session.run(|bl| {
+        let py = bl.raw_python();
+        let record = procedural_asset::manifest_record(bl, options, &output, &scene)?;
         record.set_item("recipe", "camera_turntable")?;
         record.set_item("frame_count", FRAME_COUNT)?;
         record.set_item("fps", FRAME_COUNT)?;

@@ -57,7 +57,7 @@ mod tests {
             {
                 let access = session.access(py)?;
                 let project = BlendProject::empty(&session)?;
-                let object = Object::try_new_mesh(access, [0.0; 3], [0.0; 3])?;
+                let object = Object::new_mesh(access, [0.0; 3], [0.0; 3])?;
                 object.bind(py).setattr(intern!(py, "name"), "Chair")?;
                 project.save(&src)?;
             }

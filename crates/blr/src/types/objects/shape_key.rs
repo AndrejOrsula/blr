@@ -19,26 +19,26 @@
 //!     let session = BlenderSession::initialize()?;
 //!     let _blend = BlendProject::empty(&session)?;
 //!     session
-//!         .with_python(|access| {
-//!             let cube = Object::try_new_mesh_primitive_cube(
-//!                 access,
+//!         .run(|bl| {
+//!             let cube = Object::new_mesh_primitive_cube(
+//!                 bl,
 //!                 1.0,
 //!                 PrimitiveUvs::Generate,
 //!                 [0.0; 3],
 //!                 [0.0; 3],
 //!                 [1.0; 3],
 //!             )?;
-//!             let _basis = cube.add_shape_key(access, "Basis", ShapeKeySource::BaseMesh)?;
-//!             let morph = cube.add_shape_key(access, "Morph", ShapeKeySource::BaseMesh)?;
-//!             let positions = morph.positions(access)?;
+//!             let _basis = cube.add_shape_key(bl, "Basis", ShapeKeySource::BaseMesh)?;
+//!             let morph = cube.add_shape_key(bl, "Morph", ShapeKeySource::BaseMesh)?;
+//!             let positions = morph.positions(bl)?;
 //!             // Lift every vertex by one unit along Z.
 //!             let lifted: Vec<[f32; 3]> = positions
 //!                 .iter()
 //!                 .map(|p| [p[0], p[1], p[2] + 1.0])
 //!                 .collect();
-//!             morph.set_positions(access, &lifted)?;
+//!             morph.set_positions(bl, &lifted)?;
 //!             // `set_value` is an explicit generated-layer operation.
-//!             let py = access.raw_python();
+//!             let py = bl.raw_python();
 //!             morph.set_value(py, 1.0)?;
 //!             Ok(())
 //!         })?;

@@ -21,7 +21,7 @@ mod tests {
             let session = BlenderSession::from_attached(py)?;
             let access = session.access(py)?;
             let _blend = BlendProject::empty(&session)?;
-            let obj = Object::try_new_mesh(access, [0.0; 3], [0.0; 3])?;
+            let obj = Object::new_mesh(access, [0.0; 3], [0.0; 3])?;
 
             // Scalar + string + array round-trips.
             obj.set_custom_property(access, "class_id", 3_i64)?;

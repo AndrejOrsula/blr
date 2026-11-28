@@ -119,8 +119,7 @@ mod tests {
             ];
 
             for (index, (mode, selected_path)) in (0_u8..).zip(modes) {
-                let object =
-                    Object::try_new_empty(access, [f64::from(index), 2.0, -3.0], [0.0; 3])?;
+                let object = Object::new_empty(access, [f64::from(index), 2.0, -3.0], [0.0; 3])?;
                 set_mode(py, &object, mode)?;
                 object.set_location(py, &[f64::from(index) + 0.25, -1.5, 2.75])?;
                 object.set_scale(py, &[1.25, 0.75, 2.0])?;
@@ -219,7 +218,7 @@ mod tests {
             let _blend = BlendProject::empty(&session)?;
             let access = session.access(py)?;
 
-            let quaternion = Object::try_new_empty(access, [0.0; 3], [0.0; 3])?;
+            let quaternion = Object::new_empty(access, [0.0; 3], [0.0; 3])?;
             set_mode(py, &quaternion, Object_rotation_mode::Quaternion)?;
             quaternion.set_rotation_quaternion(py, &[0.0; 4])?;
             let error = quaternion
@@ -231,7 +230,7 @@ mod tests {
             );
             assert_eq!(action_curves(py, &quaternion)?, Vec::new());
 
-            let axis_angle = Object::try_new_empty(access, [0.0; 3], [0.0; 3])?;
+            let axis_angle = Object::new_empty(access, [0.0; 3], [0.0; 3])?;
             set_mode(py, &axis_angle, Object_rotation_mode::AxisAngle)?;
             axis_angle.set_rotation_axis_angle(py, &[1.0, 0.0, 0.0, 0.0])?;
             let error = axis_angle
@@ -243,7 +242,7 @@ mod tests {
             );
             assert_eq!(action_curves(py, &axis_angle)?, Vec::new());
 
-            let identity = Object::try_new_empty(access, [0.0; 3], [0.0; 3])?;
+            let identity = Object::new_empty(access, [0.0; 3], [0.0; 3])?;
             set_mode(py, &identity, Object_rotation_mode::AxisAngle)?;
             identity.set_rotation_axis_angle(py, &[0.0, 0.0, 0.0, 0.0])?;
             assert!(
@@ -276,8 +275,8 @@ mod tests {
                 ([1.0, 0.0, 0.0, 0.0], [0.5, 0.5, 0.5, 0.5]),
                 ([1.0, 0.0, 0.0, 0.0], [-1.0, 0.0, 0.0, 0.0]),
             ] {
-                let actual = Object::try_new_empty(access, [0.0; 3], [0.0; 3])?;
-                let oracle = Object::try_new_empty(access, [0.0; 3], [0.0; 3])?;
+                let actual = Object::new_empty(access, [0.0; 3], [0.0; 3])?;
+                let oracle = Object::new_empty(access, [0.0; 3], [0.0; 3])?;
                 set_mode(py, &actual, Object_rotation_mode::Quaternion)?;
                 set_mode(py, &oracle, Object_rotation_mode::Quaternion)?;
                 for (frame, quaternion) in [(1, start), (9, end)] {
@@ -297,8 +296,8 @@ mod tests {
                 );
             }
 
-            let actual = Object::try_new_empty(access, [0.0; 3], [0.0; 3])?;
-            let oracle = Object::try_new_empty(access, [0.0; 3], [0.0; 3])?;
+            let actual = Object::new_empty(access, [0.0; 3], [0.0; 3])?;
+            let oracle = Object::new_empty(access, [0.0; 3], [0.0; 3])?;
             set_mode(py, &actual, Object_rotation_mode::AxisAngle)?;
             set_mode(py, &oracle, Object_rotation_mode::AxisAngle)?;
             for (frame, axis_angle) in [(1, [0.35, 2.0, 1.0, -0.5]), (9, [1.6, -1.0, 0.25, 3.0])] {
@@ -339,7 +338,7 @@ mod tests {
             let session = BlenderSession::from_attached(py)?;
             let _blend = BlendProject::empty(&session)?;
             let access = session.access(py)?;
-            let object = Object::try_new_empty(access, [0.0; 3], [0.0; 3])?;
+            let object = Object::new_empty(access, [0.0; 3], [0.0; 3])?;
 
             // Preserve an existing quaternion curve while Euler is active for the first insert.
             assert!(
@@ -406,7 +405,7 @@ mod tests {
             let session = BlenderSession::from_attached(py)?;
             let _blend = BlendProject::empty(&session)?;
             let access = session.access(py)?;
-            let object = Object::try_new_empty(access, [0.0; 3], [0.0; 3])?;
+            let object = Object::new_empty(access, [0.0; 3], [0.0; 3])?;
             set_mode(py, &object, Object_rotation_mode::Quaternion)?;
 
             let object_type = py.import("bpy")?.getattr("types")?.getattr("Object")?;
@@ -461,7 +460,7 @@ mod tests {
             let session = BlenderSession::from_attached(py)?;
             let _blend = BlendProject::empty(&session)?;
             let access = session.access(py)?;
-            let object = Object::try_new_empty(access, [0.0; 3], [0.0; 3])?;
+            let object = Object::new_empty(access, [0.0; 3], [0.0; 3])?;
 
             let object_type = py.import("bpy")?.getattr("types")?.getattr("Object")?;
             let original = object_type.getattr("keyframe_insert")?;

@@ -31,7 +31,7 @@ fn observed_glb_export_import_preserves_supported_triangle_data() {
         let glb = directory.path().join("observed.glb");
 
         session
-            .with_python(|access| {
+            .run(|access| {
                 let py = access.raw_python();
                 py.run(
                     cr"import bpy
@@ -97,7 +97,7 @@ bpy.context.scene.unit_settings.scale_length = 0.01
 
         let imported_project = BlendProject::empty(&session).expect("fresh import document");
         session
-            .with_python(|access| {
+            .run(|access| {
                 access.raw_python().run(
                     cr"import bpy
 sentinel_mesh = bpy.data.meshes.new('E09SentinelMesh')
@@ -153,7 +153,7 @@ bpy.context.collection.objects.link(sentinel)
         }
 
         session
-            .with_python(|access| {
+            .run(|access| {
                 let py = access.raw_python();
                 let object = py
                     .import("bpy")?
@@ -203,7 +203,7 @@ bpy.context.collection.objects.link(sentinel)
 
         let failure_project = BlendProject::empty(&session).expect("fresh partial-import document");
         session
-            .with_python(|access| {
+            .run(|access| {
                 access.raw_python().run(
                     cr"import bpy, types
 _blr_original_ops = bpy.ops
@@ -264,7 +264,7 @@ bpy.ops = types.SimpleNamespace(import_scene=types.SimpleNamespace(gltf=_blr_cre
             "partial import should have no observation errors"
         );
         session
-            .with_python(|access| {
+            .run(|access| {
                 access.raw_python().run(
                     c"import bpy\nbpy.ops = _blr_original_ops\n",
                     None,
@@ -306,7 +306,7 @@ bpy.context.view_layer.objects.active = obj
             );
             let script = CString::new(script).expect("script has no NUL");
             session
-                .with_python(|access| {
+                .run(|access| {
                     access.raw_python().run(&script, None, None)?;
                     Ok(())
                 })
@@ -344,14 +344,14 @@ bpy.ops = types.SimpleNamespace(
         ))
         .expect("patch has no NUL");
         session
-            .with_python(|access| {
+            .run(|access| {
                 access.raw_python().run(&patch, None, None)?;
                 Ok(())
             })
             .expect("wrap the real import operator");
         let imported = import_project.import_glb_observed(&GltfImporter::default(), &source);
         session
-            .with_python(|access| {
+            .run(|access| {
                 access.raw_python().run(
                     c"import bpy\nbpy.ops = _blr_original_ops\n",
                     None,

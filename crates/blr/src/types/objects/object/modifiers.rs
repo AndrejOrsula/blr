@@ -205,7 +205,7 @@ pub(super) fn add_modifier(
     let before = modifier_pointers(object, py)?;
     let bound = object.bind(py);
     let overrides = python_helpers::single_object_override(py, bound.as_any())?;
-    let mut guard = TempOverride::try_new(access, &overrides)?;
+    let mut guard = TempOverride::new(access, &overrides)?;
     let primary = (|| {
         let kwargs = PyDict::new(py);
         kwargs.set_item(intern!(py, "type"), modifier_type.as_py_name())?;
@@ -357,7 +357,7 @@ pub(super) fn remove_modifier(
     let owner_session_uid = object.session_uid(py)?;
     let bound = object.bind(py);
     let overrides = python_helpers::single_object_override(py, bound.as_any())?;
-    let mut guard = TempOverride::try_new(access, &overrides)?;
+    let mut guard = TempOverride::new(access, &overrides)?;
     let mut owner_present_after = None;
     let primary = (|| {
         let kwargs = PyDict::new(py);
@@ -921,7 +921,7 @@ mod tests {
         Python::attach(|py| -> Result<()> {
             let stats = install_fake_bpy(py)?;
             let session = BlenderSession::from_attached(py)?;
-            session.with_python(|access| {
+            session.run(|access| {
                 let (object, depsgraph) = fake_handles(py)?;
                 stats.set_item("to_mesh_error", true)?;
 
@@ -968,7 +968,7 @@ mod tests {
         Python::attach(|py| -> Result<()> {
             let stats = install_fake_bpy(py)?;
             let session = BlenderSession::from_attached(py)?;
-            session.with_python(|access| {
+            session.run(|access| {
                 let (object, depsgraph) = fake_handles(py)?;
                 stats.set_item("non_mesh", true)?;
 
@@ -1014,7 +1014,7 @@ mod tests {
         Python::attach(|py| -> Result<()> {
             let stats = install_fake_bpy(py)?;
             let session = BlenderSession::from_attached(py)?;
-            session.with_python(|access| {
+            session.run(|access| {
                 let (object, depsgraph) = fake_handles(py)?;
                 let evaluated = object.evaluated_mesh(access, &depsgraph)?;
                 drop(evaluated);
@@ -1051,7 +1051,7 @@ mod tests {
             let stats = install_fake_bpy(py)?;
             let session = BlenderSession::from_attached(py)?;
             let (object, depsgraph) = fake_handles(py)?;
-            session.with_python(|access| {
+            session.run(|access| {
                 stats.set_item("to_mesh_error", true)?;
                 stats.set_item("to_mesh_clear_error", true)?;
 
@@ -1094,7 +1094,7 @@ mod tests {
             handlers.getattr("load_post")?.get_item(0)?.call0()?;
             stats.set_item("to_mesh_error", false)?;
             stats.set_item("to_mesh_clear_error", false)?;
-            session.with_python(|fresh_access| {
+            session.run(|fresh_access| {
                 let mut recovered = object.evaluated_mesh(fresh_access, &depsgraph)?;
                 assert_eq!(stat(&stats, "to_mesh")?, 2);
                 recovered.close(fresh_access)?;
@@ -1122,7 +1122,7 @@ mod tests {
         Python::attach(|py| -> Result<()> {
             let stats = install_fake_bpy(py)?;
             let session = BlenderSession::from_attached(py)?;
-            session.with_python(|access| {
+            session.run(|access| {
                 let (object, depsgraph) = fake_handles(py)?;
                 stats.set_item("to_mesh_clear_error", true)?;
 
@@ -1174,7 +1174,7 @@ mod tests {
         Python::attach(|py| -> Result<()> {
             let stats = install_fake_bpy(py)?;
             let session = BlenderSession::from_attached(py)?;
-            session.with_python(|access| {
+            session.run(|access| {
                 let (object, depsgraph) = fake_handles(py)?;
                 let mut outer = object.evaluated_mesh(access, &depsgraph)?;
 
@@ -1219,7 +1219,7 @@ mod tests {
         Python::attach(|py| -> Result<()> {
             let stats = install_fake_bpy(py)?;
             let session = BlenderSession::from_attached(py)?;
-            session.with_python(|access| {
+            session.run(|access| {
                 let (object, depsgraph) = fake_handles(py)?;
                 let mut outer = object.evaluated_mesh(access, &depsgraph)?;
                 let (unrelated, _) = fake_handles(py)?;
@@ -1273,7 +1273,7 @@ mod tests {
         Python::attach(|py| -> Result<()> {
             let stats = install_fake_bpy(py)?;
             let session = BlenderSession::from_attached(py)?;
-            session.with_python(|access| {
+            session.run(|access| {
                 let (object, depsgraph) = fake_handles(py)?;
                 let mut outer = object.evaluated_mesh(access, &depsgraph)?;
                 let wrong: Collection = py
@@ -1333,7 +1333,7 @@ mod tests {
         Python::attach(|py| -> Result<()> {
             let stats = install_fake_bpy(py)?;
             let session = BlenderSession::from_attached(py)?;
-            session.with_python(|access| {
+            session.run(|access| {
                 let (object, depsgraph) = fake_handles(py)?;
                 let mut outer = object.evaluated_mesh(access, &depsgraph)?;
                 let unregistered: Object = py
@@ -1391,7 +1391,7 @@ mod tests {
         Python::attach(|py| -> Result<()> {
             let stats = install_fake_bpy(py)?;
             let session = BlenderSession::from_attached(py)?;
-            session.with_python(|access| {
+            session.run(|access| {
                 let (object, depsgraph) = fake_handles(py)?;
                 let mut outer = object.evaluated_mesh(access, &depsgraph)?;
                 let collection = fake_collection(py, &object)?;
@@ -1496,7 +1496,7 @@ mod tests {
         Python::attach(|py| -> Result<()> {
             let stats = install_fake_bpy(py)?;
             let session = BlenderSession::from_attached(py)?;
-            session.with_python(|access| {
+            session.run(|access| {
                 let (object, depsgraph) = fake_handles(py)?;
                 stats.set_item("non_mesh", true)?;
                 stats.set_item("to_mesh_clear_error", true)?;
@@ -1550,7 +1550,7 @@ mod tests {
         Python::attach(|py| -> Result<()> {
             let stats = install_fake_bpy(py)?;
             let session = BlenderSession::from_attached(py)?;
-            session.with_python(|access| {
+            session.run(|access| {
                 let (object, depsgraph) = fake_handles(py)?;
                 stats.set_item("to_mesh_clear_error", true)?;
 
@@ -1609,15 +1609,14 @@ mod tests {
             let stats = install_fake_bpy(py)?;
             let session = BlenderSession::from_attached(py)?;
             let (object, depsgraph) = fake_handles(py)?;
-            let mut old =
-                session.with_python(|access| object.evaluated_mesh(access, &depsgraph))?;
+            let mut old = session.run(|access| object.evaluated_mesh(access, &depsgraph))?;
 
             clear_fake_slots(&stats)?;
             let handlers = py.import("bpy")?.getattr("app")?.getattr("handlers")?;
             handlers.getattr("load_pre")?.get_item(0)?.call0()?;
             handlers.getattr("load_post")?.get_item(0)?.call0()?;
 
-            session.with_python(|fresh_access| {
+            session.run(|fresh_access| {
                 let mut current = object.evaluated_mesh(fresh_access, &depsgraph)?;
                 assert_eq!(stat(&stats, "to_mesh")?, 2);
                 assert_eq!(stat(&stats, "to_mesh_clear")?, 0);
@@ -1689,7 +1688,7 @@ mod tests {
         Python::attach(|py| -> Result<()> {
             let stats = install_fake_bpy(py)?;
             let session = BlenderSession::from_attached(py)?;
-            session.with_python(|access| {
+            session.run(|access| {
                 let (object, depsgraph) = fake_handles(py)?;
                 let old_pointer: usize = object.bind(py).call_method0("as_pointer")?.extract()?;
                 let mut old = object.evaluated_mesh(access, &depsgraph)?;

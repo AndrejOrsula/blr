@@ -12,7 +12,7 @@ use pyo3::types::{PyAnyMethods, PyDict, PyDictMethods};
 use std::ffi::CString;
 
 fn fixture_cube(access: SessionAccess<'_, '_>, location: [f64; 3]) -> BlResult<Object> {
-    Object::try_new_mesh_primitive_cube(
+    Object::new_mesh_primitive_cube(
         access,
         2.0,
         PrimitiveUvs::Generate,
@@ -218,7 +218,7 @@ fn failed_soft_body_second_setter_cleans_native_settings() -> BlResult<()> {
     Python::attach(|py| -> BlResult<()> {
         let session = BlenderSession::from_attached(py)?;
         let access = session.access(py)?;
-        let object = Object::try_new_mesh_primitive_cube(
+        let object = Object::new_mesh_primitive_cube(
             access,
             1.0,
             PrimitiveUvs::Generate,
@@ -292,7 +292,7 @@ fn invalid_sim_numbers_fail_before_modifier_or_shared_settings_mutation() {
     Python::attach(|py| -> BlResult<()> {
         let session = BlenderSession::from_attached(py)?;
         let access = session.access(py)?;
-        let object = Object::try_new_mesh_primitive_cube(
+        let object = Object::new_mesh_primitive_cube(
             access,
             1.0,
             PrimitiveUvs::Generate,
@@ -354,7 +354,7 @@ fn collision_getter_hides_retained_settings_after_modifier_removal() {
         let access = session
             .access(py)
             .expect("attached Python session must provide access");
-        let object = Object::try_new_mesh_primitive_cube(
+        let object = Object::new_mesh_primitive_cube(
             access,
             2.0,
             PrimitiveUvs::Generate,

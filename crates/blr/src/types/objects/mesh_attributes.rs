@@ -18,32 +18,32 @@
 //! fn main() -> blr::BlResult<()> {
 //!     let session = BlenderSession::initialize()?;
 //!     let _blend = BlendProject::empty(&session)?;
-//!     session.with_python(|access| {
-//!         let _cube = Object::try_new_mesh_primitive_cube(
-//!             access,
+//!     session.run(|bl| {
+//!         let _cube = Object::new_mesh_primitive_cube(
+//!             bl,
 //!             1.0,
 //!             PrimitiveUvs::Generate,
 //!             [0.0; 3],
 //!             [0.0; 3],
 //!             [1.0; 3],
 //!         )?;
-//!         let mesh = Mesh::from_active(access)?;
+//!         let mesh = Mesh::from_active(bl)?;
 //!         // Author a UV map and a per-corner color, then a generic per-face integer attribute.
 //!         let n_loops = 24usize; // default cube: 6 quad faces x 4 corners
-//!         mesh.set_uv_map(access, "UVMap", &vec![[0.0, 0.0]; n_loops])?;
+//!         mesh.set_uv_map(bl, "UVMap", &vec![[0.0, 0.0]; n_loops])?;
 //!         mesh.set_color_attribute(
-//!             access,
+//!             bl,
 //!             "Col",
 //!             Attribute_domain::Corner,
 //!             &vec![[1.0, 0.0, 0.0, 1.0]; n_loops],
 //!         )?;
 //!         let _ids = mesh.add_attribute(
-//!             access,
+//!             bl,
 //!             "face_id",
 //!             Attribute_data_type::Int,
 //!             Attribute_domain::Face,
 //!         )?;
-//!         mesh.remove_attribute(access, "face_id")?;
+//!         mesh.remove_attribute(bl, "face_id")?;
 //!         Ok(())
 //!     })?;
 //!     Ok(())

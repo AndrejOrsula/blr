@@ -53,7 +53,7 @@ fn verify(output: &Path, format: OutputFormat, height: f64) -> BlResult<()> {
     } else {
         BlendProject::open(&session, output.join("asset.blend"))?
     };
-    session.with_python(|access| {
+    session.run(|access| {
         let object = Object::from_name(access, "ProceduralAsset")?;
         let graph = bpy::evaluated_depsgraph_get(access.raw_python())?;
         // A failing reader must release its temporary, allowing immediate reacquisition.
