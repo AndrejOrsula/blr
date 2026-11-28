@@ -1,5 +1,5 @@
 {
-  "manifest_version": 1,
+  "manifest_version": 2,
   "blender": "5.3.0",
   "schema": {
     "path": "schema/rna_5_3.json",
@@ -7,11 +7,11 @@
   },
   "provider": {
     "path": "tools/build_schema_ir.py",
-    "sha256": "18a964c650d78a56c3ba8b7da9dc101b9f8a2eb2c90e544cf6c7e2bde9193c60"
+    "sha256": "778b4d0e7629701ba78a415c6c5738d50bf8641c2bf03d734b785ebb5939bc04"
   },
   "generator": {
-    "repository": "https://github.com/AndrejOrsula/pyo3_bindgen",
-    "revision": "159103778adddadac01e757b73274d744a2d6408"
+    "revision": "159103778adddadac01e757b73274d744a2d6408",
+    "tree": "d1fd1a1b82a00be9dba78bc87aacf2a81b44e6a4"
   },
   "pyo3_version": "0.30.1",
   "flags": [

@@ -12,8 +12,7 @@
 //!
 //! Ordinary `cargo test` and PR CI skip the checks. Each skipped test writes
 //! `SKIPPED` to process stderr, which libtest does not capture, so a skip cannot
-//! look like freshness evidence. The drift workflow checks trusted pushes to
-//! `main` and `dev` and manual dispatch; release CI checks too.
+//! look like freshness evidence. Use the opt-in command above to check freshness.
 //!
 //! It mirrors `examples/generate.rs` directly. Running nested Cargo against this
 //! workspace would deadlock on the test runner's build lock; a private temporary

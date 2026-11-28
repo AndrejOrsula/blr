@@ -1,4 +1,4 @@
-//! CR5 (collection-protocol ergonomics) compile-only check.
+//! Collection protocol compile-only check.
 //!
 //! These functions are never executed; they exist purely to prove at compile time
 //! that a homogeneous RNA collection property binds to the generic, typed
@@ -38,7 +38,7 @@ fn cr5_keyed_collection(py: Python<'_>, data: &BlendData) -> PyResult<()> {
 }
 
 /// `Object.modifiers` is a polymorphic collection of the base `Modifier` newtype;
-/// iteration yields base newtypes (each CR4-downcastable to a concrete subtype).
+/// iteration yields base newtypes (each downcastable to a concrete subtype).
 fn cr5_polymorphic_collection(py: Python<'_>, obj: &Object) -> PyResult<()> {
     use blr_sys::bpy::types::ObjectMethods;
 

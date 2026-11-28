@@ -1,35 +1,5 @@
 #!/usr/bin/env python3
-"""blr RNA -> generic pyo3_bindgen ``SchemaIr`` provider.
-
-``rna_5_3.json`` (Blender-specific) -> a GENERIC ``SchemaIr`` JSON wrapped in
-the versioned external-IR envelope
-(``{"schema_version": 1, "schema": {"modules": [...]}}``) consumed by the
-pyo3_bindgen external schema-source seam (``Codegen::modules_from_ir`` / CLI
-``--ir``). The envelope is the pinned generator's current wire contract
-(``docs/EXTERNAL_IR_LOWERING_CONTRACT.md``, validated by its checked-in
-``schemas/schema_ir.v1.json``); the inner document itself stays version-free.
-
-The emitted IR is 100% generic: only modules / classes / enums / functions /
-properties with **Python-style annotation strings**. No Blender/RNA vocabulary
-appears in the pyo3_bindgen-facing JSON (the ``bpy`` / ``bpy.types`` / ``bpy.ops``
-names are ordinary dotted Python module paths, exactly like any other binding
-target). The RNA->IR translation is the blr-side provider; pyo3_bindgen never
-sees RNA.
-
-Layout emitted:
-  bpy                      (package; module-level `data`/`context` anchor getters)
-   └── bpy.types           (package; USED_TYPES + ancestor closure + their enums)
-
-The emitted surface is the audited reachability closure required by the hand-written layer and committed tests. The full input's ``bpy.ops`` tree and classes outside that closure are
-deliberately omitted. The hand-written layer calls operators dynamically with keyword dictionaries.
-
-Class properties/methods are direct-only (inherited members are filtered out via
-the RNA `.bases` chain); ``base_classes`` drives the emitted trait-supertrait
-inheritance hierarchy.
-
-Usage: build_schema_ir.py [--allow-absent-used-types] [--reserved-output]
-                          [rna_5_3.json] [schema_ir.json]
-"""
+"""Convert a Blender RNA dump to generic pyo3_bindgen SchemaIr JSON."""
 
 import json
 import os
@@ -71,9 +41,6 @@ def parse_args(argv):
         "--allow-absent-used-types" in seen_options,
         "--reserved-output" in seen_options,
     )
-
-
-src_path, out_path, _allow_absent, _reserved_output = parse_args(sys.argv)
 
 
 def _secure_open_flags():
@@ -560,30 +527,6 @@ def validate_type_references(types, operators, declared_type_names):
             check(argument, "collection_srna", arg_label)
 
 
-with open_json_input(src_path) as source_file:
-    src = json.load(source_file, object_pairs_hook=no_duplicate_keys)
-if not isinstance(src, dict):
-    raise TypeError("RNA schema must be an object")
-exact_keys(src, SCHEMA_KEYS, "RNA schema")
-if not isinstance(src["types"], dict) or not isinstance(src["operators"], dict):
-    raise TypeError("RNA schema types and operators must be objects")
-# JSON objects are unordered. Canonicalise both maps by key so every list derived from them
-# (classes, enums and the validation order) is independent of the dump's key order; arrays such
-# as properties, functions, bases and enum items keep their source order.
-types = dict(sorted(src["types"].items()))
-ops = dict(sorted(src["operators"].items()))
-for name, info in types.items():
-    required_string(name, "type name")
-    validate_type(name, info)
-for name, info in ops.items():
-    required_string(name, "operator name")
-    validate_operator(name, info)
-declared_type_names = frozenset(types)
-known = set(declared_type_names)
-validate_schema_metadata(src, types, ops)
-validate_base_references(types)
-validate_type_references(types, ops, declared_type_names)
-
 # ---------------------------------------------------------------------------
 # Surface reduction (blocklist by omission): emit only the `bpy.types` classes required by
 # the `blr` hand layer and the committed `blr`/`blr_sys` tests; drop everything else.
@@ -610,9 +553,7 @@ validate_type_references(types, ops, declared_type_names)
 # and `cargo test -p blr_sys --tests`) and by the live bpy test suite. If blr starts using
 # a new type, add it to USED_TYPES and regenerate.
 #
-# USED_TYPES = blr's directly-referenced `bpy.types` surface, audited from
-# crates/blr/src, crates/blr/tests, and the committed crates/blr_sys tests
-# (cr2/cr34/cr5/cr76/runtime_bpy).
+# USED_TYPES lists the bpy.types classes used by the blr API and tests.
 USED_TYPES = {
     "Action",
     "ActionConstraint",
@@ -821,7 +762,7 @@ USED_TYPES = {
     "GeometryNodeExtrudeMesh",
     "GeometryNodeSetPosition",
     "ShaderNodeMath",
-    # committed blr_sys tests (cr2_inheritance / cr34_upcast_downcast / cr76_arrays_flagset)
+    # committed blr_sys inheritance, upcast/downcast, and array flagset tests
     "CompositorNodeZcombine",
     "CompositorNode",
     "NodeInternal",
@@ -841,80 +782,8 @@ USED_TYPES = {
 # to it without recording the reason.
 USED_TYPES_ABSENCE_ALLOWLIST = set()
 
-# --allow-absent-used-types downgrades the absence hard-error to the legacy warning.
-# It exists ONLY for test harnesses that feed this provider a tiny synthetic schema
-# in which the real USED_TYPES are absent by construction (the
-# `enum_variant_mirror_matches_generator` gate in
-# crates/blr_sys/tests/generated_drift.rs). Production, drift-gate, and
-# regeneration invocations must never pass it; the default is strict.
-
-# The allowlist itself must not rot: every entry must name a real USED_TYPES member
-# that is genuinely absent (schema-independent membership first, so a stale entry
-# fails even under the synthetic-schema escape).
-_stale_allow = sorted(t for t in USED_TYPES_ABSENCE_ALLOWLIST if t not in USED_TYPES)
-if _stale_allow:
-    print(
-        "ERROR: USED_TYPES_ABSENCE_ALLOWLIST entries are not USED_TYPES members: %s"
-        % ", ".join(_stale_allow),
-        file=sys.stderr,
-    )
-    sys.exit(1)
-
-_missing = sorted(t for t in USED_TYPES if t not in known)
-_tolerated = [t for t in _missing if t in USED_TYPES_ABSENCE_ALLOWLIST]
-_fatal = [t for t in _missing if t not in USED_TYPES_ABSENCE_ALLOWLIST]
-if _tolerated:
-    print(
-        "NOTE: %d USED_TYPES absent from the schema but allowlisted "
-        "(USED_TYPES_ABSENCE_ALLOWLIST): %s" % (len(_tolerated), ", ".join(_tolerated)),
-        file=sys.stderr,
-    )
-if not _allow_absent:
-    _satisfied_allow = sorted(t for t in USED_TYPES_ABSENCE_ALLOWLIST if t in known)
-    if _satisfied_allow:
-        print(
-            "ERROR: USED_TYPES_ABSENCE_ALLOWLIST entries are present in the schema "
-            "(stale allowlist; remove them): %s" % ", ".join(_satisfied_allow),
-            file=sys.stderr,
-        )
-        sys.exit(1)
-if _fatal:
-    if _allow_absent:
-        print(
-            "WARNING: %d USED_TYPES absent from the schema (tolerated because "
-            "--allow-absent-used-types; synthetic-schema harnesses "
-            "only): %s" % (len(_fatal), ", ".join(_fatal)),
-            file=sys.stderr,
-        )
-    else:
-        # A typo or an upstream rename would silently drop a class blr needs — the
-        # emit would degrade its references to PyAny and the break would surface
-        # later as a cryptic missing-type `cargo check` failure (or not at all).
-        # Fail the emit instead; the keep-set is audited data, not trust-me data.
-        print(
-            "ERROR: %d USED_TYPES entries are absent from the schema: %s\n"
-            "Fix the entry (typo or upstream rename), or record a deliberate "
-            "divergence in USED_TYPES_ABSENCE_ALLOWLIST with a comment. Test "
-            "harnesses driving a synthetic schema may pass "
-            "--allow-absent-used-types instead." % (len(_fatal), ", ".join(_fatal)),
-            file=sys.stderr,
-        )
-        sys.exit(1)
-
-# Keep the used types plus their transitive ancestors (`bases` is already the full
-# ancestor closure per RNA), then restrict `types`/`known` to the survivors.
-keep = set(USED_TYPES)
-for _name in USED_TYPES:
-    if _name in types:
-        keep.update(types[_name]["bases"])
-types = {name: info for name, info in types.items() if name in keep}
-known = set(types.keys())
-
 # RNA scalar -> Python-style annotation token.
 SCALAR = {"float": "float", "int": "int", "boolean": "bool", "string": "str"}
-
-# Collected generic enums, keyed by their dotted name (deduped).
-enums = {}
 
 # Enum-level blocklist: a few RNA enum properties enumerate Blender's entire built-in
 # icon set -- 1033 variants each -- purely as UI metadata (`bl_icon` on nodes/trees,
@@ -1125,96 +994,199 @@ def ancestor_ids(name, key):
     return ids
 
 
-# ---- classes (DIRECT-only props/methods; base_classes carried for later) ----
-classes = []
-for name, info in types.items():
-    anc_p = ancestor_ids(name, "properties")
-    anc_f = ancestor_ids(name, "functions")
-    direct_props = [p for p in info["properties"] if p["identifier"] not in anc_p]
-    direct_funcs = [f for f in info["functions"] if f["identifier"] not in anc_f]
-    classes.append(
-        {
-            "name": "bpy.types." + name,
-            # All base references were validated before reduction, and the keep-set
-            # includes every ancestor. Direct indexing keeps a broken closure fatal.
-            "base_classes": ["bpy.types." + b for b in info["bases"]],
-            "properties": [prop_ir(name, p) for p in direct_props],
-            "methods": [func_ir(name, f) for f in direct_funcs],
-        }
+if __name__ == "__main__":
+
+    src_path, out_path, _allow_absent, _reserved_output = parse_args(sys.argv)
+
+    with open_json_input(src_path) as source_file:
+        src = json.load(source_file, object_pairs_hook=no_duplicate_keys)
+    if not isinstance(src, dict):
+        raise TypeError("RNA schema must be an object")
+    exact_keys(src, SCHEMA_KEYS, "RNA schema")
+    if not isinstance(src["types"], dict) or not isinstance(src["operators"], dict):
+        raise TypeError("RNA schema types and operators must be objects")
+    # JSON objects are unordered. Canonicalise both maps by key so every list derived from them
+    # (classes, enums and the validation order) is independent of the dump's key order; arrays such
+    # as properties, functions, bases and enum items keep their source order.
+    types = dict(sorted(src["types"].items()))
+    ops = dict(sorted(src["operators"].items()))
+    for name, info in types.items():
+        required_string(name, "type name")
+        validate_type(name, info)
+    for name, info in ops.items():
+        required_string(name, "operator name")
+        validate_operator(name, info)
+    declared_type_names = frozenset(types)
+    known = set(declared_type_names)
+    validate_schema_metadata(src, types, ops)
+    validate_base_references(types)
+    validate_type_references(types, ops, declared_type_names)
+
+    # --allow-absent-used-types downgrades the absence hard-error to the legacy warning.
+    # It exists ONLY for test harnesses that feed this provider a tiny synthetic schema
+    # in which the real USED_TYPES are absent by construction (the
+    # `enum_variant_mirror_matches_generator` gate in
+    # crates/blr_sys/tests/generated_drift.rs). Production, drift-gate, and
+    # regeneration invocations must never pass it; the default is strict.
+
+    # The allowlist itself must not rot: every entry must name a real USED_TYPES member
+    # that is genuinely absent (schema-independent membership first, so a stale entry
+    # fails even under the synthetic-schema escape).
+    _stale_allow = sorted(
+        t for t in USED_TYPES_ABSENCE_ALLOWLIST if t not in USED_TYPES
     )
+    if _stale_allow:
+        print(
+            "ERROR: USED_TYPES_ABSENCE_ALLOWLIST entries are not USED_TYPES members: %s"
+            % ", ".join(_stale_allow),
+            file=sys.stderr,
+        )
+        sys.exit(1)
 
-# ---- operators: INTENTIONALLY NOT EMITTED (blocklisted) ----
-# The `blr` hand-layer never touches the generated `bpy.ops.*` bindings: it invokes
-# every operator dynamically through `bpy.ops_call` (a getattr chain on the live
-# `bpy.ops` handle) plus the `operator_config!` keyword-dict builder. That indirection
-# is deliberate — pyo3_bindgen emits operators as all-positional, every-argument-
-# required functions (Python fills no defaults), which are unusable for the sparse,
-# builder-style operator calls this crate performs. See `crates/blr/src/bpy/mod.rs`.
-#
-# So the entire `bpy.ops` tree (77 categories, ~2491 operator functions) is dead
-# weight in the generated artifact. Omitting it here drops it from `generated/blr.rs`
-# with zero downstream impact (operators carry no type references that any kept class
-# depends on). This is the single largest never-used surface in the bindings.
-n_ops_dropped = len(ops)
+    _missing = sorted(t for t in USED_TYPES if t not in known)
+    _tolerated = [t for t in _missing if t in USED_TYPES_ABSENCE_ALLOWLIST]
+    _fatal = [t for t in _missing if t not in USED_TYPES_ABSENCE_ALLOWLIST]
+    if _tolerated:
+        print(
+            "NOTE: %d USED_TYPES absent from the schema but allowlisted "
+            "(USED_TYPES_ABSENCE_ALLOWLIST): %s"
+            % (len(_tolerated), ", ".join(_tolerated)),
+            file=sys.stderr,
+        )
+    if not _allow_absent:
+        _satisfied_allow = sorted(t for t in USED_TYPES_ABSENCE_ALLOWLIST if t in known)
+        if _satisfied_allow:
+            print(
+                "ERROR: USED_TYPES_ABSENCE_ALLOWLIST entries are present in the schema "
+                "(stale allowlist; remove them): %s" % ", ".join(_satisfied_allow),
+                file=sys.stderr,
+            )
+            sys.exit(1)
+    if _fatal:
+        if _allow_absent:
+            print(
+                "WARNING: %d USED_TYPES absent from the schema (tolerated because "
+                "--allow-absent-used-types; synthetic-schema harnesses "
+                "only): %s" % (len(_fatal), ", ".join(_fatal)),
+                file=sys.stderr,
+            )
+        else:
+            # A typo or an upstream rename would silently drop a class blr needs — the
+            # emit would degrade its references to PyAny and the break would surface
+            # later as a cryptic missing-type `cargo check` failure (or not at all).
+            # Fail the emit instead; the keep-set is audited data, not trust-me data.
+            print(
+                "ERROR: %d USED_TYPES entries are absent from the schema: %s\n"
+                "Fix the entry (typo or upstream rename), or record a deliberate "
+                "divergence in USED_TYPES_ABSENCE_ALLOWLIST with a comment. Test "
+                "harnesses driving a synthetic schema may pass "
+                "--allow-absent-used-types instead." % (len(_fatal), ", ".join(_fatal)),
+                file=sys.stderr,
+            )
+            sys.exit(1)
 
-# ---- module-attribute anchors: bpy.data / bpy.context -> class newtypes ----
-module_props = []
-for attr, target in (("data", "BlendData"), ("context", "Context")):
-    if target in known:
-        module_props.append(
+    # Keep the used types plus their transitive ancestors (`bases` is already the full
+    # ancestor closure per RNA), then restrict `types`/`known` to the survivors.
+    keep = set(USED_TYPES)
+    for _name in USED_TYPES:
+        if _name in types:
+            keep.update(types[_name]["bases"])
+    types = {name: info for name, info in types.items() if name in keep}
+    known = set(types.keys())
+
+    # Collected generic enums, keyed by their dotted name (deduped).
+    enums = {}
+
+    # ---- classes (DIRECT-only props/methods; base_classes carried for later) ----
+    classes = []
+    for name, info in types.items():
+        anc_p = ancestor_ids(name, "properties")
+        anc_f = ancestor_ids(name, "functions")
+        direct_props = [p for p in info["properties"] if p["identifier"] not in anc_p]
+        direct_funcs = [f for f in info["functions"] if f["identifier"] not in anc_f]
+        classes.append(
             {
-                "name": "bpy." + attr,
-                "py_type": "bpy.types." + target,
-                "readonly": True,
+                "name": "bpy.types." + name,
+                # All base references were validated before reduction, and the keep-set
+                # includes every ancestor. Direct indexing keeps a broken closure fatal.
+                "base_classes": ["bpy.types." + b for b in info["bases"]],
+                "properties": [prop_ir(name, p) for p in direct_props],
+                "methods": [func_ir(name, f) for f in direct_funcs],
             }
         )
 
-# ---- assemble the generic SchemaIr ----
-schema_ir = {
-    "modules": [
-        {
-            "name": "bpy",
-            "is_package": True,
-            "docstring": "Generated bindings for Blender's bpy (pinned RNA schema).",
-            "properties": module_props,
-            "submodules": [
+    # ---- operators: INTENTIONALLY NOT EMITTED (blocklisted) ----
+    # The `blr` hand-layer never touches the generated `bpy.ops.*` bindings: it invokes
+    # every operator dynamically through `bpy.ops_call` (a getattr chain on the live
+    # `bpy.ops` handle) plus the `operator_config!` keyword-dict builder. That indirection
+    # is deliberate — pyo3_bindgen emits operators as all-positional, every-argument-
+    # required functions (Python fills no defaults), which are unusable for the sparse,
+    # builder-style operator calls this crate performs. See `crates/blr/src/bpy/mod.rs`.
+    #
+    # So the entire `bpy.ops` tree (77 categories, ~2491 operator functions) is dead
+    # weight in the generated artifact. Omitting it here drops it from `generated/blr.rs`
+    # with zero downstream impact (operators carry no type references that any kept class
+    # depends on). This is the single largest never-used surface in the bindings.
+    n_ops_dropped = len(ops)
+
+    # ---- module-attribute anchors: bpy.data / bpy.context -> class newtypes ----
+    module_props = []
+    for attr, target in (("data", "BlendData"), ("context", "Context")):
+        if target in known:
+            module_props.append(
                 {
-                    "name": "bpy.types",
-                    "is_package": True,
-                    "classes": classes,
-                    "enums": list(enums.values()),
-                },
-            ],
-        }
-    ]
-}
+                    "name": "bpy." + attr,
+                    "py_type": "bpy.types." + target,
+                    "readonly": True,
+                }
+            )
 
-# Versioned envelope (wire shape v1). Envelope documents reject unknown fields
-# outside `extensions`, so this also keeps the emitted IR honest against the
-# generator's checked-in `schemas/schema_ir.v1.json`. Transport-only: the
-# envelope never changes the emitted Rust bytes.
-if _reserved_output:
-    with open_reserved_json_output(out_path) as output:
-        json.dump({"schema_version": 1, "schema": schema_ir}, output)
-        output.flush()
-        os.fsync(output.fileno())
-else:
-    atomic_write_json(out_path, {"schema_version": 1, "schema": schema_ir})
+    # ---- assemble the generic SchemaIr ----
+    schema_ir = {
+        "modules": [
+            {
+                "name": "bpy",
+                "is_package": True,
+                "docstring": "Generated bindings for Blender's bpy (pinned RNA schema).",
+                "properties": module_props,
+                "submodules": [
+                    {
+                        "name": "bpy.types",
+                        "is_package": True,
+                        "classes": classes,
+                        "enums": list(enums.values()),
+                    },
+                ],
+            }
+        ]
+    }
 
-n_props = sum(len(c["properties"]) for c in classes)
-n_methods = sum(len(c["methods"]) for c in classes)
-print(
-    "wrote %s (%.1f MB)" % (out_path, os.path.getsize(out_path) / 1e6),
-    "\n  classes:",
-    len(classes),
-    "| direct props:",
-    n_props,
-    "| direct methods:",
-    n_methods,
-    "| enums:",
-    len(enums),
-    "| operators dropped (blocklisted):",
-    n_ops_dropped,
-    "| module anchors:",
-    len(module_props),
-)
+    # Versioned envelope (wire shape v1). Envelope documents reject unknown fields
+    # outside `extensions`, so this also keeps the emitted IR honest against the
+    # generator's checked-in `schemas/schema_ir.v1.json`. Transport-only: the
+    # envelope never changes the emitted Rust bytes.
+    if _reserved_output:
+        with open_reserved_json_output(out_path) as output:
+            json.dump({"schema_version": 1, "schema": schema_ir}, output)
+            output.flush()
+            os.fsync(output.fileno())
+    else:
+        atomic_write_json(out_path, {"schema_version": 1, "schema": schema_ir})
+
+    n_props = sum(len(c["properties"]) for c in classes)
+    n_methods = sum(len(c["methods"]) for c in classes)
+    print(
+        "wrote %s (%.1f MB)" % (out_path, os.path.getsize(out_path) / 1e6),
+        "\n  classes:",
+        len(classes),
+        "| direct props:",
+        n_props,
+        "| direct methods:",
+        n_methods,
+        "| enums:",
+        len(enums),
+        "| operators dropped (blocklisted):",
+        n_ops_dropped,
+        "| module anchors:",
+        len(module_props),
+    )

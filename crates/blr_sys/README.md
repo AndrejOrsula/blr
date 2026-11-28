@@ -1,28 +1,23 @@
 # blr_sys
 
-Raw [PyO3](https://pyo3.rs) bindings for Blender 5.3.0, generated from RNA by
-[`pyo3_bindgen`](https://github.com/AndrejOrsula/pyo3_bindgen). For checked scene editing, use the
-`blr` crate.
+Raw PyO3 bindings for Blender 5.3.0, generated from Blender's RNA schema. For checked scene editing,
+use the higher-level `blr` crate from the workspace.
 
-## Features and coverage
+## Features and use
 
-Enable `python` for bindings. Without it, the crate needs no Python toolchain. Bindings expose 215
-classes and 428 enums. `blr` dynamically calls 2,552 RNA operators.
+Enable the `python` feature to use the bindings. Without it, the crate does not require a Python
+toolchain. Generated types expose the supported `bpy.types` surface; operators are called through
+Blender's dynamic `bpy.ops` API.
 
-When moving raw calls from Blender 5.2.2 to 5.3.0:
-
-- Rename `Brush::use_inverse_smooth_pressure` to `use_smooth_pressure`.
-- `Node::internal_links` returns `Vec<Bound<PyAny>>` instead of `PyCollection<NodeLink>`.
-- Pass `p_size_written_high` and `p_size_written_low` to
-  `Window::asset_library_status_ping_asset_file_progress`.
-- Pass `p_auto_keymap` to `Window::popover_begin__internal`.
+The bindings target Blender 5.3.0. Blender releases can change names, types, and arguments. Validate
+code against the Blender version you run; version migration notes are in the workspace changelog.
 
 ## Generated files
 
-The [provenance record](generated/provenance.json) identifies the schema and generator for
-`generated/blr.rs`. Follow the [regeneration guide](generated/README.md) to update bindings or run
-the `BLR_CHECK_GENERATED` freshness check. Schema dump and generation tools are available in the
-source checkout. Consumers build committed bindings without them.
+The [provenance record](generated/provenance.json) identifies the schema and generator used for
+`generated/blr.rs`. Consumers build the committed bindings without generation tools. The generator
+source is not included in this crate. To regenerate, follow the [regeneration guide](generated/README.md)
+and supply a clean checkout matching the exact generator revision and tree recorded in provenance.
 
 ## License
 
