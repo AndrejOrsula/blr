@@ -2,7 +2,7 @@
 
 Rust interface to Blender's Python API, targeting Blender 5.3.0.
 
-Try the [browser demo](https://andrejorsula.github.io/blr/).
+Read the [documentation](https://andrejorsula.github.io/blr/).
 
 ## Usage
 
@@ -45,8 +45,8 @@ See [`crates/blr/examples`](crates/blr/examples) for more.
 ## Documentation
 
 - [Crate guide](crates/blr/README.md)
-- Guides and API reference: `bash scripts/build_docs.sh /path/to/new/site`
-- [Browser demo](web/README.md)
+- [API reference](https://docs.rs/blr)
+- [Browser playground](web/README.md)
 - [Changelog](CHANGELOG.md)
 
 ## Docker

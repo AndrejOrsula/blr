@@ -1,6 +1,6 @@
 # Browser playground
 
-Run Blender examples through `blr` on the [playground](https://andrejorsula.github.io/blr/).
+Run Blender examples through `blr` in a browser playground that you build and serve locally.
 
 <a id="source-map"></a>
 
@@ -184,11 +184,7 @@ See the [browser test guide](tests/browser/README.md) for test reports and captu
 
 ## Playground
 
-Try the [browser playground](https://andrejorsula.github.io/blr/). The public demo is a separate
-deployment from this source tree; use the build instructions above to create a local artifact.
-
-`pages.yml` separately builds `docs/site/showcase.html` with `scripts/build_docs.sh` (default
-`--showcase-only`). Both use `web/site/demo-kit`.
+Use the build instructions above to create a local artifact.
 
 <a id="distribution-boundary"></a>
 

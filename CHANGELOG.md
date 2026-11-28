@@ -164,4 +164,4 @@ First raw bindings release for Blender 5.3.0. PyO3 0.30.1 is the runtime depende
   directory. Unsupported platforms fail closed; a post-replacement failure may leave new bytes without
   a durability guarantee.
 - The packaged generated-bindings guide identifies checkout-only schema and generator tools.
-- Both crates use the versioned API documentation on docs.rs. GitHub Pages hosts the playground.
+- Both crates use the versioned API documentation on docs.rs.
