@@ -3,7 +3,7 @@
 # The lock contains qualified CPython 3.13 Linux/amd64 wheels. Re-pin apt as documented in the
 # root `Dockerfile`.
 # hadolint ignore=DL3029
-FROM --platform=linux/amd64 python:3.13.18-slim-trixie@sha256:7249d5587b78209a006dc4a3b5340678f84ea729239193aa559962cd8c1fce50 AS runtime
+FROM --platform=linux/amd64 python:3.15.2-slim-trixie@sha256:08a4c22c92b79ec821a7ad49768480039ee5b7accac3955228e75366e30abc8e AS runtime
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 
 # The snapshot fixes transitive resolution. Ignore expired Release-file validity only; apt still
