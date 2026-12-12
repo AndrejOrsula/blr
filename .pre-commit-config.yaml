@@ -52,7 +52,7 @@ repos:
         args: ["-x", "--source-path=SCRIPTDIR:web/runtime"]
 
   - repo: https://github.com/psf/black
-    rev: 258e7dbf348bc23cb70b8cdf693481c04634ebcc # 26.10.1
+    rev: d90b523343f036139c25bec90a5f3cc13945b33f # 26.12.0
     hooks:
       - id: black
 
@@ -65,7 +65,7 @@ repos:
         args: ["--ignore-words-list", "crate,unparseable"]
 
   - repo: https://github.com/hadolint/hadolint
-    rev: 2eece55955ced00200be9729e9728cb7dacca505 # v2.15.1
+    rev: 362774a60f0f9bec4aabb7c6c367a7c40630ee00 # v2.16.1
     hooks:
       - id: hadolint-docker
         # The hook's default entry runs the mutable `latest` image; pin the release image.
