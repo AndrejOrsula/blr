@@ -14,7 +14,7 @@
 # enforces the shared base/compiler/package subset.
 # Re-pin its apt snapshot only with the procedure at the top of the root `Dockerfile`.
 # hadolint ignore=DL3029
-FROM --platform=linux/amd64 ubuntu:26.10@sha256:29ac5e68db830ab61b7d77c1ffdb78c73f0631de88a5d77bf4399868f64f38dd
+FROM --platform=linux/amd64 ubuntu:27.04@sha256:158da66495647cbf4d8b6d341dcb76e7d85f97baa4e3e86712817d50692d392c
 ENV DEBIAN_FRONTEND=noninteractive
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 # The pinned Ubuntu base has no CA bundle. Bootstrap the CA package from the signed HTTP archive's
