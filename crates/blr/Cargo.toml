@@ -28,7 +28,7 @@ exclude = [
 blr_sys = { path = "../blr_sys", version = "0.1.0", features = ["python"] }
 derive_builder = { workspace = true }
 exr = { version = "1.74.3", default-features = false }
-glam = { version = "0.33", optional = true }
+glam = { version = "0.34", optional = true }
 nalgebra = { workspace = true }
 pyo3 = { workspace = true }
 semver = { workspace = true }
