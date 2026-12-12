@@ -12,7 +12,7 @@
 # Build `bpy` from the RNA schema's pinned source tag, independent of wheel availability. Ubuntu
 # 26.10, gcc-14 and Blender's Debian build-dep list match the proven `Dockerfile.blr` recipe.
 # hadolint ignore=DL3029
-FROM --platform=linux/amd64 ubuntu:26.10@sha256:29ac5e68db830ab61b7d77c1ffdb78c73f0631de88a5d77bf4399868f64f38dd AS bpy-build
+FROM --platform=linux/amd64 ubuntu:27.04@sha256:158da66495647cbf4d8b6d341dcb76e7d85f97baa4e3e86712817d50692d392c AS bpy-build
 ENV DEBIAN_FRONTEND=noninteractive
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 # The base has no CA bundle. Bootstrap it from the signed HTTP archive's immutable `stonking`
@@ -86,7 +86,7 @@ RUN make bpy
 
 ### Stage 2: Rust toolchain + the built `bpy`; compile and run both test suites.
 # hadolint ignore=DL3029
-FROM --platform=linux/amd64 ubuntu:26.10@sha256:29ac5e68db830ab61b7d77c1ffdb78c73f0631de88a5d77bf4399868f64f38dd AS test
+FROM --platform=linux/amd64 ubuntu:27.04@sha256:158da66495647cbf4d8b6d341dcb76e7d85f97baa4e3e86712817d50692d392c AS test
 ENV DEBIAN_FRONTEND=noninteractive
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 # Install build tools and the shared libraries loaded by headless `bpy`. Use Blender's bundled
